@@ -90,6 +90,9 @@ export function setDriverSessionId(
 	if (!conv || conv.driverSessionId === sessionId) return;
 	conv.driverSessionId = sessionId;
 	conv.agySyncedStep = -1;
+	delete conv.agyTranscriptFingerprint;
+	delete conv.externalWorking;
+	delete conv.lastModel;
 	stopAgyWatcher(host, conv.id);
 }
 
@@ -236,6 +239,8 @@ export function syncAgyWakeupForConv(
 				liveConv.externalWorking = working ? true : undefined;
 				if (host.activeConvId === liveConv.id) {
 					host.flushSnapshot(true);
+				} else {
+					void host.refreshSessions();
 				}
 				return true;
 			}
@@ -420,8 +425,10 @@ export function syncAgyWakeupForConv(
 	}
 	// 仅末尾追加新消息时走增量快照（命中 snapshot_delta 只下发新增消息）；
 	// 若回填/改写了已有消息，仍需全量重发确保前端与内存一致。
-	if (rewroteExistingMessages) host.flushSnapshot(true);
-	else host.flushSnapshot();
+	if (host.activeConvId === liveConv.id) {
+		if (rewroteExistingMessages) host.flushSnapshot(true);
+		else host.flushSnapshot();
+	}
 	void host.refreshSessions();
 	return true;
 }
@@ -463,6 +470,19 @@ export function reconcileAgyStatsFromMessages(
 		};
 	} else {
 		conv.stats.tokens = nextTok;
+		conv.stats.cost = rebuilt.cost;
+		if (rebuilt.contextUsage.tokens !== null) {
+			const existingWindow = conv.stats.contextUsage?.contextWindow || 0;
+			const nextWindow = existingWindow || rebuilt.contextUsage.contextWindow || 0;
+			conv.stats.contextUsage = {
+				tokens: rebuilt.contextUsage.tokens,
+				contextWindow: nextWindow,
+				percent:
+					nextWindow > 0
+						? Math.min(100, (rebuilt.contextUsage.tokens / nextWindow) * 100)
+						: rebuilt.contextUsage.percent,
+			};
+		}
 	}
 	return true;
 }

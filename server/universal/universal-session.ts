@@ -3274,6 +3274,7 @@ export class UniversalSession implements DispatchSession {
 		turn.steeringQueue = [];
 		const conv = turn.conv;
 		this.cancelPendingQuestions(opts?.aborted ? "aborted" : "turn_finished", conv.id);
+		this.denyPendingApprovals(opts?.aborted ? "aborted" : "turn_finished", conv.id);
 		const turnDriver = turn.driver;
 		const turnModel = meta?.model ?? turn.model ?? this.currentModel;
 		if (meta?.model && turn.model && meta.model !== turn.model) {
@@ -3739,7 +3740,7 @@ export class UniversalSession implements DispatchSession {
 		conv.lastThinking = turn.thinking;
 		const turnPermMode = turnDriver.currentPermissionMode?.();
 		if (turnPermMode) conv.lastPermissionMode = turnPermMode;
-		const isAgyEngine = turnDriver.id === "agy" || turnDriver.id === "agy-acp";
+		const isAgyEngine = turnDriver.id === "agy" || turnDriver.id === "agy-acp" || turnDriver.id === "agy-quick";
 		if (isAgyEngine && conv.driverSessionId && !conv.isEphemeral) {
 			const prevSyncedStep = typeof conv.agySyncedStep === "number" ? conv.agySyncedStep : -1;
 			conv.agySyncedStep = findAgyTurnWatermark(conv.driverSessionId, {
@@ -4460,7 +4461,7 @@ export class UniversalSession implements DispatchSession {
 		const steerAsQueueByCapability = driver?.capabilities?.steerAsQueue === true;
 		const forceFollowUp =
 			queue === true ||
-			((this.engine === "agy-acp" || this.engine === "agy-quick") && !steerSettingOn) ||
+			((this.engine === "agy" || this.engine === "agy-acp" || this.engine === "agy-quick") && !steerSettingOn) ||
 			steerAsQueueByCapability;
 		if (forceFollowUp) {
 			this.sessionDrafts.delete(convId);
@@ -5531,8 +5532,9 @@ export class UniversalSession implements DispatchSession {
 			this.setDriverSessionId(conv, reverted.newSessionId);
 			await this.retireSupersededAgyDriverSession(conv, oldDriverSid);
 		}
-		// 回滚成功后重置 transcript 水位，避免后续同步被旧的高水位遮蔽
+		// 回滚成功后重置 transcript 水位并停止 live-bridge/watcher，防止旧投影把已回滚的消息回写
 		conv.agySyncedStep = -1;
+		this.stopAgyWatcher(conv.id);
 		// 底层 transcript 已裁剪：同步刷新指纹，并在该会话下一轮收尾前抑制后台同步，
 		// 避免回滚后、新回合覆盖 transcript 前把旧尾部重新拉回（P2-3）
 		if ((this.driver.id === "agy" || this.driver.id === "agy-acp") && conv.driverSessionId) {

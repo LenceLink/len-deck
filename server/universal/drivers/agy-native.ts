@@ -20,6 +20,7 @@ import {
 	slugifyAgyModelLabel,
 } from "../agy-connect-client.js";
 import { claimAgyDriverStream, releaseAgyDriverStream } from "../agy-live-bridge.js";
+import { rebuildAgyConversationFromTranscript } from "../agy-session-sync.js";
 import { AgyCascadeProjection, type AgyProjectionDelta } from "../agy-state-mapper.js";
 import { type AgentCapabilities, type AgentEventSink, BaseAgentDriver, type DriverModelInfo } from "../driver-base.js";
 import { AGY_DEFAULT_MODELS, mergeAgyModels, namespacedAgyModelId, stripAgyEnginePrefix } from "./agy.js";
@@ -42,15 +43,8 @@ interface PendingAgyInteraction {
 	cascadeId: string;
 	stepKey: string;
 	kind: "approval" | "question";
+	turnSeq?: number;
 }
-
-/**
- * 协议后续可能扩展出的标题增量事件（当前 `AgyProjectionDelta` 未包含，按防御式收口）。
- */
-type AgyTitleDelta = { type: "title_update"; title: string };
-
-/** 本驱动消费的差分事件联合类型 */
-type AgyNativeDelta = AgyProjectionDelta | AgyTitleDelta;
 
 const AGY_NATIVE_THINKING_LEVELS = ["off", "low", "medium", "high", "xhigh", "max"];
 const DEFAULT_MODEL_ID = "default";
@@ -193,6 +187,8 @@ function extractWaitingQuestions(step: Record<string, unknown>): UiQuestion[] {
 export class AgyNativeDriver extends BaseAgentDriver {
 	readonly id = "agy";
 	readonly name = "Antigravity";
+	/** 强制 materializeUploads 将图片附件落盘为 uploadPath，避免原生文本接口静默丢弃内联图片 */
+	readonly maxInlineImageBytes = 0;
 	readonly capabilities: AgentCapabilities = {
 		supportsTreeFork: false,
 		supportsHistoryEdit: true,
@@ -220,7 +216,13 @@ export class AgyNativeDriver extends BaseAgentDriver {
 	/** 挂起中的原生交互（requestId → 登记项） */
 	private readonly pendingInteractions = new Map<string, PendingAgyInteraction>();
 
-	private activeTurn: { cascadeId: string; abortController: AbortController } | null = null;
+	private activeTurn: {
+		seq: number;
+		cascadeId: string;
+		abortController: AbortController;
+		sink: AgentEventSink;
+	} | null = null;
+	private turnSeq = 0;
 	private aborted = false;
 	private disposed = false;
 	/** 最近一次连接是否健康（同步供 hasLiveProcess() 读取，不做任何阻塞 I/O） */
@@ -267,17 +269,22 @@ export class AgyNativeDriver extends BaseAgentDriver {
 			return;
 		}
 		this.activeSessionId = sessionId;
-		if (!this.projections.has(sessionId)) {
-			this.projections.set(sessionId, new AgyCascadeProjection(sessionId));
+		let projection = this.projections.get(sessionId);
+		if (!projection) {
+			projection = new AgyCascadeProjection(sessionId);
+			this.projections.set(sessionId, projection);
 		}
-		// 已有旧会话续聊：首帧会携带全量历史步骤，必须快进游标避免把旧历史重放给本轮 sink
-		this.sessionsNeedingFastForward.add(sessionId);
+		// 仅在投影为空（冷恢复/回滚/失效后）才需要首帧整帧快进，连续聊天已有水位线无需阻塞等待 1.5s
+		if (projection.getMaxStepIndex() < 0) {
+			this.sessionsNeedingFastForward.add(sessionId);
+		}
 	}
 
 	invalidateSession(sessionId: string): void {
 		if (!sessionId) return;
 		this.projections.delete(sessionId);
-		this.sessionsNeedingFastForward.delete(sessionId);
+		// 投影被清空后标记需首帧快进，防止绕过 resumeSession 直接发消息时重放历史
+		this.sessionsNeedingFastForward.add(sessionId);
 		this.waitingKeysBySession.delete(sessionId);
 		this.lastContextUsageBySession.delete(sessionId);
 		this.lastTitleBySession.delete(sessionId);
@@ -336,7 +343,8 @@ export class AgyNativeDriver extends BaseAgentDriver {
 
 		const projection = this.ensureProjection(cascadeId);
 		const abortController = new AbortController();
-		this.activeTurn = { cascadeId, abortController };
+		const turnSeq = ++this.turnSeq;
+		this.activeTurn = { seq: turnSeq, cascadeId, abortController, sink };
 		this.connected = true;
 		claimAgyDriverStream(cascadeId);
 		this.options.onDriverOwnershipChange?.(cascadeId, true);
@@ -346,9 +354,10 @@ export class AgyNativeDriver extends BaseAgentDriver {
 		projection.registerLocalClientMessageId(clientMessageId);
 
 		// 若本会话需要首帧快进历史游标，等待首个含 stepsUpdate 的基线帧到达后再发新消息；
-		// 若 1500ms 超时未收到基线帧，则解除整帧抑制并回退为按当前水位抑制，防止新回复被吞导致挂死。
+		// 若 1500ms 超时未收到基线帧，仅解除发送阻塞、保留快进保护，避免迟到基线帧重放旧历史。
 		const needsFastForward = this.sessionsNeedingFastForward.has(cascadeId);
 		const baselineStepWaterline = projection.getMaxStepIndex();
+		let fastForwardTimedOut = false;
 		let resolveFirstFrame!: () => void;
 		const firstFramePromise = needsFastForward
 			? new Promise<void>((resolve) => {
@@ -363,8 +372,7 @@ export class AgyNativeDriver extends BaseAgentDriver {
 		};
 		const firstFrameTimer = needsFastForward
 			? setTimeout(() => {
-					// 超时解除全帧抑制，避免随后发出的新消息回复被整帧抑制而挂起
-					this.sessionsNeedingFastForward.delete(cascadeId);
+					fastForwardTimedOut = true;
 					markFirstFrameReady();
 				}, 1500)
 			: null;
@@ -372,6 +380,7 @@ export class AgyNativeDriver extends BaseAgentDriver {
 		let sawRunning = false;
 		let sawActivity = false;
 		let sawOutputDelta = false;
+		let reachedTerminal = false;
 		let stepError: string | null = null;
 		let finished = false;
 		let streamError: string | null = null;
@@ -399,6 +408,7 @@ export class AgyNativeDriver extends BaseAgentDriver {
 						projection,
 						sink,
 						baselineStepWaterline,
+						fastForwardTimedOut ? clientMessageId : undefined,
 					);
 					if (baselineConsumed) markFirstFrameReady();
 					if (errorMessage) stepError = errorMessage;
@@ -434,6 +444,7 @@ export class AgyNativeDriver extends BaseAgentDriver {
 						!projection.isRunning() &&
 						(isTerminalStatus || projection.fullyIdle === true)
 					) {
+						reachedTerminal = true;
 						finish();
 					}
 				},
@@ -441,6 +452,10 @@ export class AgyNativeDriver extends BaseAgentDriver {
 			)
 			.then(
 				() => {
+					// 流在未观察到终态时意外闭合，不得静默当作本轮正常完成
+					if (!reachedTerminal && !abortController.signal.aborted && !this.disposed && !this.aborted) {
+						streamError = streamError ?? "Antigravity 状态流意外中断";
+					}
 					finish();
 				},
 				(err) => {
@@ -492,19 +507,32 @@ export class AgyNativeDriver extends BaseAgentDriver {
 				sink.onError(finalError);
 				return;
 			}
+			// 有部分输出后再出现步骤错误时，不静默吞掉错误，透出状态提示并标记 stopReason=error
+			if (stepError) {
+				sink.onTurnStatus?.("warning", stepError);
+			}
 			sink.onTurnComplete({
 				model: this.resolveDisplayModelId(turnRequestedModel),
 				sessionId: cascadeId,
+				...(stepError ? { stopReason: "error" } : {}),
 			});
 		} finally {
 			if (firstFrameTimer) clearTimeout(firstFrameTimer);
-			if (this.activeTurn?.abortController === abortController) this.activeTurn = null;
-			this.waitingKeysBySession.delete(cascadeId);
+			const isCurrentTurn = this.activeTurn?.seq === turnSeq;
+			const isReplacedByNewerTurn = this.activeTurn !== null && !isCurrentTurn;
+			if (isCurrentTurn) {
+				this.activeTurn = null;
+				this.waitingKeysBySession.delete(cascadeId);
+			}
 			for (const [reqId, entry] of this.pendingInteractions) {
-				if (entry.cascadeId === cascadeId) this.pendingInteractions.delete(reqId);
+				if (entry.cascadeId === cascadeId && (entry.turnSeq === turnSeq || entry.turnSeq === undefined)) {
+					this.pendingInteractions.delete(reqId);
+				}
 			}
 			releaseAgyDriverStream(cascadeId);
-			this.options.onDriverOwnershipChange?.(cascadeId, false);
+			if (!isReplacedByNewerTurn) {
+				this.options.onDriverOwnershipChange?.(cascadeId, false);
+			}
 		}
 	}
 
@@ -515,7 +543,8 @@ export class AgyNativeDriver extends BaseAgentDriver {
 		projection: AgyCascadeProjection,
 		sink: AgentEventSink,
 		baselineStepWaterline: number,
-	): { deltas: AgyNativeDelta[]; baselineConsumed: boolean; errorMessage: string | null } {
+		timedOutClientMessageId?: string,
+	): { deltas: AgyProjectionDelta[]; baselineConsumed: boolean; errorMessage: string | null } {
 		this.handleEnvelopeTitle(cascadeId, envelope);
 
 		const stepsUpdate = envelope.update?.mainTrajectoryUpdate?.stepsUpdate;
@@ -526,12 +555,32 @@ export class AgyNativeDriver extends BaseAgentDriver {
 
 		// 仅在收到含 stepsUpdate 的真实基线帧时消耗快进标记；纯状态/心跳首帧不提前清标记
 		let suppressInitialDeltas = false;
+		let suppressUpToStepIndex = baselineStepWaterline >= 0 ? baselineStepWaterline : undefined;
 		let baselineConsumed = false;
 		if (this.sessionsNeedingFastForward.has(cascadeId)) {
 			if (hasBaselineSteps) {
-				suppressInitialDeltas = true;
 				baselineConsumed = true;
 				this.sessionsNeedingFastForward.delete(cascadeId);
+				if (timedOutClientMessageId && Array.isArray(stepsUpdate?.indices) && Array.isArray(stepsUpdate?.steps)) {
+					// 超时后迟到的基线帧可能同时包含旧历史与本轮新回复：定位本轮 USER_INPUT 步，仅抑制其之前的旧步骤
+					let localUserStep = -1;
+					const count = Math.min(stepsUpdate.indices.length, stepsUpdate.steps.length);
+					for (let i = 0; i < count; i++) {
+						const st = stepsUpdate.steps[i] as Record<string, unknown> | undefined;
+						const ui = st?.userInput as Record<string, unknown> | undefined;
+						if (ui?.clientMessageId === timedOutClientMessageId) {
+							const idx = Number(stepsUpdate.indices[i]);
+							if (Number.isInteger(idx) && idx >= 0) localUserStep = idx;
+						}
+					}
+					if (localUserStep >= 0) {
+						suppressUpToStepIndex = localUserStep;
+					} else {
+						suppressInitialDeltas = true;
+					}
+				} else {
+					suppressInitialDeltas = true;
+				}
 			}
 		}
 
@@ -540,10 +589,10 @@ export class AgyNativeDriver extends BaseAgentDriver {
 
 		const deltas = projection.applyEnvelope(envelope, {
 			suppressInitialDeltas,
-			...(baselineStepWaterline >= 0 && !suppressInitialDeltas ? { suppressUpToStepIndex: baselineStepWaterline } : {}),
+			...(!suppressInitialDeltas && suppressUpToStepIndex !== undefined ? { suppressUpToStepIndex } : {}),
 		});
 		let errorMessage: string | null = null;
-		for (const delta of deltas as AgyNativeDelta[]) {
+		for (const delta of deltas) {
 			if (delta.type === "error") {
 				errorMessage = delta.message;
 				continue;
@@ -564,7 +613,7 @@ export class AgyNativeDriver extends BaseAgentDriver {
 				});
 			}
 		}
-		return { deltas: deltas as AgyNativeDelta[], baselineConsumed, errorMessage };
+		return { deltas, baselineConsumed, errorMessage };
 	}
 
 	/** 从原始帧中提取会话标题（协议若推送新标题字段则回调已注册监听器） */
@@ -615,13 +664,13 @@ export class AgyNativeDriver extends BaseAgentDriver {
 				// Proxy 安全判定：只认显式 supportsQuestion === true，严禁用 typeof 判断
 				if (sink.supportsQuestion !== true || typeof sink.onQuestionRequest !== "function") return;
 				const questions = extractWaitingQuestions(step);
-				this.pendingInteractions.set(requestId, { cascadeId, stepKey, kind });
+				this.pendingInteractions.set(requestId, { cascadeId, stepKey, kind, turnSeq: this.activeTurn?.seq });
 				sink.onQuestionRequest(requestId, questions);
 				return;
 			}
 			if (sink.supportsApproval !== true || typeof sink.onApprovalRequest !== "function") return;
 			const { toolName, params } = extractWaitingApproval(step);
-			this.pendingInteractions.set(requestId, { cascadeId, stepKey, kind });
+			this.pendingInteractions.set(requestId, { cascadeId, stepKey, kind, turnSeq: this.activeTurn?.seq });
 			sink.onApprovalRequest(requestId, toolName, params);
 		});
 
@@ -638,7 +687,7 @@ export class AgyNativeDriver extends BaseAgentDriver {
 	}
 
 	/** 将投影差分事件转发到 AgentEventSink */
-	private dispatchDelta(cascadeId: string, delta: AgyNativeDelta, sink: AgentEventSink): void {
+	private dispatchDelta(_cascadeId: string, delta: AgyProjectionDelta, sink: AgentEventSink): void {
 		switch (delta.type) {
 			case "thinking_delta":
 				sink.onThinkingDelta(delta.delta);
@@ -659,18 +708,17 @@ export class AgyNativeDriver extends BaseAgentDriver {
 			case "error":
 				sink.onError(delta.message);
 				return;
-			case "title_update": {
-				const title = typeof delta.title === "string" ? delta.title.trim() : "";
-				if (!title) return;
-				if (this.lastTitleBySession.get(cascadeId) === title) return;
-				this.lastTitleBySession.set(cascadeId, title);
-				this.sessionTitleListener?.(cascadeId, title);
-				return;
-			}
 			case "hook_event":
+				sink.onHookEvent?.({
+					callId: `agy-hook-${delta.stepIndex}`,
+					hookEvent: delta.event,
+					message: delta.message,
+					phase: delta.event.startsWith("Post") ? "after" : "before",
+				});
+				return;
 			case "external_user_message":
 			case "status":
-				// 外部消息由 live-bridge 负责渲染；Hook/状态事件不直接映射到本轮 sink，避免重复展示
+				// 外部消息由 live-bridge 负责渲染；状态事件不直接映射到本轮 sink
 				return;
 			default:
 				return;
@@ -681,7 +729,15 @@ export class AgyNativeDriver extends BaseAgentDriver {
 	private buildPromptText(prompt: string, attachments?: PromptAttachment[]): string {
 		if (!Array.isArray(attachments) || attachments.length === 0) return prompt;
 		const notes = attachments
-			.map((att) => describeCliAttachment(att))
+			.map((att) => {
+				const described = describeCliAttachment(att);
+				if (described) return described;
+				// 兜底：若绕过 materializeUploads 传入未落盘的内联图片，仍保留可读提示避免静默丢弃
+				if (att.imageData) {
+					return `Attached image: ${JSON.stringify(att.name || "image")}.`;
+				}
+				return null;
+			})
 			.filter((line): line is string => typeof line === "string" && line.length > 0);
 		if (notes.length === 0) return prompt;
 		return `${prompt}\n\n[Attachments]\n${notes.join("\n")}`;
@@ -705,11 +761,18 @@ export class AgyNativeDriver extends BaseAgentDriver {
 	): Promise<{ ok: boolean; reason?: string }> {
 		const target = sessionId || this.activeSessionId || "";
 		if (!target) return { ok: false, reason: "缺少 sessionId，无法插队发送" };
+		const turn = this.activeTurn;
+		if (!turn || turn.cascadeId !== target || turn.abortController.signal.aborted) {
+			return { ok: false, reason: "当前会话没有运行中的轮次" };
+		}
 		const effectiveText = this.buildPromptText(text, attachments);
 		const clientMessageId = `lendeck-steer-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 		try {
 			this.ensureProjection(target).registerLocalClientMessageId(clientMessageId);
 			const requestedModel = await this.resolveRequestedModelForTurn();
+			if (this.activeTurn?.seq !== turn.seq || turn.abortController.signal.aborted) {
+				return { ok: false, reason: "当前会话轮次已结束" };
+			}
 			await this.client.sendCascadeUserMessage({
 				cascadeId: target,
 				clientMessageId,
@@ -717,6 +780,15 @@ export class AgyNativeDriver extends BaseAgentDriver {
 				...(requestedModel ? { cascadeConfig: { plannerConfig: { requestedModel } } } : {}),
 			});
 			this.connected = true;
+			// 主动合成 onUserMessageChunk，确保前端立即将插队消息落为正式用户气泡并切分助手输出段（与 agy-acp 对齐）
+			const hasAttachments = (attachments?.length ?? 0) > 0;
+			const hasImage = Boolean(
+				attachments?.some((att) => Boolean(att.imageData || att.mimeType?.startsWith("image/"))),
+			);
+			const syntheticText = text.trim() ? text : hasImage ? "[图片]" : hasAttachments ? "[附件]" : effectiveText;
+			if (syntheticText && this.activeTurn?.seq === turn.seq && !turn.abortController.signal.aborted) {
+				turn.sink.onUserMessageChunk?.(syntheticText);
+			}
 			return { ok: true };
 		} catch (err) {
 			return { ok: false, reason: messageOf(err) };
@@ -763,16 +835,23 @@ export class AgyNativeDriver extends BaseAgentDriver {
 				reason: `无法定位可回滚步骤（messageId=${options.messageId}, userTurnIndex=${options.userTurnIndex}）`,
 			};
 		}
-		try {
-			await this.client.revertToStep(sessionId, resolved);
-			this.connected = true;
-			// 底层已原地截断：无论本地是否已有投影，均重置并标记快进，避免冷恢复后重放旧步骤
+		const resetLocalState = (): void => {
+			// 底层已原地截断：无论本地是否已有投影，均重置并标记快进，避免冷恢复后重放旧步骤或残留旧交互
 			const projection = this.projections.get(sessionId);
 			if (projection) {
 				projection.reset();
 			}
 			this.sessionsNeedingFastForward.add(sessionId);
 			this.waitingKeysBySession.delete(sessionId);
+			this.lastContextUsageBySession.delete(sessionId);
+			for (const [reqId, entry] of this.pendingInteractions) {
+				if (entry.cascadeId === sessionId) this.pendingInteractions.delete(reqId);
+			}
+		};
+		try {
+			await this.client.revertToStep(sessionId, resolved);
+			this.connected = true;
+			resetLocalState();
 			return { ok: true };
 		} catch (err) {
 			return { ok: false, reason: messageOf(err) };
@@ -780,7 +859,7 @@ export class AgyNativeDriver extends BaseAgentDriver {
 	}
 
 	/**
-	 * 通过本地 projection 的用户消息快照解析目标 stepIndex。
+	 * 通过本地 projection（或冷恢复时回退 transcript.jsonl）的用户消息快照解析目标 stepIndex。
 	 * 无法定位时返回 `null`（严格 fail-closed，遵守三态契约）。
 	 */
 	private resolveRevertStepIndex(
@@ -795,11 +874,12 @@ export class AgyNativeDriver extends BaseAgentDriver {
 	): number | null {
 		const projection = this.projections.get(sessionId);
 		const userSteps: Array<{ stepIndex: number; text: string; timestamp?: number }> = [];
-		if (projection) {
-			const snapshot = projection.buildSnapshot();
-			for (const message of snapshot.messages) {
+		const collectUserSteps = (
+			messages: ReadonlyArray<{ id?: string; role?: string; content?: unknown; timestamp?: number }>,
+		) => {
+			for (const message of messages) {
 				if (message.role !== "user") continue;
-				const match = /^agy-live-u-(\d+)$/.exec(message.id || "");
+				const match = /^(?:agy-live-u|agy-u)-(\d+)$/.exec(message.id || "");
 				if (!match) continue;
 				const stepIndex = Number.parseInt(match[1], 10);
 				if (!Number.isInteger(stepIndex) || stepIndex < 0) continue;
@@ -817,6 +897,20 @@ export class AgyNativeDriver extends BaseAgentDriver {
 				});
 			}
 			userSteps.sort((a, b) => a.stepIndex - b.stepIndex);
+		};
+		if (projection) {
+			collectUserSteps(projection.buildSnapshot().messages);
+		}
+		// 冷恢复/服务重启后内存投影为空时，回退读取 transcript.jsonl 定位原生 stepIndex
+		if (userSteps.length === 0) {
+			try {
+				const rebuilt = rebuildAgyConversationFromTranscript(sessionId);
+				if (rebuilt?.messages?.length) {
+					collectUserSteps(rebuilt.messages);
+				}
+			} catch {
+				// 读盘失败时保持 fail-closed
+			}
 		}
 
 		let target: { stepIndex: number; text: string; timestamp?: number } | undefined;
@@ -1028,21 +1122,25 @@ export class AgyNativeDriver extends BaseAgentDriver {
 		}
 	}
 
-	/** 将回合实际使用的模型转为前端气泡可读展示 ID（避免暴露 MODEL_PLACEHOLDER_*） */
+	/** 将回合实际使用的模型转为前端气泡可读展示 ID（含 `/` 的网关模型自动补引擎命名空间，避免模型执行偏移） */
 	private resolveDisplayModelId(usedModel: AgyModelOrAlias | null): string {
+		const format = (id: string): string => {
+			if (!id) return DEFAULT_MODEL_ID;
+			return namespacedAgyModelId(this.id, id);
+		};
 		const usedRawId = resolveModelOrAliasId(usedModel ?? undefined);
 		if (usedRawId) {
 			const mapped = this.modelDisplayIdMap.get(usedRawId);
-			if (mapped) return mapped;
+			if (mapped) return format(mapped);
 			const fromClient = this.client.resolveModelDisplayId?.(usedRawId);
-			if (fromClient && fromClient !== usedRawId) return fromClient;
+			if (fromClient && fromClient !== usedRawId) return format(fromClient);
 		}
 		const cur = (this.currentModelId ?? "").trim();
 		const bare = stripAgyEnginePrefix(cur);
 		if (bare && bare !== DEFAULT_MODEL_ID && !isAgyModelEnumId(bare)) {
-			return bare;
+			return format(bare);
 		}
-		return usedRawId || cur || DEFAULT_MODEL_ID;
+		return format(usedRawId || bare || DEFAULT_MODEL_ID);
 	}
 
 	private buildFallbackModels(): DriverModelInfo[] {

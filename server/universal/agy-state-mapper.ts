@@ -169,6 +169,10 @@ function extractToolResultText(step: AgyRawStep): string {
 	];
 	for (const key of candidates) {
 		const payload = step[key];
+		if (typeof payload === "string") {
+			if (payload.trim()) return cleanAgyToolOutput(payload);
+			continue;
+		}
 		if (!payload || typeof payload !== "object") continue;
 		const obj = payload as Record<string, unknown>;
 		for (const field of ["output", "combinedOutput", "content", "result", "stdout", "message", "summary"]) {
@@ -257,6 +261,10 @@ export class AgyCascadeProjection {
 		this.seenSystemStepIndices.clear();
 		this.seenErrorStepIndices.clear();
 		this.lastTotalLength = null;
+		this.status = "CASCADE_RUN_STATUS_UNSPECIFIED";
+		this.fullyIdle = false;
+		this.lastModel = undefined;
+		this.contextUsage = undefined;
 	}
 
 	/**
@@ -359,17 +367,19 @@ export class AgyCascadeProjection {
 			const stepType = typeof step.type === "string" ? step.type : "";
 			if (stepType === "CORTEX_STEP_TYPE_USER_INPUT") {
 				if (!this.seenUserStepIndices.has(stepIndex)) {
-					this.seenUserStepIndices.add(stepIndex);
 					const { text, clientMessageId } = extractUserInputText(step);
-					const isLocal = Boolean(clientMessageId && this.localClientMessageIds.has(clientMessageId));
-					if (!suppress && !isLocal && text) {
-						deltas.push({
-							type: "external_user_message",
-							stepIndex,
-							clientMessageId,
-							text,
-							timestamp: extractStepTimestampMs(step),
-						});
+					if (text) {
+						this.seenUserStepIndices.add(stepIndex);
+						const isLocal = Boolean(clientMessageId && this.localClientMessageIds.has(clientMessageId));
+						if (!suppress && !isLocal) {
+							deltas.push({
+								type: "external_user_message",
+								stepIndex,
+								clientMessageId,
+								text,
+								timestamp: extractStepTimestampMs(step),
+							});
+						}
 					}
 				}
 				continue;
@@ -393,8 +403,8 @@ export class AgyCascadeProjection {
 							durationMs: parseAgyDurationMs(pr.thinkingDuration),
 						});
 					}
-				} else if (thinking && thinking !== prevThink) {
-					// 前缀被服务端修订时更新游标但不切错位后缀，避免流式出现重复乱序文本
+				} else if (thinking.length >= prevThink.length && thinking !== prevThink) {
+					// 前缀被服务端修订且不缩短时更新游标，乱序短帧不回退游标，防重复切片发射
 					this.emittedThinkingText.set(stepIndex, thinking);
 				}
 
@@ -411,8 +421,8 @@ export class AgyCascadeProjection {
 					if (!suppress && delta) {
 						deltas.push({ type: "text_delta", stepIndex, delta });
 					}
-				} else if (responseText && responseText !== prevText) {
-					// modifiedResponse 改写前缀时同步游标，避免按长度切片产出重复错位文本
+				} else if (responseText.length >= prevText.length && responseText !== prevText) {
+					// modifiedResponse 改写前缀且不缩短时同步游标，乱序短帧不回退游标
 					this.emittedResponseText.set(stepIndex, responseText);
 				}
 
@@ -439,18 +449,20 @@ export class AgyCascadeProjection {
 
 			if (stepType === "CORTEX_STEP_TYPE_SYSTEM_MESSAGE") {
 				if (!this.seenSystemStepIndices.has(stepIndex)) {
-					this.seenSystemStepIndices.add(stepIndex);
 					const sm = step.systemMessage as Record<string, unknown> | undefined;
 					const rawMsg = typeof sm?.message === "string" ? sm.message : "";
 					const hook = rawMsg ? extractHookSystemMessage(rawMsg) : null;
-					if (!suppress && hook) {
-						deltas.push({
-							type: "hook_event",
-							stepIndex,
-							event: hook.hookEvent,
-							message: hook.message,
-							isError: false,
-						});
+					if (hook) {
+						this.seenSystemStepIndices.add(stepIndex);
+						if (!suppress) {
+							deltas.push({
+								type: "hook_event",
+								stepIndex,
+								event: hook.hookEvent,
+								message: hook.message,
+								isError: false,
+							});
+						}
 					}
 				}
 				continue;
@@ -458,16 +470,19 @@ export class AgyCascadeProjection {
 
 			if (stepType === "CORTEX_STEP_TYPE_ERROR_MESSAGE") {
 				if (!this.seenErrorStepIndices.has(stepIndex)) {
-					this.seenErrorStepIndices.add(stepIndex);
 					const em = step.errorMessage as Record<string, unknown> | undefined;
 					const errObj = em?.error as Record<string, unknown> | undefined;
-					const msg =
+					const rawMsg =
 						(typeof errObj?.userErrorMessage === "string" && errObj.userErrorMessage) ||
 						(typeof errObj?.shortError === "string" && errObj.shortError) ||
 						(typeof em?.message === "string" && em.message) ||
-						"Antigravity step error";
-					if (!suppress) {
-						deltas.push({ type: "error", stepIndex, message: msg });
+						"";
+					// 仅在错误文案就绪或步骤已终态时标记已见，避免首帧空字段漏报
+					if (rawMsg || isStepTerminal(step)) {
+						this.seenErrorStepIndices.add(stepIndex);
+						if (!suppress) {
+							deltas.push({ type: "error", stepIndex, message: rawMsg || "Antigravity step error" });
+						}
 					}
 				}
 				continue;
@@ -610,6 +625,40 @@ export class AgyCascadeProjection {
 				continue;
 			}
 
+			if (stepType === "CORTEX_STEP_TYPE_SYSTEM_MESSAGE") {
+				const sm = step.systemMessage as Record<string, unknown> | undefined;
+				const rawMsg = typeof sm?.message === "string" ? sm.message : "";
+				const hook = rawMsg ? extractHookSystemMessage(rawMsg) : null;
+				if (hook) {
+					messages.push({
+						id: `agy-live-hook-${stepIndex}`,
+						role: "custom",
+						customType: "hook-event",
+						content: [{ type: "text", text: hook.message }],
+						details: { hookEvent: hook.hookEvent, callId: `agy-hook-${stepIndex}` },
+						timestamp: ts ?? 0,
+					});
+				}
+				continue;
+			}
+
+			if (stepType === "CORTEX_STEP_TYPE_CHECKPOINT") {
+				const cp = step.checkpoint as Record<string, unknown> | undefined;
+				const summary =
+					(typeof cp?.summary === "string" && cp.summary.trim()) ||
+					(typeof cp?.compactionSummary === "string" && cp.compactionSummary.trim()) ||
+					"";
+				if (summary) {
+					messages.push({
+						id: `agy-live-cp-${stepIndex}`,
+						role: "compactionSummary",
+						content: [{ type: "text", text: summary }],
+						timestamp: ts ?? 0,
+					});
+				}
+				continue;
+			}
+
 			if (stepType === "CORTEX_STEP_TYPE_ERROR_MESSAGE") {
 				const em = step.errorMessage as Record<string, unknown> | undefined;
 				const errObj = em?.error as Record<string, unknown> | undefined;
@@ -645,6 +694,9 @@ export class AgyCascadeProjection {
 			}
 		}
 
+		const resolvedLastModel = this.lastModel
+			? (options?.resolveModelId?.(this.lastModel) ?? this.lastModel)
+			: undefined;
 		return {
 			conversationId: this.conversationId,
 			status: this.status,
@@ -652,7 +704,7 @@ export class AgyCascadeProjection {
 			fullyIdle: this.fullyIdle,
 			maxStepIndex: this.getMaxStepIndex(),
 			messages,
-			lastModel: this.lastModel,
+			lastModel: resolvedLastModel,
 			contextUsage: this.contextUsage,
 		};
 	}

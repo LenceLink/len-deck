@@ -14,6 +14,12 @@ import { spawnChild } from "../spawn-child.js";
 
 /** 单帧最大载荷上限（16MB），防止畸形帧头触发 OOM */
 export const MAX_CONNECT_FRAME_BYTES = 16 * 1024 * 1024;
+/** Unary RPC 默认超时（毫秒），防止服务端半开连接或卡死时调用永久挂起 */
+const DEFAULT_UNARY_TIMEOUT_MS = 15_000;
+/** 取消调用的短超时（毫秒），避免用户点击停止时阻塞 abortPromise */
+const CANCEL_INVOCATION_TIMEOUT_MS = 5_000;
+/** ConnectRPC 订阅者 ID 递增序列号，防同毫秒内双源建流碰撞 */
+let subscriberSeq = 0;
 
 /** 对任意错误文本脱敏，防止服务端回显 csrfToken 泄露到日志 */
 function redactSecret(text: string, secret?: string): string {
@@ -144,23 +150,32 @@ export class ConnectFrameDecoder {
 
 	push(chunk: Uint8Array): ConnectDecodedFrame[] {
 		if (chunk.byteLength === 0) return [];
-		if (this.buf.length + chunk.byteLength > MAX_CONNECT_FRAME_BYTES + 5) {
+		// 允许单次 chunk 含多帧合并超过单帧上限，但仍设总缓冲硬上限防异常 OOM
+		if (this.buf.length + chunk.byteLength > MAX_CONNECT_FRAME_BYTES * 2 + 10) {
 			this.reset();
 			throw new AgyConnectError("ConnectFrameDecoder", "stream buffer exceeded maximum frame limit");
 		}
 		this.buf = this.buf.length === 0 ? Buffer.from(chunk) : Buffer.concat([this.buf, Buffer.from(chunk)]);
 		const frames: ConnectDecodedFrame[] = [];
-		while (this.buf.length >= 5) {
-			const flags = this.buf[0];
-			const len = this.buf.readUInt32BE(1);
+		let offset = 0;
+		while (this.buf.length - offset >= 5) {
+			const flags = this.buf[offset];
+			const len = this.buf.readUInt32BE(offset + 1);
 			if (len > MAX_CONNECT_FRAME_BYTES) {
 				this.reset();
 				throw new AgyConnectError("ConnectFrameDecoder", `frame payload length ${len} exceeds limit`);
 			}
-			if (this.buf.length < 5 + len) break;
-			const payload = this.buf.subarray(5, 5 + len);
-			this.buf = this.buf.subarray(5 + len);
+			if (this.buf.length - offset < 5 + len) break;
+			// 复制单帧切片，避免长期持有底层大 Buffer 引用
+			const payload = Buffer.from(this.buf.subarray(offset + 5, offset + 5 + len));
+			offset += 5 + len;
 			frames.push({ flags, payload });
+		}
+		if (offset > 0) {
+			this.buf = offset === this.buf.length ? Buffer.alloc(0) : Buffer.from(this.buf.subarray(offset));
+		} else if (this.buf.length > MAX_CONNECT_FRAME_BYTES + 5) {
+			this.reset();
+			throw new AgyConnectError("ConnectFrameDecoder", "stream buffer exceeded maximum frame limit");
 		}
 		return frames;
 	}
@@ -396,11 +411,19 @@ export class AgyConnectClient {
 				if (afterErr) return afterErr;
 				throw new AgyConnectError("ensureServer", (err as Error).message);
 			}
+			// startServerImpl 耗时接近 deadline 时先查一次，循环结束后再做一次最终检查，避免刚就绪却误报超时
+			const immediate = await this.discoverServer({ bypassCache: true });
+			if (immediate) return immediate;
 			while (Date.now() < deadline) {
+				await new Promise<void>((r) => {
+					const timer = setTimeout(r, 200);
+					timer.unref?.();
+				});
 				const meta = await this.discoverServer({ bypassCache: true });
 				if (meta) return meta;
-				await new Promise((r) => setTimeout(r, 200));
 			}
+			const finalMeta = await this.discoverServer({ bypassCache: true });
+			if (finalMeta) return finalMeta;
 			throw new AgyConnectError("ensureServer", "shared agy server metadata not ready before timeout");
 		})();
 
@@ -421,7 +444,7 @@ export class AgyConnectClient {
 	async unary<TResp = Record<string, unknown>>(
 		method: string,
 		body: Record<string, unknown>,
-		options?: { autoStart?: boolean; signal?: AbortSignal; allowIdeFallback?: boolean },
+		options?: { autoStart?: boolean; signal?: AbortSignal; allowIdeFallback?: boolean; timeoutMs?: number },
 	): Promise<TResp> {
 		const meta = options?.autoStart
 			? await this.ensureServer()
@@ -430,6 +453,12 @@ export class AgyConnectClient {
 			throw new AgyConnectError(method, "shared agy server is not running");
 		}
 		const url = `http://127.0.0.1:${meta.port}${SERVICE_PREFIX}/${method}`;
+		const timeoutMs = options?.timeoutMs ?? DEFAULT_UNARY_TIMEOUT_MS;
+		const timeoutSignal = timeoutMs > 0 ? AbortSignal.timeout(timeoutMs) : undefined;
+		const effectiveSignal =
+			options?.signal && timeoutSignal
+				? AbortSignal.any([options.signal, timeoutSignal])
+				: (options?.signal ?? timeoutSignal);
 		let res: Response;
 		try {
 			res = await this.fetchImpl(url, {
@@ -439,10 +468,13 @@ export class AgyConnectClient {
 					"x-codeium-csrf-token": meta.csrfToken,
 				},
 				body: JSON.stringify(body),
-				signal: options?.signal,
+				signal: effectiveSignal,
 			});
 		} catch (err) {
-			this.invalidateServerCache();
+			// 调用方主动 abort 不代表共享服务端失效，不应误清服务端与模型缓存
+			if (!options?.signal?.aborted) {
+				this.invalidateServerCache();
+			}
 			throw new AgyConnectError(method, redactSecret((err as Error).message, meta.csrfToken));
 		}
 		if (!res.ok) {
@@ -454,23 +486,32 @@ export class AgyConnectClient {
 			try {
 				const text = await res.text();
 				if (text) {
+					// 先全量脱敏再截断，防止 csrfToken 跨 240 字节边界泄露前缀
+					const safeText = redactSecret(text, meta.csrfToken);
 					try {
 						const parsed = JSON.parse(text) as { code?: string; message?: string };
 						code = typeof parsed.code === "string" ? parsed.code : undefined;
-						detail = typeof parsed.message === "string" ? parsed.message : text.slice(0, 240);
+						detail =
+							typeof parsed.message === "string"
+								? redactSecret(parsed.message, meta.csrfToken)
+								: safeText.slice(0, 240);
 					} catch {
-						detail = text.slice(0, 240);
+						detail = safeText.slice(0, 240);
 					}
 				}
 			} catch {}
-			throw new AgyConnectError(method, redactSecret(detail || `HTTP ${res.status}`, meta.csrfToken), {
+			throw new AgyConnectError(method, detail || `HTTP ${res.status}`, {
 				status: res.status,
 				code,
 			});
 		}
 		const text = await res.text();
 		if (!text.trim()) return {} as TResp;
-		return JSON.parse(text) as TResp;
+		try {
+			return JSON.parse(text) as TResp;
+		} catch (err) {
+			throw new AgyConnectError(method, `invalid JSON response: ${(err as Error).message}`);
+		}
 	}
 
 	/** 获取模型列表与默认模型配置（内置 60s 缓存；空结果不写入缓存避免锁死） */
@@ -573,12 +614,12 @@ export class AgyConnectClient {
 		return this.unary("SendUserCascadeMessage", body, { autoStart: true });
 	}
 
-	/** 中断正在执行的 Cascade 调用 */
-	async cancelInvocation(cascadeId: string, killBg = false): Promise<void> {
+	/** 中断正在执行的 Cascade 调用（使用短超时，避免停止操作永久阻塞 abortPromise） */
+	async cancelInvocation(cascadeId: string, killBg = false, options?: { timeoutMs?: number }): Promise<void> {
 		await this.unary(
 			"CancelCascadeInvocation",
 			{ cascadeId, ...(killBg ? { killBackgroundProcesses: true } : {}) },
-			{ autoStart: false },
+			{ autoStart: false, timeoutMs: options?.timeoutMs ?? CANCEL_INVOCATION_TIMEOUT_MS },
 		);
 	}
 
@@ -595,9 +636,9 @@ export class AgyConnectClient {
 		return this.unary("HandleCascadeUserInteraction", { cascadeId, interaction }, { autoStart: false });
 	}
 
-	/** 原地回滚到指定 stepIndex（不产生新 cascadeId） */
+	/** 原地回滚到指定 stepIndex（仅回滚对话历史，不动工作区文件，与 agy-acp 对齐） */
 	async revertToStep(cascadeId: string, stepIndex: number): Promise<Record<string, unknown>> {
-		return this.unary("RevertToCascadeStep", { cascadeId, stepIndex }, { autoStart: false });
+		return this.unary("RevertToCascadeStep", { cascadeId, stepIndex, conversationOnly: true }, { autoStart: false });
 	}
 
 	/** 删除指定轨迹（主要用于清理临时/测试会话） */
@@ -626,7 +667,7 @@ export class AgyConnectClient {
 			throw new AgyConnectError("StreamAgentStateUpdates", "shared agy server is not running");
 		}
 		const url = `http://127.0.0.1:${meta.port}${SERVICE_PREFIX}/StreamAgentStateUpdates`;
-		const subscriberId = options?.subscriberId ?? `lendeck-${process.pid}-${Date.now()}`;
+		const subscriberId = options?.subscriberId ?? `lendeck-${process.pid}-${Date.now()}-${++subscriberSeq}`;
 		const reqFrame = encodeConnectFrame({ conversationId, subscriberId }, 0x00);
 
 		let res: Response;
@@ -652,13 +693,10 @@ export class AgyConnectClient {
 				this.invalidateServerCache();
 			}
 			const detail = await res.text().catch(() => "");
-			throw new AgyConnectError(
-				"StreamAgentStateUpdates",
-				redactSecret(detail.slice(0, 240) || `HTTP ${res.status}`, meta.csrfToken),
-				{
-					status: res.status,
-				},
-			);
+			const safeDetail = detail ? redactSecret(detail, meta.csrfToken).slice(0, 240) : "";
+			throw new AgyConnectError("StreamAgentStateUpdates", safeDetail || `HTTP ${res.status}`, {
+				status: res.status,
+			});
 		}
 		if (!res.body) {
 			throw new AgyConnectError("StreamAgentStateUpdates", "empty response body");
@@ -677,14 +715,22 @@ export class AgyConnectClient {
 				if (!value || value.byteLength === 0) continue;
 				const frames = decoder.push(value);
 				for (const frame of frames) {
+					if ((frame.flags & 0x01) !== 0) {
+						throw new AgyConnectError("StreamAgentStateUpdates", "unsupported compressed ConnectRPC frame");
+					}
 					const rawText = frame.payload.toString("utf8");
 					if (!rawText.trim()) continue;
 					if ((frame.flags & 0x02) !== 0) {
-						// ConnectRPC 结束帧（EndStreamResponse），若含 error 则向上抛出
-						let endObj: { error?: { code?: string; message?: string } } | null = null;
+						// ConnectRPC 结束帧（EndStreamResponse），若含 error 或 JSON 损坏则向上抛出
+						let endObj: { error?: { code?: string; message?: string } };
 						try {
 							endObj = JSON.parse(rawText) as { error?: { code?: string; message?: string } };
-						} catch {}
+						} catch (err) {
+							throw new AgyConnectError(
+								"StreamAgentStateUpdates",
+								`malformed end stream frame: ${(err as Error).message}`,
+							);
+						}
 						if (endObj?.error) {
 							throw new AgyConnectError(
 								"StreamAgentStateUpdates",

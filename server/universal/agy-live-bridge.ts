@@ -68,23 +68,34 @@ function bridgesOf(host: object): Map<string, AgyLiveBridgeEntry> {
 	return map;
 }
 
-/** 保留既有消息上的 usage / stepUsages，避免实时投影覆写时清空历史 token 统计 */
+/** 从 agy 消息 ID 后缀提取原生 stepIndex（兼容 agy-live-a-N / agy-a-N / agy-wakeup-a-N） */
+function extractAgyStepIndexFromMsgId(id: string | undefined): number | null {
+	if (!id) return null;
+	const match = /^agy-(?:live-|wakeup-)?[a-z]+-(\d+)$/.exec(id);
+	if (!match) return null;
+	const n = Number.parseInt(match[1], 10);
+	return Number.isInteger(n) && n >= 0 ? n : null;
+}
+
+/** 保留既有消息上的 usage / stepUsages，优先按精确 ID 或 stepIndex 匹配，避免顺序错位贴错统计 */
 function preserveExistingMessageStats(
 	prevMessages: UniversalConversation["messages"],
 	nextMessages: UniversalConversation["messages"],
 ): UniversalConversation["messages"] {
 	if (!Array.isArray(prevMessages) || prevMessages.length === 0) return nextMessages;
 	const prevById = new Map<string, UniversalConversation["messages"][number]>();
-	const prevAssistants: UniversalConversation["messages"][number][] = [];
+	const prevByStep = new Map<number, UniversalConversation["messages"][number]>();
 	for (const m of prevMessages) {
 		if (m?.id) prevById.set(m.id, m);
-		if (m?.role === "assistant") prevAssistants.push(m);
+		if (m?.role === "assistant") {
+			const stepIdx = extractAgyStepIndexFromMsgId(m.id);
+			if (stepIdx !== null) prevByStep.set(stepIdx, m);
+		}
 	}
-	let assistantCursor = 0;
 	return nextMessages.map((msg) => {
 		if (msg.role !== "assistant") return msg;
-		const matched = prevById.get(msg.id) ?? prevAssistants[assistantCursor];
-		assistantCursor += 1;
+		const stepIdx = extractAgyStepIndexFromMsgId(msg.id);
+		const matched = prevById.get(msg.id) ?? (stepIdx !== null ? prevByStep.get(stepIdx) : undefined);
 		if (!matched) return msg;
 		const prevRec = matched as unknown as Record<string, unknown>;
 		const nextRec = msg as unknown as Record<string, unknown>;
@@ -157,7 +168,7 @@ export function canUseAgyLiveBridge(
 	if (!conv?.driverSessionId || conv.isEphemeral || host.disposed) return false;
 	if (!conv.id.startsWith("agy-")) return false;
 	if (host.driver?.id === "agy-acp") return false;
-	if (host.engine === "agy-quick" || conv.engine === "agy-quick") return false;
+	if (host.engine === "agy-quick" || conv.engine === "agy-quick" || conv.engine === "agy-acp") return false;
 	return true;
 }
 
@@ -295,6 +306,9 @@ export async function startAgyLiveBridge(
 
 	// 后台消费 ConnectRPC 流，支持指数退避重连，失败超限或连续无进展闭合后自动降级
 	void (async () => {
+		// 预热模型配置缓存，避免实时投影首次展示暴露 MODEL_PLACEHOLDER_* 内部枚举
+		void client.getModelConfigData?.({ autoStart: false }).catch(() => {});
+
 		let attempt = 0;
 		let idleCloseCount = 0;
 		let lastProgressedStep = -1;
@@ -302,13 +316,14 @@ export async function startAgyLiveBridge(
 		const onUpdate = (update: AgyStateUpdateEnvelope) => {
 			if (entry.stopped || host.disposed) return;
 			receivedAnyUpdate = true;
-			attempt = 0;
 			entry.connecting = false;
 			entry.active = true;
 			entry.projection.applyEnvelope(update);
 			const currentMaxStep = entry.projection.getMaxStepIndex();
-			if (currentMaxStep > lastProgressedStep || entry.projection.isRunning()) {
-				lastProgressedStep = Math.max(lastProgressedStep, currentMaxStep);
+			// 仅当真正出现新步骤进展时重置退避与无进展计数，防止 RUNNING 态短流反复断连陷入死循环
+			if (currentMaxStep > lastProgressedStep) {
+				lastProgressedStep = currentMaxStep;
+				attempt = 0;
 				idleCloseCount = 0;
 			}
 			applyProjectedState();
@@ -322,9 +337,9 @@ export async function startAgyLiveBridge(
 					allowIdeFallback: true,
 				});
 				if (entry.stopped || host.disposed) return;
-				// 流正常闭合后：若一直无数据，或处于空闲且连续多次无新步骤进展，直接降级防无限重连
+				// 流正常闭合后：若一直无数据，或连续多次无新步骤进展，直接降级防无限重连
 				if (!receivedAnyUpdate) break;
-				if (!entry.projection.isRunning() && entry.projection.getMaxStepIndex() <= stepBeforeStream) {
+				if (entry.projection.getMaxStepIndex() <= stepBeforeStream) {
 					idleCloseCount += 1;
 					if (idleCloseCount >= 2) break;
 				}
@@ -338,16 +353,20 @@ export async function startAgyLiveBridge(
 			const waitMs = RECONNECT_BACKOFF_MS[attempt] ?? 5000;
 			attempt += 1;
 			await new Promise<void>((resolve) => {
-				const timer = setTimeout(resolve, waitMs);
+				if (entry.abortController.signal.aborted) {
+					resolve();
+					return;
+				}
+				const onAbort = () => {
+					clearTimeout(timer);
+					resolve();
+				};
+				const timer = setTimeout(() => {
+					entry.abortController.signal.removeEventListener("abort", onAbort);
+					resolve();
+				}, waitMs);
 				timer.unref?.();
-				entry.abortController.signal.addEventListener(
-					"abort",
-					() => {
-						clearTimeout(timer);
-						resolve();
-					},
-					{ once: true },
-				);
+				entry.abortController.signal.addEventListener("abort", onAbort, { once: true });
 			});
 		}
 

@@ -10,6 +10,7 @@ interface StreamCall {
 	conversationId: string;
 	onUpdate: (envelope: AgyStateUpdateEnvelope) => void;
 	options?: { signal?: AbortSignal; autoStart?: boolean };
+	close: () => void;
 }
 
 /** 构造 mock AgyConnectClient：所有 RPC 均为可断言 vi.fn，流订阅默认挂起直到 abort */
@@ -29,8 +30,9 @@ function createMockClient() {
 			onUpdate: (envelope: AgyStateUpdateEnvelope) => void,
 			options?: { signal?: AbortSignal; autoStart?: boolean },
 		): Promise<void> => {
-			streams.push({ conversationId, onUpdate, options });
-			return new Promise<void>((resolve) => {
+			let resolveStream!: () => void;
+			const p = new Promise<void>((resolve) => {
+				resolveStream = resolve;
 				const signal = options?.signal;
 				if (signal?.aborted) {
 					resolve();
@@ -38,6 +40,8 @@ function createMockClient() {
 				}
 				signal?.addEventListener("abort", () => resolve(), { once: true });
 			});
+			streams.push({ conversationId, onUpdate, options, close: () => resolveStream() });
+			return p;
 		},
 	);
 
@@ -295,7 +299,7 @@ describe("AgyNativeDriver", () => {
 		expect(events.some((e) => e.name === "onError")).toBe(false);
 	});
 
-	it("steerTurn 插队发送，失败返回 { ok: false, reason }", async () => {
+	it("steerTurn 仅在活跃轮次期间允许插队，成功后合成 onUserMessageChunk，失败返回 { ok: false, reason }", async () => {
 		const mock = createMockClient();
 		const driver = new AgyNativeDriver("/tmp/agy-native-project", { client: mock.client });
 
@@ -305,17 +309,51 @@ describe("AgyNativeDriver", () => {
 		expect(emptyRes.reason).toBeTruthy();
 		expect(mock.sendCascadeUserMessage).not.toHaveBeenCalled();
 
+		// 有 sessionId 但当前没有运行中的轮次：拒绝插队（由上层降级排队）
+		const idleRes = await driver.steerTurn("cascade-steer", "插队消息");
+		expect(idleRes.ok).toBe(false);
+		expect(idleRes.reason).toContain("没有运行中的轮次");
+		expect(mock.sendCascadeUserMessage).not.toHaveBeenCalled();
+
+		// 启动一个运行中的轮次后再插队
+		await driver.resumeSession("cascade-steer");
+		const userChunks: string[] = [];
+		const { sink } = createRecordingSink({
+			onUserMessageChunk: (text: string) => userChunks.push(text),
+		});
+		const turnPromise = driver.sendPrompt("主任务", undefined, sink);
+		mock.streams[0].onUpdate(
+			envelope({
+				conversationId: "cascade-steer",
+				status: "CASCADE_RUN_STATUS_RUNNING",
+				stepsUpdate: {
+					indices: [0],
+					steps: [{ type: "CORTEX_STEP_TYPE_USER_INPUT", userInput: { items: [{ text: "主任务" }] } }],
+				},
+			}),
+		);
+		await Promise.resolve();
+
 		const okRes = await driver.steerTurn("cascade-steer", "插队消息");
 		expect(okRes).toEqual({ ok: true });
-		const steerReq = mock.sendCascadeUserMessage.mock.calls[0][0] as Record<string, unknown>;
+		const steerCall = mock.sendCascadeUserMessage.mock.calls.find(
+			(c) =>
+				typeof (c[0] as Record<string, unknown>)?.clientMessageId === "string" &&
+				String((c[0] as Record<string, unknown>).clientMessageId).startsWith("lendeck-steer-"),
+		);
+		expect(steerCall).toBeTruthy();
+		const steerReq = steerCall![0] as Record<string, unknown>;
 		expect(steerReq.cascadeId).toBe("cascade-steer");
-		expect(String(steerReq.clientMessageId)).toMatch(/^lendeck-steer-/);
 		expect(steerReq.items).toEqual([{ text: "插队消息" }]);
+		expect(userChunks).toEqual(["插队消息"]);
 
 		mock.sendCascadeUserMessage.mockRejectedValueOnce(new Error("server unreachable"));
 		const failRes = await driver.steerTurn("cascade-steer", "再插一条");
 		expect(failRes.ok).toBe(false);
 		expect(failRes.reason).toContain("server unreachable");
+
+		await driver.abort();
+		await turnPromise;
 	});
 
 	it("abort 调用 cancelInvocation 并中止当前等待流，不补发 onTurnComplete / onError", async () => {
@@ -859,5 +897,52 @@ describe("AgyNativeDriver", () => {
 		// 3) 未知旧别名仍安全回退服务端默认模型 MODEL_PLACEHOLDER_M533
 		await driver.setModel("agy/unknown-legacy-model");
 		expect(driver.getSelectedModelOrAlias()).toEqual({ model: "MODEL_PLACEHOLDER_M533" });
+	});
+
+	it("maxInlineImageBytes 为 0（强制图片落盘）、中途断流报 onError、hook_event 转发 onHookEvent", async () => {
+		const mock = createMockClient();
+		const driver = new AgyNativeDriver("/tmp/agy-native-project", { client: mock.client });
+		expect(driver.maxInlineImageBytes).toBe(0);
+
+		const hookEvents: unknown[] = [];
+		const { sink, events } = createRecordingSink({
+			onHookEvent: (ev: unknown) => hookEvents.push(ev),
+		});
+
+		mock.sendCascadeUserMessage.mockImplementationOnce(async () => {
+			const stream = mock.streams[0];
+			stream.onUpdate(
+				envelope({
+					conversationId: "cascade-new",
+					status: "CASCADE_RUN_STATUS_RUNNING",
+					mainTrajectoryUpdate: {
+						stepsUpdate: {
+							indices: [0, 1],
+							steps: [
+								{
+									type: "CORTEX_STEP_TYPE_SYSTEM_MESSAGE",
+									systemMessage: {
+										message: "The following system message was injected by a PreInvocation hook: check ok",
+									},
+								},
+								{
+									type: "CORTEX_STEP_TYPE_PLANNER_RESPONSE",
+									plannerResponse: { response: "半截回复" },
+								},
+							],
+						},
+					},
+				}),
+			);
+			// 未到达 IDLE/fullyIdle 即正常关闭流：必须报 onError，不得静默 onTurnComplete
+			stream.close();
+			return {};
+		});
+
+		await driver.sendPrompt("测试断流", undefined, sink);
+		expect(events.some((e) => e.name === "onTurnComplete")).toBe(false);
+		const errEv = events.find((e) => e.name === "onError");
+		expect(errEv?.args?.[0]).toContain("意外中断");
+		expect(hookEvents).toHaveLength(1);
 	});
 });
