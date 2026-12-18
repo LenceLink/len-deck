@@ -931,6 +931,10 @@ export class AgyCascadeProjection {
 		}
 		if (typeof update.fullyIdle === "boolean") {
 			this.fullyIdle = update.fullyIdle;
+		} else if (typeof update.status === "string" && update.status) {
+			// proto3 JSON 序列化会省略 bool 默认值 false：凡携带 status 的状态帧未显式给出 fullyIdle:true，
+			// 即代表当前并非 fullyIdle，避免上一轮遗留的 fullyIdle=true 永久残留导致后台任务期间提前结束回合。
+			this.fullyIdle = false;
 		}
 		if (this.status !== prevStatus || this.fullyIdle !== prevFullyIdle) {
 			deltas.push({
@@ -970,8 +974,12 @@ export class AgyCascadeProjection {
 				// proto3 JSON 会省略 totalLength=0 / 空数组，收到 backgroundTasksUpdate: {} 即代表后台任务已全部清空
 				this.backgroundTaskEntries.clear();
 			}
+			const activeBgTasks = this.getActiveBackgroundTasks();
+			if (update.fullyIdle !== true && activeBgTasks.some((t) => t.isDaemon !== true)) {
+				this.fullyIdle = false;
+			}
 			if (!suppressAll) {
-				deltas.push({ type: "background_tasks", tasks: this.getActiveBackgroundTasks() });
+				deltas.push({ type: "background_tasks", tasks: activeBgTasks });
 			}
 		}
 

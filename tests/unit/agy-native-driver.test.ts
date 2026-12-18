@@ -2865,6 +2865,82 @@ describe("AgyNativeDriver", () => {
 			await turnPromise;
 			expect(onTurnComplete).toHaveBeenCalledTimes(1);
 			expect(texts).toEqual(["已转后台", "跑完了"]);
+
+			// 4) 第二轮（模拟 proto3 JSON 省略 bool 零值 fullyIdle:false）：
+			// 上一轮结束时 projection.fullyIdle 已为 true，本轮服务端所有非终态帧均不带 fullyIdle 字段，
+			// 存在非 daemon 后台任务时绝不能因为残留的 fullyIdle=true 而提前结束回合。
+			const turn2Promise = driver.sendPrompt("第二轮再跑后台命令", undefined, sink);
+			await vi.waitFor(() => {
+				expect(client.sendCascadeUserMessage).toHaveBeenCalledTimes(2);
+			});
+			emitUpdate!({
+				update: {
+					conversationId: "cas-bg-hold-1",
+					status: "CASCADE_RUN_STATUS_RUNNING",
+				},
+			});
+			emitUpdate!({
+				update: {
+					conversationId: "cas-bg-hold-1",
+					status: "CASCADE_RUN_STATUS_IDLE",
+					// 注意：故意省略 fullyIdle（proto3 JSON 对 false 的真实序列化格式）
+					backgroundTasksUpdate: {
+						totalLength: 1,
+						indices: [0],
+						backgroundTasks: [
+							{
+								taskSnapshot: { taskId: "cas-bg-hold-1/task-2", description: "typecheck", isDaemon: false },
+								step: { status: "CORTEX_STEP_STATUS_RUNNING" },
+							},
+						],
+					},
+					mainTrajectoryUpdate: {
+						stepsUpdate: {
+							totalLength: 3,
+							indices: [2],
+							steps: [{ type: "CORTEX_STEP_TYPE_PLANNER_RESPONSE", plannerResponse: { response: "第二轮转后台" } }],
+						},
+					},
+				},
+			});
+			await Promise.resolve();
+			expect(onTurnComplete).toHaveBeenCalledTimes(1);
+
+			// 后台任务结束清空，等待唤醒收尾（同样省略 fullyIdle）
+			emitUpdate!({
+				update: {
+					conversationId: "cas-bg-hold-1",
+					status: "CASCADE_RUN_STATUS_IDLE",
+					backgroundTasksUpdate: {},
+				},
+			});
+			await Promise.resolve();
+			expect(onTurnComplete).toHaveBeenCalledTimes(1);
+
+			// 唤醒收尾并收到真正的 fullyIdle: true 才结束第二轮
+			emitUpdate!({
+				update: {
+					conversationId: "cas-bg-hold-1",
+					status: "CASCADE_RUN_STATUS_RUNNING",
+					mainTrajectoryUpdate: {
+						stepsUpdate: {
+							totalLength: 4,
+							indices: [3],
+							steps: [{ type: "CORTEX_STEP_TYPE_PLANNER_RESPONSE", plannerResponse: { response: "第二轮完成" } }],
+						},
+					},
+				},
+			});
+			emitUpdate!({
+				update: {
+					conversationId: "cas-bg-hold-1",
+					status: "CASCADE_RUN_STATUS_IDLE",
+					fullyIdle: true,
+				},
+			});
+			await turn2Promise;
+			expect(onTurnComplete).toHaveBeenCalledTimes(2);
+			expect(texts).toEqual(["已转后台", "跑完了", "第二轮转后台", "第二轮完成"]);
 		} finally {
 			driver.dispose();
 		}

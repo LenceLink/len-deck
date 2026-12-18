@@ -1325,6 +1325,8 @@ export class AgyNativeDriver extends BaseAgentDriver {
 		const isBrandNewSession = this.brandNewSessions.delete(cascadeId);
 
 		const projection = this.ensureProjection(cascadeId);
+		// 新回合启动前清零上一轮残留的 fullyIdle=true，避免 proto3 省略 fullyIdle:false 时误判已终态
+		projection.fullyIdle = false;
 		const turnSeq = ++this.turnSeq;
 		const clientMessageId = `lendeck-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 		projection.registerLocalClientMessageId(clientMessageId);
