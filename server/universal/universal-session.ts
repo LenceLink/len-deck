@@ -5685,7 +5685,7 @@ export class UniversalSession implements DispatchSession {
 			this.setDriverSessionId(conv, reverted.newSessionId);
 			await this.retireSupersededAgyDriverSession(conv, oldDriverSid);
 		}
-		// 回滚成功后重置 transcript 水位并停止 live-bridge/watcher，防止旧投影把已回滚的消息回写
+		// 回滚成功后重置 transcript 水位并停止 watcher，防止旧投影把已回滚的消息回写
 		conv.agySyncedStep = -1;
 		this.stopAgyWatcher(conv.id);
 		// 底层 transcript 已裁剪：同步刷新指纹，并在该会话下一轮收尾前抑制后台同步，
@@ -8639,45 +8639,6 @@ export class UniversalSession implements DispatchSession {
 		if (changed) {
 			this.pushLocalBgTasksChanged();
 		}
-	}
-
-	/** 外部原生会话待审批转发至前端弹窗 */
-	private onAgyExternalApprovalRequest(
-		conv: UniversalConversation,
-		requestId: string,
-		toolName: string,
-		params: Record<string, unknown>,
-		respond: (decision: "approve" | "edit" | "deny", editedParams?: Record<string, unknown>) => Promise<boolean>,
-	): void {
-		const bridgeDriver = {
-			respondApproval: (
-				_reqId: string,
-				decision: "approve" | "edit" | "deny",
-				editedParams?: Record<string, unknown>,
-			) => respond(decision, editedParams),
-		} as unknown as BaseAgentDriver;
-		this.requestApproval(requestId, toolName, params, bridgeDriver, {
-			idPrefix: "ua-",
-			conversationId: conv.id,
-			conversationTitle: conv.title,
-		});
-	}
-
-	/** 外部原生会话待提问转发至前端弹窗 */
-	private onAgyExternalQuestionRequest(
-		conv: UniversalConversation,
-		requestId: string,
-		questions: UiQuestion[],
-		respond: (answers: QuestionAnswer[], cancelled?: boolean) => Promise<boolean>,
-	): void {
-		const bridgeDriver = {
-			respondQuestion: (_reqId: string, answers: QuestionAnswer[], cancelled?: boolean) => respond(answers, cancelled),
-		} as unknown as BaseAgentDriver;
-		this.requestQuestion(requestId, questions, bridgeDriver, {
-			idPrefix: "uq-",
-			conversationId: conv.id,
-			conversationTitle: conv.title,
-		});
 	}
 
 	/** 外部原生会话交互已在终端侧处理或旁观结束时同步消框 */

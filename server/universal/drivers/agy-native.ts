@@ -7,11 +7,9 @@
  * - `dispose()` 仅释放本驱动持有的流订阅与本地缓存，绝不关闭或杀掉共享 `agy server`。
  */
 import { existsSync } from "node:fs";
-import { readFile, stat } from "node:fs/promises";
-import { isAbsolute, join, resolve as resolvePath } from "node:path";
+import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { PromptAttachment, QuestionAnswer, SlashCommandInfo, UiQuestion } from "../../protocol.js";
-import { describeCliAttachment } from "../../domains/attachments.js";
 import {
 	fetchAgyMagpieModels,
 	getAgyMagpieDualRoute,
@@ -19,7 +17,6 @@ import {
 	resolveAgyGeminiRoute,
 } from "../../domains/agy-magpie-route.js";
 import {
-	AgyPermissionPreset,
 	type AgyConnectClient,
 	type AgyCustomAgentSpec,
 	type AgyMcpServerSpec,
@@ -32,7 +29,6 @@ import {
 	isAgyModelEnumId,
 	slugifyAgyModelLabel,
 } from "../agy-connect-client.js";
-import { claimAgyDriverStream, releaseAgyDriverStream } from "../agy-live-bridge.js";
 import { rebuildAgyConversationFromTranscript } from "../agy-session-sync.js";
 import {
 	AgyCascadeProjection,
@@ -63,6 +59,21 @@ import {
 	stripAgyEnginePrefix,
 	type AgyUsageData,
 } from "./agy.js";
+import {
+	MAX_INLINE_IMAGE_BYTES,
+	type AgyAttachmentModelCaps,
+	preparePromptAndMedia as assemblePromptAndMedia,
+} from "./agy-native-media.js";
+import {
+	AGY_NATIVE_THINKING_LEVELS,
+	buildCascadeConfig as buildNativeCascadeConfig,
+	extractAgyUsageData,
+	formatQuotaFallbackText,
+	readRecord,
+	resolveExplicitThinkingVariant as matchExplicitThinkingVariant,
+	resolveModelOrAliasId,
+	resolveThinkingLevelInt as mapThinkingLevelToInt,
+} from "./agy-native-models.js";
 import { AgyAcpDriver, ensureAgyQuickAskDir } from "./agy-acp.js";
 
 export interface AgyNativeDriverOptions {
@@ -80,7 +91,7 @@ export interface AgyNativeDriverOptions {
 	client?: AgyConnectClient;
 	/** 测试注入 Magpie 双路委托驱动工厂（默认懒加载 AgyAcpDriver） */
 	createMagpieDelegate?: (cwd: string, options: { agentDir?: string; dataDir?: string }) => AgyAcpDriver;
-	/** 可选驱动接管回调（用于通知 live-bridge 暂停外部旁观写入） */
+	/** 可选驱动接管回调（用于通知宿主当前会话流已被本端驱动接管） */
 	onDriverOwnershipChange?: (sessionId: string, owned: boolean) => void;
 	/** 宿主 agent 目录（用于收集项目级 MCP 配置，与 AgyAcpDriver 对齐） */
 	agentDir?: string;
@@ -119,31 +130,12 @@ export interface AgyExternalSideEffectsListener {
 	onStreamFallback?: (cascadeId: string) => void;
 }
 
-const AGY_NATIVE_THINKING_LEVELS = ["off", "low", "medium", "high", "xhigh", "max"];
 const DEFAULT_MODEL_ID = "default";
 const DEFAULT_MODEL_LABEL = AGY_DEFAULT_MODELS[0]?.name ?? "Default (Antigravity CLI config)";
 
 /** 权限模式选项与默认值：与 agy-acp 完全一致（UI 复用同一套通道） */
 const AGY_PERMISSION_MODES = ["default", "acceptEdits", "plan", "bypassPermissions", "autoPick"] as const;
 const AGY_DEFAULT_PERMISSION_MODE = "bypassPermissions";
-/** 单会话权限模式 → proto AgentPermissionPreset 数值映射（仅走 cascadeConfig 覆盖，不污染全局） */
-const AGY_PERMISSION_PRESET_BY_MODE: Record<string, number> = {
-	default: AgyPermissionPreset.DEFAULT,
-	plan: AgyPermissionPreset.REQUEST_REVIEW,
-	bypassPermissions: AgyPermissionPreset.TURBO,
-	acceptEdits: AgyPermissionPreset.VETTED,
-	autoPick: AgyPermissionPreset.AUTO,
-};
-
-/** 思考档位 → proto CompletionConfiguration.thinking_level int32（0=UNSPECIFIED,1=LOW,2=MEDIUM,3=HIGH,4=MINIMAL,5=XHIGH） */
-const AGY_THINKING_LEVEL_TO_INT: Record<string, number> = {
-	minimal: 4,
-	low: 1,
-	medium: 2,
-	high: 3,
-	xhigh: 5,
-	max: 5,
-};
 
 /** pi-web-ui 自身管理的斜杠命令，不交给原生引擎透传（与 agy-acp 对齐） */
 const PI_OWNED_SLASH = new Set([
@@ -180,209 +172,8 @@ const DEFAULT_NATIVE_SLASH_COMMANDS: ReadonlyArray<readonly [string, string, str
 	["run-workflow", "运行 Python 多智能体编排工作流", "Run a dynamic Python workflow orchestrating many agents."],
 ];
 
-/** 多模态原生分流阈值（与原生 TUI 的 maxSizeForMIME 对齐） */
-const MAX_INLINE_IMAGE_BYTES = 10 * 1024 * 1024;
-const MAX_VIDEO_MEDIA_BYTES = 50 * 1024 * 1024;
-const MAX_DOC_MEDIA_BYTES = 20 * 1024 * 1024;
-const MAX_MEMORY_INLINE_MEDIA_BYTES = 4 * 1024 * 1024;
-const STANDARD_IMAGE_MIMES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
-const CODE_OR_TEXT_MIMES = new Set([
-	"application/json",
-	"application/xml",
-	"application/javascript",
-	"application/x-javascript",
-	"application/typescript",
-	"application/x-typescript",
-	"application/x-yaml",
-	"application/yaml",
-	"application/toml",
-	"application/x-sh",
-	"application/sql",
-	"application/graphql",
-	"application/csv",
-]);
-
-/** 常见扩展名 → MIME 推断表（仅用于附件缺少 mimeType 时判定分流层级） */
-const AGY_MIME_BY_EXT: Record<string, string> = {
-	png: "image/png",
-	jpg: "image/jpeg",
-	jpeg: "image/jpeg",
-	webp: "image/webp",
-	gif: "image/gif",
-	avif: "image/avif",
-	bmp: "image/bmp",
-	heic: "image/heic",
-	heif: "image/heif",
-	tif: "image/tiff",
-	tiff: "image/tiff",
-	mp4: "video/mp4",
-	webm: "video/webm",
-	mov: "video/quicktime",
-	avi: "video/x-msvideo",
-	mkv: "video/x-matroska",
-	mpeg: "video/mpeg",
-	mpg: "video/mpeg",
-	flv: "video/x-flv",
-	wmv: "video/x-ms-wmv",
-	"3gp": "video/3gpp",
-	mp3: "audio/mpeg",
-	wav: "audio/wav",
-	m4a: "audio/mp4",
-	aac: "audio/aac",
-	ogg: "audio/ogg",
-	opus: "audio/opus",
-	flac: "audio/flac",
-	pdf: "application/pdf",
-	doc: "application/msword",
-	docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-	xls: "application/vnd.ms-excel",
-	xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-	ppt: "application/vnd.ms-powerpoint",
-	pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-	odt: "application/vnd.oasis.opendocument.text",
-	ods: "application/vnd.oasis.opendocument.spreadsheet",
-	odp: "application/vnd.oasis.opendocument.presentation",
-	rtf: "application/rtf",
-	txt: "text/plain",
-	md: "text/markdown",
-	json: "application/json",
-	xml: "application/xml",
-	yaml: "application/x-yaml",
-	yml: "application/x-yaml",
-	toml: "application/toml",
-	js: "application/javascript",
-	mjs: "application/javascript",
-	cjs: "application/javascript",
-	ts: "application/typescript",
-	tsx: "application/typescript",
-	jsx: "application/javascript",
-	py: "text/plain",
-	go: "text/plain",
-	rs: "text/plain",
-	java: "text/plain",
-	c: "text/plain",
-	cpp: "text/plain",
-	h: "text/plain",
-	css: "text/plain",
-	html: "text/plain",
-	htm: "text/plain",
-	sh: "application/x-sh",
-	sql: "application/sql",
-	csv: "application/csv",
-	ipynb: "application/json",
-};
-
-function inferMimeFromNameOrPath(name?: string, filePath?: string): string {
-	for (const candidate of [name, filePath]) {
-		if (!candidate) continue;
-		const clean = candidate.split(/[?#]/)[0];
-		const dot = clean.lastIndexOf(".");
-		if (dot < 0) continue;
-		const ext = clean.slice(dot + 1).toLowerCase();
-		const mime = AGY_MIME_BY_EXT[ext];
-		if (mime) return mime;
-	}
-	return "";
-}
-
-/** 判断是否为代码/纯文本类 MIME（一律不塞 media，走文本路径引用） */
-function isCodeOrPlainTextMime(mime: string): boolean {
-	const m = (mime || "").toLowerCase();
-	if (!m) return false;
-	if (m === "image/svg+xml") return true;
-	if (m.startsWith("text/")) return true;
-	return CODE_OR_TEXT_MIMES.has(m) || /\+(?:json|xml)$/i.test(m);
-}
-
-/** 判断是否 Office 文档类 MIME */
-function isOfficeDocumentMime(mime: string): boolean {
-	const m = mime.toLowerCase();
-	return (
-		m.startsWith("application/vnd.openxmlformats-officedocument.") ||
-		m.startsWith("application/vnd.oasis.opendocument.") ||
-		m === "application/msword" ||
-		m === "application/vnd.ms-excel" ||
-		m === "application/vnd.ms-powerpoint" ||
-		m === "application/rtf"
-	);
-}
-
-/** 富媒体（第 2 层）大小上限：视频 50 MiB，其余音频/PDF/Office 20 MiB；未归类返回 undefined */
-function richMediaSizeLimitForMime(mime: string): number | undefined {
-	const m = mime.toLowerCase();
-	if (m.startsWith("video/")) return MAX_VIDEO_MEDIA_BYTES;
-	if (m.startsWith("audio/")) return MAX_DOC_MEDIA_BYTES;
-	if (m === "application/pdf") return MAX_DOC_MEDIA_BYTES;
-	if (isOfficeDocumentMime(m)) return MAX_DOC_MEDIA_BYTES;
-	return undefined;
-}
-
-/** 提取 base64 负载（兼容带参数如 ;charset=utf-8 的 data URL 前缀与空白字符） */
-function extractBase64Payload(raw: string | undefined): string {
-	if (!raw) return "";
-	const trimmed = raw.trim();
-	const match = /^data:[^,]+;base64,([\s\S]+)$/i.exec(trimmed);
-	return (match ? match[1] : trimmed).replace(/\s+/g, "");
-}
-
-/** 从 RequestAgentQuota 响应中提取标准配额结构（groups） */
-function extractAgyUsageData(raw: unknown): AgyUsageData | null {
-	const rec = readRecord(raw);
-	if (!rec) return null;
-	const candidates = [rec, readRecord(rec.data), readRecord(rec.quota), readRecord(rec.usage)];
-	for (const candidate of candidates) {
-		if (candidate && Array.isArray(candidate.groups)) return candidate as AgyUsageData;
-	}
-	return null;
-}
-
-/** 兜底格式化非 groups 结构的配额响应（仅在服务端返回 buckets/quotas 时输出，不伪造数据） */
-function formatQuotaFallbackText(raw: Record<string, unknown>): string {
-	const list = Array.isArray(raw.buckets)
-		? raw.buckets
-		: Array.isArray(raw.quotas)
-			? raw.quotas
-			: Array.isArray(raw.quotaBuckets)
-				? raw.quotaBuckets
-				: [];
-	const lines: string[] = [];
-	for (const item of list) {
-		const bucket = readRecord(item);
-		if (!bucket) continue;
-		const label =
-			(typeof bucket.name === "string" && bucket.name) || (typeof bucket.id === "string" && bucket.id) || "Quota";
-		const frac =
-			typeof bucket.remainingFraction === "number"
-				? bucket.remainingFraction
-				: typeof bucket.remaining_fraction === "number"
-					? bucket.remaining_fraction
-					: undefined;
-		const pct = typeof frac === "number" ? `${(Math.max(0, Math.min(1, frac)) * 100).toFixed(2)}%` : "—";
-		const reset =
-			typeof bucket.resetTime === "string"
-				? `（重置：${bucket.resetTime}）`
-				: typeof bucket.reset_time === "string"
-					? `（重置：${bucket.reset_time}）`
-					: "";
-		lines.push(`- **${label}**: ${pct} ${reset}`.trim());
-	}
-	return lines.join("\n");
-}
-
 function messageOf(err: unknown): string {
 	return err instanceof Error ? err.message : String(err);
-}
-
-function readRecord(value: unknown): Record<string, unknown> | undefined {
-	return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
-}
-
-/** 从 `AgyModelOrAlias` 中解析可用于展示/路由的原始模型标识 */
-function resolveModelOrAliasId(modelOrAlias: AgyModelOrAlias | undefined): string {
-	if (!modelOrAlias) return "";
-	if (typeof modelOrAlias.model === "string" && modelOrAlias.model.trim()) return modelOrAlias.model.trim();
-	if (typeof modelOrAlias.alias === "string" && modelOrAlias.alias.trim()) return modelOrAlias.alias.trim();
-	return "";
 }
 
 /** 单会话长驻状态流连接项（1 个 cascadeId 最多维持 1 条活跃订阅 + 1 份投影） */
@@ -482,7 +273,7 @@ export class AgyNativeDriver extends BaseAgentDriver {
 	/** 重连计数与退避定时器（按 cascadeId 隔离） */
 	private readonly streamReconnectAttempts = new Map<string, number>();
 	private readonly streamReconnectTimers = new Map<string, NodeJS.Timeout>();
-	/** 外部原生 TUI 状态回调（由 UniversalSession 绑定，取代 transcript.jsonl 轮询与 agy-live-bridge 双流） */
+	/** 外部原生 TUI 状态回调（由 UniversalSession 绑定，取代 transcript.jsonl 轮询） */
 	private externalStateListener: ((cascadeId: string, snapshot: AgyProjectedSnapshot) => void) | null = null;
 	/** 外部原生 TUI / 后台唤醒副作用回调（PlanBoard / 后台任务 / 弹窗与多端消框） */
 	private externalSideEffectsListener: AgyExternalSideEffectsListener | null = null;
@@ -844,10 +635,15 @@ export class AgyNativeDriver extends BaseAgentDriver {
 
 	/** 将当前思考档位映射为 proto CompletionConfiguration.thinking_level（off/未知返回 undefined） */
 	private resolveThinkingLevelInt(): number | undefined {
-		const level = (this.thinkingLevel || "").trim().toLowerCase();
-		if (!level || level === "off") return undefined;
-		const mapped = AGY_THINKING_LEVEL_TO_INT[level];
-		return typeof mapped === "number" ? mapped : undefined;
+		return mapThinkingLevelToInt(this.thinkingLevel);
+	}
+
+	/** 思考档位变体匹配上下文（模型配置快照 + 展示 ID 解析器） */
+	private thinkingVariantContext() {
+		return {
+			cachedModelConfigs: this.cachedModelConfigs,
+			resolveDisplayModelId: (model: AgyModelOrAlias | null | undefined) => this.resolveDisplayModelId(model ?? null),
+		};
 	}
 
 	/**
@@ -856,47 +652,7 @@ export class AgyNativeDriver extends BaseAgentDriver {
 	 * 无内置档位后缀则返回 undefined。
 	 */
 	private resolveExplicitThinkingVariant(target: string | AgyModelOrAlias | null | undefined): string | undefined {
-		if (!target) return undefined;
-		const parseText = (text: string): string | undefined => {
-			const trimmed = text.trim();
-			if (!trimmed) return undefined;
-			const paren = /\((minimal|low|medium|high|xhigh|max|extra high)\)\s*$/i.exec(trimmed);
-			if (paren) {
-				const norm = paren[1].toLowerCase();
-				return norm === "extra high" ? "xhigh" : norm;
-			}
-			const noNs = trimmed.includes("/") ? trimmed.slice(trimmed.lastIndexOf("/") + 1) : trimmed;
-			const suffix = /(?:^|[-_:])(minimal|low|medium|high|xhigh|max)$/i.exec(noNs);
-			return suffix ? suffix[1].toLowerCase() : undefined;
-		};
-
-		if (typeof target !== "string") {
-			const rawId = resolveModelOrAliasId(target);
-			if (!rawId) return undefined;
-			const current = this.cachedModelConfigs.find((entry) => resolveModelOrAliasId(entry.modelOrAlias) === rawId);
-			if (current?.label) {
-				const fromLabel = parseText(current.label);
-				if (fromLabel) return fromLabel;
-			}
-			return parseText(this.resolveDisplayModelId(target) || rawId);
-		}
-
-		const trimmed = target.trim();
-		if (!trimmed) return undefined;
-		const direct = parseText(trimmed);
-		if (direct) return direct;
-		const normalized = trimmed.toLowerCase();
-		const stripped = normalized.startsWith("agy/") ? normalized.slice(4) : normalized;
-		const matched = this.cachedModelConfigs.find((entry) => {
-			const raw = resolveModelOrAliasId(entry.modelOrAlias)?.toLowerCase() ?? "";
-			const label = entry.label.trim().toLowerCase();
-			const slug = slugifyAgyModelLabel(entry.label).toLowerCase();
-			return raw === normalized || raw === stripped || label === normalized || slug === normalized || slug === stripped;
-		});
-		if (matched?.label) {
-			return parseText(matched.label);
-		}
-		return undefined;
+		return matchExplicitThinkingVariant(target, this.thinkingVariantContext());
 	}
 
 	/** 判断当前模型是否已显式自带思考档位后缀 */
@@ -906,18 +662,12 @@ export class AgyNativeDriver extends BaseAgentDriver {
 
 	/** 构建单会话 cascadeConfig：严格尊重用户所选模型，绝不暗中替换为其他变体；仅无内置档位后缀的模型透传 thinkingLevel */
 	private buildCascadeConfig(requestedModel: AgyModelOrAlias | null): Record<string, unknown> {
-		const plannerConfig: Record<string, unknown> = {};
-		if (requestedModel) plannerConfig.requestedModel = requestedModel;
-		const thinkingInt = this.resolveThinkingLevelInt();
-		if (typeof thinkingInt === "number" && !this.hasExplicitThinkingVariant(requestedModel)) {
-			plannerConfig.completionConfigOverride = { thinkingLevel: thinkingInt };
-		}
-		const preset = AGY_PERMISSION_PRESET_BY_MODE[this.permissionMode] ?? AgyPermissionPreset.TURBO;
-		const config: Record<string, unknown> = {
-			toolConfig: { permissionConfig: { effectivePermissionPreset: preset } },
-		};
-		if (Object.keys(plannerConfig).length > 0) config.plannerConfig = plannerConfig;
-		return config;
+		return buildNativeCascadeConfig({
+			requestedModel,
+			thinkingLevel: this.thinkingLevel,
+			permissionMode: this.permissionMode,
+			variantContext: this.thinkingVariantContext(),
+		});
 	}
 
 	// ───────────────────────────── 单会话长驻流管理 ─────────────────────────────
@@ -1482,7 +1232,6 @@ export class AgyNativeDriver extends BaseAgentDriver {
 		};
 		this.activeTurn = turnState;
 		this.connected = true;
-		claimAgyDriverStream(cascadeId);
 		this.options.onDriverOwnershipChange?.(cascadeId, true);
 
 		// 切入主动发送前清理外部旁观遗留的挂起交互并消框，保留既有 waitingKeys 防旧 waitingStep 重派给新 turn
@@ -1584,7 +1333,6 @@ export class AgyNativeDriver extends BaseAgentDriver {
 					this.externalSideEffectsListener?.onInteractionResolved?.(cascadeId, item.reqId, item.kind);
 				}
 			}
-			releaseAgyDriverStream(cascadeId);
 			if (!isReplacedByNewerTurn) {
 				this.options.onDriverOwnershipChange?.(cascadeId, false);
 			}
@@ -1654,11 +1402,7 @@ export class AgyNativeDriver extends BaseAgentDriver {
 	}
 
 	/** 读取当前模型能力元信息（必要时静默拉取一次在线模型配置；未知时保持保守默认） */
-	private async resolveActiveModelCapabilities(): Promise<{
-		supportsImages?: boolean;
-		supportedMimeTypes?: Record<string, boolean>;
-		known: boolean;
-	}> {
+	private async resolveActiveModelCapabilities(): Promise<AgyAttachmentModelCaps> {
 		const findCaps = (): { rawId: string; cap?: AgyModelCapabilityInfo } => {
 			let rawId = resolveModelOrAliasId(this.selectedModelOrAlias ?? undefined);
 			if (!rawId) {
@@ -1689,143 +1433,17 @@ export class AgyNativeDriver extends BaseAgentDriver {
 		};
 	}
 
-	/** 第 1 层判定：模型是否支持该图片 MIME 内联 */
-	private modelSupportsImageInline(
-		mime: string,
-		caps: { supportsImages?: boolean; supportedMimeTypes?: Record<string, boolean>; known: boolean },
-	): boolean {
-		if (caps.supportedMimeTypes && typeof caps.supportedMimeTypes[mime] === "boolean") {
-			return caps.supportedMimeTypes[mime] === true;
-		}
-		if (caps.supportsImages === false) return false;
-		return STANDARD_IMAGE_MIMES.has(mime);
-	}
-
-	/**
-	 * 多模态三层分流（异步读盘，严禁同步 I/O）：
-	 * 1) 图片且模型支持、≤10 MiB → media.inlineData；
-	 * 2) 视频/音频/PDF/Office 且模型显式支持、大小达标 → media.uri（无本地路径的小体积内存内容走 inlineData）；
-	 * 3) 代码/纯文本、超限、模型不支持或读盘失败 → 返回 null 交由文本路径引用，绝不静默丢弃。
-	 */
-	private async prepareSingleAttachmentMedia(
-		att: PromptAttachment,
-		getCaps: () => Promise<{
-			supportsImages?: boolean;
-			supportedMimeTypes?: Record<string, boolean>;
-			known: boolean;
-		}>,
-	): Promise<AgyMediaPayload | null> {
-		// 引用类附件（quote/canvas/terminal/page/conversation/lines）始终走文本引用
-		if (
-			att.mode === "quote" ||
-			att.mode === "canvas" ||
-			att.mode === "terminal" ||
-			att.mode === "page" ||
-			att.mode === "conversation" ||
-			att.mode === "lines"
-		) {
-			return null;
-		}
-		const rawLocalPath = att.uploadPath || att.path || "";
-		const isLocalFile = Boolean(rawLocalPath && !/^[a-z][a-z0-9+.-]*:\/\//i.test(rawLocalPath));
-		// 相对路径按当前会话工作目录 this.cwd 解析，避免依赖宿主 process.cwd()
-		const localPath = isLocalFile
-			? isAbsolute(rawLocalPath)
-				? rawLocalPath
-				: resolvePath(this.cwd, rawLocalPath)
-			: "";
-		const rawMime = (att.mimeType || inferMimeFromNameOrPath(att.name, localPath) || "").toLowerCase();
-		const mime = rawMime.split(";")[0].trim();
-		if (!mime || isCodeOrPlainTextMime(mime)) return null;
-
-		// 第 1 层：图片内联（≤ 10 MiB，拒绝空文件）
-		if (mime.startsWith("image/")) {
-			const caps = await getCaps();
-			if (!this.modelSupportsImageInline(mime, caps)) return null;
-			if (att.imageData) {
-				const base64 = extractBase64Payload(att.imageData);
-				if (!base64) return null;
-				const bytes = Math.floor((base64.length * 3) / 4);
-				if (bytes <= 0 || bytes > MAX_INLINE_IMAGE_BYTES) return null;
-				return { mimeType: mime, inlineData: base64 };
-			}
-			if (!isLocalFile) return null;
-			try {
-				const st = await stat(localPath);
-				if (!st.isFile() || st.size <= 0 || st.size > MAX_INLINE_IMAGE_BYTES) return null;
-				const buf = await readFile(localPath);
-				if (buf.byteLength <= 0 || buf.byteLength > MAX_INLINE_IMAGE_BYTES) return null;
-				return { mimeType: mime, inlineData: buf.toString("base64") };
-			} catch {
-				return null;
-			}
-		}
-
-		// 第 2 层：视频/音频/PDF/Office 富媒体（需模型显式声明支持该 MIME，拒绝空文件）
-		const caps = await getCaps();
-		if (caps.supportedMimeTypes?.[mime] !== true) return null;
-		const sizeLimit = richMediaSizeLimitForMime(mime);
-		if (sizeLimit === undefined) return null;
-		if (isLocalFile) {
-			try {
-				const st = await stat(localPath);
-				if (!st.isFile() || st.size <= 0 || st.size > sizeLimit) return null;
-				return { mimeType: mime, uri: pathToFileURL(localPath).href };
-			} catch {
-				return null;
-			}
-		}
-		// 无本地路径时仅允许小体积内存内容走 inlineData（≤ 4 MiB）
-		const memoryBase64 = att.imageData
-			? extractBase64Payload(att.imageData)
-			: att.fileData
-				? extractBase64Payload(att.fileData)
-				: "";
-		if (!memoryBase64) return null;
-		const bytes = Math.floor((memoryBase64.length * 3) / 4);
-		if (bytes > Math.min(sizeLimit, MAX_MEMORY_INLINE_MEDIA_BYTES)) return null;
-		return { mimeType: mime, inlineData: memoryBase64 };
-	}
-
 	/** 组装本轮文本与原生 media（附件三层分流；成功走 media 的附件不再重复拼接文本引用） */
 	private async preparePromptAndMedia(
 		prompt: string,
 		attachments?: PromptAttachment[],
 	): Promise<{ text: string; media: AgyMediaPayload[] }> {
-		const list = Array.isArray(attachments) ? attachments : [];
-		if (list.length === 0) return { text: prompt, media: [] };
-		let capsCache: {
-			supportsImages?: boolean;
-			supportedMimeTypes?: Record<string, boolean>;
-			known: boolean;
-		} | null = null;
-		const getCaps = async () => {
-			if (!capsCache) capsCache = await this.resolveActiveModelCapabilities();
-			return capsCache;
-		};
-		const media: AgyMediaPayload[] = [];
-		const notes: string[] = [];
-		for (const att of list) {
-			const prepared = await this.prepareSingleAttachmentMedia(att, getCaps);
-			if (prepared) {
-				media.push(prepared);
-				continue;
-			}
-			const described = describeCliAttachment(att);
-			if (described) notes.push(described);
-			else if (att.imageData) notes.push(`Attached image: ${JSON.stringify(att.name || "image")}.`);
-			else if (att.fileData || att.name) {
-				notes.push(`Attached file: ${JSON.stringify(att.name || "attachment")}.`);
-			}
-		}
-		let text = prompt;
-		if (notes.length > 0) {
-			text = prompt ? `${prompt}\n\n[Attachments]\n${notes.join("\n")}` : `[Attachments]\n${notes.join("\n")}`;
-		}
-		if (!text.trim() && media.length > 0) {
-			text = media.every((item) => item.mimeType.startsWith("image/")) ? "[图片]" : "[附件]";
-		}
-		return { text, media };
+		return assemblePromptAndMedia({
+			cwd: this.cwd,
+			prompt,
+			attachments,
+			resolveCaps: () => this.resolveActiveModelCapabilities(),
+		});
 	}
 
 	private ensureProjection(cascadeId: string): AgyCascadeProjection {
@@ -2463,7 +2081,7 @@ export class AgyNativeDriver extends BaseAgentDriver {
 				resolveModelOrAliasId(this.selectedModelOrAlias ?? this.defaultModelOrAlias ?? undefined) || undefined;
 		}
 		const level = (params.thinkingLevel ?? this.thinkingLevel ?? "").trim().toLowerCase();
-		const thinkingLevel = level && level !== "off" ? AGY_THINKING_LEVEL_TO_INT[level] : undefined;
+		const thinkingLevel = mapThinkingLevelToInt(level);
 		const messages = Array.isArray(params.messages) ? params.messages : [];
 		let lastUserIndex = -1;
 		for (let i = messages.length - 1; i >= 0; i--) {

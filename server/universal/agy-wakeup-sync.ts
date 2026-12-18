@@ -14,13 +14,6 @@ import {
 	rebuildAgyConversationFromTranscript,
 } from "./agy-session-sync.js";
 import type { UniversalConversation } from "./universal-types.js";
-import {
-	canUseAgyLiveBridge,
-	hasActiveAgyLiveBridge,
-	startAgyLiveBridge,
-	stopAllAgyLiveBridges,
-	stopAgyLiveBridge,
-} from "./agy-live-bridge.js";
 import type { AgyProjectedSnapshot } from "./agy-state-mapper.js";
 
 /** agy transcript 监听器条目 */
@@ -34,8 +27,6 @@ export interface AgyWatcherEntry {
 	debounceTimer: NodeJS.Timeout | null;
 	pollTimer: NodeJS.Timeout | null;
 	watcher: FSWatcher | null;
-	/** 最近一次尝试升级 ConnectRPC 实时流的时间戳（冷却 15s 防高频探活） */
-	lastBridgeAttemptAt?: number;
 }
 
 /** agy transcript 唤醒同步所需的会话宿主视图 */
@@ -53,7 +44,7 @@ export interface AgyWakeupHost {
 		detachExternalSession?: (sessionId: string) => void;
 		hasActiveSessionStream?: (sessionId: string) => boolean;
 	};
-	/** 同步原生后台任务列表（由 agy-live-bridge 收到 backgroundTasksUpdate 时调用） */
+	/** 同步原生后台任务列表（由原生驱动外部副作用监听推送 backgroundTasksUpdate 时调用） */
 	syncAgyBackgroundTasks?: (
 		convId: string,
 		tasks: Array<{
@@ -64,21 +55,6 @@ export interface AgyWakeupHost {
 			since?: number;
 			isDaemon?: boolean;
 		}>,
-	) => void;
-	/** 外部原生会话待审批转发 */
-	onAgyExternalApprovalRequest?: (
-		conv: UniversalConversation,
-		requestId: string,
-		toolName: string,
-		params: Record<string, unknown>,
-		respond: (decision: "approve" | "edit" | "deny", editedParams?: Record<string, unknown>) => Promise<boolean>,
-	) => void;
-	/** 外部原生会话待提问转发 */
-	onAgyExternalQuestionRequest?: (
-		conv: UniversalConversation,
-		requestId: string,
-		questions: import("../protocol.js").UiQuestion[],
-		respond: (answers: import("../protocol.js").QuestionAnswer[], cancelled?: boolean) => Promise<boolean>,
 	) => void;
 	/** 外部原生会话待交互已在终端侧处理完毕时同步消框 */
 	onAgyExternalInteractionResolved?: (convId: string, requestId: string, kind: "approval" | "question") => void;
@@ -183,10 +159,9 @@ export function extractLastStreamingAssistantStepUsage(
 }
 
 /**
- * 停止单个对话的 Antigravity transcript 文件监听与定时轮询（同时清理 ConnectRPC 实时流）
+ * 停止单个对话的 Antigravity transcript 文件监听与定时轮询
  */
 export function stopAgyWatcher(host: AgyWakeupHost, convId: string): void {
-	stopAgyLiveBridge(host, convId);
 	const conv = host.conversations.get(convId);
 	if (conv?.driverSessionId) {
 		host.driver?.detachExternalSession?.(conv.driverSessionId);
@@ -203,10 +178,9 @@ export function stopAgyWatcher(host: AgyWakeupHost, convId: string): void {
 }
 
 /**
- * 停止当前会话内全部 Antigravity transcript 监听器与 ConnectRPC 实时流
+ * 停止当前会话内全部 Antigravity transcript 监听器
  */
 export function stopAllAgyWatchers(host: AgyWakeupHost): void {
-	stopAllAgyLiveBridges(host);
 	for (const conv of host.conversations.values()) {
 		if (conv?.driverSessionId && !conv.isSubagent) {
 			host.driver?.detachExternalSession?.(conv.driverSessionId);
@@ -289,9 +263,8 @@ export function syncAgyWakeupForConv(
 		host.conversations.delete(liveConv.id);
 		return false;
 	}
-	// 任一标签页/连接正在流式执行该会话，或已有 ConnectRPC 实时流（含原生单会话长驻流）接管时，禁止 transcript 抢写
+	// 任一标签页/连接正在流式执行该会话，或已有原生单会话长驻流接管时，禁止 transcript 抢写
 	if (host.isConvStreaming(liveConv.id)) return false;
-	if (!force && hasActiveAgyLiveBridge(host, liveConv.id)) return false;
 	const syncConvEngine = liveConv.engine || host.engine || host.driver?.id;
 	if (
 		!force &&
@@ -727,7 +700,7 @@ export function watchAgyTranscript(
 		host.store.queueWrite(cwd, conv);
 	}
 	// 原生内核（engine === "agy" / "agy-q"）采用单会话长驻流架构：由 AgyNativeDriver 唯一连接同步外部原生 TUI 状态，
-	// 进入前先清理同族引擎切换可能残留的旧 transcript watcher / live-bridge，彻底消除双路争写；
+	// 进入前先清理同族引擎切换可能残留的旧 transcript watcher，彻底消除双路争写；
 	// 当单流重连耗尽显式降级（forceTranscriptFallback）时，跳过单流直接建立 transcript.jsonl 兜底监听。
 	const convEngine = conv.engine || host.engine || host.driver?.id;
 	if (
@@ -736,7 +709,6 @@ export function watchAgyTranscript(
 		host.driver?.id === "agy" &&
 		typeof host.driver.attachExternalSession === "function"
 	) {
-		stopAgyLiveBridge(host, conv.id);
 		const watchers = watchersOf(host);
 		const staleWatcher = watchers.get(conv.id);
 		if (staleWatcher) {
@@ -765,17 +737,6 @@ export function watchAgyTranscript(
 		}
 		existing.cwd = cwd;
 		existing.expiresAt = expiresAt;
-		// 若此前 agy server 尚未启动导致未建立 live bridge，按 15s 冷却重试升级
-		const now = Date.now();
-		if (
-			process.env.VITEST !== "true" &&
-			canUseAgyLiveBridge(host, conv) &&
-			!hasActiveAgyLiveBridge(host, conv.id) &&
-			now - (existing.lastBridgeAttemptAt ?? 0) >= 15_000
-		) {
-			existing.lastBridgeAttemptAt = now;
-			void startAgyLiveBridge(host, conv, cwd);
-		}
 		return;
 	}
 	stopAgyWatcher(host, conv.id);
@@ -823,9 +784,4 @@ export function watchAgyTranscript(
 	}, 2000);
 	entry.pollTimer.unref?.();
 	watchers.set(conv.id, entry);
-	// 尝试建立 ConnectRPC 实时流旁观：仅对外部原生 agy-* 镜像生效，命中时抑制 transcript 轮询争写，不可用时保持现有轮询兜底
-	if (process.env.VITEST !== "true" && canUseAgyLiveBridge(host, conv)) {
-		entry.lastBridgeAttemptAt = Date.now();
-		void startAgyLiveBridge(host, conv, cwd);
-	}
 }
