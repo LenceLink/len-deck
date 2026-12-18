@@ -14,7 +14,10 @@ import {
 	type AgyModelConfigData,
 	type AgyModelOrAlias,
 	type AgyStateUpdateEnvelope,
+	dotSlugifyAgyModelLabel,
 	getSharedAgyConnectClient,
+	isAgyModelEnumId,
+	slugifyAgyModelLabel,
 } from "../agy-connect-client.js";
 import { claimAgyDriverStream, releaseAgyDriverStream } from "../agy-live-bridge.js";
 import { AgyCascadeProjection, type AgyProjectionDelta } from "../agy-state-mapper.js";
@@ -227,8 +230,10 @@ export class AgyNativeDriver extends BaseAgentDriver {
 	private currentModelId = DEFAULT_MODEL_ID;
 	private selectedModelOrAlias: AgyModelOrAlias | null = null;
 	private defaultModelOrAlias: AgyModelOrAlias | null = null;
-	/** label / 原始 id / 命名空间 id → ModelOrAlias 的解析表（由 listModels 填充） */
+	/** label / slug / 原始 id / 命名空间 id → ModelOrAlias 的解析表（由 listModels 填充） */
 	private readonly modelAliasMap = new Map<string, AgyModelOrAlias>();
+	/** 内部枚举 id（如 MODEL_PLACEHOLDER_M403）→ 对外可读展示 id（如 claude-sonnet-5-5-low）的反查表 */
+	private readonly modelDisplayIdMap = new Map<string, string>();
 	private thinkingLevel = "off";
 
 	private sessionTitleListener: ((sessionId: string, title: string) => void) | null = null;
@@ -445,6 +450,7 @@ export class AgyNativeDriver extends BaseAgentDriver {
 				},
 			);
 
+		let turnRequestedModel: AgyModelOrAlias | null = null;
 		try {
 			if (needsFastForward) {
 				await firstFramePromise;
@@ -452,6 +458,7 @@ export class AgyNativeDriver extends BaseAgentDriver {
 			if (!finished && !this.aborted && !this.disposed && !abortController.signal.aborted) {
 				try {
 					const requestedModel = await this.resolveRequestedModelForTurn();
+					turnRequestedModel = requestedModel;
 					await this.client.sendCascadeUserMessage({
 						cascadeId,
 						clientMessageId,
@@ -485,7 +492,10 @@ export class AgyNativeDriver extends BaseAgentDriver {
 				sink.onError(finalError);
 				return;
 			}
-			sink.onTurnComplete({ model: this.currentModelId, sessionId: cascadeId });
+			sink.onTurnComplete({
+				model: this.resolveDisplayModelId(turnRequestedModel),
+				sessionId: cascadeId,
+			});
 		} finally {
 			if (firstFrameTimer) clearTimeout(firstFrameTimer);
 			if (this.activeTurn?.abortController === abortController) this.activeTurn = null;
@@ -946,12 +956,15 @@ export class AgyNativeDriver extends BaseAgentDriver {
 				for (const cfg of configs) {
 					const rawId = resolveModelOrAliasId(cfg?.modelOrAlias);
 					if (!rawId) continue;
-					const id = namespacedAgyModelId(this.id, rawId);
+					const label = typeof cfg.label === "string" && cfg.label.trim() ? cfg.label.trim() : rawId;
+					const slug = isAgyModelEnumId(rawId) ? slugifyAgyModelLabel(label) : "";
+					const preferredRawId = slug && !seen.has(namespacedAgyModelId(this.id, slug)) ? slug : rawId;
+					const id = namespacedAgyModelId(this.id, preferredRawId);
 					if (seen.has(id)) continue;
 					seen.add(id);
 					models.push({
 						id,
-						name: typeof cfg.label === "string" && cfg.label.trim() ? cfg.label.trim() : rawId,
+						name: label,
 						...(typeof cfg.supportsImages === "boolean" ? { vision: cfg.supportsImages } : {}),
 						discoverySource: "discovered",
 					});
@@ -965,33 +978,71 @@ export class AgyNativeDriver extends BaseAgentDriver {
 		return this.buildFallbackModels();
 	}
 
-	/** 缓存模型配置到解析表：label / 原始 id / 命名空间 id 都能回查到 ModelOrAlias */
+	/** 缓存模型配置到解析表：label / 动态 slug / 原始 id / 命名空间 id 都能回查到 ModelOrAlias */
 	private cacheModelConfigs(
 		data: AgyModelConfigData,
 		configs: NonNullable<AgyModelConfigData["clientModelConfigs"]>,
 	): void {
 		this.modelAliasMap.clear();
+		this.modelDisplayIdMap.clear();
 		this.defaultModelOrAlias = data.defaultOverrideModelConfig?.modelOrAlias
 			? { ...data.defaultOverrideModelConfig.modelOrAlias }
 			: null;
 		if (this.defaultModelOrAlias) {
 			this.modelAliasMap.set(DEFAULT_MODEL_ID, { ...this.defaultModelOrAlias });
 		}
+		const usedDisplaySlugs = new Set<string>();
 		for (const cfg of configs) {
 			const modelOrAlias = cfg?.modelOrAlias;
 			const rawId = resolveModelOrAliasId(modelOrAlias);
 			if (!modelOrAlias || !rawId) continue;
 			const entry: AgyModelOrAlias = { ...modelOrAlias };
+			const label = typeof cfg.label === "string" ? cfg.label.trim() : "";
+			const slug = label ? slugifyAgyModelLabel(label) : "";
+			const dotSlug = label ? dotSlugifyAgyModelLabel(label) : "";
+
+			if (isAgyModelEnumId(rawId) && slug && !usedDisplaySlugs.has(slug)) {
+				usedDisplaySlugs.add(slug);
+				this.modelDisplayIdMap.set(rawId, slug);
+			} else {
+				this.modelDisplayIdMap.set(rawId, rawId);
+			}
+
 			const keys = [
 				rawId,
 				namespacedAgyModelId(this.id, rawId),
 				stripAgyEnginePrefix(rawId),
-				typeof cfg.label === "string" ? cfg.label.trim() : "",
+				label,
+				slug,
+				slug ? namespacedAgyModelId(this.id, slug) : "",
+				slug ? `${this.id}/${slug}` : "",
+				dotSlug,
+				dotSlug ? namespacedAgyModelId(this.id, dotSlug) : "",
+				dotSlug ? `${this.id}/${dotSlug}` : "",
 			];
 			for (const key of keys) {
-				if (key) this.modelAliasMap.set(key, entry);
+				if (key && !this.modelAliasMap.has(key)) {
+					this.modelAliasMap.set(key, entry);
+				}
 			}
 		}
+	}
+
+	/** 将回合实际使用的模型转为前端气泡可读展示 ID（避免暴露 MODEL_PLACEHOLDER_*） */
+	private resolveDisplayModelId(usedModel: AgyModelOrAlias | null): string {
+		const usedRawId = resolveModelOrAliasId(usedModel ?? undefined);
+		if (usedRawId) {
+			const mapped = this.modelDisplayIdMap.get(usedRawId);
+			if (mapped) return mapped;
+			const fromClient = this.client.resolveModelDisplayId?.(usedRawId);
+			if (fromClient && fromClient !== usedRawId) return fromClient;
+		}
+		const cur = (this.currentModelId ?? "").trim();
+		const bare = stripAgyEnginePrefix(cur);
+		if (bare && bare !== DEFAULT_MODEL_ID && !isAgyModelEnumId(bare)) {
+			return bare;
+		}
+		return usedRawId || cur || DEFAULT_MODEL_ID;
 	}
 
 	private buildFallbackModels(): DriverModelInfo[] {
@@ -1024,7 +1075,7 @@ export class AgyNativeDriver extends BaseAgentDriver {
 		}
 		// 仅当符合 ConnectRPC Model 枚举格式（MODEL_*）时才允许直接透传；
 		// 旧版 CLI 别名（如 claude-sonnet-5-5-low）不透传，留到发消息前刷新在线配置或安全回退默认模型。
-		if (/^MODEL_[A-Z0-9_]+$/.test(bare)) {
+		if (isAgyModelEnumId(bare)) {
 			this.selectedModelOrAlias = { model: bare };
 			return;
 		}
@@ -1101,6 +1152,7 @@ export class AgyNativeDriver extends BaseAgentDriver {
 		this.lastTitleBySession.clear();
 		this.lastContextUsageBySession.clear();
 		this.modelAliasMap.clear();
+		this.modelDisplayIdMap.clear();
 		this.sessionTitleListener = null;
 		this.connected = false;
 	}

@@ -232,7 +232,9 @@ export async function startAgyLiveBridge(
 		}
 		entry.conv = liveConv;
 
-		const projected = entry.projection.buildSnapshot();
+		const projected = entry.projection.buildSnapshot({
+			resolveModelId: (raw) => client.resolveModelDisplayId?.(raw) ?? raw,
+		});
 		const prevWorking = Boolean(liveConv.externalWorking);
 		const nextWorking = projected.isWorking;
 		const workingChanged = prevWorking !== nextWorking;

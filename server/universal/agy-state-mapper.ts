@@ -514,7 +514,7 @@ export class AgyCascadeProjection {
 	/**
 	 * 基于当前累积的有序 CortexStep 构造完整 UiMessage[] 快照（用于外部原生对话实时同步）。
 	 */
-	buildSnapshot(): AgyProjectedSnapshot {
+	buildSnapshot(options?: { resolveModelId?: (rawModelId: string) => string }): AgyProjectedSnapshot {
 		const sortedIndices = [...this.steps.keys()].sort((a, b) => a - b);
 		const messages: UiMessage[] = [];
 		const toolCallNameById = new Map<string, string>();
@@ -594,10 +594,11 @@ export class AgyCascadeProjection {
 				}
 
 				if (content.length > 0) {
-					const model =
+					const rawModel =
 						typeof stepMeta?.generatorModel === "string" && stepMeta.generatorModel
 							? stepMeta.generatorModel
 							: runningModel;
+					const model = rawModel ? (options?.resolveModelId?.(rawModel) ?? rawModel) : undefined;
 					messages.push({
 						id: `agy-live-a-${stepIndex}`,
 						role: "assistant",

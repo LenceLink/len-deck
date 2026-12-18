@@ -280,5 +280,8 @@ describe("AgyConnectClient", () => {
 		const third = await client.getModelConfigData();
 		expect(third.defaultOverrideModelConfig?.modelOrAlias).toEqual({ model: "MODEL_PLACEHOLDER_M532" });
 		expect(fetchImpl).toHaveBeenCalledTimes(2);
+		// 命中缓存后可将内部占位枚举反查为可读 slug
+		expect(client.resolveModelDisplayId("MODEL_PLACEHOLDER_M532")).toBe("neon");
+		expect(client.resolveModelDisplayId("MODEL_PLACEHOLDER_UNKNOWN")).toBe("MODEL_PLACEHOLDER_UNKNOWN");
 	});
 });

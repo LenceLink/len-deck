@@ -747,15 +747,13 @@ describe("AgyNativeDriver", () => {
 
 		const online = await driver.listModels(true);
 		expect(mock.getModelConfigData).toHaveBeenCalledWith({ forceRefresh: true, autoStart: false });
-		expect(online.map((m) => m.id)).toEqual([
-			"default",
-			"MODEL_PLACEHOLDER_M532",
-			"agy/gemini-web/gemini-3.1-pro:high",
-		]);
+		expect(online.map((m) => m.id)).toEqual(["default", "gemini-4-neon-high", "agy/gemini-web/gemini-3.1-pro:high"]);
 		expect(online[1]).toMatchObject({ name: "Gemini 4 Neon (High)", vision: true, discoverySource: "discovered" });
 		expect(online[2]).toMatchObject({ name: "Gateway Pro", discoverySource: "discovered" });
 
-		// setModel 支持 default / agy/<id> / label / MODEL_PLACEHOLDER_*
+		// setModel 支持 default / 动态 slug / agy/<id> / label / MODEL_PLACEHOLDER_*
+		await driver.setModel("gemini-4-neon-high");
+		expect(driver.getSelectedModelOrAlias()).toEqual({ model: "MODEL_PLACEHOLDER_M532" });
 		await driver.setModel("agy/gemini-web/gemini-3.1-pro:high");
 		expect(driver.getSelectedModelOrAlias()).toEqual({ model: "gemini-web/gemini-3.1-pro:high" });
 		await driver.setModel("Gemini 4 Neon (High)");
@@ -800,25 +798,27 @@ describe("AgyNativeDriver", () => {
 		expect(ownership[ownership.length - 1]).toEqual({ sessionId: "cascade-dispose", owned: false });
 	});
 
-	it("setModel 遇到旧版 CLI 模型别名时不透传非法枚举，发消息前刷新在线配置并安全回退服务端默认模型", async () => {
+	it("setModel 动态将 slug 别名映射到真实枚举且回传可读展示名，未知旧别名安全回退默认模型", async () => {
 		const mock = createMockClient();
 		// 首次 setModel 时服务端尚未就绪（offline）
 		mock.getModelConfigData.mockRejectedValueOnce(new Error("shared agy server is not running"));
-		// 发消息前 autoStart 刷新拿到真实在线模型配置
+		// 发消息前 autoStart 刷新拿到真实在线模型配置（含 Claude Sonnet 5.5 (Low) 与默认 Gemini 4 Neon (Medium)）
 		mock.getModelConfigData.mockResolvedValueOnce({
-			clientModelConfigs: [{ label: "Gemini 4 Neon (Medium)", modelOrAlias: { model: "MODEL_PLACEHOLDER_M532" } }],
-			defaultOverrideModelConfig: { modelOrAlias: { model: "MODEL_PLACEHOLDER_M532" } },
+			clientModelConfigs: [
+				{ label: "Gemini 4 Neon (Medium)", modelOrAlias: { model: "MODEL_PLACEHOLDER_M533" } },
+				{ label: "Claude Sonnet 5.5 (Low)", modelOrAlias: { model: "MODEL_PLACEHOLDER_M403" } },
+			],
+			defaultOverrideModelConfig: { modelOrAlias: { model: "MODEL_PLACEHOLDER_M533" } },
 		});
 		const driver = new AgyNativeDriver("/tmp/agy-native-project", { client: mock.client });
 		await driver.createSession();
 
 		await driver.setModel("agy/claude-sonnet-5-5-low");
-		// 绝不把非法枚举字符串写入 selectedModelOrAlias
+		// 离线时绝不把非枚举字符串直接写入 selectedModelOrAlias
 		expect(driver.getSelectedModelOrAlias()).toBeNull();
 
-		const { sink } = createRecordingSink();
+		const { sink, events } = createRecordingSink();
 		const turn = driver.sendPrompt("你好", undefined, sink);
-		// 等待流建立后推送完成帧
 		await vi.waitFor(() => expect(mock.sendCascadeUserMessage).toHaveBeenCalledTimes(1));
 		mock.streams[0].onUpdate({
 			update: {
@@ -842,14 +842,22 @@ describe("AgyNativeDriver", () => {
 		});
 		await turn;
 
+		// 1) 精确命中 Claude Sonnet 5.5 (Low) -> MODEL_PLACEHOLDER_M403
 		expect(mock.sendCascadeUserMessage).toHaveBeenCalledWith(
 			expect.objectContaining({
 				cascadeConfig: {
 					plannerConfig: {
-						requestedModel: { model: "MODEL_PLACEHOLDER_M532" },
+						requestedModel: { model: "MODEL_PLACEHOLDER_M403" },
 					},
 				},
 			}),
 		);
+		// 2) onTurnComplete 回传可读 slug 而非 MODEL_PLACEHOLDER_M403
+		const doneEvent = events.find((e) => e.name === "onTurnComplete");
+		expect(doneEvent?.args?.[0]).toMatchObject({ model: "claude-sonnet-5-5-low" });
+
+		// 3) 未知旧别名仍安全回退服务端默认模型 MODEL_PLACEHOLDER_M533
+		await driver.setModel("agy/unknown-legacy-model");
+		expect(driver.getSelectedModelOrAlias()).toEqual({ model: "MODEL_PLACEHOLDER_M533" });
 	});
 });

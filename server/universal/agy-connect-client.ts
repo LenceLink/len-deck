@@ -202,6 +202,30 @@ export interface AgyConnectClientOptions {
 
 const SERVICE_PREFIX = "/exa.language_server_pb.LanguageServerService";
 const MODEL_CONFIG_CACHE_TTL_MS = 60_000;
+const AGY_MODEL_ENUM_RE = /^MODEL_[A-Z0-9_]+$/;
+
+/** 将服务端模型展示名转为标准 slug（如 "Claude Sonnet 5.5 (Low)" → "claude-sonnet-5-5-low"） */
+export function slugifyAgyModelLabel(label: string): string {
+	return label
+		.trim()
+		.toLowerCase()
+		.replace(/[^a-z0-9]+/g, "-")
+		.replace(/^-+|-+$/g, "");
+}
+
+/** 保留版本号小数点的变体 slug（如 "Gemini 3.8 Flash (Low)" → "gemini-3.8-flash-low"），用于兼容历史别名 */
+export function dotSlugifyAgyModelLabel(label: string): string {
+	return label
+		.trim()
+		.toLowerCase()
+		.replace(/[^a-z0-9.]+/g, "-")
+		.replace(/^-+|-+$/g, "");
+}
+
+/** 判断模型标识是否为 Antigravity 内部 protobuf 占位枚举（如 MODEL_PLACEHOLDER_M532） */
+export function isAgyModelEnumId(rawId: string): boolean {
+	return AGY_MODEL_ENUM_RE.test(rawId.trim());
+}
 
 function isPidAlive(pid: number): boolean {
 	if (!Number.isInteger(pid) || pid <= 0) return false;
@@ -470,6 +494,23 @@ export class AgyConnectClient {
 			this.modelConfigCache = { data, fetchedAt: Date.now() };
 		}
 		return data;
+	}
+
+	/** 将内部占位枚举（如 MODEL_PLACEHOLDER_M403）反查为可读 slug（如 claude-sonnet-5-5-low）；无缓存命中时原样返回 */
+	resolveModelDisplayId(rawModelId: string): string {
+		const trimmed = (rawModelId ?? "").trim();
+		if (!trimmed || !isAgyModelEnumId(trimmed)) return trimmed;
+		const configs = this.modelConfigCache?.data?.clientModelConfigs;
+		if (!Array.isArray(configs)) return trimmed;
+		for (const cfg of configs) {
+			const id = cfg?.modelOrAlias?.model || cfg?.modelOrAlias?.alias;
+			if (id !== trimmed) continue;
+			if (typeof cfg.label === "string" && cfg.label.trim()) {
+				const slug = slugifyAgyModelLabel(cfg.label);
+				if (slug) return slug;
+			}
+		}
+		return trimmed;
 	}
 
 	/** 获取共享 server 上全部轨迹摘要 */
