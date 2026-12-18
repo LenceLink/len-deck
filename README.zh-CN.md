@@ -26,16 +26,21 @@
 | **对话旁的工具。** 浏览和编辑文件、预览改动、打开终端、查看 Git 状态与差异。 | **看得见的协作。** 在画布上串联工作，通过 Bot 群组协调任务，连接远程设备。            |
 | **顺手的工作区。** 可选主题与语言，适配桌面和移动端布局。                    | **按需扩展。** 用 Skills、MCP、插件与 UI 扩展补齐自己的工作流。                       |
 
-## 两条命令开始
+## 从 GitHub 源码安装
 
-需要 **Node.js 22.19.0 或更高版本**。在你的项目目录中运行：
+需要 **Node.js 22.19.0 或更高版本**：
 
 ```bash
-npm install -g len-deck@latest
-len .
+git clone https://github.com/LenceLink/len-deck.git
+cd len-deck
+npm install
+npm run build
+npm link
 ```
 
-`len`、`len-deck` 是等价命令，所有子命令和选项通用。用 `len [目录]` 即可在指定项目目录启动。
+之后在任意项目目录运行 `len .` 即可（`len`、`len-deck` 是等价命令，所有子命令和选项通用；若不执行 `npm link`，可直接运行 `node bin/pi-web-ui.mjs [目录]`）。
+
+> 发布到 npm 后，也可直接使用 `npm install -g len-deck@latest` 安装。
 
 默认打开浏览器，地址为 `http://127.0.0.1:8787`。
 首次使用，在设置中配置模型提供商、凭据与模型，即可开始对话。

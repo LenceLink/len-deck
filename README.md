@@ -26,16 +26,21 @@
 | **Tools beside the conversation.** Browse and edit files, preview changes, open a terminal, and inspect Git status and diffs.       | **Collaboration you can follow.** Connect work on a canvas, coordinate Bot groups, and reach connected devices. |
 | **A workspace that feels like yours.** Choose themes and languages, with layouts for desktop and mobile.                            | **Room to extend.** Add Skills, MCP servers, plugins, and UI extensions as your workflow grows.                 |
 
-## Start in two commands
+## Start from source
 
-Requires **Node.js 22.19.0 or later**. Run these commands from your project directory.
+Requires **Node.js 22.19.0 or later**.
 
 ```bash
-npm install -g len-deck@latest
-len .
+git clone https://github.com/LenceLink/len-deck.git
+cd len-deck
+npm install
+npm run build
+npm link
 ```
 
-`len` and `len-deck` are equivalent commands; all subcommands and options work with each. Use `len [directory]` to start in a project directory.
+Then run `len .` from any project directory (`len` and `len-deck` are equivalent commands; all subcommands and options work with each). Without `npm link`, run `node bin/pi-web-ui.mjs [directory]`.
+
+> Once published to npm, you will also be able to install with `npm install -g len-deck@latest`.
 
 Open `http://127.0.0.1:8787` if the browser does not open automatically.
 In workspace settings, configure a model provider and its credentials, select a model, and send your first task.
