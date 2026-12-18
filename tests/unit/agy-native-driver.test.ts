@@ -3108,7 +3108,7 @@ describe("AgyNativeDriver", () => {
 			}),
 		);
 		const complete = events.find((e) => e.name === "onTurnComplete")?.args[0] as
-			{ usage?: Record<string, unknown>; costUSD?: number } | undefined;
+			{ usage?: Record<string, unknown>; costUSD?: number; contextTokens?: number } | undefined;
 		expect(complete?.usage).toEqual({
 			inputTokens: 120,
 			outputTokens: 30,
@@ -3116,7 +3116,77 @@ describe("AgyNativeDriver", () => {
 			cacheWriteTokens: 0,
 			costUSD: 0.05,
 		});
+		expect(complete?.contextTokens).toBe(160);
 		expect(complete?.costUSD).toBe(0.05);
+	});
+
+	it("多步轮次无 contextWindowUsage 时，onContextUsageUpdate 与 onTurnComplete 上报最新单步 contextTokens 而非多步累加 turnUsage", async () => {
+		const mock = createMockClient();
+		const driver = new AgyNativeDriver("/tmp/agy-native-multistep-ctx", { client: mock.client });
+		await driver.createSession();
+		mock.sendCascadeUserMessage.mockImplementationOnce(async () => {
+			const stream = mock.streams[mock.streams.length - 1];
+			stream.onUpdate(
+				envelope({
+					conversationId: "cascade-new",
+					status: "CASCADE_RUN_STATUS_RUNNING",
+					mainTrajectoryUpdate: {
+						stepsUpdate: {
+							totalLength: 3,
+							indices: [1, 2],
+							steps: [
+								{
+									type: "CORTEX_STEP_TYPE_PLANNER_RESPONSE",
+									plannerResponse: { toolCalls: [{ id: "tc-1", name: "read_file", argumentsJson: "{}" }] },
+								},
+								{
+									type: "CORTEX_STEP_TYPE_PLANNER_RESPONSE",
+									plannerResponse: { response: "done" },
+								},
+							],
+						},
+						generatorMetadatasUpdate: {
+							indices: [0, 1],
+							generatorMetadatas: [
+								{
+									stepIndices: [1],
+									chatModel: {
+										model: "MODEL_X",
+										usage: { inputTokens: "100", outputTokens: "20", cacheReadTokens: "1000" },
+									},
+								},
+								{
+									stepIndices: [2],
+									chatModel: {
+										model: "MODEL_X",
+										usage: { inputTokens: "50", outputTokens: "30", cacheReadTokens: "1100" },
+									},
+								},
+							],
+						},
+					},
+				}),
+			);
+			stream.onUpdate(envelope({ conversationId: "cascade-new", status: "CASCADE_RUN_STATUS_IDLE", fullyIdle: true }));
+			return {};
+		});
+		const contextUpdates: Array<Record<string, unknown>> = [];
+		const { sink, events } = createRecordingSink({
+			onContextUsageUpdate: (u) => contextUpdates.push(u as unknown as Record<string, unknown>),
+		});
+		await driver.sendPrompt("multi-step", undefined, sink);
+
+		// 最新一步上下文为 50 + 1100 = 1150，绝非两步累加的 150 + 2100 = 2250
+		expect(contextUpdates).toContainEqual(expect.objectContaining({ contextTokens: 1150 }));
+		const complete = events.find((e) => e.name === "onTurnComplete")?.args[0] as
+			{ usage?: Record<string, unknown>; contextTokens?: number } | undefined;
+		expect(complete?.contextTokens).toBe(1150);
+		expect(complete?.usage).toEqual({
+			inputTokens: 150,
+			outputTokens: 50,
+			cacheReadTokens: 2100,
+			cacheWriteTokens: 0,
+		});
 	});
 
 	it("applyAgyNativeExternalSnapshot 支持原生 agy-* 子代理会话实时流刷新", () => {

@@ -1213,6 +1213,26 @@ export class AgyNativeDriver extends BaseAgentDriver {
 					turnUsage: liveUsage.turnUsage,
 					stepUsages: liveUsage.stepUsages,
 				};
+				// 若服务端未下发 contextWindowUsage，则用最新单步输入 token 更新当前上下文占用（严禁误用多步累加 turnUsage）
+				if (!contextPayload && !(usage && typeof usage.tokens === "number" && usage.tokens > 0)) {
+					const latestStepTokens =
+						liveUsage.latest.inputTokens + liveUsage.latest.cacheReadTokens + liveUsage.latest.cacheWriteTokens;
+					if (latestStepTokens > 0) {
+						const prevUsage = this.lastContextUsageBySession.get(cascadeId);
+						const nextKey = `${latestStepTokens}|${prevUsage?.contextWindow ?? ""}`;
+						if (prevUsage?.key !== nextKey) {
+							this.lastContextUsageBySession.set(cascadeId, {
+								key: nextKey,
+								tokens: latestStepTokens,
+								...(typeof prevUsage?.contextWindow === "number" ? { contextWindow: prevUsage.contextWindow } : {}),
+							});
+							contextPayload = {
+								contextTokens: latestStepTokens,
+								...(typeof prevUsage?.contextWindow === "number" ? { contextWindow: prevUsage.contextWindow } : {}),
+							};
+						}
+					}
+				}
 			}
 		}
 
@@ -1443,6 +1463,19 @@ export class AgyNativeDriver extends BaseAgentDriver {
 			const finalAfterStepIndex = turnState.userStepIndex ?? turnState.baselineStepWaterline;
 			const finalLiveUsage = projection.getTurnLiveUsage(finalAfterStepIndex);
 			const finalCostUsd = projection.getTurnCostUsd();
+			// 回合收尾显式上报单步上下文占用（优先服务端 contextWindowUsage，否则取最新一步输入 token），
+			// 避免上层在 contextTokens 缺失时退回用多步累加的 turnUsage 覆盖底栏上下文大小。
+			const latestStepContextTokens = finalLiveUsage
+				? finalLiveUsage.latest.inputTokens +
+					finalLiveUsage.latest.cacheReadTokens +
+					finalLiveUsage.latest.cacheWriteTokens
+				: 0;
+			const finalContextTokens =
+				typeof projection.contextUsage?.tokens === "number" && projection.contextUsage.tokens > 0
+					? projection.contextUsage.tokens
+					: latestStepContextTokens > 0
+						? latestStepContextTokens
+						: undefined;
 			const finalUsage =
 				finalLiveUsage || finalCostUsd !== undefined
 					? {
@@ -1459,6 +1492,7 @@ export class AgyNativeDriver extends BaseAgentDriver {
 				model: this.resolveDisplayModelId(turnRequestedModel),
 				sessionId: cascadeId,
 				...(finalUsage ? { usage: finalUsage } : {}),
+				...(finalContextTokens !== undefined ? { contextTokens: finalContextTokens } : {}),
 				...(finalCostUsd !== undefined ? { costUSD: finalCostUsd } : {}),
 				...(turnState.stepError ? { stopReason: "error" } : {}),
 			});
