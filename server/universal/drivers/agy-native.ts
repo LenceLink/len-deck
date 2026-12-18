@@ -1156,9 +1156,18 @@ export class AgyNativeDriver extends BaseAgentDriver {
 
 		if (projection.isRunning()) turn.sawRunning = true;
 
+		// 与 agy-acp 对齐：当存在非 daemon 后台任务且未 fullyIdle 时，正常 IDLE 仅表示等待后台唤醒，
+		// 保持活跃回合与前端停止按钮，直到后台任务结束并完成收尾回复（或异常/取消/手动中止）再结束回合。
+		const isErrorOrCancelStatus = /CANCEL|FAIL|ERROR/.test(projection.status.toUpperCase());
+		const hasActiveForegroundBgTasks =
+			!isErrorOrCancelStatus &&
+			projection.fullyIdle !== true &&
+			projection.getActiveBackgroundTasks().some((t) => t.isDaemon !== true);
+
 		if (
 			(turn.sawRunning || turn.sawActivity || Boolean(turn.stepError)) &&
 			!projection.isRunning() &&
+			!hasActiveForegroundBgTasks &&
 			(this.isTerminalRunStatus(projection.status) || projection.fullyIdle === true)
 		) {
 			turn.reachedTerminal = true;

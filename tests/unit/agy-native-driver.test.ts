@@ -2705,4 +2705,100 @@ describe("AgyNativeDriver", () => {
 			vi.useRealTimers();
 		}
 	});
+
+	it("对齐 agy-acp：存在非 daemon 后台任务且未 fullyIdle 时，IDLE 不提前结束回合；后台任务完成或仅剩 daemon 任务时正常结束", async () => {
+		let emitUpdate: ((env: AgyStateUpdateEnvelope) => void) | null = null;
+		const client = {
+			startCascade: vi.fn().mockResolvedValue("cas-bg-hold-1"),
+			streamAgentState: vi.fn(
+				(_cid: string, onUpdate: (env: AgyStateUpdateEnvelope) => void, opts?: { signal?: AbortSignal }) => {
+					emitUpdate = onUpdate;
+					return new Promise<void>((resolve) => {
+						opts?.signal?.addEventListener("abort", () => resolve(), { once: true });
+					});
+				},
+			),
+			sendCascadeUserMessage: vi.fn().mockResolvedValue(undefined),
+			getModelConfigData: vi.fn().mockResolvedValue({ clientModelConfigs: [] }),
+		} as unknown as AgyConnectClient;
+
+		const driver = new AgyNativeDriver("/tmp/proj", { client });
+		const onTurnComplete = vi.fn();
+		const texts: string[] = [];
+		const sink: AgentEventSink = {
+			onTextDelta: (d) => texts.push(d),
+			onThinkingDelta: vi.fn(),
+			onToolStart: vi.fn(),
+			onToolEnd: vi.fn(),
+			onTurnComplete,
+			onError: vi.fn(),
+		};
+
+		try {
+			const turnPromise = driver.sendPrompt("跑一个后台命令", undefined, sink);
+			await vi.waitFor(() => {
+				expect(client.sendCascadeUserMessage).toHaveBeenCalledTimes(1);
+			});
+
+			// 1) 模型输出正文后进入 IDLE，但非 daemon 后台任务仍在跑且 fullyIdle=false：不得提前结束回合
+			emitUpdate!({
+				update: {
+					conversationId: "cas-bg-hold-1",
+					status: "CASCADE_RUN_STATUS_IDLE",
+					fullyIdle: false,
+					backgroundTasksUpdate: {
+						totalLength: 1,
+						indices: [0],
+						backgroundTasks: [
+							{
+								taskSnapshot: { taskId: "cas-bg-hold-1/task-1", description: "sleep 20", isDaemon: false },
+								step: { status: "CORTEX_STEP_STATUS_RUNNING" },
+							},
+						],
+					},
+					mainTrajectoryUpdate: {
+						stepsUpdate: {
+							totalLength: 1,
+							indices: [0],
+							steps: [{ type: "CORTEX_STEP_TYPE_PLANNER_RESPONSE", plannerResponse: { response: "已转后台" } }],
+						},
+					},
+				},
+			});
+			await Promise.resolve();
+			expect(onTurnComplete).not.toHaveBeenCalled();
+
+			// 2) 后台任务结束（仅剩 daemon 任务）且唤醒输出收尾正文并回到 IDLE：正常结束回合
+			emitUpdate!({
+				update: {
+					conversationId: "cas-bg-hold-1",
+					status: "CASCADE_RUN_STATUS_IDLE",
+					fullyIdle: false,
+					backgroundTasksUpdate: {
+						totalLength: 1,
+						indices: [0],
+						backgroundTasks: [
+							{
+								taskSnapshot: { taskId: "cas-bg-hold-1/daemon-1", description: "dev server", isDaemon: true },
+								step: { status: "CORTEX_STEP_STATUS_RUNNING" },
+							},
+						],
+					},
+					mainTrajectoryUpdate: {
+						stepsUpdate: {
+							totalLength: 2,
+							indices: [1],
+							steps: [{ type: "CORTEX_STEP_TYPE_PLANNER_RESPONSE", plannerResponse: { response: "跑完了" } }],
+						},
+					},
+				},
+			});
+
+			await turnPromise;
+			expect(onTurnComplete).toHaveBeenCalledTimes(1);
+			expect(texts).toEqual(["已转后台", "跑完了"]);
+		} finally {
+			driver.dispose();
+		}
+	});
 });
