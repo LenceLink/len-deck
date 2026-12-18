@@ -95,7 +95,9 @@ export function ModelsTab({
 					>
 						<option value="">{t("settingsDefaultEngineSystem")}</option>
 						{SUPPORTED_ENGINES.map((item) => {
-							const label = t(item.titleKey) !== item.badge ? `${t(item.titleKey)} (${item.badge})` : item.badge;
+							const title = t(item.titleKey);
+							// 标题已包含徽标（如 AGY (原生) 含 AGY）时不再重复追加 (AGY)
+							const label = title === item.badge || title.includes(item.badge) ? title : `${title} (${item.badge})`;
 							return (
 								<option key={item.id} value={item.id}>
 									{label}

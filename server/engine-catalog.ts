@@ -47,7 +47,7 @@ export const ENGINE_CATALOG = {
 	},
 	agy: {
 		id: "agy",
-		name: "Antigravity (原生)",
+		name: "AGY (原生)",
 		packageName: null,
 		cliPackageName: null,
 		acpPackageName: null,
@@ -58,7 +58,7 @@ export const ENGINE_CATALOG = {
 	},
 	"agy-acp": {
 		id: "agy-acp",
-		name: "Antigravity (ACP)",
+		name: "AGY (ACP)",
 		packageName: null,
 		cliPackageName: null,
 		acpPackageName: null,
@@ -69,7 +69,7 @@ export const ENGINE_CATALOG = {
 	},
 	"agy-quick": {
 		id: "agy-quick",
-		name: "Antigravity (极简 · ACP)",
+		name: "AGY (极简 · ACP)",
 		packageName: null,
 		cliPackageName: null,
 		acpPackageName: null,
@@ -80,7 +80,7 @@ export const ENGINE_CATALOG = {
 	},
 	"agy-q": {
 		id: "agy-q",
-		name: "Antigravity (极简 · 原生)",
+		name: "AGY (极简 · 原生)",
 		packageName: null,
 		cliPackageName: null,
 		acpPackageName: null,
