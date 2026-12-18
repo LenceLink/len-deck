@@ -18,6 +18,12 @@ import type {
 } from "../../protocol.js";
 import { describeCliAttachment } from "../../domains/attachments.js";
 import {
+	fetchAgyMagpieModels,
+	getAgyMagpieDualRoute,
+	onAgyMagpieRouteChange,
+	resolveAgyGeminiRoute,
+} from "../../domains/agy-magpie-route.js";
+import {
 	AgyPermissionPreset,
 	type AgyConnectClient,
 	type AgyCustomAgentSpec,
@@ -50,6 +56,7 @@ import {
 	stripAgyEnginePrefix,
 	type AgyUsageData,
 } from "./agy.js";
+import { AgyAcpDriver } from "./agy-acp.js";
 
 export interface AgyNativeDriverOptions {
 	/** 预留给后续 agy-quick 接入的自定义 agent.md 路径 */
@@ -60,6 +67,8 @@ export interface AgyNativeDriverOptions {
 	routeKey?: string;
 	/** 测试注入自定义 AgyConnectClient */
 	client?: AgyConnectClient;
+	/** 测试注入 Magpie 双路委托驱动工厂（默认懒加载 AgyAcpDriver） */
+	createMagpieDelegate?: (cwd: string, options: { agentDir?: string; dataDir?: string }) => AgyAcpDriver;
 	/** 可选驱动接管回调（用于通知 live-bridge 暂停外部旁观写入） */
 	onDriverOwnershipChange?: (sessionId: string, owned: boolean) => void;
 	/** 宿主 agent 目录（用于收集项目级 MCP 配置，与 AgyAcpDriver 对齐） */
@@ -529,7 +538,7 @@ export class AgyNativeDriver extends BaseAgentDriver {
 	/** 10 MiB 以内图片可内联走原生 media.inlineData（与原生 TUI maxSizeForMIME 上限 0xa00000 一致） */
 	readonly maxInlineImageBytes = MAX_INLINE_IMAGE_BYTES;
 	readonly capabilities: AgentCapabilities = {
-		supportsTreeFork: false,
+		supportsTreeFork: true,
 		supportsHistoryEdit: true,
 		supportsToolPromptOverride: false,
 		supportsModelSwitch: true,
@@ -537,12 +546,16 @@ export class AgyNativeDriver extends BaseAgentDriver {
 		supportsAskUser: true,
 		supportsSubagents: true,
 		steerAsQueue: false,
+		systemPromptChannel: "append-flag",
 	};
 
 	private readonly options: AgyNativeDriverOptions;
 	private readonly client: AgyConnectClient;
 	private readonly agentDir?: string;
 	private readonly dataDir?: string;
+	/** Magpie 双路委托驱动（agy server 不支持 --gemini-dir，选中 Magpie 网关模型时懒加载委托至 AgyAcpDriver） */
+	private magpieDelegate: AgyAcpDriver | null = null;
+	private unsubscribeMagpieRoute: (() => void) | null = null;
 	/** 宿主注入的会话级内部 MCP 端点（pi_host） */
 	private internalMcp: InternalMcpEndpoint | null = null;
 	/** 追加到原生系统提示词末尾的自定义指令（走 customAgentSpec.promptSectionCustomization） */
@@ -608,6 +621,36 @@ export class AgyNativeDriver extends BaseAgentDriver {
 		this.agentDir = options.agentDir;
 		this.dataDir = options.dataDir;
 		this.client = options.client ?? getSharedAgyConnectClient(options.routeKey ?? "official");
+		this.unsubscribeMagpieRoute = onAgyMagpieRouteChange(() => {
+			this.slashCommandsCache = null;
+			this.slashCommandsLoaded = false;
+		});
+	}
+
+	/** 判断目标模型（或当前选中模型）是否命中 Magpie 双路网关路由 */
+	private isMagpieRoute(modelId?: string): boolean {
+		const bare = stripAgyEnginePrefix((modelId ?? this.currentModelId ?? "").trim());
+		return Boolean(resolveAgyGeminiRoute(bare).geminiDir);
+	}
+
+	/** 懒加载并同步 Magpie 双路委托驱动（通过 AgyAcpDriver 的 `--gemini-dir .gemini-magpie` 隔离通道执行） */
+	private ensureMagpieDelegate(): AgyAcpDriver {
+		if (!this.magpieDelegate) {
+			const delegate = this.options.createMagpieDelegate
+				? this.options.createMagpieDelegate(this.cwd, { agentDir: this.agentDir, dataDir: this.dataDir })
+				: new AgyAcpDriver(this.cwd, { agentDir: this.agentDir, dataDir: this.dataDir });
+			delegate.setPermissionMode(this.permissionMode);
+			delegate.setThinkingLevel(this.thinkingLevel);
+			if (this.systemPromptAppendix) delegate.setSystemPromptAppendix(this.systemPromptAppendix);
+			if (this.internalMcp && typeof delegate.setInternalMcp === "function") {
+				delegate.setInternalMcp(this.internalMcp);
+			}
+			if (this.sessionTitleListener) {
+				delegate.onSessionTitleUpdate(this.sessionTitleListener);
+			}
+			this.magpieDelegate = delegate;
+		}
+		return this.magpieDelegate;
 	}
 
 	/** 更新当前工作目录：斜杠命令（项目级技能/命令）与 cwd 相关，需清空缓存 */
@@ -616,16 +659,21 @@ export class AgyNativeDriver extends BaseAgentDriver {
 		this.slashCommandsCache = null;
 		this.slashCommandsLoaded = false;
 		this.nativeSlashCommandNames = new Set();
+		this.magpieDelegate?.setCwd(cwd);
 	}
 
 	/** 保存宿主注入的内部 MCP 端点（经 customAgentSpec.mcpServers 透传，不污染全局 MCP） */
 	override setInternalMcp(endpoint: InternalMcpEndpoint | null): void {
 		this.internalMcp = endpoint;
+		if (this.magpieDelegate && typeof this.magpieDelegate.setInternalMcp === "function") {
+			this.magpieDelegate.setInternalMcp(endpoint);
+		}
 	}
 
 	/** 设置追加到原生系统提示词末尾的自定义指令 */
 	override setSystemPromptAppendix(appendix: string): void {
 		this.systemPromptAppendix = (appendix || "").trim();
+		this.magpieDelegate?.setSystemPromptAppendix(this.systemPromptAppendix);
 	}
 
 	/** 构造发往 StartCascade / SendUserCascadeMessage 的 customAgentSpec（无任何内容时返回 undefined） */
@@ -694,11 +742,19 @@ export class AgyNativeDriver extends BaseAgentDriver {
 	override setPermissionMode(mode: string): void {
 		if (!(AGY_PERMISSION_MODES as readonly string[]).includes(mode)) return;
 		this.permissionMode = mode;
+		this.magpieDelegate?.setPermissionMode(mode);
 	}
 
 	// ───────────────────────────── 会话生命周期 ─────────────────────────────
 
 	async createSession(): Promise<string> {
+		if (this.isMagpieRoute()) {
+			const delegate = this.ensureMagpieDelegate();
+			await delegate.setModel(this.currentModelId);
+			const sid = await delegate.createSession();
+			this.activeSessionId = sid;
+			return sid;
+		}
 		const workspaceUri = pathToFileURL(this.cwd).href;
 		const cascadeId = await this.client.startCascade([workspaceUri], {
 			agentPath: this.options.agentPath,
@@ -716,9 +772,14 @@ export class AgyNativeDriver extends BaseAgentDriver {
 	async resumeSession(sessionId: string): Promise<void> {
 		if (!sessionId) {
 			this.activeSessionId = null;
+			await this.magpieDelegate?.resumeSession("");
 			return;
 		}
 		this.activeSessionId = sessionId;
+		if (this.isMagpieRoute()) {
+			await this.ensureMagpieDelegate().resumeSession(sessionId);
+			return;
+		}
 		if (!this.projections.has(sessionId)) {
 			this.projections.set(sessionId, new AgyCascadeProjection(sessionId));
 		}
@@ -726,6 +787,7 @@ export class AgyNativeDriver extends BaseAgentDriver {
 
 	invalidateSession(sessionId: string): void {
 		if (!sessionId) return;
+		this.magpieDelegate?.invalidateSession(sessionId);
 		this.closeSessionStream(sessionId);
 		this.brandNewSessions.delete(sessionId);
 		this.externalWatchedSessions.delete(sessionId);
@@ -745,6 +807,7 @@ export class AgyNativeDriver extends BaseAgentDriver {
 
 	/** 为指定原生 agy 会话预热/维持长驻流，实时感知外部原生 TUI 的新增步骤与耗时 */
 	attachExternalSession(sessionId: string): void {
+		if (this.isMagpieRoute()) return;
 		const cascadeId = (sessionId || "").trim();
 		if (!cascadeId || this.disposed) return;
 		this.externalWatchedSessions.add(cascadeId);
@@ -783,21 +846,31 @@ export class AgyNativeDriver extends BaseAgentDriver {
 	}
 
 	getSessionId(): string | null {
+		if (this.isMagpieRoute() && this.magpieDelegate) {
+			return this.magpieDelegate.getSessionId() ?? this.activeSessionId;
+		}
 		return this.activeSessionId;
 	}
 
 	getActiveSessionId(): string | null {
+		if (this.isMagpieRoute() && this.magpieDelegate) {
+			return this.magpieDelegate.getActiveSessionId() ?? this.activeSessionId;
+		}
 		return this.activeSessionId;
 	}
 
 	/** 同步返回最近一次连接状态（综合活跃长驻流与最近 RPC 健康，不做任何阻塞 I/O） */
 	hasLiveProcess(): boolean {
+		if (this.isMagpieRoute()) {
+			return this.magpieDelegate?.hasLiveProcess() ?? false;
+		}
 		return this.sessionStreams.size > 0 || this.connected;
 	}
 
 	override setThinkingLevel(level: string): void {
 		const normalized = (level || "off").trim().toLowerCase();
 		this.thinkingLevel = normalized || "off";
+		this.magpieDelegate?.setThinkingLevel(this.thinkingLevel);
 	}
 
 	getThinkingLevel(): string {
@@ -1266,6 +1339,17 @@ export class AgyNativeDriver extends BaseAgentDriver {
 	async sendPrompt(prompt: string, attachments: PromptAttachment[] | undefined, sink: AgentEventSink): Promise<void> {
 		if (this.disposed) return;
 		this.aborted = false;
+		if (this.isMagpieRoute()) {
+			const delegate = this.ensureMagpieDelegate();
+			await delegate.setModel(this.currentModelId);
+			if (this.activeSessionId && delegate.getActiveSessionId() !== this.activeSessionId) {
+				await delegate.resumeSession(this.activeSessionId);
+			}
+			await delegate.sendPrompt(prompt, attachments, sink);
+			const nextSid = delegate.getActiveSessionId();
+			if (nextSid) this.activeSessionId = nextSid;
+			return;
+		}
 
 		let cascadeId = this.activeSessionId;
 		if (!cascadeId) {
@@ -1715,6 +1799,9 @@ export class AgyNativeDriver extends BaseAgentDriver {
 		text: string,
 		attachments?: PromptAttachment[],
 	): Promise<{ ok: boolean; reason?: string }> {
+		if (this.isMagpieRoute()) {
+			return this.ensureMagpieDelegate().steerTurn(sessionId || this.activeSessionId || "", text, attachments);
+		}
 		const target = sessionId || this.activeSessionId || "";
 		if (!target) return { ok: false, reason: "缺少 sessionId，无法插队发送" };
 		const turn = this.activeTurn;
@@ -1760,6 +1847,10 @@ export class AgyNativeDriver extends BaseAgentDriver {
 
 	async abort(): Promise<void> {
 		this.aborted = true;
+		if (this.magpieDelegate && this.isMagpieRoute()) {
+			await this.magpieDelegate.abort();
+			return;
+		}
 		const turn = this.activeTurn;
 		const cascadeId = turn?.cascadeId ?? this.activeSessionId;
 		if (turn) {
@@ -1794,6 +1885,9 @@ export class AgyNativeDriver extends BaseAgentDriver {
 		tokensAfter?: number;
 		error?: string;
 	}> {
+		if (this.isMagpieRoute()) {
+			return this.ensureMagpieDelegate().compactSession(instructions);
+		}
 		const cascadeId = this.activeSessionId;
 		if (!cascadeId) return { ok: false, error: "当前会话尚未初始化" };
 		if (this.activeTurn) return { ok: false, error: "当前会话正在生成中，请稍后再压缩" };
@@ -1871,6 +1965,11 @@ export class AgyNativeDriver extends BaseAgentDriver {
 	override async forkSession(sessionId: string, atEntryId?: number): Promise<string> {
 		const sid = typeof sessionId === "string" ? sessionId.trim() : "";
 		if (!sid) return "";
+		if (this.isMagpieRoute()) {
+			const newId = await this.ensureMagpieDelegate().forkSession(sid, atEntryId);
+			if (newId) this.activeSessionId = newId;
+			return newId;
+		}
 		try {
 			const res = await this.client.forkConversation({
 				sourceCascadeId: sid,
@@ -1905,6 +2004,9 @@ export class AgyNativeDriver extends BaseAgentDriver {
 		},
 	): Promise<{ ok: boolean; reason?: string; mutated?: boolean; newSessionId?: string }> {
 		if (!sessionId) return { ok: false, reason: "缺少 sessionId" };
+		if (this.isMagpieRoute()) {
+			return this.ensureMagpieDelegate().revertToTurn(sessionId, options);
+		}
 		const resolved = this.resolveRevertStepIndex(sessionId, options);
 		if (resolved === null) {
 			return {
@@ -2077,7 +2179,12 @@ export class AgyNativeDriver extends BaseAgentDriver {
 		reason?: string,
 	): Promise<boolean> {
 		const entry = this.pendingInteractions.get(requestId);
-		if (!entry || entry.kind !== "approval") return false;
+		if (!entry || entry.kind !== "approval") {
+			if (this.magpieDelegate) {
+				return this.magpieDelegate.respondApproval(requestId, decision, editedParams, reason);
+			}
+			return false;
+		}
 		try {
 			await this.client.handleUserInteraction(entry.cascadeId, {
 				type: "approval",
@@ -2102,7 +2209,12 @@ export class AgyNativeDriver extends BaseAgentDriver {
 		cancelReason?: string,
 	): Promise<boolean> {
 		const entry = this.pendingInteractions.get(requestId);
-		if (!entry || entry.kind !== "question") return false;
+		if (!entry || entry.kind !== "question") {
+			if (this.magpieDelegate) {
+				return this.magpieDelegate.respondQuestion(requestId, answers, cancelled, cancelReason);
+			}
+			return false;
+		}
 		try {
 			await this.client.handleUserInteraction(entry.cascadeId, {
 				type: "question",
@@ -2122,6 +2234,9 @@ export class AgyNativeDriver extends BaseAgentDriver {
 
 	/** 返回原生命令（GetSlashCommands）与本地 /usage 命令列表；失败时静默降级为内置基础命令 */
 	override async getSlashCommands(): Promise<SlashCommandInfo[]> {
+		if (this.isMagpieRoute()) {
+			return this.ensureMagpieDelegate().getSlashCommands();
+		}
 		if (this.slashCommandsCache && this.slashCommandsLoaded) return this.slashCommandsCache;
 		const usageCommand: SlashCommandInfo = {
 			name: "usage",
@@ -2181,9 +2296,12 @@ export class AgyNativeDriver extends BaseAgentDriver {
 	/** 处理本地 /usage 配额查询命令，其余命令返回 false 交给上层/原生流处理 */
 	override async execSlashCommand(
 		name: string,
-		_args: string,
+		args: string,
 		context?: AgyNativeSlashCommandContext,
 	): Promise<boolean> {
+		if (this.isMagpieRoute()) {
+			return this.ensureMagpieDelegate().execSlashCommand(name, args, context);
+		}
 		if (name !== "usage") return false;
 		context?.emitNotice?.("info", "正在查询模型配额，请稍候…", "Fetching model quota...");
 		try {
@@ -2205,6 +2323,9 @@ export class AgyNativeDriver extends BaseAgentDriver {
 
 	/** 声明哪些斜杠命令交给原生流处理（pi 自有命令与 /usage 一律返回 false） */
 	override handlesNativeSlashCommand(name: string): boolean {
+		if (this.isMagpieRoute() && this.magpieDelegate) {
+			return this.magpieDelegate.handlesNativeSlashCommand(name);
+		}
 		if (!name || PI_OWNED_SLASH.has(name)) return false;
 		return this.nativeSlashCommandNames.has(name);
 	}
@@ -2212,6 +2333,9 @@ export class AgyNativeDriver extends BaseAgentDriver {
 	// ───────────────────────────── 模型与标题 ─────────────────────────────
 
 	override getContextWindow(): number | undefined {
+		if (this.isMagpieRoute() && this.magpieDelegate) {
+			return this.magpieDelegate.getContextWindow();
+		}
 		const sid = this.activeSessionId;
 		if (sid) {
 			const usage = this.lastContextUsageBySession.get(sid);
@@ -2238,6 +2362,9 @@ export class AgyNativeDriver extends BaseAgentDriver {
 		signal?: AbortSignal;
 	}): Promise<{ text: string; model: string }> {
 		params.signal?.throwIfAborted?.();
+		if (this.isMagpieRoute(params.model || this.currentModelId)) {
+			return this.ensureMagpieDelegate().runEphemeralPrompt(params);
+		}
 		const askedRaw = (params.model ?? "").trim();
 		const asked = stripAgyEnginePrefix(askedRaw);
 		let modelForRequest: string | undefined;
@@ -2296,7 +2423,29 @@ export class AgyNativeDriver extends BaseAgentDriver {
 		};
 	}
 
+	/** 将 Magpie 网关模型合并到原生模型列表末尾（官方模型优先，按命名空间 ID 去重） */
+	private appendMagpieModels(
+		baseModels: DriverModelInfo[],
+		magpieModels: ReadonlyArray<{ id: string; name: string }>,
+	): DriverModelInfo[] {
+		if (!magpieModels.length) return baseModels;
+		const seen = new Set(baseModels.map((m) => m.id));
+		const merged = [...baseModels];
+		for (const item of magpieModels) {
+			const id = namespacedAgyModelId(this.id, item.id);
+			if (!id || seen.has(id)) continue;
+			seen.add(id);
+			merged.push({
+				id,
+				name: item.name || item.id,
+				discoverySource: "discovered",
+			});
+		}
+		return merged;
+	}
+
 	override async listModels(forceRefresh?: boolean): Promise<DriverModelInfo[]> {
+		const magpiePromise = getAgyMagpieDualRoute() ? fetchAgyMagpieModels().catch(() => []) : Promise.resolve([]);
 		try {
 			const data = await this.client.getModelConfigData({ forceRefresh, autoStart: false });
 			const configs = Array.isArray(data?.clientModelConfigs) ? data.clientModelConfigs : [];
@@ -2323,13 +2472,13 @@ export class AgyNativeDriver extends BaseAgentDriver {
 						discoverySource: "discovered",
 					});
 				}
-				return models;
+				return this.appendMagpieModels(models, await magpiePromise);
 			}
 		} catch {
 			// 共享 agy server 未运行或网络失败：静默回退内置模型列表
 			this.connected = false;
 		}
-		return this.buildFallbackModels();
+		return this.appendMagpieModels(this.buildFallbackModels(), await magpiePromise);
 	}
 
 	/** 缓存模型配置到解析表：label / 动态 slug / 原始 id / 命名空间 id 都能回查到 ModelOrAlias */
@@ -2427,6 +2576,12 @@ export class AgyNativeDriver extends BaseAgentDriver {
 		const bare = stripAgyEnginePrefix(raw);
 		this.currentModelId = raw || DEFAULT_MODEL_ID;
 
+		if (this.isMagpieRoute(raw)) {
+			this.selectedModelOrAlias = null;
+			await this.ensureMagpieDelegate().setModel(raw);
+			return;
+		}
+
 		if (!bare || bare === DEFAULT_MODEL_ID) {
 			this.selectedModelOrAlias = this.defaultModelOrAlias ? { ...this.defaultModelOrAlias } : null;
 			return;
@@ -2497,6 +2652,7 @@ export class AgyNativeDriver extends BaseAgentDriver {
 
 	onSessionTitleUpdate(listener: (sessionId: string, title: string) => void): void {
 		this.sessionTitleListener = listener;
+		this.magpieDelegate?.onSessionTitleUpdate(listener);
 	}
 
 	// ───────────────────────────── 释放 ─────────────────────────────
@@ -2508,6 +2664,10 @@ export class AgyNativeDriver extends BaseAgentDriver {
 	dispose(): void {
 		this.disposed = true;
 		this.aborted = true;
+		this.unsubscribeMagpieRoute?.();
+		this.unsubscribeMagpieRoute = null;
+		this.magpieDelegate?.dispose();
+		this.magpieDelegate = null;
 		const turn = this.activeTurn;
 		if (turn) {
 			turn.aborted = true;

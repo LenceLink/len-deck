@@ -15,6 +15,7 @@ import {
 	type AgyWakeupHost,
 } from "../../server/universal/agy-wakeup-sync.js";
 import { AGY_DEFAULT_MODELS } from "../../server/universal/drivers/agy.js";
+import { getAgyMagpieDualRoute, setAgyMagpieDualRoute } from "../../server/domains/agy-magpie-route.js";
 
 interface StreamCall {
 	conversationId: string;
@@ -2010,5 +2011,93 @@ describe("AgyNativeDriver", () => {
 		expect(conv.messages[3]?.genDurationMs).toBe(1331);
 		expect(conv.messages[3]?.usage?.outputTokens).toBe(120);
 		expect(queueWrite).toHaveBeenCalled();
+	});
+
+	it("能力声明 supportsTreeFork=true / systemPromptChannel=append-flag，且 Magpie 双路模型自动委托给 AgyAcpDriver", async () => {
+		const prevDualRoute = getAgyMagpieDualRoute();
+		const { client } = createMockClient();
+		const delegateMock: any = {
+			setCwd: vi.fn(),
+			setPermissionMode: vi.fn(),
+			setThinkingLevel: vi.fn(),
+			setSystemPromptAppendix: vi.fn(),
+			setInternalMcp: vi.fn(),
+			onSessionTitleUpdate: vi.fn(),
+			setModel: vi.fn().mockResolvedValue(undefined),
+			createSession: vi.fn().mockResolvedValue("magpie-sid-1"),
+			resumeSession: vi.fn().mockResolvedValue(undefined),
+			invalidateSession: vi.fn(),
+			getSessionId: vi.fn(() => "magpie-sid-1"),
+			getActiveSessionId: vi.fn(() => "magpie-sid-1"),
+			hasLiveProcess: vi.fn(() => true),
+			sendPrompt: vi.fn().mockResolvedValue(undefined),
+			steerTurn: vi.fn().mockResolvedValue({ ok: true }),
+			abort: vi.fn().mockResolvedValue(undefined),
+			forkSession: vi.fn().mockResolvedValue("magpie-fork-2"),
+			revertToTurn: vi.fn().mockResolvedValue({ ok: true }),
+			dispose: vi.fn(),
+		};
+		const createMagpieDelegate = vi.fn(() => delegateMock);
+
+		const driver = new AgyNativeDriver("/tmp/proj-magpie", {
+			client,
+			createMagpieDelegate,
+		});
+		expect(driver.capabilities.supportsTreeFork).toBe(true);
+		expect(driver.capabilities.systemPromptChannel).toBe("append-flag");
+
+		try {
+			setAgyMagpieDualRoute(true);
+			driver.setPermissionMode("plan");
+			driver.setThinkingLevel("high");
+			driver.setSystemPromptAppendix("自定义指令");
+
+			// 选中 Magpie 网关模型（含 <provider>/）自动委托，不触碰官方 ConnectRPC
+			await driver.setModel("agy/wb2api/deepseek-v4.1-flash-merge");
+			expect(createMagpieDelegate).toHaveBeenCalledTimes(1);
+			expect(delegateMock.setPermissionMode).toHaveBeenCalledWith("plan");
+			expect(delegateMock.setThinkingLevel).toHaveBeenCalledWith("high");
+			expect(delegateMock.setSystemPromptAppendix).toHaveBeenCalledWith("自定义指令");
+			expect(delegateMock.setModel).toHaveBeenCalledWith("agy/wb2api/deepseek-v4.1-flash-merge");
+
+			const sink: AgentEventSink = {
+				onTextDelta: vi.fn(),
+				onThinkingDelta: vi.fn(),
+				onToolStart: vi.fn(),
+				onToolEnd: vi.fn(),
+				onTurnComplete: vi.fn(),
+				onError: vi.fn(),
+			};
+			await driver.sendPrompt("你好 Magpie", undefined, sink);
+			expect(delegateMock.sendPrompt).toHaveBeenCalledTimes(1);
+			expect(client.startCascade).not.toHaveBeenCalled();
+			expect(client.sendCascadeUserMessage).not.toHaveBeenCalled();
+			expect(driver.getActiveSessionId()).toBe("magpie-sid-1");
+			expect(driver.hasLiveProcess()).toBe(true);
+
+			// 外部旁观在 Magpie 路由下不连官方 cli-server
+			driver.attachExternalSession("magpie-sid-1");
+			expect(client.streamAgentState).not.toHaveBeenCalled();
+
+			const steerRes = await driver.steerTurn("magpie-sid-1", "插话");
+			expect(steerRes).toEqual({ ok: true });
+			expect(delegateMock.steerTurn).toHaveBeenCalledTimes(1);
+
+			const forkId = await driver.forkSession("magpie-sid-1", 2);
+			expect(forkId).toBe("magpie-fork-2");
+			expect(delegateMock.forkSession).toHaveBeenCalledWith("magpie-sid-1", 2);
+
+			const revertRes = await driver.revertToTurn("magpie-fork-2", { messageId: "u-1", userTurnIndex: 0 });
+			expect(revertRes).toEqual({ ok: true });
+			expect(delegateMock.revertToTurn).toHaveBeenCalledTimes(1);
+
+			await driver.abort();
+			expect(delegateMock.abort).toHaveBeenCalledTimes(1);
+
+			driver.dispose();
+			expect(delegateMock.dispose).toHaveBeenCalledTimes(1);
+		} finally {
+			setAgyMagpieDualRoute(prevDualRoute);
+		}
 	});
 });
