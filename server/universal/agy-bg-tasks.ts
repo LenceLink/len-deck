@@ -244,7 +244,12 @@ export function collectLocalAgyBgTasks(host: AgyBgTasksHost): BgServer[] {
 				(host.isConvStreamingLocal(item.origin) || Boolean(host.findStreamingPeer?.(host.cwd, item.origin))),
 			);
 			if (!originStreaming) {
-				const probePath = item.logPath && existsSync(item.logPath) ? item.logPath : otherTranscript;
+				let probePath = otherTranscript;
+				if (item.logPath) {
+					try {
+						if (statSync(item.logPath).isFile()) probePath = item.logPath;
+					} catch {}
+				}
 				try {
 					if (now - statSync(probePath).mtimeMs > AGY_BG_STALE_MS) isDone = true;
 				} catch {
@@ -334,16 +339,28 @@ export function collectLocalAgyBgTasks(host: AgyBgTasksHost): BgServer[] {
 					}
 				}
 				if (line.includes("Tool is running as a background task with task id:")) {
-					const sm = /Tool is running as a background task with task id:\s*([^\s\\r\\n"]+)/i.exec(line);
+					// transcript.jsonl 单行是 JSON 序列化文本（换行写成 \n），优先 JSON.parse 还原真实 content 再匹配，
+					// 避免在字符类里误排字母 r/n 导致把 /root/.../task.log 截断成 "/" 进而按根目录 mtime 误删任务。
+					let contentText = line;
+					let createdAtRaw: string | undefined;
+					try {
+						const parsed = JSON.parse(line) as { content?: unknown; created_at?: unknown };
+						if (typeof parsed.content === "string") contentText = parsed.content;
+						if (typeof parsed.created_at === "string") createdAtRaw = parsed.created_at;
+					} catch {
+						// 残缺 JSON 行回退为将字面 \r/\n 还原成真实换行后再提取
+						contentText = line.replace(/\\r\\n|\\n|\\r/g, "\n");
+					}
+					const sm = /Tool is running as a background task with task id:\s*([^\s\r\n"]+)/i.exec(contentText);
 					const tid = sm?.[1]?.replace(/[.,;\\]+$/, "");
 					if (tid && tid.startsWith(`${targetSid}/task-`)) {
-						if (isAgyOneShotTimerText(line)) {
+						if (isAgyOneShotTimerText(contentText)) {
 							oneShotTimers.add(tid);
 							state.oneShotTimers.add(tid);
 						}
-						const descM = /Task Description:\s*([^\\r\\n"]+)/i.exec(line);
-						const logM = /Task logs are available at:\s*(?:file:\/\/)?([^\s\\r\\n"]+)/i.exec(line);
-						const createdM = /"created_at"\s*:\s*"([^"]+)"/.exec(line);
+						const descM = /Task Description:\s*([^\r\n"]+)/i.exec(contentText);
+						const logM = /Task logs are available at:\s*(?:file:\/\/)?([^\s\r\n"]+)/i.exec(contentText);
+						const createdM = createdAtRaw ? [createdAtRaw, createdAtRaw] : /"created_at"\s*:\s*"([^"]+)"/.exec(line);
 						const since = createdM?.[1] ? Date.parse(createdM[1]) || Date.now() : Date.now();
 						started.set(tid, {
 							taskId: tid,
@@ -369,7 +386,12 @@ export function collectLocalAgyBgTasks(host: AgyBgTasksHost): BgServer[] {
 			for (const [tid, item] of started) {
 				// 非流式运行中的历史会话：若任务日志不存在或超过 10 分钟无更新，视为已结束，同步清理内存态与返回列表
 				if (!isConvStreaming) {
-					const probePath = item.logPath && existsSync(item.logPath) ? item.logPath : transcriptPath;
+					let probePath = transcriptPath;
+					if (item.logPath) {
+						try {
+							if (statSync(item.logPath).isFile()) probePath = item.logPath;
+						} catch {}
+					}
 					try {
 						const mtime = statSync(probePath).mtimeMs;
 						if (now - mtime > AGY_BG_STALE_MS) {

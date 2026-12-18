@@ -171,4 +171,52 @@ describe("agy 后台任务 user force cancellation 清理", () => {
 
 		await svc.disposeAll();
 	});
+
+	it("日志路径和描述含字母 r/n 时完整提取且非流式状态下不会误截断为根目录导致任务消失", async () => {
+		const dir = makeTempDir();
+		const home = makeTempDir();
+		const sid = "sid-rn-path-1";
+		const convId = "conv-rn-path-1";
+		const runDir = join(dir, "root-run-node");
+		mkdirSync(runDir, { recursive: true });
+		const logPath = join(runDir, "task-49.log");
+		writeFileSync(logPath, "running\n");
+		const nowIso = new Date().toISOString();
+		writeTranscript(home, sid, [
+			JSON.stringify({
+				step_index: 49,
+				source: "MODEL",
+				type: "GENERIC",
+				status: "RUNNING",
+				created_at: nowIso,
+				content: `Created At: ${nowIso}\nTool is running as a background task with task id: ${sid}/task-49\nTask Description: sleep 20; echo done\nTask logs are available at: file://${logPath}`,
+			}),
+		]);
+
+		const svc = new UniversalAgentService({ cwd: dir, dataDir: dir, engine: "agy" });
+		const session = (await svc.attach("c1", () => {})) as UniversalSession;
+		const internals = session as unknown as {
+			activeConvId: string | null;
+			conversations: Map<string, Record<string, unknown>>;
+			collectLocalAgyBgTasks(): BgServer[];
+		};
+		internals.activeConvId = convId;
+		internals.conversations.set(convId, {
+			id: convId,
+			title: "BG Test",
+			driverSessionId: sid,
+			messages: [],
+			updatedAt: Date.now(),
+			isEphemeral: false,
+		});
+
+		process.env.HOME = home;
+		const tasks = internals.collectLocalAgyBgTasks();
+		expect(tasks).toHaveLength(1);
+		expect(tasks[0].taskId).toBe(`${sid}/task-49`);
+		expect(tasks[0].name).toBe("sleep 20; echo done");
+		expect(tasks[0].logPath).toBe(logPath);
+
+		await svc.disposeAll();
+	});
 });
