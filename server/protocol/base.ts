@@ -6,6 +6,12 @@ export type ThinkingLevel = "off" | "minimal" | "low" | "medium" | "high" | "xhi
 
 export type QueueMode = "all" | "one-at-a-time";
 
+/** 会话来源：用于全局会话模型区分人工对话、子代理、委派、定时任务与 Bot 私聊（缺省按 "user" 兼容）。 */
+export type ConversationOrigin = "user" | "subagent" | "delegate" | "scheduler" | "bot";
+
+/** 客户端对某个全局会话（Room）的附着权限：rw = 可写可控流，ro = 只读观战。 */
+export type RoomAttachMode = "rw" | "ro";
+
 export type ContextCategory =
 	"systemPrompt" | "memoryFiles" | "tools" | "skills" | "toolResults" | "messages" | "other";
 
@@ -228,6 +234,14 @@ export interface UiTurnDiff {
 export interface UiState {
 	nativeCli?: NativeCliConversation;
 	sharedConversation?: { owner: string; conversationId: string; readOnly?: boolean } | null;
+	/** 当前附着会话的来源（user / subagent / delegate / scheduler / bot）；缺省按 user 兼容。 */
+	origin?: ConversationOrigin;
+	/** 当前客户端对本会话是否只读（ro 附着为 true）；由 Room 附着模式推导。 */
+	readOnly?: boolean;
+	/** 当前视图附着序号（单调递增）：前端据此丢弃旧视图在途帧，服务端在快照/增量中回传。 */
+	viewSeq?: number;
+	/** 当前同屏订阅该会话的客户端数量（用于顶栏提示“当前有 N 个设备同屏”）。 */
+	subscriberCount?: number;
 	clientId: string;
 	cwd: string;
 	sessionId: string;

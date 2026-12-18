@@ -1,7 +1,14 @@
 /** 设置协议域：模型/目标/向导、Provider、对话摘要、预设分享、UI 设置与引擎快照。 */
 import type { NativeCliInheritModel } from "../engine-catalog.js";
 import type { ModelErrorReport } from "../model-error.js";
-import type { EngineId, NativeCliConversation, QueueMode, ThinkingLevel } from "./base.js";
+import type {
+	ConversationOrigin,
+	EngineId,
+	NativeCliConversation,
+	QueueMode,
+	RoomAttachMode,
+	ThinkingLevel,
+} from "./base.js";
 import type {
 	QuickAskTranslateStyle,
 	QuickAskTranslateTarget,
@@ -187,6 +194,12 @@ export interface ConversationSummary {
 	isSubagent: boolean;
 	agentPreset?: string;
 	presetLocked?: boolean;
+	/** 会话来源（user / subagent / delegate / scheduler / bot）；缺省按 user 兼容。 */
+	origin?: ConversationOrigin;
+	/** 该会话的默认附着权限：delegate / scheduler 默认 "ro"，其余默认 "rw"。 */
+	defaultAttachMode?: RoomAttachMode;
+	/** 当前同屏订阅该会话的客户端数量（缺省或 0 表示无人在线附着）。 */
+	subscriberCount?: number;
 	/** 私聊会话绑定的 Bot（普通对话 + Bot 身份）；普通对话/群任务无此字段。 */
 	botId?: string;
 	botName?: string;

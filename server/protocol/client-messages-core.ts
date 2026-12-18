@@ -1,5 +1,5 @@
 /** 客户端消息联合（一）：核心会话与画布类消息。 */
-import type { CommandDef, EngineId, MaterialBlob, NativeCliConfig, PromptAttachment } from "./base.js";
+import type { CommandDef, EngineId, MaterialBlob, NativeCliConfig, PromptAttachment, RoomAttachMode } from "./base.js";
 import type { CanvasGraph, SamplingOverrides } from "./canvas.js";
 import type { UiModelConfigEntry, UiProviderConfig } from "./settings.js";
 
@@ -186,6 +186,20 @@ export type ClientCoreMessage =
 			fresh?: boolean;
 	  }
 	| { type: "open_shared_conversation"; owner: string; id: string; readOnly?: boolean }
+	/** 全局会话模型的统一附着指令：按 roomId / sessionFile / sessionId 附着到目标 Room（旧协议保留兼容）。 */
+	| {
+			type: "attach_conversation";
+			conversationId?: string;
+			sessionFile?: string;
+			sessionId?: string;
+			engine?: EngineId;
+			/** 本次附着的权限模式；缺省取 Room 的 defaultAttachMode。 */
+			mode?: RoomAttachMode;
+			/** 单调递增的视图附着序号，服务端在快照/增量帧中原样回传以淘汰旧视图在途帧。 */
+			viewSeq?: number;
+	  }
+	/** 切换当前客户端对指定 Room 的附着权限（rw ↔ ro）；属 attach 类操作，ro 下不被写门禁拦截。 */
+	| { type: "set_room_mode"; roomId: string; mode: RoomAttachMode }
 	/**
 	 * 打开某次定时任务运行的对话：先按「活会话」只读共享打开（持有方还在、能看实时状态），
 	 * 否则按 sessionFile 打开历史会话（服务重启后仍然可看）。

@@ -1,4 +1,4 @@
-import type { ClientMessage } from "../protocol.js";
+import type { ClientMessage, RoomAttachMode } from "../protocol.js";
 
 /**
  * 后端客户端命令二元归属表（4.3c 宿主命令直通层单源声明）：
@@ -212,6 +212,10 @@ export const CLIENT_COMMAND_ROUTING: Record<ClientMessage["type"], CommandRoutin
 	new_chat: "engine",
 	new_cli_chat: "engine",
 	open_shared_conversation: "engine",
+	/** 全局会话模型统一附着指令（阶段 0 仅定义契约，不改变现有路由行为）。 */
+	attach_conversation: "engine",
+	/** 切换客户端对当前 Room 的附着权限（rw ↔ ro）。 */
+	set_room_mode: "engine",
 	delete_message: "engine",
 	edit_message: "engine",
 	fork_session: "engine",
@@ -290,4 +294,298 @@ export function isEngineLevelCommand(type: ClientMessage["type"]): boolean {
 
 export function isConcurrentHostCommand(type: ClientMessage["type"]): boolean {
 	return CONCURRENT_HOST_READ_COMMANDS.has(type);
+}
+
+/**
+ * 客户端消息的 Room 访问策略（全局会话模型单源门禁）：
+ * - `global`：与当前附着 Room 无关（宿主设置、项目管理、插件、Provider、远程 SSH、画布等）；
+ * - `attach`：切换/新建/附着类指令（更新 clientView 附着目标与 viewSeq，ro 下永不被写门禁拦截）；
+ * - `read`：读取/交互当前 Room（get_state、历史分页、读文件、SCM 查询、审批与提问应答）；
+ * - `write`：写入/控流当前 Room（prompt、abort、改模型、写文件、会话终端输入/resize 等）。
+ */
+export type RoomAccessPolicy = "global" | "attach" | "read" | "write";
+
+/**
+ * 客户端消息 → Room 访问策略的编译期完备表。
+ * 使用 `Record<ClientMessage["type"], RoomAccessPolicy>` 保证新增任何消息类型都必须显式声明策略；
+ * 其中原 `SHARED_OWNER_WRITE_OPS` 覆盖的全部消息类型均为 `"write"`，避免旧只读观战行为回退。
+ */
+export const CLIENT_ROOM_ACCESS: Record<ClientMessage["type"], RoomAccessPolicy> = {
+	// ── 连接与宿主全局设置 ──
+	hello: "global",
+	set_locale: "global",
+	get_settings: "global",
+	set_settings: "global",
+	check_update: "global",
+	check_updates_all: "global",
+	check_plugin_updates: "global",
+	restart_service: "global",
+	switch_engine: "global",
+	check_engines: "global",
+	update_engine: "global",
+	uninstall_engine: "global",
+	install_pi_agent: "global",
+
+	// ── 会话目录与项目管理（宿主级） ──
+	list_sessions: "global",
+	search_sessions: "global",
+	delete_session: "global",
+	rename_session: "global",
+	pin_session: "global",
+	mark_session_read: "global",
+	list_projects: "global",
+	remove_project: "global",
+
+	// ── 文件、目录、沙盒、Worktree 与 SCM ──
+	list_files: "read",
+	search_files: "read",
+	read_file: "read",
+	open_path: "write",
+	write_file: "write",
+	upload_file: "write",
+	file_create: "write",
+	file_rename: "write",
+	file_delete: "write",
+	file_copy: "write",
+	file_reveal: "write",
+	file_open_default: "write",
+	complete_path: "read",
+	make_dir: "write",
+	// ro 观战端禁止修改 room.cwd / 沙盒 / worktree，避免污染另一端的执行环境
+	set_cwd: "write",
+	set_workspace_roots: "write",
+	create_sandbox: "write",
+	reset_sandbox: "write",
+	persist_sandbox: "write",
+	promote_sandbox: "write",
+	diff_sandbox: "global",
+	apply_sandbox_to_source: "write",
+	destroy_sandbox: "write",
+	refresh_worktrees: "global",
+	switch_worktree: "write",
+	remove_worktree: "write",
+	scm_status: "read",
+	scm_history: "read",
+	scm_filediff: "read",
+	// 兼容旧 SHARED_READONLY_ALLOWED_OPS（只读共享视图曾放行 scm_commit，且不在 SHARED_OWNER_WRITE_OPS 内）
+	scm_commit: "read",
+	scm_commitmsg: "write",
+
+	// ── 终端、后台任务与定时任务 ──
+	terminal_create: "write",
+	terminal_cli_paste: "write",
+	terminal_cli_control: "write",
+	terminal_attach: "write",
+	terminal_input: "write",
+	terminal_resize: "write",
+	terminal_kill: "write",
+	rename_terminal: "write",
+	kill_background_server: "global",
+	kill_background_servers: "global",
+	list_bg_servers: "global",
+	project_scripts: "global",
+	start_bg_script: "global",
+	restart_bg_job: "global",
+	set_bg_keep: "global",
+	clean_bg_leftovers: "global",
+	schedule_list: "global",
+	schedule_save: "global",
+	schedule_delete: "global",
+	schedule_run: "global",
+	schedule_toggle: "global",
+	open_scheduled_conversation: "attach",
+	open_bot_chat: "attach",
+
+	// ── 画布（宿主级） ──
+	canvas_list: "global",
+	canvas_load: "global",
+	canvas_save: "global",
+	canvas_delete: "global",
+	canvas_run_all: "global",
+	canvas_run_node: "global",
+	canvas_stop_node: "global",
+	canvas_stop_all: "global",
+	canvas_steer_node: "global",
+	canvas_review_node: "global",
+	canvas_reset_status: "global",
+	canvas_cards: "global",
+	canvas_card_delete: "global",
+	canvas_get_log: "global",
+	canvas_clear_log: "global",
+
+	// ── 审批规则、模板、预设、MCP、Skills 与插件 ──
+	list_commands: "global",
+	save_commands: "write",
+	save_preset: "global",
+	apply_preset: "write",
+	delete_preset: "global",
+	preset_export: "global",
+	preset_import: "global",
+	preset_import_url: "global",
+	preset_catalog: "global",
+	preset_share: "global",
+	save_subagent_template: "global",
+	delete_subagent_template: "global",
+	save_approval_rule: "global",
+	save_approval_rules: "global",
+	delete_approval_rule: "global",
+	reset_builtin_approval_rule: "global",
+	save_mcp_server: "global",
+	delete_mcp_server: "global",
+	toggle_mcp_server: "global",
+	reload_mcp: "global",
+	mcp_oauth_start: "global",
+	mcp_oauth_finish: "global",
+	mcp_oauth_status: "global",
+	mcp_oauth_cancel: "global",
+	install_skill: "global",
+	uninstall_skill: "global",
+	fetch_mcp_market: "global",
+	fetch_skill_market: "global",
+	fetch_skill_content: "global",
+	engine_rules_list: "global",
+	engine_rule_read: "global",
+	engine_rule_save: "global",
+	engine_rule_delete: "global",
+	plugin_message: "global",
+	plugins_reload: "global",
+	plugin_dom_consent: "global",
+	plugin_dom_consent_response: "global",
+	plugin_settings: "global",
+	plugin_catalog_add: "global",
+	plugin_catalog_remove: "global",
+	plugin_catalog_sync: "global",
+	plugin_job: "global",
+	plugin_job_cancel: "global",
+	plugin_install_inspect: "global",
+	plugin_path_response: "global",
+	plugin_path_revoke: "global",
+	plugin_permission_response: "global",
+	plugin_permission_revoke: "global",
+	extensions_reload: "write",
+	extension_inventory: "global",
+
+	// ── Provider / 模型配置与远程 SSH（宿主级） ──
+	set_provider_api_key: "global",
+	provider_oauth_start: "global",
+	provider_oauth_reply: "global",
+	provider_oauth_cancel: "global",
+	list_provider_oauth_flows: "global",
+	provider_oauth_logout: "global",
+	clear_provider_api_key: "global",
+	list_provider_keys: "global",
+	add_provider_key: "global",
+	activate_provider_key: "global",
+	remove_provider_key: "global",
+	list_models_config: "global",
+	reload_models_config: "global",
+	save_model_config: "global",
+	set_model_provider_enabled: "global",
+	delete_model_config: "global",
+	list_providers: "global",
+	fetch_models: "global",
+	test_model_connection: "global",
+	refresh_provider_models: "global",
+	refresh_builtin_models: "global",
+	append_builtin_model: "global",
+	clone_provider: "global",
+	enrich_models: "global",
+	abort_enrich_models: "global",
+	remote_ssh_probe: "global",
+	remote_ssh_trust_host: "global",
+	remote_ssh_trust_host_result: "global",
+	remote_ssh_list_dir: "global",
+	remote_ssh_install_tools: "global",
+	remote_ssh_list_profiles: "global",
+	remote_ssh_delete_profile: "global",
+
+	// ── 引擎级命令（推理、对话执行、模型/思考/权限/原生会话） ──
+	get_commands: "read",
+	prompt: "write",
+	queue_remove: "write",
+	queue_send_now: "write",
+	draft_update: "write",
+	run_command: "write",
+	abort: "write",
+	abort_bash: "write",
+	retry_last: "write",
+	load_earlier_messages: "read",
+	new_chat: "attach",
+	new_cli_chat: "attach",
+	open_shared_conversation: "attach",
+	attach_conversation: "attach",
+	set_room_mode: "attach",
+	delete_message: "write",
+	edit_message: "write",
+	fork_session: "write",
+	rollback_session: "write",
+	revert_turn_files: "write",
+	get_state: "read",
+	get_tool_info: "read",
+	get_tool_prompt: "read",
+	switch_session: "attach",
+	switch_conversation: "attach",
+	take_over_conversation: "attach",
+	peek_elsewhere_question: "read",
+	navigate_question: "read",
+	list_models: "global",
+	set_model: "write",
+	set_default_model: "global",
+	clear_default_model: "global",
+	set_thinking: "write",
+	dialog_response: "write",
+	tui_overlay_input: "write",
+	tui_overlay_resize: "write",
+	tui_overlay_cancel: "write",
+	set_goal: "write",
+	clear_goal: "write",
+	start_goal_wizard: "write",
+	set_goal_prefs: "write",
+	dsh_patches_list: "global",
+	dsh_preset_list: "global",
+	dsh_preset_select: "write",
+	dsh_preset_default: "global",
+	dsh_permission_set: "write",
+	dsh_permission_default: "global",
+	claude_permission_mode: "write",
+	dsh_patches_rescan: "global",
+	dsh_patch_install: "global",
+	dsh_patch_toggle: "global",
+	dsh_patch_delete: "global",
+	dsh_market_fetch: "global",
+	question_answer: "read",
+	tool_approval_response: "read",
+	set_approval_policy: "write",
+	plan_update: "write",
+	plan_step_update: "write",
+	plan_step_delete: "write",
+	plan_step_add: "write",
+	plan_clean_handoff: "write",
+	set_plan_mode: "write",
+	set_delegate_mode: "write",
+	page_response: "write",
+	phone_response: "write",
+	rename_conversation: "write",
+	dismiss_conversation: "write",
+	persist_conversation: "write",
+	pin_conversation: "write",
+	dismiss_finished_subagents: "write",
+	get_compacted_messages: "read",
+};
+
+/** 按消息类型查询 Room 访问策略（单源查表，禁止在别处另写白名单）。 */
+export function classifyRoomAccess(type: ClientMessage["type"]): RoomAccessPolicy {
+	return CLIENT_ROOM_ACCESS[type];
+}
+
+/**
+ * 判断某条客户端消息在给定 Room 附着模式下是否被只读门禁拦截：
+ * - `mode !== "ro"` 一律放行；
+ * - `ownerKind === "client"`（用户自建终端操作）归 ClientView 私有，永不被 Room 只读拦截；
+ * - 其余仅拦截 `CLIENT_ROOM_ACCESS[type] === "write"` 的消息。
+ */
+export function isRoomWriteBlocked(msg: ClientMessage, mode: RoomAttachMode): boolean {
+	if (mode !== "ro") return false;
+	if ("ownerKind" in msg && msg.ownerKind === "client") return false;
+	return CLIENT_ROOM_ACCESS[msg.type] === "write";
 }

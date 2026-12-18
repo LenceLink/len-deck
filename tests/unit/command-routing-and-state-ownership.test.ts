@@ -1,11 +1,16 @@
 import { describe, expect, it } from "vitest";
 import {
 	CLIENT_COMMAND_ROUTING,
+	CLIENT_ROOM_ACCESS,
 	classifyClientCommand,
+	classifyRoomAccess,
 	isConcurrentHostCommand,
 	isEngineLevelCommand,
 	isHostLevelCommand,
+	isRoomWriteBlocked,
 } from "../../server/domains/command-routing.js";
+import { SHARED_OWNER_WRITE_OPS, SHARED_READONLY_ALLOWED_OPS } from "../../server/shared-conversation-dispatch.js";
+import type { ClientMessage } from "../../server/protocol.js";
 import {
 	CHAT_STATE_OWNERSHIP,
 	resetStateForConversationSwitch,
@@ -190,6 +195,99 @@ describe("4.3c command routing & state ownership", () => {
 		expect(switched.questionQueue).toBeNull();
 		expect(switched.sandboxDiff).toBeNull();
 		expect(switched.tuiOverlay).toBeNull();
+	});
+
+	it("CLIENT_ROOM_ACCESS 编译期完备表覆盖全部 CLIENT_COMMAND_ROUTING key 且每项策略合法", () => {
+		expect(Object.keys(CLIENT_ROOM_ACCESS).sort()).toEqual(Object.keys(CLIENT_COMMAND_ROUTING).sort());
+		const valid = new Set(["global", "attach", "read", "write"]);
+		for (const policy of Object.values(CLIENT_ROOM_ACCESS)) {
+			expect(valid.has(policy)).toBe(true);
+		}
+		expect(classifyRoomAccess("prompt")).toBe("write");
+		expect(classifyRoomAccess("set_room_mode")).toBe("attach");
+		expect(classifyRoomAccess("attach_conversation")).toBe("attach");
+		expect(classifyRoomAccess("get_state")).toBe("read");
+		expect(classifyRoomAccess("list_projects")).toBe("global");
+		expect(CLIENT_COMMAND_ROUTING.attach_conversation).toBe("engine");
+		expect(CLIENT_COMMAND_ROUTING.set_room_mode).toBe("engine");
+	});
+
+	it("SHARED_OWNER_WRITE_OPS 全部映射为 write；scm_commit 不在写集合且在只读白名单内（保持 read 兼容）", () => {
+		for (const op of SHARED_OWNER_WRITE_OPS) {
+			expect(CLIENT_ROOM_ACCESS[op], `SHARED_OWNER_WRITE_OPS.${op}`).toBe("write");
+		}
+		// 如实核对：scm_commit 从未在 SHARED_OWNER_WRITE_OPS 内，旧只读共享视图是放行它的
+		expect(SHARED_OWNER_WRITE_OPS.has("scm_commit")).toBe(false);
+		expect(SHARED_READONLY_ALLOWED_OPS.has("scm_commit")).toBe(true);
+		expect(CLIENT_ROOM_ACCESS.scm_commit).toBe("read");
+		// 只读白名单内的其余消息也不应被误判为写
+		for (const op of SHARED_READONLY_ALLOWED_OPS) {
+			expect(CLIENT_ROOM_ACCESS[op], `SHARED_READONLY_ALLOWED_OPS.${op}`).not.toBe("write");
+		}
+	});
+
+	it("isRoomWriteBlocked：ro 拦截写操作、放行 ownerKind=client 终端/attach 类/读与全局，rw 全部放行", () => {
+		const prompt = { type: "prompt", text: "hi" } as ClientMessage;
+		const writeFile = { type: "write_file", path: "a.txt", text: "x" } as ClientMessage;
+		const agentTerminalInput = {
+			type: "terminal_input",
+			terminalId: "t1",
+			data: "ls",
+			ownerKind: "conversation",
+		} as ClientMessage;
+		const clientTerminalInput = {
+			type: "terminal_input",
+			terminalId: "t1",
+			data: "ls",
+			ownerKind: "client",
+		} as ClientMessage;
+		const clientTerminalResize = {
+			type: "terminal_resize",
+			terminalId: "t1",
+			cols: 40,
+			rows: 20,
+			ownerKind: "client",
+		} as ClientMessage;
+		const setRoomMode = { type: "set_room_mode", roomId: "conv_x", mode: "rw" } as ClientMessage;
+		const attach = {
+			type: "attach_conversation",
+			conversationId: "conv_x",
+			mode: "rw",
+			viewSeq: 2,
+		} as ClientMessage;
+		const getState = { type: "get_state" } as ClientMessage;
+		const readFile = { type: "read_file", path: "a.txt" } as ClientMessage;
+		const listProjects = { type: "list_projects" } as ClientMessage;
+
+		// ro：写操作被拦截
+		expect(isRoomWriteBlocked(prompt, "ro")).toBe(true);
+		expect(isRoomWriteBlocked(writeFile, "ro")).toBe(true);
+		expect(isRoomWriteBlocked(agentTerminalInput, "ro")).toBe(true);
+		// ro：用户自建终端（ownerKind=client）归 ClientView，永不被 Room 只读拦截
+		expect(isRoomWriteBlocked(clientTerminalInput, "ro")).toBe(false);
+		expect(isRoomWriteBlocked(clientTerminalResize, "ro")).toBe(false);
+		// ro：attach 类（含 set_room_mode，防死锁）与读/全局操作放行
+		expect(isRoomWriteBlocked(setRoomMode, "ro")).toBe(false);
+		expect(isRoomWriteBlocked(attach, "ro")).toBe(false);
+		expect(isRoomWriteBlocked(getState, "ro")).toBe(false);
+		expect(isRoomWriteBlocked(readFile, "ro")).toBe(false);
+		expect(isRoomWriteBlocked(listProjects, "ro")).toBe(false);
+
+		// rw：全部放行
+		for (const msg of [
+			prompt,
+			writeFile,
+			agentTerminalInput,
+			clientTerminalInput,
+			clientTerminalResize,
+			setRoomMode,
+			attach,
+			getState,
+			readFile,
+			listProjects,
+		]) {
+			expect(isRoomWriteBlocked(msg, "rw"), `${msg.type} in rw`).toBe(false);
+		}
 	});
 
 	it("4.3b 前端 sessions 与 projectSessions 单源同步：切项目 snapshot 优先复用 projectSessions", () => {
