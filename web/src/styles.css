@@ -1824,6 +1824,13 @@
 		font: inherit;
 		font-size: calc(12px * var(--ui-font-scale, 1));
 	}
+	/* 隐藏浏览器原生 search 清除按钮，避免与自定义 .lp-filter-clear 重复显示 */
+	.lp-filter input::-webkit-search-cancel-button,
+	.lp-filter input::-webkit-search-decoration {
+		-webkit-appearance: none;
+		appearance: none;
+		display: none;
+	}
 	.lp-filter-clear {
 		appearance: none;
 		border: 0;
