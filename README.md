@@ -115,7 +115,7 @@ See the [development guide](./docs/development.md) for checks, builds, and contr
 
 ## Repository & Releases
 
-- **Repository:** [len-deck](https://github.com/LenceLink/len-deck)
+- **Repository:** [len-deck](https://git.lence.top/lence/len-deck.git)
 - **Issues:** [Issues](https://github.com/LenceLink/len-deck/issues)
 - **Releases:** [Downloads and release notes](https://github.com/LenceLink/len-deck/releases)
 

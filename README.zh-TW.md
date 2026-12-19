@@ -219,7 +219,7 @@ npm start
 
 ## 儲存庫與聯絡
 
-- [len-deck 儲存庫](https://github.com/LenceLink/len-deck)
+- [len-deck 儲存庫](https://git.lence.top/lence/len-deck.git)
 - [Issues](https://github.com/LenceLink/len-deck/issues)：問題回報與需求建議
 - [Releases](https://github.com/LenceLink/len-deck/releases)：發行版與更新說明
 

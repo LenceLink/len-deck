@@ -115,7 +115,7 @@ npm run dev
 
 ## 仓库与发布
 
-- **代码仓库：**[len-deck](https://github.com/LenceLink/len-deck)
+- **代码仓库：**[len-deck](https://git.lence.top/lence/len-deck.git)
 - **问题反馈：**[Issues](https://github.com/LenceLink/len-deck/issues)
 - **版本更新：**[下载与发布说明](https://github.com/LenceLink/len-deck/releases)
 
