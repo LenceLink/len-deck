@@ -32,7 +32,12 @@ import {
 } from "../markdown-helpers";
 // 保留历史导出入口：既有单测与外部引用从 Markdown 取用纯 helper
 export { isOpenablePathText, linkifyFileMentions, escapeNonMathDollars } from "../markdown-helpers";
-import { getHighlightPlugin, loadHighlightPlugin, subscribeHighlightPlugin } from "../markdown-highlight-loader";
+import {
+	getHighlightLanguages,
+	getHighlightPlugin,
+	loadHighlightPlugin,
+	subscribeHighlightPlugin,
+} from "../markdown-highlight-loader";
 import { getMathRenderer, loadMathRenderer, subscribeMathRenderer } from "../markdown-math-loader";
 import rehypeRaw from "rehype-raw";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
@@ -164,7 +169,19 @@ export const MarkdownBody = memo(function MarkdownBody({
 		if (mathCandidate && !mathRenderer) void loadMathRenderer();
 	}, [mathCandidate, mathRenderer]);
 	const rh = useMemo<PluggableList>(() => {
-		const highlightPlugins: PluggableList = highlight ? [[highlight, { detect: false, ignoreMissing: true }]] : [];
+		const extraLanguages = getHighlightLanguages();
+		const highlightPlugins: PluggableList = highlight
+			? [
+					[
+						highlight,
+						{
+							detect: false,
+							ignoreMissing: true,
+							...(extraLanguages ? { languages: extraLanguages } : {}),
+						},
+					],
+				]
+			: [];
 		const baseRehype: PluggableList =
 			!disableMath && mathRenderer
 				? [[mathRenderer, { strict: false, throwOnError: false }], ...highlightPlugins]

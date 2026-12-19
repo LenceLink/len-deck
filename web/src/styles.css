@@ -26651,10 +26651,15 @@ body.has-wallpaper {
 	color: #cf222e;
 }
 :where([data-color-scheme="light"]) .hljs-title,
-:where([data-color-scheme="light"]) .hljs-title.class_,
-:where([data-color-scheme="light"]) .hljs-title.class_.inherited__,
 :where([data-color-scheme="light"]) .hljs-title.function_ {
 	color: #6639ba;
+}
+:where([data-color-scheme="light"]) .hljs-title.class_,
+:where([data-color-scheme="light"]) .hljs-title.class_.inherited__ {
+	color: #953800;
+}
+:where([data-color-scheme="light"]) .hljs-params {
+	color: #1f2328;
 }
 :where([data-color-scheme="light"]) .hljs-attr,
 :where([data-color-scheme="light"]) .hljs-attribute,

@@ -11,6 +11,7 @@ import {
 	highlightDiffHunkLines,
 	highlightTextToLines,
 	inferHighlightLanguage,
+	loadHighlighter,
 	renderHighlightedDiffLine,
 } from "../../web/src/code-highlight.js";
 
@@ -37,6 +38,17 @@ describe("inferHighlightLanguage", () => {
 		expect(inferHighlightLanguage("E:\\Project\\foo.py")).toBe("python");
 		expect(inferHighlightLanguage("Dockerfile")).toBe("dockerfile");
 		expect(inferHighlightLanguage("Makefile")).toBe("makefile");
+		expect(inferHighlightLanguage("application.properties")).toBe("properties");
+		expect(inferHighlightLanguage("build.gradle")).toBe("gradle");
+		expect(inferHighlightLanguage("Jenkinsfile.groovy")).toBe("groovy");
+		expect(inferHighlightLanguage("Main.scala")).toBe("scala");
+		expect(inferHighlightLanguage("index.jsp")).toBe("java");
+		expect(inferHighlightLanguage("schema.xsd")).toBe("xml");
+		expect(inferHighlightLanguage("service.proto")).toBe("protobuf");
+		expect(inferHighlightLanguage("deploy.ps1")).toBe("powershell");
+		expect(inferHighlightLanguage("start.bat")).toBe("dos");
+		expect(inferHighlightLanguage("site.nginx")).toBe("nginx");
+		expect(inferHighlightLanguage("api.http")).toBe("http");
 	});
 
 	it("未知扩展名或无扩展名返回 null", () => {
@@ -70,6 +82,31 @@ describe("highlightTextToLines", () => {
 		expect(flattenClasses(lines![3])).toContain("hljs-comment");
 		expect(flattenClasses(lines![4])).toContain("hljs-comment");
 		expect(flattenClasses(lines![5])).toContain("hljs-keyword");
+	});
+
+	it("loadHighlighter 会注册 common 之外的补充语言（dockerfile / properties / gradle）", async () => {
+		const loadedHljs = await loadHighlighter();
+		const dockerLines = highlightTextToLines(loadedHljs, "FROM node:22-alpine\nRUN npm ci", "Dockerfile", 2);
+		expect(dockerLines).not.toBeNull();
+		expect(flattenClasses(dockerLines![0])).toContain("hljs-keyword");
+
+		const propLines = highlightTextToLines(
+			loadedHljs,
+			"server.port=8080\nspring.application.name=demo",
+			"application.properties",
+			2,
+		);
+		expect(propLines).not.toBeNull();
+		expect(flattenClasses(propLines![0])).toContain("hljs-attr");
+
+		const gradleLines = highlightTextToLines(
+			loadedHljs,
+			"dependencies {\n    implementation 'com.google.guava:guava:33.0.0'\n}",
+			"build.gradle",
+			3,
+		);
+		expect(gradleLines).not.toBeNull();
+		expect(flattenClasses(gradleLines![1])).toContain("hljs-string");
 	});
 
 	it("未知语言或行数不匹配时返回 null 回退纯文本", () => {

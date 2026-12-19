@@ -1,3 +1,4 @@
+import type { LanguageFn } from "highlight.js";
 import { cloneElement, createElement, isValidElement, useEffect, useState, type ReactNode } from "react";
 import { splitCodeLines } from "./code-lines";
 
@@ -10,11 +11,46 @@ export const MAX_HIGHLIGHT_LINE_LENGTH = 8000;
 
 interface HljsLike {
 	getLanguage(name: string): unknown;
+	registerLanguage(name: string, language: LanguageFn): void;
 	highlight(code: string, options: { language: string; ignoreIllegals?: boolean }): { value: string };
 }
 
+/** 补充注册到 highlight.js/lib/common 之外的常用语言（优先补齐 Java 生态与容器/脚本语言） */
+const EXTRA_LANGUAGE_LOADERS: Record<string, () => Promise<{ default: LanguageFn }>> = {
+	properties: () => import("highlight.js/lib/languages/properties"),
+	gradle: () => import("highlight.js/lib/languages/gradle"),
+	groovy: () => import("highlight.js/lib/languages/groovy"),
+	dockerfile: () => import("highlight.js/lib/languages/dockerfile"),
+	scala: () => import("highlight.js/lib/languages/scala"),
+	protobuf: () => import("highlight.js/lib/languages/protobuf"),
+	powershell: () => import("highlight.js/lib/languages/powershell"),
+	dos: () => import("highlight.js/lib/languages/dos"),
+	nginx: () => import("highlight.js/lib/languages/nginx"),
+	http: () => import("highlight.js/lib/languages/http"),
+};
+
 let hljsPromise: Promise<HljsLike> | null = null;
 let cachedHljs: HljsLike | null = null;
+let extraLangsPromise: Promise<Record<string, LanguageFn>> | null = null;
+
+/** 按需异步加载 common 之外的补充语言定义（供文件预览与 rehype-highlight 共用） */
+export function loadExtraHighlightLanguages(): Promise<Record<string, LanguageFn>> {
+	if (!extraLangsPromise) {
+		const entries = Object.entries(EXTRA_LANGUAGE_LOADERS);
+		extraLangsPromise = Promise.all(
+			entries.map(async ([name, loader]) => {
+				const mod = await loader();
+				return [name, mod.default] as const;
+			}),
+		)
+			.then((pairs) => Object.fromEntries(pairs))
+			.catch((err) => {
+				extraLangsPromise = null;
+				throw err;
+			});
+	}
+	return extraLangsPromise;
+}
 
 /** 按文件名推断 highlight.js 语言标识（仅列 common 子集常用语言） */
 const EXT_TO_LANG: Record<string, string> = {
@@ -27,6 +63,12 @@ const EXT_TO_LANG: Record<string, string> = {
 	cts: "typescript",
 	tsx: "typescript",
 	java: "java",
+	jsp: "java",
+	properties: "properties",
+	gradle: "gradle",
+	groovy: "groovy",
+	scala: "scala",
+	sc: "scala",
 	py: "python",
 	pyw: "python",
 	go: "go",
@@ -55,6 +97,11 @@ const EXT_TO_LANG: Record<string, string> = {
 	yml: "yaml",
 	yaml: "yaml",
 	xml: "xml",
+	xsd: "xml",
+	xsl: "xml",
+	xslt: "xml",
+	wsdl: "xml",
+	pom: "xml",
 	svg: "xml",
 	html: "xml",
 	htm: "xml",
@@ -72,6 +119,13 @@ const EXT_TO_LANG: Record<string, string> = {
 	makefile: "makefile",
 	mk: "makefile",
 	dockerfile: "dockerfile",
+	proto: "protobuf",
+	ps1: "powershell",
+	psm1: "powershell",
+	bat: "dos",
+	cmd: "dos",
+	nginx: "nginx",
+	http: "http",
 	pl: "perl",
 	pm: "perl",
 	r: "r",
@@ -118,13 +172,16 @@ export function canHighlightText(text: string, lineCount: number): boolean {
 	return true;
 }
 
-/** 异步加载 highlight.js/lib/common；复用同一个 pending Promise */
+/** 异步加载 highlight.js/lib/common 并注册补充语言；复用同一个 pending Promise */
 export function loadHighlighter(): Promise<HljsLike> {
 	if (cachedHljs) return Promise.resolve(cachedHljs);
 	if (!hljsPromise) {
-		hljsPromise = import("highlight.js/lib/common")
-			.then((mod) => {
+		hljsPromise = Promise.all([import("highlight.js/lib/common"), loadExtraHighlightLanguages()])
+			.then(([mod, extraLangs]) => {
 				const hljs = (mod.default ?? mod) as HljsLike;
+				for (const [name, fn] of Object.entries(extraLangs)) {
+					if (!hljs.getLanguage(name)) hljs.registerLanguage(name, fn);
+				}
 				cachedHljs = hljs;
 				return hljs;
 			})

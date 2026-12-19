@@ -93,6 +93,12 @@ describe("MarkdownBody rawHtml — HTML 渲染", () => {
 		expect(block).toContain("<pre");
 		expect(block).toContain("hljs");
 		expect(block).toContain("<code");
+
+		const props = render("```properties\nserver.port=8080\n```");
+		expect(props).toContain("hljs-attr");
+
+		const docker = render("```dockerfile\nFROM node:22\n```");
+		expect(docker).toContain("hljs-keyword");
 	});
 
 	it("rawHtml=true：链接渲染", () => {
