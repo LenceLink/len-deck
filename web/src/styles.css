@@ -26733,3 +26733,17 @@ body.has-wallpaper {
 	color: #82071e;
 	background-color: #ffebe9;
 }
+
+/* 触屏输入态下屏蔽顶栏非激活/非展开按钮的残留 :hover 底色，兼容误报 hover/pointer 媒体查询的手机浏览器 */
+html.touch-ui
+	.topbar
+	button:not(.active):not([aria-selected="true"]):not([aria-expanded="true"]):not(.win-ctrl-close):hover,
+html.touch-ui .topbar a.chip:not(.active):not([aria-selected="true"]):hover,
+html.touch-ui .topbar [role="button"]:not(.active):not([aria-selected="true"]):not([aria-expanded="true"]):hover,
+html.touch-ui .topbar .chip:not(.active):not([aria-selected="true"]):not([aria-expanded="true"]):hover,
+html.touch-ui .topbar .bar-item:not(.active):not([aria-selected="true"]):not([aria-expanded="true"]):hover,
+html.touch-ui .topbar .tb-tab:not(.active):not([aria-selected="true"]):not([aria-expanded="true"]):hover,
+html.touch-ui .topbar .plugin-topbar-item:not(.active):not([aria-selected="true"]):not([aria-expanded="true"]):hover {
+	background: transparent;
+	border-color: transparent;
+}

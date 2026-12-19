@@ -187,6 +187,23 @@ function installMobileBackgroundBlur() {
 }
 installMobileBackgroundBlur();
 
+// 根据真实触屏输入动态标记 html.touch-ui，避免部分手机浏览器误报 hover/pointer 媒体查询导致点击后残留悬停底色
+function installTouchHoverClass() {
+	const root = document.documentElement;
+	if (window.matchMedia?.("(pointer: coarse)")?.matches || isMobileRuntime()) {
+		root.classList.add("touch-ui");
+	}
+	document.addEventListener(
+		"pointerdown",
+		(e) => {
+			if (e.pointerType === "touch") root.classList.add("touch-ui");
+			else if (e.pointerType === "mouse") root.classList.remove("touch-ui");
+		},
+		{ capture: true, passive: true },
+	);
+}
+installTouchHoverClass();
+
 // 启动时从 localStorage 恢复聊天字号与界面字号缩放，避免首屏闪回默认字号
 try {
 	const chatFontSize = Number(localStorage.getItem("pi-web-ui:chat-font-size"));
