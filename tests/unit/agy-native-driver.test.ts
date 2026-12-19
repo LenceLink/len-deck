@@ -869,6 +869,93 @@ describe("AgyNativeDriver", () => {
 		await turnPromise;
 	});
 
+	it("提问步骤与 planner 步骤共享 toolCallId 时，应答/取消回传等待步骤自身的 stepIndex", async () => {
+		const mock = createMockClient();
+		const driver = new AgyNativeDriver("/tmp/agy-native-project", { client: mock.client });
+		await driver.resumeSession("cascade-question-step");
+
+		const questionRequests: Array<{ requestId: string }> = [];
+		const { sink } = createRecordingSink({
+			supportsQuestion: true,
+			onQuestionRequest: (requestId) => questionRequests.push({ requestId }),
+		});
+
+		const waitingStep = {
+			type: "CORTEX_STEP_TYPE_ASK_USER_QUESTION",
+			status: "CORTEX_STEP_STATUS_WAITING",
+			metadata: { toolCall: { id: "tc-ask-1", name: "ask_question" } },
+			requestedInteraction: {
+				askQuestion: {
+					questions: [{ id: "q1", question: "继续执行？", options: [{ id: "opt-yes", label: "继续" }] }],
+				},
+			},
+		};
+
+		mock.sendCascadeUserMessage.mockImplementation(async () => {
+			const stream = mock.streams[0];
+			stream.onUpdate(
+				envelope({ conversationId: "cascade-question-step", status: "CASCADE_RUN_STATUS_RUNNING", fullyIdle: false }),
+			);
+			stream.onUpdate(
+				envelope({
+					conversationId: "cascade-question-step",
+					status: "CASCADE_RUN_STATUS_RUNNING",
+					mainTrajectoryUpdate: {
+						stepsUpdate: {
+							totalLength: 2,
+							indices: [0, 1],
+							steps: [
+								{
+									type: "CORTEX_STEP_TYPE_PLANNER_RESPONSE",
+									plannerResponse: {
+										toolCalls: [{ id: "tc-ask-1", name: "ask_question" }],
+									},
+								},
+								waitingStep,
+							],
+						},
+						// 服务端 waitingSteps 对象不带显式 stepIndex，本地下标 0 不等于轨迹真实步骤索引 1
+						waitingSteps: [waitingStep],
+					},
+				}),
+			);
+			return {};
+		});
+
+		const turnPromise = driver.sendPrompt("跑一下", undefined, sink);
+		mock.streams[0].onUpdate(
+			envelope({
+				conversationId: "cascade-question-step",
+				status: "CASCADE_RUN_STATUS_IDLE",
+				fullyIdle: true,
+				mainTrajectoryUpdate: { stepsUpdate: { indices: [], totalLength: 0, steps: [] } },
+			}),
+		);
+		await new Promise((r) => setTimeout(r, 20));
+
+		expect(questionRequests).toHaveLength(1);
+		const cancelled = await driver.respondQuestion(questionRequests[0].requestId, [], true);
+		expect(cancelled).toBe(true);
+		expect(mock.handleUserInteraction).toHaveBeenLastCalledWith(
+			"cascade-question-step",
+			expect.objectContaining({
+				trajectoryId: "cascade-question-step",
+				stepIndex: 1,
+				askQuestion: { cancelled: true },
+			}),
+		);
+
+		mock.streams[0].onUpdate(
+			envelope({
+				conversationId: "cascade-question-step",
+				status: "CASCADE_RUN_STATUS_IDLE",
+				fullyIdle: true,
+				mainTrajectoryUpdate: { waitingSteps: [] },
+			}),
+		);
+		await turnPromise;
+	});
+
 	it("续聊首帧若仅为纯状态心跳帧，不会提前消耗快进标记，后续基线历史不会被重放给 sink", async () => {
 		const mock = createMockClient();
 		const driver = new AgyNativeDriver("/tmp/agy-native-project", { client: mock.client });

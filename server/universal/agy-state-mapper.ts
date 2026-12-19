@@ -515,9 +515,18 @@ export class AgyCascadeProjection {
 		return this.steps.get(stepIndex);
 	}
 
-	/** 按 toolCallId 反查最近匹配的 stepIndex */
+	/** 按 toolCallId 反查最近匹配的 stepIndex；优先命中真正等待交互的步骤（而非 planner 发起调用的步骤） */
 	findStepIndexByToolCallId(toolCallId: string): number | undefined {
 		if (!toolCallId) return undefined;
+		// agy 原生轨迹中，planner 步骤（含 toolCalls）与真正等待用户交互的步骤是两步且共享同一 toolCallId；
+		// 交互应答必须回传等待步骤自身的 stepIndex，否则 HandleCascadeUserInteraction 会报 input not registered
+		for (const [stepIndex, step] of this.steps.entries()) {
+			const ref = extractStepToolCallRef(step);
+			if (ref.toolCallId !== toolCallId) continue;
+			const status = typeof step.status === "string" ? step.status.toUpperCase() : "";
+			const hasInteraction = Boolean(step.requestedInteraction && typeof step.requestedInteraction === "object");
+			if (hasInteraction || status.includes("WAITING")) return stepIndex;
+		}
 		const mapped = this.startedToolCallStep.get(toolCallId) ?? this.finishedToolCallStep.get(toolCallId);
 		if (mapped !== undefined) return mapped;
 		for (const [stepIndex, step] of this.steps.entries()) {
