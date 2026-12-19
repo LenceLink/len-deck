@@ -9,17 +9,11 @@ export function HoverDetail({
 	enabled = true,
 	className,
 	children,
-	hover = true,
-	tapToggle = false,
 }: {
 	anchorRef: RefObject<HTMLElement | null>;
 	enabled?: boolean;
 	className?: string;
 	children: ReactNode;
-	/** 是否响应悬停/焦点（触屏可设为 false，改用点击切换）。 */
-	hover?: boolean;
-	/** 点击锚点切换浮层并阻止冒泡；点击外部或按 Esc 关闭（手机无悬停时用）。 */
-	tapToggle?: boolean;
 }) {
 	const bubbleRef = useRef<HTMLDivElement>(null);
 	const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -46,63 +40,27 @@ export function HoverDetail({
 		}
 		const a = anchorRef.current;
 		if (!a) return;
-		const cleanups: Array<() => void> = [];
-		if (hover) {
-			const enter = () => {
-				cancelClose();
-				setOpen(true);
-			};
-			const leave = (e: MouseEvent) => {
-				const rt = e.relatedTarget as Node | null;
-				if (rt && bubbleRef.current?.contains(rt)) return;
-				scheduleClose();
-			};
-			a.addEventListener("mouseenter", enter);
-			a.addEventListener("mouseleave", leave);
-			a.addEventListener("focus", enter);
-			a.addEventListener("blur", scheduleClose);
-			cleanups.push(() => {
-				a.removeEventListener("mouseenter", enter);
-				a.removeEventListener("mouseleave", leave);
-				a.removeEventListener("focus", enter);
-				a.removeEventListener("blur", scheduleClose);
-			});
-		}
-		if (tapToggle) {
-			const toggle = (e: MouseEvent) => {
-				// 描述文本常嵌在外层卡片按钮内，阻止冒泡避免点击时误触发卡片选择
-				e.stopPropagation();
-				cancelClose();
-				setOpen((v) => !v);
-			};
-			a.addEventListener("click", toggle);
-			cleanups.push(() => a.removeEventListener("click", toggle));
-		}
+		const enter = () => {
+			cancelClose();
+			setOpen(true);
+		};
+		const leave = (e: MouseEvent) => {
+			const rt = e.relatedTarget as Node | null;
+			if (rt && bubbleRef.current?.contains(rt)) return;
+			scheduleClose();
+		};
+		a.addEventListener("mouseenter", enter);
+		a.addEventListener("mouseleave", leave);
+		a.addEventListener("focus", enter);
+		a.addEventListener("blur", scheduleClose);
 		return () => {
 			cancelClose();
-			cleanups.forEach((fn) => fn());
+			a.removeEventListener("mouseenter", enter);
+			a.removeEventListener("mouseleave", leave);
+			a.removeEventListener("focus", enter);
+			a.removeEventListener("blur", scheduleClose);
 		};
-	}, [anchorRef, enabled, hover, tapToggle, cancelClose, scheduleClose]);
-
-	useEffect(() => {
-		if (!open || !tapToggle) return;
-		const a = anchorRef.current;
-		const onPointerDown = (e: Event) => {
-			const target = e.target as Node | null;
-			if (!target) return;
-			if (a?.contains(target) || bubbleRef.current?.contains(target)) return;
-			setOpen(false);
-		};
-		const onKeyDown = (e: KeyboardEvent) => {
-			if (e.key === "Escape") setOpen(false);
-		};
-		document.addEventListener("pointerdown", onPointerDown, true);
-		document.addEventListener("keydown", onKeyDown);
-		return () => {
-			document.removeEventListener("pointerdown", onPointerDown, true);
-			document.removeEventListener("keydown", onKeyDown);
-		};
-	}, [open, tapToggle, anchorRef]);
+	}, [anchorRef, enabled, cancelClose, scheduleClose]);
 
 	useLayoutEffect(() => {
 		if (!open) return;
