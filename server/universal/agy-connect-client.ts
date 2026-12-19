@@ -16,6 +16,8 @@ import { spawnChild } from "../spawn-child.js";
 export const MAX_CONNECT_FRAME_BYTES = 128 * 1024 * 1024;
 /** Unary RPC 默认超时（毫秒），防止服务端半开连接或卡死时调用永久挂起 */
 const DEFAULT_UNARY_TIMEOUT_MS = 15_000;
+/** 带媒体附件的 SendUserCascadeMessage 超时（毫秒），兼容视频等媒体同步生成摘要耗时 */
+const SEND_MEDIA_MESSAGE_TIMEOUT_MS = 120_000;
 /** 取消调用的短超时（毫秒），避免用户点击停止时阻塞 abortPromise */
 const CANCEL_INVOCATION_TIMEOUT_MS = 5_000;
 /** ConnectRPC 订阅者 ID 递增序列号，防同毫秒内双源建流碰撞 */
@@ -677,8 +679,8 @@ export class AgyConnectClient {
 				signal: effectiveSignal,
 			});
 		} catch (err) {
-			// 调用方主动 abort 不代表共享服务端失效，不应误清服务端与模型缓存
-			if (!options?.signal?.aborted) {
+			// 调用方主动 abort 或请求自身超时不代表共享服务端失效，不应误清服务端与模型缓存
+			if (!options?.signal?.aborted && !timeoutSignal?.aborted) {
 				this.invalidateServerCache();
 			}
 			throw new AgyConnectError(method, redactSecret((err as Error).message, meta.csrfToken));
@@ -845,7 +847,8 @@ export class AgyConnectClient {
 		cascadeConfig.plannerConfig = plannerConfig;
 		body.cascadeConfig = cascadeConfig;
 
-		return this.unary("SendUserCascadeMessage", body, { autoStart: true });
+		const timeoutMs = req.media && req.media.length > 0 ? SEND_MEDIA_MESSAGE_TIMEOUT_MS : DEFAULT_UNARY_TIMEOUT_MS;
+		return this.unary("SendUserCascadeMessage", body, { autoStart: true, timeoutMs });
 	}
 
 	/** 获取服务端原生斜杠命令与技能列表（必须携带 requestedModel，否则服务端报 500） */

@@ -478,6 +478,55 @@ describe("AgyConnectClient", () => {
 		expect(cleanBody).not.toHaveProperty("customAgentSpec");
 	});
 
+	it("sendCascadeUserMessage：带 media 使用 120s 超时，无 media 维持 15s 默认超时", async () => {
+		const meta = await writeMeta();
+		const timeoutSpy = vi.spyOn(AbortSignal, "timeout");
+		const fetchImpl = vi.fn(async () => new Response(JSON.stringify({}), { status: 200 }));
+		const client = new AgyConnectClient({ cliServerMetaPath: meta, fetchImpl: fetchImpl as unknown as typeof fetch });
+		try {
+			await client.sendCascadeUserMessage({
+				cascadeId: "c-1",
+				items: [{ text: "video" }],
+				media: [{ mimeType: "video/mp4", inlineData: "AAAA" }],
+				cascadeConfig: { plannerConfig: { requestedModel: { model: "MODEL_X" } } },
+			});
+			expect(timeoutSpy).toHaveBeenLastCalledWith(120_000);
+
+			await client.sendCascadeUserMessage({
+				cascadeId: "c-1",
+				items: [{ text: "plain" }],
+				cascadeConfig: { plannerConfig: { requestedModel: { model: "MODEL_X" } } },
+			});
+			expect(timeoutSpy).toHaveBeenLastCalledWith(15_000);
+		} finally {
+			timeoutSpy.mockRestore();
+		}
+	});
+
+	it("unary：自身 timeoutSignal 超时不误清服务端与模型缓存", async () => {
+		const meta = await writeMeta();
+		const fetchImpl = vi.fn((_url: string, init?: RequestInit) => {
+			return new Promise<Response>((_resolve, reject) => {
+				const signal = init?.signal;
+				if (!signal) {
+					reject(new Error("missing signal"));
+					return;
+				}
+				signal.addEventListener(
+					"abort",
+					() => reject(signal.reason ?? new Error("The operation was aborted due to timeout")),
+					{ once: true },
+				);
+			});
+		});
+		const client = new AgyConnectClient({ cliServerMetaPath: meta, fetchImpl: fetchImpl as unknown as typeof fetch });
+		const invalidateSpy = vi.spyOn(client, "invalidateServerCache");
+		await expect(client.unary("SendUserCascadeMessage", {}, { autoStart: true, timeoutMs: 20 })).rejects.toThrow(
+			/timeout|aborted/i,
+		);
+		expect(invalidateSpy).not.toHaveBeenCalled();
+	});
+
 	it("getModelConfigData：规范化 supportedMimeTypes 与 contextWindow（兼容 maxContextTokens/contextWindow/maxTokens），缺失不伪造", async () => {
 		const meta = await writeMeta();
 		const fetchImpl = vi.fn(
