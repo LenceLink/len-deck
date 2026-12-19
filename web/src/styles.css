@@ -7674,8 +7674,7 @@
 	.topbar .dropdown.open > .bar-item,
 	.topbar .dropdown.open > button,
 	.topbar button[aria-expanded="true"],
-	.topbar .topbar-flow button[aria-expanded="true"],
-	.topbar .plugin-topbar-more button[aria-expanded="true"] {
+	.topbar .topbar-flow button[aria-expanded="true"] {
 		background: var(--accent-soft);
 		border-color: transparent;
 		color: var(--accent);
@@ -7692,8 +7691,7 @@
 	.topbar .dropdown.open > .bar-item:hover,
 	.topbar .dropdown.open > button:hover,
 	.topbar button[aria-expanded="true"]:hover,
-	.topbar .topbar-flow button[aria-expanded="true"]:hover,
-	.topbar .plugin-topbar-more button[aria-expanded="true"]:hover {
+	.topbar .topbar-flow button[aria-expanded="true"]:hover {
 		background: var(--accent-soft);
 		border-color: transparent;
 		color: var(--accent);
