@@ -58,6 +58,7 @@ export type AgyProjectionDelta =
 	| { type: "tool_start"; stepIndex: number; toolCallId: string; toolName: string; args: Record<string, unknown> }
 	| { type: "tool_end"; stepIndex: number; toolCallId: string; toolName: string; resultText: string; isError: boolean }
 	| { type: "external_user_message"; stepIndex: number; clientMessageId?: string; text: string; timestamp?: number }
+	| { type: "local_steer_ack"; stepIndex: number; clientMessageId?: string; text: string; timestamp?: number }
 	| { type: "hook_event"; stepIndex: number; event: string; message: string; isError?: boolean }
 	| { type: "background_tasks"; tasks: AgyBackgroundTaskItem[] }
 	| { type: "compaction"; compactedAtStepIndices: number[] }
@@ -437,6 +438,8 @@ export class AgyCascadeProjection {
 	private lastSubtrajectoryStatusKey = "";
 	/** 本端发出的 clientMessageId 集合（限制上限防无限增长），用于过滤回推防重复 */
 	private readonly localClientMessageIds = new Set<string>();
+	/** 本端已登记但尚未收到 USER_INPUT 回执的插话映射：clientMessageId -> syntheticText */
+	private readonly pendingLocalSteerIds = new Map<string, string>();
 	/** 最近一次服务端宣告的 steps totalLength（用于判断基线完整性） */
 	private lastTotalLength: number | null = null;
 
@@ -452,6 +455,36 @@ export class AgyCascadeProjection {
 			const oldest = this.localClientMessageIds.values().next().value;
 			if (oldest) this.localClientMessageIds.delete(oldest);
 		}
+	}
+
+	/** 登记本端即将发出的插话，等待服务端 USER_INPUT step 按真实 stepIndex 回执后再落气泡 */
+	registerPendingLocalSteer(clientMessageId: string, syntheticText: string): void {
+		if (!clientMessageId) return;
+		this.pendingLocalSteerIds.set(clientMessageId, syntheticText);
+		if (this.pendingLocalSteerIds.size > 200) {
+			const oldest = this.pendingLocalSteerIds.keys().next().value;
+			if (oldest) this.pendingLocalSteerIds.delete(oldest);
+		}
+	}
+
+	/** 判断指定插话是否仍在等待服务端 USER_INPUT 回执 */
+	hasPendingLocalSteer(clientMessageId: string): boolean {
+		return this.pendingLocalSteerIds.has(clientMessageId);
+	}
+
+	/** 取消待回执插话登记（如 RPC 发出前轮次已结束或发送失败） */
+	unregisterPendingLocalSteer(clientMessageId: string): void {
+		if (!clientMessageId) return;
+		this.pendingLocalSteerIds.delete(clientMessageId);
+	}
+
+	/** 消费待回执插话并永久移入 localClientMessageIds，防重连/全量重放重复触发 */
+	consumePendingLocalSteer(clientMessageId: string): string | undefined {
+		const syntheticText = this.pendingLocalSteerIds.get(clientMessageId);
+		if (syntheticText === undefined) return undefined;
+		this.pendingLocalSteerIds.delete(clientMessageId);
+		this.registerLocalClientMessageId(clientMessageId);
+		return syntheticText;
 	}
 
 	/** 清空所有步骤投影（回滚或重连后重新全量对齐时调用） */
@@ -792,6 +825,42 @@ export class AgyCascadeProjection {
 			if (stepType === "CORTEX_STEP_TYPE_USER_INPUT") {
 				if (!this.seenUserStepIndices.has(stepIndex)) {
 					const { text, clientMessageId } = extractUserInputText(step);
+					// 优先匹配本端待回执插话（支持纯附件/纯图片，不依赖 text 非空）
+					if (clientMessageId && this.pendingLocalSteerIds.has(clientMessageId)) {
+						const syntheticText = this.consumePendingLocalSteer(clientMessageId) ?? text;
+						this.seenUserStepIndices.add(stepIndex);
+						if (!suppress && syntheticText) {
+							deltas.push({
+								type: "local_steer_ack",
+								stepIndex,
+								clientMessageId,
+								text: syntheticText,
+								timestamp: extractStepTimestampMs(step),
+							});
+						}
+						continue;
+					}
+					// 若服务端偶发未回传 clientMessageId，按归一化文本尝试兜底匹配待回执插话
+					if (!clientMessageId && text && this.pendingLocalSteerIds.size > 0) {
+						const normIncoming = text.trim();
+						for (const [pendingId, pendingText] of this.pendingLocalSteerIds.entries()) {
+							if (pendingText.trim() === normIncoming) {
+								const syntheticText = this.consumePendingLocalSteer(pendingId) ?? text;
+								this.seenUserStepIndices.add(stepIndex);
+								if (!suppress && syntheticText) {
+									deltas.push({
+										type: "local_steer_ack",
+										stepIndex,
+										clientMessageId: pendingId,
+										text: syntheticText,
+										timestamp: extractStepTimestampMs(step),
+									});
+								}
+								break;
+							}
+						}
+						if (this.seenUserStepIndices.has(stepIndex)) continue;
+					}
 					if (text) {
 						this.seenUserStepIndices.add(stepIndex);
 						const isLocal = Boolean(clientMessageId && this.localClientMessageIds.has(clientMessageId));

@@ -606,4 +606,105 @@ describe("AgyCascadeProjection", () => {
 			cacheWriteTokens: 0,
 		});
 	});
+
+	it("local_steer_ack 按真实 stepIndex 回执，支持纯附件、缺 clientMessageId 兜底与 reset 后去重", () => {
+		const proj = new AgyCascadeProjection("conv-steer");
+		// 1) 普通文本插话：夹在两条 PLANNER_RESPONSE 中间
+		proj.registerPendingLocalSteer("steer-1", "插话文本");
+		const deltas1 = proj.applyEnvelope({
+			update: {
+				mainTrajectoryUpdate: {
+					stepsUpdate: {
+						indices: [0, 1, 2],
+						totalLength: 3,
+						steps: [
+							{ type: "CORTEX_STEP_TYPE_PLANNER_RESPONSE", plannerResponse: { response: "前半段" } },
+							{
+								type: "CORTEX_STEP_TYPE_USER_INPUT",
+								userInput: { clientMessageId: "steer-1", items: [{ text: "插话文本" }] },
+							},
+							{ type: "CORTEX_STEP_TYPE_PLANNER_RESPONSE", plannerResponse: { response: "后半段" } },
+						],
+					},
+				},
+			},
+		});
+		expect(deltas1.map((d) => d.type)).toEqual(["text_delta", "local_steer_ack", "text_delta"]);
+		expect(deltas1[1]).toMatchObject({
+			type: "local_steer_ack",
+			stepIndex: 1,
+			clientMessageId: "steer-1",
+			text: "插话文本",
+		});
+
+		// 2) reset 后全量重放同一 stepIndex：已被移入 localClientMessageIds，不得再发 local_steer_ack 或 external_user_message
+		proj.reset();
+		const replayDeltas = proj.applyEnvelope({
+			update: {
+				mainTrajectoryUpdate: {
+					stepsUpdate: {
+						indices: [1],
+						totalLength: 2,
+						steps: [
+							{
+								type: "CORTEX_STEP_TYPE_USER_INPUT",
+								userInput: { clientMessageId: "steer-1", items: [{ text: "插话文本" }] },
+							},
+						],
+					},
+				},
+			},
+		});
+		expect(replayDeltas.filter((d) => d.type === "local_steer_ack" || d.type === "external_user_message")).toEqual([]);
+
+		// 3) 纯图片/纯附件插话（userInput 无文本）：仍能用登记时的 syntheticText 触发 local_steer_ack
+		proj.registerPendingLocalSteer("steer-img", "[图片]");
+		const imgDeltas = proj.applyEnvelope({
+			update: {
+				mainTrajectoryUpdate: {
+					stepsUpdate: {
+						indices: [2],
+						totalLength: 3,
+						steps: [{ type: "CORTEX_STEP_TYPE_USER_INPUT", userInput: { clientMessageId: "steer-img", items: [] } }],
+					},
+				},
+			},
+		});
+		expect(imgDeltas).toMatchObject([
+			{ type: "local_steer_ack", stepIndex: 2, clientMessageId: "steer-img", text: "[图片]" },
+		]);
+
+		// 4) 服务端偶发缺 clientMessageId：按归一化文本兜底匹配，不误报 external_user_message
+		proj.registerPendingLocalSteer("steer-noid", "补充说明");
+		const noIdDeltas = proj.applyEnvelope({
+			update: {
+				mainTrajectoryUpdate: {
+					stepsUpdate: {
+						indices: [3],
+						totalLength: 4,
+						steps: [{ type: "CORTEX_STEP_TYPE_USER_INPUT", userInput: { items: [{ text: " 补充说明 " }] } }],
+					},
+				},
+			},
+		});
+		expect(noIdDeltas).toMatchObject([
+			{ type: "local_steer_ack", stepIndex: 3, clientMessageId: "steer-noid", text: "补充说明" },
+		]);
+
+		// 5) 失败清理：unregister 后不误匹配，按外部消息处理
+		proj.registerPendingLocalSteer("steer-fail", "已失败");
+		proj.unregisterPendingLocalSteer("steer-fail");
+		const failDeltas = proj.applyEnvelope({
+			update: {
+				mainTrajectoryUpdate: {
+					stepsUpdate: {
+						indices: [4],
+						totalLength: 5,
+						steps: [{ type: "CORTEX_STEP_TYPE_USER_INPUT", userInput: { items: [{ text: "已失败" }] } }],
+					},
+				},
+			},
+		});
+		expect(failDeltas).toMatchObject([{ type: "external_user_message", stepIndex: 4, text: "已失败" }]);
+	});
 });

@@ -221,6 +221,8 @@ interface ActiveTurnState {
 	sawForegroundBgTask: boolean;
 	/** 后台任务刚清零但尚未收到 fullyIdle=true 时的短暂宽限定时器（防不发 fullyIdle 的旧版本卡死） */
 	bgWakeupGraceTimer: NodeJS.Timeout | null;
+	/** RPC 已成功发出、等待服务端 USER_INPUT 回执的本端插话 clientMessageId（按发出顺序） */
+	dispatchedSteerIds: Set<string>;
 	reachedTerminal: boolean;
 	aborted: boolean;
 	stepError: string | null;
@@ -1215,6 +1217,14 @@ export class AgyNativeDriver extends BaseAgentDriver {
 				turn.sawOutputDelta = true;
 			} else if (delta.type === "hook_event") {
 				turn.sawActivity = true;
+			} else if (delta.type === "local_steer_ack") {
+				// 服务端已按真实 stepIndex 落盘本端插话：此刻再切分输出段并落气泡
+				turn.sawActivity = true;
+				if (delta.clientMessageId) {
+					turn.dispatchedSteerIds.delete(delta.clientMessageId);
+				}
+				turn.sink.onUserMessageChunk?.(delta.text);
+				continue;
 			}
 			this.dispatchDelta(cascadeId, delta, turn.sink);
 		}
@@ -1461,6 +1471,7 @@ export class AgyNativeDriver extends BaseAgentDriver {
 			sawOutputDelta: false,
 			sawForegroundBgTask: false,
 			bgWakeupGraceTimer: null,
+			dispatchedSteerIds: new Set<string>(),
 			reachedTerminal: false,
 			aborted: false,
 			stepError: null,
@@ -1472,6 +1483,10 @@ export class AgyNativeDriver extends BaseAgentDriver {
 					turnState.bgWakeupGraceTimer = null;
 				}
 				if (turnState.finished) return;
+				// 回合收尾前处理已发出但尚未收到 USER_INPUT 回执的插话：
+				// 正常结束时 flush 落气泡，避免上层将已发出条目误转 followUp 自动重发；
+				// 停止/异常结束时由上层 orphanCommittedSteers 兜底，仅移入屏蔽集防后续重连误报。
+				this.settlePendingLocalSteers(cascadeId, turnState);
 				turnState.finished = true;
 				resolveDone();
 			},
@@ -1715,8 +1730,9 @@ export class AgyNativeDriver extends BaseAgentDriver {
 			case "compaction":
 			case "subtrajectory_status":
 			case "external_user_message":
+			case "local_steer_ack":
 			case "status":
-				// 副作用由 dispatchAgySideEffects 统一派发；外部用户消息与状态事件在 handleStreamEnvelope 内处理
+				// 副作用由 dispatchAgySideEffects 统一派发；用户消息/插话回执与状态事件在 handleStreamEnvelope 内处理
 				return;
 			default:
 				return;
@@ -1777,6 +1793,20 @@ export class AgyNativeDriver extends BaseAgentDriver {
 		return projection;
 	}
 
+	/** 回合收尾时清算已发出但未收到 USER_INPUT 回执的本端插话 */
+	private settlePendingLocalSteers(cascadeId: string, turn: ActiveTurnState): void {
+		if (turn.dispatchedSteerIds.size === 0) return;
+		const projection = this.projections.get(cascadeId);
+		const shouldFlush = !turn.aborted && !turn.stepError && !turn.streamError;
+		for (const clientMessageId of turn.dispatchedSteerIds) {
+			const syntheticText = projection?.consumePendingLocalSteer(clientMessageId);
+			if (shouldFlush && syntheticText) {
+				turn.sink.onUserMessageChunk?.(syntheticText);
+			}
+		}
+		turn.dispatchedSteerIds.clear();
+	}
+
 	// ───────────────────────────── 控制面 ─────────────────────────────
 
 	async steerTurn(
@@ -1797,14 +1827,21 @@ export class AgyNativeDriver extends BaseAgentDriver {
 			return { ok: false, reason: "主消息尚未发出，请稍后排队发送" };
 		}
 		const clientMessageId = `lendeck-steer-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+		const projection = this.ensureProjection(target);
 		try {
-			this.ensureProjection(target).registerLocalClientMessageId(clientMessageId);
 			const requestedModel = await this.resolveRequestedModelForTurn();
 			const { text: effectiveText, media } = await this.preparePromptAndMedia(text, attachments);
 			const customAgentSpec = this.buildCustomAgentSpec();
 			if (this.activeTurn?.seq !== turn.seq || turn.aborted || turn.finished) {
 				return { ok: false, reason: "当前会话轮次已结束" };
 			}
+			const hasAttachments = (attachments?.length ?? 0) > 0;
+			const hasImage = Boolean(
+				attachments?.some((att) => Boolean(att.imageData || att.mimeType?.startsWith("image/"))),
+			);
+			const syntheticText = text.trim() ? text : hasImage ? "[图片]" : hasAttachments ? "[附件]" : effectiveText;
+			// 先登记待回执插话再发 RPC，确保服务端 USER_INPUT 帧即便早于 RPC 响应到达也能精准落位
+			projection.registerPendingLocalSteer(clientMessageId, syntheticText);
 			await this.client.sendCascadeUserMessage({
 				cascadeId: target,
 				clientMessageId,
@@ -1813,18 +1850,18 @@ export class AgyNativeDriver extends BaseAgentDriver {
 				cascadeConfig: this.buildCascadeConfig(requestedModel, customAgentSpec),
 			});
 			this.connected = true;
-			// 主动合成 onUserMessageChunk，确保前端立即将插队消息落为正式用户气泡并切分助手输出段（与 agy-acp 对齐）
-			const hasAttachments = (attachments?.length ?? 0) > 0;
-			const hasImage = Boolean(
-				attachments?.some((att) => Boolean(att.imageData || att.mimeType?.startsWith("image/"))),
-			);
-			const syntheticText = text.trim() ? text : hasImage ? "[图片]" : hasAttachments ? "[附件]" : effectiveText;
-			// RPC 已成功发出即返回 { ok: true }，避免上层误判失败而重复入队发送；仅在轮次仍存活时合成气泡
-			if (syntheticText && this.activeTurn?.seq === turn.seq && !turn.aborted && !turn.finished) {
-				turn.sink.onUserMessageChunk?.(syntheticText);
+			// 若服务端回执帧早于 RPC 响应到达，该 ID 已被 consumePendingLocalSteer 移出 pending 集合；
+			// 仅对尚未回执且轮次仍存活的条目登记到 dispatchedSteerIds，供正常收尾时兜底 flush
+			if (projection.hasPendingLocalSteer(clientMessageId)) {
+				if (this.activeTurn?.seq === turn.seq && !turn.aborted && !turn.finished) {
+					turn.dispatchedSteerIds.add(clientMessageId);
+				} else {
+					projection.unregisterPendingLocalSteer(clientMessageId);
+				}
 			}
 			return { ok: true };
 		} catch (err) {
+			projection.unregisterPendingLocalSteer(clientMessageId);
 			return { ok: false, reason: messageOf(err) };
 		}
 	}

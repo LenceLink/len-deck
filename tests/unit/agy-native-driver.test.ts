@@ -425,6 +425,30 @@ describe("AgyNativeDriver", () => {
 		const steerReq = steerCall![0] as Record<string, unknown>;
 		expect(steerReq.cascadeId).toBe("cascade-steer");
 		expect(steerReq.items).toEqual([{ text: "插队消息" }]);
+		// RPC 返回仅表示已受理，不抢先合成气泡；须等服务端 USER_INPUT step 按真实 stepIndex 回流才落位
+		expect(userChunks).toEqual([]);
+
+		mock.streams[0].onUpdate(
+			envelope({
+				conversationId: "cascade-steer",
+				status: "CASCADE_RUN_STATUS_RUNNING",
+				mainTrajectoryUpdate: {
+					stepsUpdate: {
+						indices: [1],
+						totalLength: 2,
+						steps: [
+							{
+								type: "CORTEX_STEP_TYPE_USER_INPUT",
+								userInput: {
+									clientMessageId: String(steerReq.clientMessageId),
+									items: [{ text: "插队消息" }],
+								},
+							},
+						],
+					},
+				},
+			}),
+		);
 		expect(userChunks).toEqual(["插队消息"]);
 
 		mock.sendCascadeUserMessage.mockRejectedValueOnce(new Error("server unreachable"));
@@ -434,6 +458,59 @@ describe("AgyNativeDriver", () => {
 
 		await driver.abort();
 		await turnPromise;
+	});
+
+	it("steerTurn 已成功发出但回合正常结束前仍未收到 USER_INPUT 回执时，收尾兜底 flush 一次防误重发", async () => {
+		const mock = createMockClient();
+		const driver = new AgyNativeDriver("/tmp/agy-native-project", { client: mock.client });
+		await driver.resumeSession("cascade-steer-flush");
+		const userChunks: string[] = [];
+		const { sink } = createRecordingSink({
+			onUserMessageChunk: (text: string) => userChunks.push(text),
+		});
+		const turnPromise = driver.sendPrompt("主任务", undefined, sink);
+		mock.streams[0].onUpdate(
+			envelope({
+				conversationId: "cascade-steer-flush",
+				status: "CASCADE_RUN_STATUS_IDLE",
+				mainTrajectoryUpdate: {
+					stepsUpdate: {
+						indices: [0],
+						totalLength: 1,
+						steps: [{ type: "CORTEX_STEP_TYPE_USER_INPUT", userInput: { items: [{ text: "主任务" }] } }],
+					},
+				},
+			}),
+		);
+		await new Promise((r) => setTimeout(r, 10));
+
+		const okRes = await driver.steerTurn("cascade-steer-flush", "尾端插话");
+		expect(okRes).toEqual({ ok: true });
+		expect(userChunks).toEqual([]);
+
+		// 直接进入 RUNNING -> IDLE 结束回合，全程不推送 USER_INPUT 帧
+		mock.streams[0].onUpdate(
+			envelope({
+				conversationId: "cascade-steer-flush",
+				status: "CASCADE_RUN_STATUS_RUNNING",
+				mainTrajectoryUpdate: {
+					stepsUpdate: {
+						indices: [1],
+						totalLength: 2,
+						steps: [{ type: "CORTEX_STEP_TYPE_PLANNER_RESPONSE", plannerResponse: { response: "完成" } }],
+					},
+				},
+			}),
+		);
+		mock.streams[0].onUpdate(
+			envelope({
+				conversationId: "cascade-steer-flush",
+				status: "CASCADE_RUN_STATUS_IDLE",
+				fullyIdle: true,
+			}),
+		);
+		await turnPromise;
+		expect(userChunks).toEqual(["尾端插话"]);
 	});
 
 	it("abort 调用 cancelInvocation 并中止当前等待流，不补发 onTurnComplete / onError", async () => {
