@@ -150,6 +150,8 @@ export interface LeftPanelSearchViewProps {
 	hasProjects: boolean;
 	/** 项目滚动容器 ref（供 LeftPanel 的 FLIP 动画 useLayoutEffect 使用） */
 	scrollRef: RefObject<HTMLDivElement | null>;
+	/** 项目滚动容器滚动回调（用于底部垫片随滚动收敛） */
+	onScroll?: () => void;
 	onBlankDoubleClick: (e: React.MouseEvent) => void;
 	onTreeKeyDown: (e: React.KeyboardEvent<HTMLDivElement>) => void;
 	filterText: string;
@@ -188,6 +190,7 @@ export function LeftPanelSearchView(props: LeftPanelSearchViewProps) {
 		focusComposer,
 		hasProjects,
 		scrollRef,
+		onScroll,
 		onBlankDoubleClick,
 		onTreeKeyDown,
 		filterText,
@@ -327,6 +330,7 @@ export function LeftPanelSearchView(props: LeftPanelSearchViewProps) {
 				<div
 					className="lp-section-body projects-scroll"
 					ref={scrollRef}
+					onScroll={onScroll}
 					onDoubleClick={onBlankDoubleClick}
 					role="tree"
 					aria-label={t("lpProjectsTree")}
