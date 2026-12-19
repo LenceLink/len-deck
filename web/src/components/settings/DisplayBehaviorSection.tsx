@@ -262,12 +262,6 @@ export function DisplayBehaviorSection({ settings, qaModels, setPartial }: Displ
 				enabled={settings.agySteerOnSend ?? true}
 				onToggle={() => setPartial({ agySteerOnSend: !(settings.agySteerOnSend ?? true) })}
 			/>
-			<ToggleRow
-				title={t("piElsewhereTitle")}
-				tip={t("piElsewhereDesc")}
-				enabled={settings.piElsewhereEnabled ?? false}
-				onToggle={() => setPartial({ piElsewhereEnabled: !(settings.piElsewhereEnabled ?? false) })}
-			/>
 			{(settings.agySteerOnSend ?? true) && (
 				<FieldRow label={t("agySteerDelayLabel")} tip={t("agySteerDelayDesc")} htmlFor="agy-steer-delay-sec">
 					<input
@@ -303,6 +297,12 @@ export function DisplayBehaviorSection({ settings, qaModels, setPartial }: Displ
 					/>
 				</FieldRow>
 			)}
+			<ToggleRow
+				title={t("piElsewhereTitle")}
+				tip={t("piElsewhereDesc")}
+				enabled={settings.piElsewhereEnabled ?? false}
+				onToggle={() => setPartial({ piElsewhereEnabled: !(settings.piElsewhereEnabled ?? false) })}
+			/>
 			<ToggleRow
 				title={t("singleTildeStrikethrough")}
 				tip={t("singleTildeStrikethroughDesc")}
