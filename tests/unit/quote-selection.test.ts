@@ -58,6 +58,22 @@ describe("聊天文字选区", () => {
 			),
 		).toBeNull();
 	});
+	it("允许选中工具参数区与思维块正文", () => {
+		document.body.innerHTML = `<div class="messages"><div class="msg" data-msg-id="a2" data-role="assistant"><div class="toolcall-args"><pre>{"Path":"/tmp/demo.md"}</pre></div><div class="thinking-body"><p>思考内容</p></div></div></div>`;
+		const root = document.querySelector<HTMLElement>(".messages")!;
+		expect(readQuoteSelection(root, select(root.querySelector(".toolcall-args pre")!.firstChild!), "s1")).toEqual({
+			text: '{"Path":"/tmp/demo.md"}',
+			messageId: "a2",
+			role: "assistant",
+			sessionId: "s1",
+		});
+		expect(readQuoteSelection(root, select(root.querySelector(".thinking-body p")!.firstChild!), "s1")).toEqual({
+			text: "思考内容",
+			messageId: "a2",
+			role: "assistant",
+			sessionId: "s1",
+		});
+	});
 	it("空选区不显示引用入口", () => {
 		const root = fixture();
 		expect(readQuoteSelection(root, window.getSelection())).toBeNull();

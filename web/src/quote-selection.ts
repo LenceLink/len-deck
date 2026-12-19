@@ -1,7 +1,8 @@
 /// <reference lib="dom" />
 import type { TextQuote } from "../../server/protocol.js";
 
-const CONTENT = ".msg-text, .attachcard-content, .toolcall-output pre, .bashblock-output, .quote-content";
+const CONTENT =
+	".msg-text, .attachcard-content, .toolcall-args pre, .toolcall-output pre, .bashblock-output, .thinking-body, .quote-content";
 const EXCLUDED = "button, input, textarea, [contenteditable], .msg-meta, .msg-actions, .chead, .toolcall-output-label";
 
 function parentElement(node: Node): Element | null {
