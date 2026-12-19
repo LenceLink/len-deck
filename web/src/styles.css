@@ -25737,7 +25737,7 @@ button.session-item.elsewhere-item.active:hover {
 .work-cluster-cache-panel .work-cluster-cache-list {
 	flex: 1 1 auto;
 	min-height: 0;
-	max-height: min(320px, 55dvh);
+	max-height: min(480px, 68dvh);
 	gap: 2px;
 	padding-bottom: 2px;
 	overflow-x: hidden;
