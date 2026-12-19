@@ -7609,15 +7609,16 @@
 	.topbar .chip:hover,
 	.topbar .tb-tab:not(.active):not([aria-selected="true"]):hover,
 	.topbar .bar-item:not(.active):not([aria-selected="true"]):hover,
-	.topbar .plugin-topbar-item:not(.active):not([aria-selected="true"]):not([aria-expanded="true"]):hover,
+	.topbar .plugin-topbar-item:not(.active):not([aria-selected="true"]):hover,
 	.topbar .panel-toggle:hover,
 	.topbar .panel-toggle.has-label:hover,
 	.topbar .dropdown.open > .chip,
 	.topbar .dropdown.open > .bar-item,
 	.topbar .dropdown.open > button,
 	.topbar button[aria-expanded="true"],
-	.topbar .topbar-flow button[aria-expanded="true"] {
-		background: var(--bg-elev2);
+	.topbar .topbar-flow button[aria-expanded="true"],
+	.topbar .plugin-topbar-more button[aria-expanded="true"] {
+		background: color-mix(in srgb, var(--text) 10%, transparent);
 		border-color: transparent;
 		color: var(--text);
 		outline: none;
@@ -7640,8 +7641,7 @@
 	.topbar .tb-tab.active,
 	.topbar .bar-item.active,
 	.topbar .plugin-topbar-item.active,
-	.topbar button[role="tab"][aria-selected="true"],
-	.topbar .plugin-topbar-more button[aria-expanded="true"] {
+	.topbar button[role="tab"][aria-selected="true"] {
 		background: var(--accent-soft);
 		border-color: transparent;
 		color: var(--accent);
@@ -7653,8 +7653,7 @@
 	.topbar .tb-tab.active:hover,
 	.topbar .bar-item.active:hover,
 	.topbar .plugin-topbar-item.active:hover,
-	.topbar button[role="tab"][aria-selected="true"]:hover,
-	.topbar .plugin-topbar-more button[aria-expanded="true"]:hover {
+	.topbar button[role="tab"][aria-selected="true"]:hover {
 		background: var(--accent-soft);
 		border-color: transparent;
 		color: var(--accent);
