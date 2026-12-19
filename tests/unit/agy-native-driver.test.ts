@@ -1,8 +1,8 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { mkdtemp, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, dirname, join } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import type { PromptAttachment } from "../../server/protocol.js";
 import type { AgyConnectClient, AgyStateUpdateEnvelope } from "../../server/universal/agy-connect-client.js";
@@ -1163,148 +1163,143 @@ describe("AgyNativeDriver", () => {
 		]);
 	});
 
-	it("多模态三层分流：图片 inlineData、PDF/视频 uri、代码/超限/不支持 MIME/读盘失败降级文本引用", async () => {
+	it("多模态两层分流：图片 inlineData，视频/音频/PDF/Office/SVG/代码/超限/不支持或读盘失败统一走文本路径引用", async () => {
 		const dir = await mkdtemp(join(tmpdir(), "agy-native-media-"));
-		const pngPath = join(dir, "shot.png");
-		const pngBytes = Buffer.from("fake-png-bytes");
-		await writeFile(pngPath, pngBytes);
-		const pdfPath = join(dir, "doc.pdf");
-		await writeFile(pdfPath, Buffer.from("%PDF-1.4 fake"));
-		const videoPath = join(dir, "clip.mp4");
-		await writeFile(videoPath, Buffer.from("fake-mp4"));
-		const webmPath = join(dir, "clip.webm");
-		await writeFile(webmPath, Buffer.from("fake-webm"));
-		const bigPngPath = join(dir, "big.png");
-		await writeFile(bigPngPath, Buffer.from("x"));
-		await truncate(bigPngPath, 10 * 1024 * 1024 + 1);
-		const codePath = join(dir, "main.ts");
-		await writeFile(codePath, "export const a = 1;");
+		try {
+			const pngPath = join(dir, "shot.png");
+			const pngBytes = Buffer.from("fake-png-bytes");
+			await writeFile(pngPath, pngBytes);
+			const svgPath = join(dir, "icon.svg");
+			await writeFile(svgPath, "<svg></svg>");
+			const pdfPath = join(dir, "doc.pdf");
+			await writeFile(pdfPath, Buffer.from("%PDF-1.4 fake"));
+			const videoPath = join(dir, "clip.mp4");
+			await writeFile(videoPath, Buffer.from("fake-mp4"));
+			const audioPath = join(dir, "voice.mp3");
+			await writeFile(audioPath, Buffer.from("fake-mp3"));
+			const xlsxPath = join(dir, "sheet.xlsx");
+			await writeFile(xlsxPath, Buffer.from("fake-xlsx"));
+			const heicPath = join(dir, "photo.heic");
+			await writeFile(heicPath, Buffer.from("fake-heic"));
+			const bigPngPath = join(dir, "big.png");
+			await writeFile(bigPngPath, Buffer.from("x"));
+			await truncate(bigPngPath, 10 * 1024 * 1024 + 1);
+			const codePath = join(dir, "main.ts");
+			await writeFile(codePath, "export const a = 1;");
 
-		const mock = createMockClient();
-		mock.getModelConfigData.mockResolvedValue({
-			clientModelConfigs: [
-				{
-					label: "Gemini 4 Neon (High)",
-					modelOrAlias: { model: "MODEL_MULTIMODAL" },
-					supportsImages: true,
-					supportedMimeTypes: {
-						"image/png": true,
-						"application/pdf": true,
-						"video/mp4": true,
+			const mock = createMockClient();
+			mock.getModelConfigData.mockResolvedValue({
+				clientModelConfigs: [
+					{
+						label: "Gemini 4 Neon (High)",
+						modelOrAlias: { model: "MODEL_MULTIMODAL" },
+						supportsImages: true,
+						supportedMimeTypes: {
+							"image/png": true,
+							"image/heic": false,
+							"application/pdf": true,
+							"video/mp4": true,
+							"audio/mpeg": true,
+							"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": true,
+						},
 					},
-				},
-			],
-			defaultOverrideModelConfig: { modelOrAlias: { model: "MODEL_MULTIMODAL" } },
-		});
-		const driver = new AgyNativeDriver("/tmp/agy-native-project", { client: mock.client });
-		await driver.listModels(true);
-		await driver.createSession();
-		autoCompleteTurn(mock);
-		const { sink } = createRecordingSink();
-
-		await driver.sendPrompt(
-			"看图",
-			[{ path: pngPath, uploadPath: pngPath, name: "shot.png", mimeType: "image/png" }],
-			sink,
-		);
-		let req = mock.sendCascadeUserMessage.mock.calls.at(-1)?.[0] as {
-			items: Array<{ text: string }>;
-			media?: Array<Record<string, unknown>>;
-		};
-		expect(req.media).toEqual([{ mimeType: "image/png", inlineData: pngBytes.toString("base64") }]);
-		expect(req.items[0].text).toBe("看图");
-
-		const baseImpl = mock.sendCascadeUserMessage.getMockImplementation()!;
-		let pdfStagedDuringRpc = "";
-		let pdfStagedTextDuringRpc = "";
-		let videoStagedDuringRpc = "";
-		let videoStagedTextDuringRpc = "";
-		mock.sendCascadeUserMessage
-			.mockImplementationOnce(async (payload) => {
-				const uri = (payload as { media?: Array<{ uri?: string }> }).media?.[0]?.uri;
-				if (uri) {
-					pdfStagedDuringRpc = fileURLToPath(uri);
-					pdfStagedTextDuringRpc = readFileSync(pdfStagedDuringRpc, "utf8");
-				}
-				return baseImpl(payload);
-			})
-			.mockImplementationOnce(async (payload) => {
-				const uri = (payload as { media?: Array<{ uri?: string }> }).media?.[0]?.uri;
-				if (uri) {
-					videoStagedDuringRpc = fileURLToPath(uri);
-					videoStagedTextDuringRpc = readFileSync(videoStagedDuringRpc, "utf8");
-				}
-				return baseImpl(payload);
+				],
+				defaultOverrideModelConfig: { modelOrAlias: { model: "MODEL_MULTIMODAL" } },
 			});
+			const driver = new AgyNativeDriver("/tmp/agy-native-project", { client: mock.client });
+			await driver.listModels(true);
+			await driver.createSession();
+			autoCompleteTurn(mock);
+			const { sink } = createRecordingSink();
 
-		await driver.sendPrompt(
-			"读文档",
-			[{ path: pdfPath, uploadPath: pdfPath, name: "doc.pdf", mimeType: "application/pdf" }],
-			sink,
-		);
-		req = mock.sendCascadeUserMessage.mock.calls.at(-1)?.[0] as typeof req;
-		expect(req.media?.[0]?.mimeType).toBe("application/pdf");
-		// 传给 agy server 的是临时副本而非原路径，避免原 uploads 文件被移走；发送完成后临时目录已清理
-		expect(pdfStagedDuringRpc).not.toBe(pdfPath);
-		expect(basename(pdfStagedDuringRpc)).toBe("doc.pdf");
-		expect(pdfStagedTextDuringRpc).toBe("%PDF-1.4 fake");
-		expect(existsSync(pdfPath)).toBe(true);
-		expect(existsSync(dirname(pdfStagedDuringRpc))).toBe(false);
+			// 位图图片走 inlineData
+			await driver.sendPrompt(
+				"看图",
+				[{ path: pngPath, uploadPath: pngPath, name: "shot.png", mimeType: "image/png" }],
+				sink,
+			);
+			let req = mock.sendCascadeUserMessage.mock.calls.at(-1)?.[0] as {
+				items: Array<{ text: string }>;
+				media?: Array<Record<string, unknown>>;
+			};
+			expect(req.media).toEqual([{ mimeType: "image/png", inlineData: pngBytes.toString("base64") }]);
+			expect(req.items[0].text).toBe("看图");
 
-		await driver.sendPrompt(
-			"看视频",
-			[{ path: videoPath, uploadPath: videoPath, name: "clip.mp4", mimeType: "video/mp4" }],
-			sink,
-		);
-		req = mock.sendCascadeUserMessage.mock.calls.at(-1)?.[0] as typeof req;
-		expect(req.media?.[0]?.mimeType).toBe("video/mp4");
-		expect(videoStagedDuringRpc).not.toBe(videoPath);
-		expect(basename(videoStagedDuringRpc)).toBe("clip.mp4");
-		expect(videoStagedTextDuringRpc).toBe("fake-mp4");
-		expect(existsSync(videoPath)).toBe(true);
-		expect(existsSync(dirname(videoStagedDuringRpc))).toBe(false);
+			// 缺少 mimeType 时按图片扩展名推断并走 inlineData
+			await driver.sendPrompt("看无mime图", [{ path: pngPath, uploadPath: pngPath, name: "shot.png" }], sink);
+			req = mock.sendCascadeUserMessage.mock.calls.at(-1)?.[0] as typeof req;
+			expect(req.media).toEqual([{ mimeType: "image/png", inlineData: pngBytes.toString("base64") }]);
+			expect(req.items[0].text).toBe("看无mime图");
 
-		// 代码/纯文本降级文本引用，不塞 media
-		await driver.sendPrompt(
-			"读代码",
-			[{ path: codePath, uploadPath: codePath, name: "main.ts", mimeType: "text/plain" }],
-			sink,
-		);
-		req = mock.sendCascadeUserMessage.mock.calls.at(-1)?.[0] as typeof req;
-		expect(req.media).toBeUndefined();
-		expect(req.items[0].text).toContain("[Attachments]");
-		expect(req.items[0].text).toContain(codePath);
+			// 非图片富媒体（PDF/视频/音频/Office）即使模型声明支持也不走 media.uri，保留原文件并走文本路径引用
+			for (const [label, filePath, name, mimeType] of [
+				["读文档", pdfPath, "doc.pdf", "application/pdf"],
+				["看视频", videoPath, "clip.mp4", "video/mp4"],
+				["听音频", audioPath, "voice.mp3", "audio/mpeg"],
+				["看表格", xlsxPath, "sheet.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"],
+			] as const) {
+				await driver.sendPrompt(label, [{ path: filePath, uploadPath: filePath, name, mimeType }], sink);
+				req = mock.sendCascadeUserMessage.mock.calls.at(-1)?.[0] as typeof req;
+				expect(req.media).toBeUndefined();
+				expect(req.items[0].text).toContain("[Attachments]");
+				expect(req.items[0].text).toContain(filePath);
+				expect(existsSync(filePath)).toBe(true);
+			}
 
-		// 超限图片降级文本引用
-		await driver.sendPrompt(
-			"大图",
-			[{ path: bigPngPath, uploadPath: bigPngPath, name: "big.png", mimeType: "image/png" }],
-			sink,
-		);
-		req = mock.sendCascadeUserMessage.mock.calls.at(-1)?.[0] as typeof req;
-		expect(req.media).toBeUndefined();
-		expect(req.items[0].text).toContain(bigPngPath);
+			// SVG 走文本路径引用，不塞 media
+			await driver.sendPrompt(
+				"看矢量图",
+				[{ path: svgPath, uploadPath: svgPath, name: "icon.svg", mimeType: "image/svg+xml" }],
+				sink,
+			);
+			req = mock.sendCascadeUserMessage.mock.calls.at(-1)?.[0] as typeof req;
+			expect(req.media).toBeUndefined();
+			expect(req.items[0].text).toContain(svgPath);
 
-		// 模型不支持该 MIME 降级文本引用
-		await driver.sendPrompt(
-			"不支持",
-			[{ path: webmPath, uploadPath: webmPath, name: "clip.webm", mimeType: "video/webm" }],
-			sink,
-		);
-		req = mock.sendCascadeUserMessage.mock.calls.at(-1)?.[0] as typeof req;
-		expect(req.media).toBeUndefined();
-		expect(req.items[0].text).toContain(webmPath);
+			// 代码/纯文本走文本路径引用，不塞 media
+			await driver.sendPrompt(
+				"读代码",
+				[{ path: codePath, uploadPath: codePath, name: "main.ts", mimeType: "text/plain" }],
+				sink,
+			);
+			req = mock.sendCascadeUserMessage.mock.calls.at(-1)?.[0] as typeof req;
+			expect(req.media).toBeUndefined();
+			expect(req.items[0].text).toContain("[Attachments]");
+			expect(req.items[0].text).toContain(codePath);
 
-		// 读盘失败降级文本引用
-		const missingPdf = join(dir, "missing.pdf");
-		await driver.sendPrompt(
-			"丢失",
-			[{ path: missingPdf, uploadPath: missingPdf, name: "missing.pdf", mimeType: "application/pdf" }],
-			sink,
-		);
-		req = mock.sendCascadeUserMessage.mock.calls.at(-1)?.[0] as typeof req;
-		expect(req.media).toBeUndefined();
-		expect(req.items[0].text).toContain(missingPdf);
+			// 超限图片降级文本引用
+			await driver.sendPrompt(
+				"大图",
+				[{ path: bigPngPath, uploadPath: bigPngPath, name: "big.png", mimeType: "image/png" }],
+				sink,
+			);
+			req = mock.sendCascadeUserMessage.mock.calls.at(-1)?.[0] as typeof req;
+			expect(req.media).toBeUndefined();
+			expect(req.items[0].text).toContain(bigPngPath);
+
+			// 模型不支持的图片 MIME 降级文本引用
+			await driver.sendPrompt(
+				"不支持图片",
+				[{ path: heicPath, uploadPath: heicPath, name: "photo.heic", mimeType: "image/heic" }],
+				sink,
+			);
+			req = mock.sendCascadeUserMessage.mock.calls.at(-1)?.[0] as typeof req;
+			expect(req.media).toBeUndefined();
+			expect(req.items[0].text).toContain(heicPath);
+
+			// 图片读盘失败降级文本引用
+			const missingPng = join(dir, "missing.png");
+			await driver.sendPrompt(
+				"丢失图片",
+				[{ path: missingPng, uploadPath: missingPng, name: "missing.png", mimeType: "image/png" }],
+				sink,
+			);
+			req = mock.sendCascadeUserMessage.mock.calls.at(-1)?.[0] as typeof req;
+			expect(req.media).toBeUndefined();
+			expect(req.items[0].text).toContain(missingPng);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
 	});
 
 	it("compactSession：未初始化/生成中失败路径与 /compact 提取 CHECKPOINT 摘要成功路径", async () => {
