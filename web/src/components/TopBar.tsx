@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { BrandDeviceMenu } from "./BrandDeviceMenu";
 import {
 	FiBox,
-	FiCommand,
+	FiChevronDown,
 	FiDownload,
 	FiEdit2,
 	FiFeather,
@@ -22,13 +22,13 @@ import {
 	FiTerminal,
 } from "react-icons/fi";
 import {
-	GoTriangleDown,
 	LuFlaskConical,
+	LuFolderGit2,
 	LuFolderTree,
-	LuFolders,
 	LuLanguages,
 	LuMessageSquareDashed,
 	LuMonitorSmartphone,
+	LuSquareTerminal,
 	LuWorkflow,
 } from "./extra-icons";
 import type { ChatState } from "../chat/chat-types";
@@ -448,7 +448,7 @@ export function TopBar({
 				title={t("worktreeViewTitle")}
 				onClick={() => onViewChange("worktrees")}
 			>
-				<LuFolders />
+				<LuFolderGit2 />
 				<span>{t("worktreeViewTitle")}</span>
 			</button>
 		) : null,
@@ -535,7 +535,7 @@ export function TopBar({
 				aria-label={t("nativeCliCreate")}
 				onClick={() => onCreateCli()}
 			>
-				<FiCommand />
+				<LuSquareTerminal />
 				<span>{t("nativeCli")}</span>
 			</button>
 		) : null,
@@ -1174,7 +1174,12 @@ export function TopBar({
 						data-tip={t("pluginTopbarMore")}
 						onClick={() => setTopbarMenuOpen((v) => !v)}
 					>
-						<GoTriangleDown />
+						<FiChevronDown
+							style={{
+								transition: "transform 0.16s ease",
+								transform: topbarMenuOpen ? "rotate(180deg)" : undefined,
+							}}
+						/>
 					</button>
 					<TopbarOverflowMenu anchorRef={moreBtnRef} open={topbarMenuOpen} onClose={() => setTopbarMenuOpen(false)}>
 						{overflowMenuItems.map((it) => {

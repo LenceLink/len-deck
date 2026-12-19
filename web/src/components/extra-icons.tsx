@@ -237,6 +237,47 @@ const LuWorkflowIcon: IconTree = {
 	],
 };
 
+const LuFolderGit2Icon: IconTree = {
+	tag: "svg",
+	attr: {
+		viewBox: "0 0 24 24",
+		fill: "none",
+		stroke: "currentColor",
+		strokeWidth: "2",
+		strokeLinecap: "round",
+		strokeLinejoin: "round",
+	},
+	child: [
+		{
+			tag: "path",
+			attr: {
+				d: "M9 20H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H20a2 2 0 0 1 2 2v5",
+			},
+			child: [],
+		},
+		{ tag: "circle", attr: { cx: "13", cy: "12", r: "2" }, child: [] },
+		{ tag: "path", attr: { d: "M18 19c-2.8 0-5-2.2-5-5v8" }, child: [] },
+		{ tag: "circle", attr: { cx: "20", cy: "19", r: "2" }, child: [] },
+	],
+};
+
+const LuSquareTerminalIcon: IconTree = {
+	tag: "svg",
+	attr: {
+		viewBox: "0 0 24 24",
+		fill: "none",
+		stroke: "currentColor",
+		strokeWidth: "2",
+		strokeLinecap: "round",
+		strokeLinejoin: "round",
+	},
+	child: [
+		{ tag: "path", attr: { d: "m7 11 2-2-2-2" }, child: [] },
+		{ tag: "path", attr: { d: "M11 13h4" }, child: [] },
+		{ tag: "rect", attr: { width: "18", height: "18", x: "3", y: "3", rx: "2", ry: "2" }, child: [] },
+	],
+};
+
 // 与 react-icons 原组件同签名的生成函数（GenIcon 返回接受 IconBaseProps 的组件）
 function makeIcon(tree: IconTree): IconType {
 	return GenIcon(tree) as unknown as IconType;
@@ -253,4 +294,6 @@ export const LuLanguages = makeIcon(LuLanguagesIcon);
 export const LuMessageSquareDashed = makeIcon(LuMessageSquareDashedIcon);
 export const LuMessagesSquare = makeIcon(LuMessagesSquareIcon);
 export const LuMonitorSmartphone = makeIcon(LuMonitorSmartphoneIcon);
+export const LuFolderGit2 = makeIcon(LuFolderGit2Icon);
+export const LuSquareTerminal = makeIcon(LuSquareTerminalIcon);
 export const LuWorkflow = makeIcon(LuWorkflowIcon);
