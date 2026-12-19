@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { UniversalSession } from "../../server/universal/universal-session.js";
+import { applyAgyNativeExternalSnapshot, type AgyWakeupHost } from "../../server/universal/agy-wakeup-sync.js";
 import { UniversalSessionStore } from "../../server/universal/session-store.js";
 import { ClientStateStore } from "../../server/client-state.js";
 import { flushModelThinkingLevelWrites, saveModelThinkingLevelToSettings } from "../../server/model-resolver.js";
@@ -788,6 +789,87 @@ describe("UniversalSession 会话模型自动恢复", () => {
 		(session as any).thinkingLevel = "low";
 		await session.switchConversation("uconv-removed-model");
 		expect((session as any).thinkingLevel).toBe("high");
+
+		session.dispose();
+	});
+
+	it("外部原生 agy 快照更新活跃会话 lastModel 时同步 currentModel 与快照，非活跃会话不串台", async () => {
+		const cwd = process.cwd();
+		const now = Date.now();
+		const agyStore = new UniversalSessionStore(testDataDir, "agy");
+		await agyStore.saveConversation(cwd, {
+			id: "agy-ext-active",
+			title: "活跃外部会话",
+			engine: "agy",
+			driverSessionId: "cascade-ext-active",
+			createdAt: now - 2000,
+			updatedAt: now - 1000,
+			lastModel: "agy/gemini-4-neon-medium",
+			messages: [],
+		});
+		await agyStore.saveConversation(cwd, {
+			id: "agy-ext-other",
+			title: "非活跃外部会话",
+			engine: "agy",
+			driverSessionId: "cascade-ext-other",
+			createdAt: now - 3000,
+			updatedAt: now - 2000,
+			lastModel: "agy/gemini-4-neon-medium",
+			messages: [],
+		});
+
+		const emitted: ServerMessage[] = [];
+		const { driver, setModelCalls } = createMockAgyDriver([
+			{ id: "gemini-4-neon-medium", name: "Gemini 4 Neon (Medium)" },
+			{ id: "claude-sonnet-5-5-low", name: "Claude Sonnet 5.5 (Low)" },
+		]);
+		(driver as any).id = "agy";
+
+		const session = new UniversalSession({
+			clientId: "c-ext",
+			cwd,
+			agentDir: testAgentDir,
+			engine: "agy",
+			stateStore,
+			send: (msg) => emitted.push(msg),
+			store: agyStore,
+			driver,
+		});
+		await session.switchConversation("agy-ext-active");
+		expect((session as any).currentModel).toBe("agy/gemini-4-neon-medium");
+
+		// 1) 活跃会话收到外部新模型快照：应同步更新 currentModel、driver.setModel 与下发快照
+		const changed = applyAgyNativeExternalSnapshot(session as unknown as AgyWakeupHost, "cascade-ext-active", {
+			conversationId: "cascade-ext-active",
+			status: "CASCADE_RUN_STATUS_IDLE",
+			fullyIdle: true,
+			messages: [],
+			maxStepIndex: -1,
+			isWorking: false,
+			lastModel: "agy/claude-sonnet-5-5-low",
+			hasCompleteBaseline: false,
+		});
+		expect(changed).toBe(true);
+		await new Promise((r) => setTimeout(r, 10));
+		expect((session as any).currentModel).toBe("agy/claude-sonnet-5-5-low");
+		expect(setModelCalls[setModelCalls.length - 1]).toBe("agy/claude-sonnet-5-5-low");
+		const snapshots = emitted.filter((m): m is Extract<ServerMessage, { type: "snapshot" }> => m.type === "snapshot");
+		const latest = snapshots[snapshots.length - 1].state;
+		expect(`${latest.model?.provider}/${latest.model?.id}`).toBe("agy/claude-sonnet-5-5-low");
+
+		// 2) 非活跃会话收到外部新模型快照：仅更新自身 lastModel，不得污染当前活跃会话的 currentModel
+		const otherChanged = applyAgyNativeExternalSnapshot(session as unknown as AgyWakeupHost, "cascade-ext-other", {
+			conversationId: "cascade-ext-other",
+			status: "CASCADE_RUN_STATUS_IDLE",
+			fullyIdle: true,
+			messages: [],
+			maxStepIndex: -1,
+			isWorking: false,
+			lastModel: "agy/gemini-4-neon-medium",
+			hasCompleteBaseline: false,
+		});
+		expect(otherChanged).toBe(false);
+		expect((session as any).currentModel).toBe("agy/claude-sonnet-5-5-low");
 
 		session.dispose();
 	});

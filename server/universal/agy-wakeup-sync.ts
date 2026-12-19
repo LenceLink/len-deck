@@ -62,6 +62,8 @@ export interface AgyWakeupHost {
 	onAgyExternalInteractionResolved?: (convId: string, requestId: string, kind: "approval" | "question") => void;
 	/** 外部原生会话/后台唤醒流推送 update_steps 时同步任务面板 */
 	syncAgyPlanSteps?: (convId: string, rawSteps: unknown) => void;
+	/** 外部原生会话/transcript 同步导致活跃会话 lastModel 变化时，同步当前模型与思考强度 */
+	onAgyExternalModelChanged?: (conv: UniversalConversation) => void;
 	store: {
 		loadConversation(cwd: string, convId: string): UniversalConversation | null | undefined;
 		queueWrite(cwd: string, conv: UniversalConversation): void;
@@ -336,7 +338,8 @@ export function syncAgyWakeupForConv(
 		const stepChanged = rebuilt.maxStepIndex !== (liveConv.agySyncedStep ?? -1);
 		const contentChanged = host.hasAgyMessagesChanged(liveConv.messages, rebuilt.messages);
 		const workingChanged = Boolean(liveConv.externalWorking) !== rebuilt.isWorking;
-		if (!stepChanged && !contentChanged && !workingChanged) {
+		const modelChanged = Boolean(rebuilt.lastModel && rebuilt.lastModel !== liveConv.lastModel);
+		if (!stepChanged && !contentChanged && !workingChanged && !modelChanged) {
 			// 首次补写指纹时静默落盘，避免无实质变化也触发前端刷新
 			if (prevFingerprint !== fp.fingerprint) {
 				host.store.queueWrite(cwd, liveConv);
@@ -362,6 +365,9 @@ export function syncAgyWakeupForConv(
 			watcherEntry.expiresAt = Date.now() + 24 * 60 * 60 * 1000;
 		}
 		host.flushSnapshot(true);
+		if (modelChanged && host.activeConvId === liveConv.id) {
+			host.onAgyExternalModelChanged?.(liveConv);
+		}
 		void host.refreshSessions();
 		return true;
 	}
@@ -620,8 +626,10 @@ export function applyAgyNativeExternalSnapshot(
 	const liveIsMagpie = Boolean(
 		liveConv.lastModel && resolveAgyGeminiRoute(stripAgyEnginePrefix(liveConv.lastModel)).geminiDir,
 	);
+	let modelChanged = false;
 	if (snapshot.lastModel && !liveIsMagpie && liveConv.lastModel !== snapshot.lastModel) {
 		liveConv.lastModel = snapshot.lastModel;
+		modelChanged = true;
 		changed = true;
 	}
 	if (!changed) return false;
@@ -634,6 +642,9 @@ export function applyAgyNativeExternalSnapshot(
 	}
 	if (host.activeConvId === liveConv.id) {
 		host.flushSnapshot(true);
+		if (modelChanged) {
+			host.onAgyExternalModelChanged?.(liveConv);
+		}
 	}
 	void host.refreshSessions();
 	return true;

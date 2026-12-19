@@ -8671,6 +8671,22 @@ export class UniversalSession implements DispatchSession {
 		return syncAgyWakeupForConv(this as unknown as AgyWakeupHost, conv, cwd, force);
 	}
 
+	/** 外部原生会话/transcript 同步导致活跃会话 lastModel 变化时，同步当前模型与思考强度 */
+	private onAgyExternalModelChanged(conv: UniversalConversation): void {
+		if (this.disposed || this.activeConvId !== conv.id) return;
+		if (this.isStreaming && this.turnConvId && this.turnConvId !== conv.id) return;
+		const prevModel = this.currentModel;
+		const prevThinking = this.thinkingLevel;
+		void this.restoreConversationModel(conv, { silent: true })
+			.then(() => {
+				if (this.disposed || this.activeConvId !== conv.id) return;
+				if (this.currentModel !== prevModel || this.thinkingLevel !== prevThinking) {
+					this.flushSnapshot(true);
+				}
+			})
+			.catch(() => {});
+	}
+
 	/**
 	 * 根据会话消息明细全量重算 agy 会话累计 token 统计，修复重启或唤醒同步导致的 stats.tokens 增量漏计
 	 */
