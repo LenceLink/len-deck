@@ -12,7 +12,7 @@ import {
 	findStreamingSessionOwner as findStreamingSessionOwnerImpl,
 	type SessionOwnerInfo,
 } from "./external-running-index.js";
-import type { QuestionAnswer, ServerMessage } from "./protocol.js";
+import type { QuestionAnswer, RoomAttachMode, ServerMessage } from "./protocol.js";
 
 /** 共享会话用到的持有方最小结构（ClientSession 结构兼容）。 */
 export interface SharedClient {
@@ -65,8 +65,8 @@ export interface SharedConversationHost<C extends SharedClient = SharedClient> {
 	closeSharedConversation(viewerClientId: string): void;
 	subscribeSharedConversation(viewerClientId: string, binding: SharedViewerBinding<C>): void;
 	sharedConversationTarget(viewerClientId: string): SharedViewerBinding<C> | undefined;
-	/** 当 auto-live 临时只读的对端回合结束后，同步把 Room viewer 的模式放回 rw。 */
-	onAutoReadOnlyReleased?(viewerClientId: string, roomId: string): void;
+	/** 当 auto-live 临时只读的对端回合结束后，同步把 Room viewer 放回默认权限并返回最终模式。 */
+	onAutoReadOnlyReleased?(viewerClientId: string, roomId: string): RoomAttachMode | void;
 }
 
 const isSharedExecutionClientId = (id: string): boolean => isPseudoClientId(id) || isDeviceTaskClientId(id);
@@ -216,14 +216,14 @@ export function subscribeSharedConversation<C extends SharedClient>(
 	const close = owner.subscribeConversation(conversation, (message) => {
 		if (host.sharedConversationTarget(viewerClientId) !== binding) return;
 		if (message.type === "snapshot" || message.type === "snapshot_delta") {
-			// auto-live 临时只读：仅当持有方运行态与本帧快照双源都确认不再流式时，才原位释放为可写；
+			// auto-live 临时只读：仅当持有方运行态与本帧快照双源都确认不再流式时，才原位释放回 Room 默认权限；
 			// manual（用户手动锁只读）与 default（delegate/scheduler）不受影响。
 			if (binding.readOnly && binding.modeSource === "auto-live") {
 				const frameStreaming = (message.state as { isStreaming?: boolean } | undefined)?.isStreaming === true;
 				if (!owner.conversationStreaming(conversation) && !frameStreaming) {
-					binding.readOnly = false;
+					const nextMode = host.onAutoReadOnlyReleased?.(viewerClientId, convId) ?? "rw";
+					binding.readOnly = nextMode === "ro";
 					binding.modeSource = "default";
-					host.onAutoReadOnlyReleased?.(viewerClientId, convId);
 				}
 			}
 			const sharedConversation = {
@@ -231,25 +231,14 @@ export function subscribeSharedConversation<C extends SharedClient>(
 				conversationId: convId,
 				...(binding.readOnly ? { readOnly: true } : {}),
 			};
-			if (message.type === "snapshot") {
-				send({
-					...message,
-					state: {
-						...message.state,
-						clientId: viewerClientId,
-						sharedConversation,
-					},
-				});
-			} else {
-				send({
-					...message,
-					state: {
-						...message.state,
-						clientId: viewerClientId,
-						sharedConversation,
-					},
-				});
-			}
+			send({
+				...message,
+				state: {
+					...message.state,
+					clientId: viewerClientId,
+					sharedConversation,
+				},
+			} as ServerMessage);
 		} else send(message);
 	});
 	binding.close = close;

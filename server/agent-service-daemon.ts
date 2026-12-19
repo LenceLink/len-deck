@@ -125,7 +125,10 @@ export class AgentService implements EngineService {
 				this.subscribeSharedConversation(viewerClientId, binding),
 			sharedConversationTarget: (viewerClientId) => this.sharedConversationTarget(viewerClientId),
 			onAutoReadOnlyReleased: (viewerClientId, roomId) => {
-				this.roomHub.setMode(roomId, viewerClientId, "rw", "default");
+				const room = this.roomHub.registry.getRoom(roomId) ?? this.roomHub.findRoom({ conversationId: roomId });
+				const nextMode: RoomAttachMode = room?.meta.defaultAttachMode ?? "rw";
+				this.roomHub.setMode(room?.meta.roomId ?? roomId, viewerClientId, nextMode, "default");
+				return nextMode;
 			},
 		};
 	}
