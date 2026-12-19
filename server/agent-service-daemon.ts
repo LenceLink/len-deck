@@ -53,6 +53,7 @@ import {
 	type TakeoverPayload,
 } from "./agent-service.js";
 import { dispatchSharedConversationMessage as dispatchSharedConversationMessageImpl } from "./shared-conversation-dispatch.js";
+import { resolveRoomAttachMode, type RoomAttachModeSource } from "./conversation-registry.js";
 import { ConversationRoomHub } from "./conversation-room-hub.js";
 import {
 	findStreamingSessionOwner as findStreamingSessionOwnerImpl,
@@ -123,6 +124,9 @@ export class AgentService implements EngineService {
 			subscribeSharedConversation: (viewerClientId, binding) =>
 				this.subscribeSharedConversation(viewerClientId, binding),
 			sharedConversationTarget: (viewerClientId) => this.sharedConversationTarget(viewerClientId),
+			onAutoReadOnlyReleased: (viewerClientId, roomId) => {
+				this.roomHub.setMode(roomId, viewerClientId, "rw", "default");
+			},
 		};
 	}
 
@@ -156,15 +160,16 @@ export class AgentService implements EngineService {
 		ownerClientId: string,
 		convId: string,
 		send: (message: ServerMessage) => void,
-		options: { readOnly?: boolean; viewSeq?: number } = {},
+		options: { readOnly?: boolean; viewSeq?: number; modeSource?: RoomAttachModeSource } = {},
 	): boolean {
 		const hub = this.roomHub;
 		const owner = this.clients.get(ownerClientId);
 		const conv = owner?.getConversation?.(convId);
 		const room = conv ? hub.registerConversation(ownerClientId, conv) : undefined;
 		const mode: RoomAttachMode = options.readOnly === true ? "ro" : "rw";
+		const modeSource: RoomAttachModeSource = options.modeSource ?? (mode === "ro" ? "manual" : "default");
 		// 先登记附着状态：首帧 snapshot 在 impl 内同步发出时即可带上 viewSeq / origin / readOnly / subscriberCount
-		if (room) hub.attachViewer(room.meta.roomId, viewerClientId, mode, send, options.viewSeq);
+		if (room) hub.attachViewer(room.meta.roomId, viewerClientId, mode, send, options.viewSeq, modeSource);
 		// 共享帧统一经中枢装饰：附着状态随后被 impl 内部关闭旧绑定时重建也能保持透传
 		// 标记原始发送通道，保证 AgentService.detach 能正确比对并关闭旧连接绑定；
 		// 每次重建共享绑定都基于 rawSend 重建一层薄包装，避免复用旧闭包里的过时 mode/viewSeq
@@ -175,7 +180,7 @@ export class AgentService implements EngineService {
 				// impl 内部会先关闭旧绑定并清理 viewer，若首帧同步发出时 viewer 已被清掉，
 				// 先按本次目标 Room 与最新 mode 重新附着再装饰，保证首帧带 viewSeq / origin / readOnly / subscriberCount
 				if (room && hub.viewerOf(viewerClientId)?.roomId !== room.meta.roomId) {
-					hub.attachViewer(room.meta.roomId, viewerClientId, mode, decoratedSend, options.viewSeq);
+					hub.attachViewer(room.meta.roomId, viewerClientId, mode, decoratedSend, options.viewSeq, modeSource);
 				}
 				rawSend(hub.decorateFrame(viewerClientId, msg));
 			},
@@ -183,12 +188,13 @@ export class AgentService implements EngineService {
 		) as TaggedSend;
 		const ok = openSharedConversationImpl(this.sharedHost, viewerClientId, ownerClientId, convId, decoratedSend, {
 			readOnly: options.readOnly,
+			modeSource,
 		});
 		if (!ok) {
 			hub.registry.detach(viewerClientId);
 			return false;
 		}
-		if (room) hub.attachViewer(room.meta.roomId, viewerClientId, mode, decoratedSend, options.viewSeq);
+		if (room) hub.attachViewer(room.meta.roomId, viewerClientId, mode, decoratedSend, options.viewSeq, modeSource);
 		return true;
 	}
 
@@ -325,22 +331,24 @@ export class AgentService implements EngineService {
 					typeof owner.conversationStreaming === "function" &&
 					owner.conversationStreaming(conv),
 				);
-				// 未显式指定模式时优先沿用同一 Room 上已选择的模式（重复点击不重置已解锁的可写权限）
+				// 未显式指定模式时交由统一裁定：manual 保留用户选择，auto-live 在对端空闲后回落默认权限
 				const prevView = hub.viewerOf(viewerClientId);
-				const mode: RoomAttachMode =
-					target.mode ??
-					(prevView?.roomId === room.meta.roomId && prevView.mode
-						? prevView.mode
-						: peerLive
-							? "ro"
-							: room.meta.defaultAttachMode);
+				const { mode, modeSource } = resolveRoomAttachMode({
+					targetMode: target.mode,
+					prevRoomId: prevView?.roomId,
+					prevMode: prevView?.mode,
+					prevModeSource: prevView?.modeSource,
+					roomId: room.meta.roomId,
+					defaultAttachMode: room.meta.defaultAttachMode,
+					peerLive,
+				});
 				if (ownerId === viewerClientId) {
 					// 自己的会话：解除共享绑定后直接切过去，快照回传 readOnly: false
 					const viewerCs = this.clients.get(viewerClientId);
 					if (!viewerCs)
 						return fail("当前会话尚未就绪，请稍后重试", "Current session is not ready yet; try again shortly.");
 					this.closeSharedConversation(viewerClientId);
-					hub.attachViewer(room.meta.roomId, viewerClientId, mode, send, target.viewSeq);
+					hub.attachViewer(room.meta.roomId, viewerClientId, mode, send, target.viewSeq, modeSource);
 					try {
 						const local = viewerCs.getConversation?.(convId);
 						if (local) await viewerCs.switchConversation(convId);
@@ -363,6 +371,7 @@ export class AgentService implements EngineService {
 				const ok = this.openSharedConversation(viewerClientId, ownerId, convId, send, {
 					readOnly: mode === "ro",
 					viewSeq: target.viewSeq,
+					modeSource,
 				});
 				if (!ok) return fail("共享对话不可用", "Shared conversation is unavailable.");
 				return true;
@@ -399,6 +408,7 @@ export class AgentService implements EngineService {
 		const binding = this.sharedConversationTarget(viewerClientId);
 		if (binding && (!targetRoom || binding.conversationId === effectiveRoomId)) {
 			binding.readOnly = mode === "ro";
+			binding.modeSource = "manual";
 			const ok = this.openSharedConversation(
 				viewerClientId,
 				binding.ownerClientId,
@@ -406,13 +416,14 @@ export class AgentService implements EngineService {
 				binding.send,
 				{
 					readOnly: binding.readOnly,
+					modeSource: "manual",
 				},
 			);
 			if (ok) return true;
 		}
 		// 未命中该 Room / 未订阅该 Room：直接返回 false，避免跨引擎路由被「恒 true」短路
 		if (!targetRoom) return false;
-		if (!hub.setMode(targetRoom.meta.roomId, viewerClientId, mode)) return false;
+		if (!hub.setMode(targetRoom.meta.roomId, viewerClientId, mode, "manual")) return false;
 		const cs = this.clients.get(viewerClientId);
 		if (cs) {
 			const active = typeof cs.activeConversationId === "function" ? cs.activeConversationId() : undefined;
@@ -1582,6 +1593,7 @@ export class AgentService implements EngineService {
 				// 多轮持续同屏：自动挂载后也不在流式结束瞬间踢回旧会话
 				this.openSharedConversation(clientId, autoWatchStreaming.clientId, autoWatchStreaming.convId, sendShared, {
 					readOnly: true,
+					modeSource: "auto-live",
 				});
 			} else {
 				this.resumeSharedConversation(clientId, sendShared);

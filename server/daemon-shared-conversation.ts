@@ -7,6 +7,7 @@
  */
 import { isDeviceTaskClientId, isPseudoClientId } from "./client-id-utils.js";
 import type { Conversation } from "./contracts/agent-contracts.js";
+import type { RoomAttachModeSource } from "./conversation-registry.js";
 import {
 	findStreamingSessionOwner as findStreamingSessionOwnerImpl,
 	type SessionOwnerInfo,
@@ -41,6 +42,8 @@ export interface SharedViewerBinding<C extends SharedClient = SharedClient> {
 	ownerClientId: string;
 	conversationId: string;
 	readOnly: boolean;
+	/** 当前 readOnly 的来源：auto-live 在对端回合结束后自动降级回可写。 */
+	modeSource?: RoomAttachModeSource;
 	sessionFile?: string;
 	close: () => void;
 	send: (message: ServerMessage) => void;
@@ -57,11 +60,13 @@ export interface SharedConversationHost<C extends SharedClient = SharedClient> {
 		ownerClientId: string,
 		convId: string,
 		send: (message: ServerMessage) => void,
-		options?: { readOnly?: boolean },
+		options?: { readOnly?: boolean; modeSource?: RoomAttachModeSource },
 	): boolean;
 	closeSharedConversation(viewerClientId: string): void;
 	subscribeSharedConversation(viewerClientId: string, binding: SharedViewerBinding<C>): void;
 	sharedConversationTarget(viewerClientId: string): SharedViewerBinding<C> | undefined;
+	/** 当 auto-live 临时只读的对端回合结束后，同步把 Room viewer 的模式放回 rw。 */
+	onAutoReadOnlyReleased?(viewerClientId: string, roomId: string): void;
 }
 
 const isSharedExecutionClientId = (id: string): boolean => isPseudoClientId(id) || isDeviceTaskClientId(id);
@@ -72,7 +77,7 @@ export function openSharedConversation<C extends SharedClient>(
 	ownerClientId: string,
 	convId: string,
 	send: (message: ServerMessage) => void,
-	options: { readOnly?: boolean } = {},
+	options: { readOnly?: boolean; modeSource?: RoomAttachModeSource } = {},
 ): boolean {
 	const viewer = host.clients.get(viewerClientId);
 	const owner = host.clients.get(ownerClientId);
@@ -85,6 +90,7 @@ export function openSharedConversation<C extends SharedClient>(
 		ownerClientId,
 		conversationId: convId,
 		readOnly: options.readOnly === true,
+		modeSource: options.modeSource ?? (options.readOnly === true ? "manual" : "default"),
 		sessionFile: conversation.session?.sessionFile,
 		close: () => {},
 		send,
@@ -158,11 +164,12 @@ export function tryAttachStreamingSession<C extends SharedClient>(
 		);
 	}
 	if (!owner) return false;
-	// 对端正在流式输出：默认只读观战，用户可经 set_room_mode 解锁为可写；
-	// 多轮持续同屏：流式结束后不再自动踢回旧会话（仅在用户主动切换/关闭或持有方销毁时解除附着）
+	// 对端正在流式输出：默认只读观战（auto-live），用户可经 set_room_mode 切为 manual；
+	// 多轮持续同屏：流式结束后不踢回旧会话，但 auto-live 临时只读会在双源确认结束后自动解锁为可写。
 	const readOnly = true;
 	const ok = host.openSharedConversation(viewerClientId, owner.clientId, owner.convId, send, {
 		readOnly,
+		modeSource: "auto-live",
 	});
 	if (ok) {
 		send({
@@ -208,32 +215,41 @@ export function subscribeSharedConversation<C extends SharedClient>(
 	const { owner, conversation, ownerClientId, conversationId: convId, send } = binding;
 	const close = owner.subscribeConversation(conversation, (message) => {
 		if (host.sharedConversationTarget(viewerClientId) !== binding) return;
-		if (message.type === "snapshot") {
-			send({
-				...message,
-				state: {
-					...message.state,
-					clientId: viewerClientId,
-					sharedConversation: {
-						owner: ownerClientId,
-						conversationId: convId,
-						...(binding.readOnly ? { readOnly: true } : {}),
+		if (message.type === "snapshot" || message.type === "snapshot_delta") {
+			// auto-live 临时只读：仅当持有方运行态与本帧快照双源都确认不再流式时，才原位释放为可写；
+			// manual（用户手动锁只读）与 default（delegate/scheduler）不受影响。
+			if (binding.readOnly && binding.modeSource === "auto-live") {
+				const frameStreaming = (message.state as { isStreaming?: boolean } | undefined)?.isStreaming === true;
+				if (!owner.conversationStreaming(conversation) && !frameStreaming) {
+					binding.readOnly = false;
+					binding.modeSource = "default";
+					host.onAutoReadOnlyReleased?.(viewerClientId, convId);
+				}
+			}
+			const sharedConversation = {
+				owner: ownerClientId,
+				conversationId: convId,
+				...(binding.readOnly ? { readOnly: true } : {}),
+			};
+			if (message.type === "snapshot") {
+				send({
+					...message,
+					state: {
+						...message.state,
+						clientId: viewerClientId,
+						sharedConversation,
 					},
-				},
-			});
-		} else if (message.type === "snapshot_delta") {
-			send({
-				...message,
-				state: {
-					...message.state,
-					clientId: viewerClientId,
-					sharedConversation: {
-						owner: ownerClientId,
-						conversationId: convId,
-						...(binding.readOnly ? { readOnly: true } : {}),
+				});
+			} else {
+				send({
+					...message,
+					state: {
+						...message.state,
+						clientId: viewerClientId,
+						sharedConversation,
 					},
-				},
-			});
+				});
+			}
 		} else send(message);
 	});
 	binding.close = close;

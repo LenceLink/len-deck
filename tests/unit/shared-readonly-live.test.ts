@@ -89,6 +89,13 @@ describe("跨客户端流式对话自动共享与持续同屏（不再流式结�
 		expect(service.sharedConversationTarget("viewer-phone")).toBeDefined();
 		expect(switchSession).not.toHaveBeenCalled();
 		expect((sent[2] as any).state.isStreaming).toBe(false);
+		// auto-live 临时只读在双源确认回合结束后自动解锁回可写
+		expect(service.sharedConversationTarget("viewer-phone")?.readOnly).toBe(false);
+		expect((sent[2] as any).state.sharedConversation).toEqual({
+			owner: "owner-pc",
+			conversationId: "c1",
+		});
+		expect((sent[2] as any).state.readOnly).not.toBe(true);
 	});
 
 	it("pi-delegate 手动共享观战在回合结束后仍保持同屏", () => {

@@ -16,6 +16,7 @@ import { RESTART_RESUME_PROMPT, runEngineInterruptedResume } from "../domains/re
 import type { PluginCommandDef } from "../plugins.js";
 import { UniversalSessionStore } from "./session-store.js";
 import { UniversalSession } from "./universal-session.js";
+import { resolveRoomAttachMode } from "../conversation-registry.js";
 import { UniversalRoomHub, type UniversalRoomSessionLike } from "./universal-room-hub.js";
 import type { BaseAgentDriver } from "./driver-base.js";
 import type { UniversalConversation } from "./universal-types.js";
@@ -353,15 +354,17 @@ export class UniversalAgentService implements EngineService {
 			!ownerSession.isDisposed &&
 			ownerSession.isConvStreamingLocal(convId),
 		);
-		// 未显式指定模式时优先沿用同一 Room 上已选择的模式（重复点击不重置已解锁的可写权限）
+		// 未显式指定模式时交由统一裁定：manual 保留用户选择，auto-live 在对端空闲后回落默认权限
 		const prevView = hub.viewerOf(viewerClientId);
-		const mode: RoomAttachMode =
-			target.mode ??
-			(prevView?.roomId === room.meta.roomId && prevView.mode
-				? prevView.mode
-				: peerLive
-					? "ro"
-					: room.meta.defaultAttachMode);
+		const { mode, modeSource } = resolveRoomAttachMode({
+			targetMode: target.mode,
+			prevRoomId: prevView?.roomId,
+			prevMode: prevView?.mode,
+			prevModeSource: prevView?.modeSource,
+			roomId: room.meta.roomId,
+			defaultAttachMode: room.meta.defaultAttachMode,
+			peerLive,
+		});
 		const roomCwd = room.meta.cwd || ownerConv?.cwd || targetCwd;
 		// 目标在不同目录且目录存在：先切 cwd 再切会话，避免文件树/SCM 停留在旧项目
 		if (roomCwd && normalizePathKey(roomCwd) !== normalizePathKey(viewerSession.currentCwd) && existsSync(roomCwd)) {
@@ -386,7 +389,14 @@ export class UniversalAgentService implements EngineService {
 			} catch {}
 			send(out);
 		};
-		const attached = hub.attachViewer(room.meta.roomId, viewerClientId, mode, decoratedSend, target.viewSeq);
+		const attached = hub.attachViewer(
+			room.meta.roomId,
+			viewerClientId,
+			mode,
+			decoratedSend,
+			target.viewSeq,
+			modeSource,
+		);
 		if (!attached) return fail("附着会话失败", "Failed to attach the conversation.");
 		const activeId = viewerSession.activeConversationId();
 		if (activeId !== convId) {
@@ -422,7 +432,7 @@ export class UniversalAgentService implements EngineService {
 		const targetRoom = hub.registry.getRoom(roomId) ?? hub.findRoom({ conversationId: roomId, roomId });
 		// 未命中该 Room / 未订阅该 Room：直接返回 false，避免跨引擎路由被「恒 true」短路
 		if (!targetRoom) return false;
-		if (!hub.setMode(targetRoom.meta.roomId, viewerClientId, mode)) return false;
+		if (!hub.setMode(targetRoom.meta.roomId, viewerClientId, mode, "manual")) return false;
 		const session = this.sessions.get(viewerClientId);
 		if (session && !session.isDisposed) {
 			const active = session.activeConversationId();
@@ -536,6 +546,7 @@ export class UniversalAgentService implements EngineService {
 			"ro",
 			(msg) => session.emitToClient(msg),
 			hub.viewSeqOf(viewerClientId),
+			"auto-live",
 		);
 	}
 

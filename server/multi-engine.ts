@@ -961,6 +961,37 @@ export class MultiEngineBroker {
 		return this.enqueueRoute(() => this.routeMessageInner(msg));
 	}
 
+	/** 统一清理用户主动打开/附着会话时的服务端未读（兼容 peer: / peerfile: 前缀并反查会话键）。 */
+	private clearUnreadForTarget(target: { conversationId?: string; sessionFile?: string; sessionId?: string }): void {
+		const keys: string[] = [];
+		let convId = String(target.conversationId ?? "").trim();
+		let sessionFile = String(target.sessionFile ?? "").trim();
+		let sessionId = String(target.sessionId ?? "").trim();
+		if (convId.startsWith("peer:")) {
+			const rest = convId.slice("peer:".length);
+			const sep = rest.lastIndexOf(":");
+			if (sep > 0) convId = rest.slice(sep + 1).trim();
+		}
+		if (!sessionFile && sessionId.startsWith("peerfile:")) {
+			sessionFile = sessionId.slice("peerfile:".length).trim();
+			sessionId = "";
+		}
+		if (convId) {
+			keys.push(convId);
+			for (const entry of this.conversationsByEngine.values()) {
+				const conv = entry.conversations.find((c) => c.id === convId);
+				if (conv) {
+					if (conv.sessionFile) keys.push(conv.sessionFile);
+					if (conv.sessionId) keys.push(conv.sessionId);
+					break;
+				}
+			}
+		}
+		if (sessionFile) keys.push(sessionFile);
+		if (sessionId) keys.push(sessionId);
+		if (keys.length > 0) this.options.sessionIndex?.markUnreadKeys([...new Set(keys)], false);
+	}
+
 	private async routeMessageInner(msg: ClientMessage): Promise<{
 		handled: boolean;
 		targetCs?: DispatchSession;
@@ -1012,16 +1043,7 @@ export class MultiEngineBroker {
 			return withService("pi", cs);
 		}
 		if (msg.type === "switch_conversation") {
-			const keys: string[] = [msg.id];
-			for (const entry of this.conversationsByEngine.values()) {
-				const conv = entry.conversations.find((c) => c.id === msg.id);
-				if (conv) {
-					if (conv.sessionFile) keys.push(conv.sessionFile);
-					if (conv.sessionId) keys.push(conv.sessionId);
-					break;
-				}
-			}
-			this.options.sessionIndex?.markUnreadKeys(keys, false);
+			this.clearUnreadForTarget({ conversationId: msg.id });
 			if (this.nativeCliConvIds.has(msg.id)) {
 				this.cliOverlayActive = true;
 				const cs = await this.ensureAttached("pi");
@@ -1040,7 +1062,7 @@ export class MultiEngineBroker {
 			return withService(this.activeEngine, cs);
 		}
 		if (msg.type === "switch_session") {
-			this.options.sessionIndex?.markUnreadKeys([msg.path, ...(msg.sessionId ? [msg.sessionId] : [])], false);
+			this.clearUnreadForTarget({ sessionFile: msg.path, sessionId: msg.sessionId });
 			const pathKey = normalizePathKey(msg.path);
 			const isCliSession =
 				(pathKey && this.nativeCliSessionKeys.has(pathKey)) ||
@@ -1071,6 +1093,7 @@ export class MultiEngineBroker {
 			return withService(this.activeEngine, cs);
 		}
 		if (msg.type === "open_shared_conversation") {
+			this.clearUnreadForTarget({ conversationId: msg.id });
 			// 旧共享会话入口同样走跳引擎探测，不再写死 pi（命中后先切引擎并推送 ready/设置/模型）
 			const targetEngine = this.resolveAttachTargetEngine({ conversationId: msg.id });
 			const cs =
@@ -1080,6 +1103,11 @@ export class MultiEngineBroker {
 			return cs ? withService(targetEngine, cs) : { handled: true };
 		}
 		if (msg.type === "attach_conversation") {
+			this.clearUnreadForTarget({
+				conversationId: msg.conversationId,
+				sessionFile: msg.sessionFile,
+				sessionId: msg.sessionId,
+			});
 			const targetEngine = this.resolveAttachTargetEngine({
 				conversationId: msg.conversationId,
 				sessionFile: msg.sessionFile,

@@ -4,6 +4,7 @@ import { EngineGlyph } from "../EngineGlyph";
 import { HalfRingSpinner } from "../HalfRingSpinner";
 import type { WorkspaceTransitionState } from "../../chat/chat-state-types";
 import { normalizeSessionPathKey } from "../../chat/chat-storage";
+import { clearConversationUnread } from "../../unread-conversations";
 import type { Translate } from "../../i18n";
 import type { EngineId } from "../../types";
 import type { RowConv, UnreadCheckKeys } from "./left-panel-types";
@@ -205,6 +206,12 @@ export function LeftPanelElsewhereRow(props: LeftPanelElsewhereRowProps) {
 						? () => {
 								// 已激活行重复点击直接忽略，避免重置已解锁的可写模式（viewSeq 重附着会回落默认权限）
 								if (active) return;
+								// 本地乐观清未读（服务端 attach_conversation 入口同步清持久化未读，避免刷新后回弹）
+								if (isUnread) {
+									clearConversationUnread(elseConvId || c.sessionFile || c.sessionId || c.id);
+									if (c.sessionFile) clearConversationUnread(c.sessionFile);
+									if (c.sessionId) clearConversationUnread(c.sessionId);
+								}
 								// 统一走全局会话附着入口（按 conversationId / sessionFile / sessionId 定位 Room，无感同屏）
 								panelSend({
 									type: "attach_conversation",

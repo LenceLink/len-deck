@@ -16,6 +16,7 @@ import {
 	ConversationRegistry,
 	type ConversationRegistryOptions,
 	type ConversationRoomRecord,
+	type RoomAttachModeSource,
 } from "../conversation-registry.js";
 import { isPseudoClientId } from "../client-id-utils.js";
 import type { ConversationOrigin, EngineId, RoomAttachMode, ServerMessage } from "../protocol.js";
@@ -33,6 +34,8 @@ export interface UniversalRoomPayload {
 export interface UniversalRoomViewerState {
 	roomId?: string;
 	mode?: RoomAttachMode;
+	/** 当前 mode 的来源：auto-live 在对端回合结束后自动释放回默认权限。 */
+	modeSource?: RoomAttachModeSource;
 	viewSeq?: number;
 }
 
@@ -300,13 +303,14 @@ export class UniversalRoomHub {
 		return owner.isConvStreamingLocal(convId);
 	}
 
-	/** 把客户端附着到指定 Room（记录权限模式与单调 viewSeq；registry.attach 会自动解绑旧 Room）。 */
+	/** 把客户端附着到指定 Room（记录权限模式、来源与单调 viewSeq；registry.attach 会自动解绑旧 Room）。 */
 	attachViewer(
 		roomId: string,
 		clientId: string,
 		mode: RoomAttachMode,
 		send: (msg: ServerMessage) => void,
 		viewSeq?: number,
+		modeSource?: RoomAttachModeSource,
 	): boolean {
 		const room = this.registry.getRoom(roomId);
 		if (!room || !clientId) return false;
@@ -325,7 +329,13 @@ export class UniversalRoomHub {
 		} catch {
 			return false;
 		}
-		this.viewers.set(clientId, { ...prev, roomId, mode, viewSeq: nextSeq });
+		this.viewers.set(clientId, {
+			...prev,
+			roomId,
+			mode,
+			...(modeSource ? { modeSource } : { modeSource: prev.roomId === roomId ? prev.modeSource : "default" }),
+			viewSeq: nextSeq,
+		});
 		return true;
 	}
 
@@ -342,13 +352,18 @@ export class UniversalRoomHub {
 	}
 
 	/** 切换客户端在指定 Room 上的附着权限（同步订阅记录与本地 viewer 状态）。 */
-	setMode(roomId: string, clientId: string, mode: RoomAttachMode): boolean {
+	setMode(
+		roomId: string,
+		clientId: string,
+		mode: RoomAttachMode,
+		modeSource: RoomAttachModeSource = "manual",
+	): boolean {
 		const room = this.registry.getRoom(roomId) ?? this.findRoom({ conversationId: roomId });
 		if (!room) return false;
 		const changed = this.registry.setMode(room.meta.roomId, clientId, mode);
 		if (!changed) return false;
 		const prev = this.viewers.get(clientId) ?? {};
-		this.viewers.set(clientId, { ...prev, roomId: room.meta.roomId, mode });
+		this.viewers.set(clientId, { ...prev, roomId: room.meta.roomId, mode, modeSource });
 		return true;
 	}
 
@@ -409,6 +424,15 @@ export class UniversalRoomHub {
 			(isSharedFrame && (!sharedConvId || sharedConvId === view.roomId));
 		if (typeof view?.viewSeq === "number" && belongsToViewerRoom) patch.viewSeq = view.viewSeq;
 		if (room) {
+			// auto-live 临时只读：对端运行态与本帧快照双源都不再流式时，自动放回默认权限（manual/default 不受影响）
+			if (view?.roomId === room.meta.roomId && view.mode === "ro" && view.modeSource === "auto-live") {
+				const frameStreaming = state.isStreaming === true;
+				if (!this.isRoomStreaming(room) && !frameStreaming) {
+					this.setMode(room.meta.roomId, clientId, room.meta.defaultAttachMode, "default");
+					view.mode = room.meta.defaultAttachMode;
+					view.modeSource = "default";
+				}
+			}
 			patch.origin = room.meta.origin;
 			patch.readOnly = view?.roomId === room.meta.roomId ? view.mode === "ro" : false;
 			patch.subscriberCount = this.subscriberCount(room, clientId);

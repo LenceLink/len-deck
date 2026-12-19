@@ -1704,7 +1704,7 @@ export function App() {
 												<div className="inputbar shared-readonly-bar">
 													<div className="shared-readonly-hint" role="status">
 														<span>
-															当前为只读观战模式（另一客户端正在对话中）；可点击「解锁为可写」切换权限，问题与审批仍可在上方操作。
+															{chat.state?.isStreaming ? t("roomReadOnlyLiveHint") : t("roomReadOnlyIdleHint")}
 														</span>
 														<button
 															type="button"

@@ -4253,5 +4253,7 @@
 	"engineModelChangedNotice": "Switched to ${engine}, model changed to ${next} (was ${prev})",
 	"engineModelCurrentNotice": "Switched to ${engine}, current model: ${next}",
 	"roomUnlockWrite": "Unlock to edit",
-	"roomLockReadOnly": "Switch to read-only"
+	"roomLockReadOnly": "Switch to read-only",
+	"roomReadOnlyLiveHint": "Read-only live view (another client is running this conversation). Click \"Unlock to edit\" to take over; questions and approvals stay available above.",
+	"roomReadOnlyIdleHint": "Read-only live view (peer turn has finished). Click \"Unlock to edit\" to continue chatting."
 }

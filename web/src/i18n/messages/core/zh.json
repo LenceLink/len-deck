@@ -4253,5 +4253,7 @@
 	"engineModelChangedNotice": "已切换至 ${engine}，模型变更为 ${next}（原 ${prev}）",
 	"engineModelCurrentNotice": "已切换至 ${engine}，当前模型：${next}",
 	"roomUnlockWrite": "解锁为可写",
-	"roomLockReadOnly": "切换为只读观战"
+	"roomLockReadOnly": "切换为只读观战",
+	"roomReadOnlyLiveHint": "当前为只读观战模式（另一客户端正在对话中）；可点击「解锁为可写」切换权限，问题与审批仍可在上方操作。",
+	"roomReadOnlyIdleHint": "当前为只读观战模式（对端已结束）；可点击「解锁为可写」继续对话。"
 }

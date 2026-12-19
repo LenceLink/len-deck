@@ -15,6 +15,7 @@ import {
 	ConversationRegistry,
 	type ConversationRegistryOptions,
 	type ConversationRoomRecord,
+	type RoomAttachModeSource,
 } from "./conversation-registry.js";
 import { isPseudoClientId } from "./client-id-utils.js";
 import type { ConversationOrigin, RoomAttachMode, ServerMessage } from "./protocol.js";
@@ -48,6 +49,8 @@ export interface HubClientLike {
 export interface RoomViewerState {
 	roomId?: string;
 	mode?: RoomAttachMode;
+	/** 当前 mode 的来源：auto-live 在对端回合结束后可自动释放回默认权限。 */
+	modeSource?: RoomAttachModeSource;
 	viewSeq?: number;
 }
 
@@ -272,13 +275,14 @@ export class ConversationRoomHub {
 		return undefined;
 	}
 
-	/** 把客户端附着到指定 Room（记录权限模式与 viewSeq；registry.attach 会自动解绑旧 Room）。 */
+	/** 把客户端附着到指定 Room（记录权限模式、来源与 viewSeq；registry.attach 会自动解绑旧 Room）。 */
 	attachViewer(
 		roomId: string,
 		clientId: string,
 		mode: RoomAttachMode,
 		send: (msg: ServerMessage) => void,
 		viewSeq?: number,
+		modeSource?: RoomAttachModeSource,
 	): boolean {
 		const room = this.registry.getRoom(roomId);
 		if (!room || !clientId) return false;
@@ -295,6 +299,7 @@ export class ConversationRoomHub {
 			...prev,
 			roomId,
 			mode,
+			...(modeSource ? { modeSource } : { modeSource: prev.roomId === roomId ? prev.modeSource : "default" }),
 			...(savedSeq !== undefined ? { viewSeq: savedSeq } : {}),
 		});
 		return true;
@@ -312,12 +317,17 @@ export class ConversationRoomHub {
 	}
 
 	/** 切换客户端在指定 Room 上的附着权限（同步订阅记录与本地 viewer 状态）；未订阅该 Room 时返回 false。 */
-	setMode(roomId: string, clientId: string, mode: RoomAttachMode): boolean {
+	setMode(
+		roomId: string,
+		clientId: string,
+		mode: RoomAttachMode,
+		modeSource: RoomAttachModeSource = "manual",
+	): boolean {
 		const room = this.registry.getRoom(roomId) ?? this.findRoom({ conversationId: roomId });
 		if (!room) return false;
 		if (!this.registry.setMode(room.meta.roomId, clientId, mode)) return false;
 		const prev = this.viewers.get(clientId) ?? {};
-		this.viewers.set(clientId, { ...prev, roomId: room.meta.roomId, mode });
+		this.viewers.set(clientId, { ...prev, roomId: room.meta.roomId, mode, modeSource });
 		return true;
 	}
 

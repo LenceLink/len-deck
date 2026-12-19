@@ -39,6 +39,32 @@ export interface ConversationRoomMeta {
 	updatedAt: number;
 }
 
+/** 附着权限模式的来源：auto-live = 因对端流式自动只读，manual = 用户显式指定/切换，default = 沿用 Room 默认。 */
+export type RoomAttachModeSource = "auto-live" | "manual" | "default";
+
+/** 统一裁定附着权限与来源（Pi 与 Universal 共用单源）。 */
+export function resolveRoomAttachMode(input: {
+	targetMode?: RoomAttachMode;
+	prevRoomId?: string;
+	prevMode?: RoomAttachMode;
+	prevModeSource?: RoomAttachModeSource;
+	roomId: string;
+	defaultAttachMode: RoomAttachMode;
+	peerLive: boolean;
+}): { mode: RoomAttachMode; modeSource: RoomAttachModeSource } {
+	if (input.targetMode) return { mode: input.targetMode, modeSource: "manual" };
+	// 同一 Room 且为用户手动选择的模式时始终沿用；对端流式结束后的 auto-live 临时只读允许回落默认权限。
+	if (
+		input.prevRoomId === input.roomId &&
+		input.prevMode &&
+		(input.prevModeSource === "manual" || (input.prevModeSource === undefined && input.prevMode === "rw"))
+	) {
+		return { mode: input.prevMode, modeSource: "manual" };
+	}
+	if (input.peerLive) return { mode: "ro", modeSource: "auto-live" };
+	return { mode: input.defaultAttachMode, modeSource: "default" };
+}
+
 /** 某个客户端对 Room 的附着订阅记录。 */
 export interface RoomSubscriber {
 	/** 订阅方客户端 ID。 */
