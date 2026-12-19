@@ -87,8 +87,8 @@ export function SettingsMobileHome({
 		<div className="sm-home">
 			<div className="sm-head">
 				<h1 className="sm-title">{t("settingsTitle")}</h1>
-				{/* 仅在保存中或失败时显示状态徽章，正常态不占一级目录页标题栏 */}
-				{saveStatus !== "saved" && (
+				{/* 仅在保存中或失败时显示状态徽章，默认 idle 和已保存态不占一级目录页标题栏 */}
+				{(saveStatus === "saving" || saveStatus === "failed") && (
 					<button
 						type="button"
 						className="settings-live-pill sm-save"
