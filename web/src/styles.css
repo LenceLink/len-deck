@@ -20509,8 +20509,42 @@
 		white-space: normal;
 	}
 
+	/* 只读观战 / 共享可写提示条：用实底卡片压住底层消息，避免与滚动正文叠字 */
+	.main .shared-readonly-bar {
+		padding-bottom: 8px;
+	}
+	.main .shared-readonly-bar-stacked {
+		padding-bottom: 0;
+	}
+
 	.shared-readonly-hint {
-		margin: 0 var(--chat-inset) 8px;
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		flex-wrap: wrap;
+		gap: 8px 12px;
+		min-width: 0;
+		max-width: 100%;
+		padding: 8px 12px;
+		border: 1px solid var(--border);
+		border-radius: 12px;
+		background: var(--bg-elev);
+		color: var(--text-dim);
+		font-size: calc(12px * var(--ui-font-scale, 1));
+		line-height: 1.5;
+		white-space: normal;
+	}
+
+	.shared-readonly-hint > span {
+		flex: 1 1 220px;
+		min-width: 0;
+		max-width: 100%;
+		overflow-wrap: anywhere;
+		word-break: break-word;
+	}
+
+	.shared-readonly-hint .btn {
+		flex-shrink: 0;
 	}
 
 	.notify-actions {
