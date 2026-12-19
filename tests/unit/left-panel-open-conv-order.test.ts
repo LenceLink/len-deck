@@ -889,6 +889,8 @@ describe("左栏会话位置与纯背景高亮守卫", () => {
 			modified: 200,
 		};
 		const { container, rerender } = mountLeftPanel({ sessions, conversations: [parent] });
+		// 该用例验证子代理隐藏时父树随运行态置顶与恢复排序的行为
+		saveShowSubagents(false);
 		const titles = () =>
 			Array.from(container.querySelectorAll(".lp-project-tree-children .conv-title-text"), (node) => node.textContent);
 		const child = {

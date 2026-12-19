@@ -4,8 +4,8 @@ import { useSyncExternalStore } from "react";
 
 const SHOW_SUBAGENTS_KEY = "pi-web-ui:show-subagents";
 
-/** 默认不在左侧栏显示子代理会话 */
-export const DEFAULT_SHOW_SUBAGENTS = false;
+/** 默认在左侧栏显示子代理会话 */
+export const DEFAULT_SHOW_SUBAGENTS = true;
 
 function loadShowSubagents(): boolean {
 	try {
@@ -42,7 +42,7 @@ function getSnapshot(): boolean {
 	return cached;
 }
 
-/** 订阅全局「显示子代理」开关状态（默认关闭） */
+/** 订阅全局「显示子代理」开关状态（默认开启） */
 export function useShowSubagents(): boolean {
 	return useSyncExternalStore(subscribe, getSnapshot, () => DEFAULT_SHOW_SUBAGENTS);
 }

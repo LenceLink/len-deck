@@ -7,16 +7,16 @@ import { useState } from "react";
 export function DisplayFontScaleSection() {
 	const [chatFontSize, setChatFontSize] = useState<number>(() => {
 		try {
-			return Number(localStorage.getItem("pi-web-ui:chat-font-size")) || 14;
+			return Number(localStorage.getItem("pi-web-ui:chat-font-size")) || 16;
 		} catch {
-			return 14;
+			return 16;
 		}
 	});
 	const [uiFontScalePct, setUiFontScalePct] = useState<number>(() => {
 		try {
-			return Math.round((Number(localStorage.getItem("pi-web-ui:ui-font-scale")) || 1) * 100);
+			return Math.round((Number(localStorage.getItem("pi-web-ui:ui-font-scale")) || 1.15) * 100);
 		} catch {
-			return 100;
+			return 115;
 		}
 	});
 
@@ -65,7 +65,7 @@ export function DisplayFontScaleSection() {
 							try {
 								localStorage.removeItem("pi-web-ui:chat-font-size");
 								document.documentElement.style.removeProperty("--chat-font-size");
-								setChatFontSize(14);
+								setChatFontSize(16);
 								window.dispatchEvent(new Event("pi-chat-font-change"));
 							} catch {}
 						}}
@@ -117,7 +117,7 @@ export function DisplayFontScaleSection() {
 							try {
 								localStorage.removeItem("pi-web-ui:ui-font-scale");
 								document.documentElement.style.removeProperty("--ui-font-scale");
-								setUiFontScalePct(100);
+								setUiFontScalePct(115);
 								window.dispatchEvent(new Event("pi-chat-font-change"));
 							} catch {}
 						}}

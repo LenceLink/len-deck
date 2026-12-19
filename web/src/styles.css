@@ -429,7 +429,7 @@
 		--text-muted: var(--text-dim);
 		--border-subtle: var(--border);
 		--muted: var(--text-dim);
-		--ui-font-scale: 1;
+		--ui-font-scale: 1.15;
 		--chat-font-size: 16px;
 		--font-mono: var(--mono);
 		--text-primary: var(--text);
@@ -25610,14 +25610,14 @@ button.session-item.elsewhere-item.active:hover {
 
 /* 聊天正文与代码块字号，受 --chat-font-size 控制 */
 .msg-body {
-	font-size: var(--chat-font-size, 14px);
+	font-size: var(--chat-font-size, 16px);
 	-webkit-user-select: text;
 	user-select: text;
 	-webkit-touch-callout: default;
 }
 .msg-body pre,
 .msg-body code {
-	font-size: calc(var(--chat-font-size, 14px) * 0.92);
+	font-size: calc(var(--chat-font-size, 16px) * 0.92);
 }
 
 /* 用户长消息折叠 */
