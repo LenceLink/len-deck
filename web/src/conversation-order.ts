@@ -32,9 +32,9 @@ export const PROMOTED_SORT_ENABLED = false;
 /**
  * 左栏最终展示顺序单源（项目内运行中对话与历史会话共用）：
  * 1. 运行中置顶（避免后台/子代理新拉起的运行会话被已发送但空闲的会话压住）
- * 2. 运行中按创建时间倒序（缺省用修改时间）；非运行项在线外部会话 preferTop 优先，其余按修改时间倒序
+ * 2. 运行中按创建时间倒序（缺省用修改时间）；非运行项严格按修改时间倒序
  * 3. 首次出现顺序 key 兜底，保证稳定
- * （promoted 发送置顶目前由 PROMOTED_SORT_ENABLED 关闭）
+ * （preferTop 仅保留在 remember() 中防止新条目掉底，不再压过真实修改时间；promoted 发送置顶目前由 PROMOTED_SORT_ENABLED 关闭）
  */
 export function compareConversationOrderKeys(a: ConversationOrderSortKey, b: ConversationOrderSortKey): number {
 	if (a.running !== b.running) return Number(b.running) - Number(a.running);
@@ -44,7 +44,6 @@ export function compareConversationOrderKeys(a: ConversationOrderSortKey, b: Con
 		const bTime = b.createdAt || b.modified;
 		if (aTime !== bTime) return bTime - aTime;
 	} else {
-		if (a.preferTop !== b.preferTop) return Number(b.preferTop) - Number(a.preferTop);
 		if (a.modified !== b.modified) return b.modified - a.modified;
 	}
 	return a.key - b.key;

@@ -51,7 +51,7 @@ React + Capacitor 手机客户端、Hub 账号隔离推送与设备切换见 [`m
 
 ## 侧栏历史会话加载
 
-项目内会话最终展示顺序由 `web/src/conversation-order.ts` 的统一比较器 `compareConversationOrderKeys` 单源裁定，运行中对话与历史行共用同一顺序：运行中置顶（其中用户发送消息置顶 `promoted` 后发送在前，其余按创建时间倒序，缺省用修改时间）> 非运行项用户发送消息置顶（`promoted`，后发送在前）> 非运行项在线外部会话 `preferTop` > 非运行按最新修改时间倒序 > 首次出现 `key` 兜底；运行中始终压在空闲会话之上，避免后台/子代理新拉起的运行会话被曾发过消息但已空闲的会话压住。`conversationOrder` 只负责身份归一（会话 ID / sessionId / 文件路径共享同一位置）、稳定 `key` 与发送置顶状态（页面内存）；首次加载以服务端最新历史摘要完成初始化，允许它替换预热缓存中的旧时间，后续摘要的 `modified` 更新会实时反映到展示顺序。左栏 `orderedBlocks` 是唯一最终顺序，`idleSessions` / `pRunningRows`、收起态可见集合、「显示更多」与搜索过滤截断、同一父行下子代理顺序全部从它派生，不再另用 `conversationOrder.sort` 的位置顺序截断或二次重排。
+项目内会话最终展示顺序由 `web/src/conversation-order.ts` 的统一比较器 `compareConversationOrderKeys` 单源裁定，运行中对话与历史行共用同一顺序：运行中置顶（按创建时间倒序，缺省用修改时间）> 非运行按最新修改时间倒序 > 首次出现 `key` 兜底；运行中始终压在空闲会话之上，避免后台/子代理新拉起的运行会话被已空闲的会话压住。`elsewhere` 协议透传 `modified`（缺省时左栏回退匹配同会话历史记录的 `modified` ），`preferTop` 仅用于在 `remember()` 初始化后防止未定序新条目掉底，不再压过真实修改时间（`promoted` 发送置顶目前由 `PROMOTED_SORT_ENABLED` 关闭）。`conversationOrder` 只负责身份归一（会话 ID / sessionId / 文件路径共享同一位置）、稳定 `key` 与发送置顶状态（页面内存）；首次加载以服务端最新历史摘要完成初始化，允许它替换预热缓存中的旧时间，后续摘要的 `modified` 更新会实时反映到展示顺序。左栏 `orderedBlocks` 是唯一最终顺序，`idleSessions` / `pRunningRows`、收起态可见集合、「显示更多」与搜索过滤截断、同一父行下子代理顺序全部从它派生，不再另用 `conversationOrder.sort` 的位置顺序截断或二次重排。
 
 界面 `appSend` 为 prompt 附带只在前端传递的 `userInitiated` 上下文；`useChat.send` 在 WebSocket 发送成功后调用 `recordUserPrompt` 置顶，插件直接调用发送器或显式关闭该上下文时不置顶，空白或未连接发送也不置顶。原生 CLI 只消费 `native_cli_prompt_submitted` 窄事件（Claude/Codex `UserPromptSubmit`、Pi `input(source=interactive)`），按 session 与 eventId 去重；终端输出、普通按键、粘贴和 working 状态都不能替代用户提交信号。
 

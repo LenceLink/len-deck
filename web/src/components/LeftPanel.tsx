@@ -906,6 +906,7 @@ export const LeftPanel = memo(function LeftPanel({
 				cwd: w.cwd,
 				messageCount: 0,
 				isStreaming: w.isStreaming,
+				...(w.modified != null && w.modified > 0 ? { modified: w.modified } : {}),
 				isSubagent: Boolean(w.isSubagent),
 				...(parentRowId ? { parentId: parentRowId } : {}),
 				elsewhere: true as const,

@@ -111,19 +111,33 @@ export function buildProjectTreeModel({
 				c.hasQuestion ||
 				(c.nativeCli && nativeCliRowState(c.nativeCli, c.error) === "busy"),
 			);
+		/** 目标缺少 modified（如旧服务端/DSH 的 elsewhere 行）时，回退到同会话历史记录的 modified */
+		const getDiskSessionModified = (target: ConversationOrderTarget): number => {
+			if (!target.sessionFile && !target.sessionId && !target.path) return 0;
+			const targetFile = target.sessionFile || target.path;
+			const normFile = targetFile ? normalizeSessionPathKey(targetFile) : "";
+			const normId = target.sessionId ? target.sessionId.trim().toLowerCase() : "";
+			const hit = pRawSessions.find((s) => {
+				if (normFile && normalizeSessionPathKey(s.path) === normFile) return true;
+				if (normId && s.sessionId && s.sessionId.trim().toLowerCase() === normId) return true;
+				return false;
+			});
+			return hit?.modified ?? 0;
+		};
 		/**
 		 * 左栏最终展示排序键：conversationOrder 只提供身份归一的稳定 key 与发送置顶 promoted，
-		 * 实时运行态/时间/在线外部优先都在统一比较器里比较，避免多套顺序互相覆盖。
+		 * 实时运行态/时间都在统一比较器里比较，避免多套顺序互相覆盖。
 		 */
 		const sortKeyOf = (target: ConversationOrderTarget, running: boolean): ConversationOrderSortKey => {
 			const { key, promoted } = conversationOrder.rank(orderScope, target);
+			const modified = target.modified && target.modified > 0 ? target.modified : getDiskSessionModified(target);
 			return {
 				key,
 				promoted,
 				running,
 				preferTop: Boolean(target.preferTop),
 				createdAt: target.createdAt ?? 0,
-				modified: target.modified ?? 0,
+				modified,
 			};
 		};
 		// 运行中对话行（含子代理）按统一比较器排序，子代理在父行下的相对顺序也由此确定

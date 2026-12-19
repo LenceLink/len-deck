@@ -1209,19 +1209,40 @@ describe("左栏会话位置与纯背景高亮守卫", () => {
 		expect(titles()).toEqual(["较新会话", "较旧会话"]);
 	});
 
-	it("在线外部会话（preferTop）非运行态也排在普通历史会话之前", () => {
+	it("在线外部会话非运行态按 modified 倒序排列（不再压过更新的普通历史会话）", () => {
 		setAppGlobals({ cwd: "/test", ready: true, status: "open", workspaceRoots: [] });
-		const sessions = [{ path: "/test/hist.jsonl", sessionId: "hist", name: "历史会话", modified: 500 }];
+		const sessions = [
+			{ path: "/test/hist.jsonl", sessionId: "hist", name: "较新历史会话", modified: 500 },
+			{ path: "/test/ext-fallback.jsonl", sessionId: "ext-fb", name: "回退时间外部会话", modified: 300 },
+		];
 		const { container } = mountLeftPanel({
 			sessions,
 			elsewhere: [
 				{
-					title: "在线外部会话",
+					title: "较旧外部会话",
 					cwd: "/test",
 					isStreaming: false,
+					modified: 200,
 					owner: "pi-delegate-1",
 					convId: "c1",
-					sessionFile: "/test/ext.jsonl",
+					sessionFile: "/test/ext-old.jsonl",
+				},
+				{
+					title: "最新外部会话",
+					cwd: "/test",
+					isStreaming: false,
+					modified: 800,
+					owner: "pi-delegate-2",
+					convId: "c2",
+					sessionFile: "/test/ext-new.jsonl",
+				},
+				{
+					title: "回退时间外部会话",
+					cwd: "/test",
+					isStreaming: false,
+					owner: "pi-delegate-3",
+					convId: "c3",
+					sessionFile: "/test/ext-fallback.jsonl",
 				},
 			],
 		});
@@ -1229,7 +1250,7 @@ describe("左栏会话位置与纯背景高亮守卫", () => {
 			Array.from(container.querySelectorAll(".lp-project-tree-children .conv-title-text"), (node) =>
 				node.textContent?.trim(),
 			);
-		expect(titles()).toEqual(["在线外部会话", "历史会话"]);
+		expect(titles()).toEqual(["最新外部会话", "较新历史会话", "回退时间外部会话", "较旧外部会话"]);
 	});
 
 	it("运行中的外部/子代理会话排在已发送置顶但空闲的历史会话之上", () => {

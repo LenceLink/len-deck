@@ -252,6 +252,8 @@ export interface ElsewhereRunning {
 	title: string;
 	cwd: string;
 	isStreaming: boolean;
+	/** 最近活动时间戳（毫秒），用于左栏与历史会话统一按更新时间倒序排 */
+	modified?: number;
 	sessionFile?: string;
 	owner?: string;
 	convId?: string;

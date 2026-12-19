@@ -225,6 +225,7 @@ export function listExternalRunning(
 
 			const entry: ElsewhereRunning = {
 				...rest,
+				...(typeof activity === "number" && activity > 0 ? { modified: activity } : {}),
 				owner: clientId,
 				...(isDelegate ? { independent: false as const } : {}),
 				...(isPseudo ? { pseudo: true as const } : {}),

@@ -246,7 +246,7 @@ describe("page conversation order", () => {
 		]);
 	});
 
-	it("unified display comparator ranks running > preferTop > modified > key while promoted sorting is disabled", () => {
+	it("unified display comparator ranks running > modified > key while promoted sorting is disabled", () => {
 		const key = (overrides: Record<string, unknown>) => ({
 			promoted: 0,
 			key: 0,
@@ -266,8 +266,8 @@ describe("page conversation order", () => {
 			key({ key: 6, modified: 5, running: true, createdAt: 50, promoted: 1 }),
 			key({ key: 7, modified: 1, running: true, createdAt: 10, promoted: 2 }),
 		];
-		// promoted 已关闭：运行中按 createdAt 倒序，非运行中 preferTop 优先，其余严格按 modified 倒序
-		expect([...items].sort(compareConversationOrderKeys).map((item) => item.key)).toEqual([2, 3, 6, 7, 4, 0, 5, 1]);
+		// promoted 已关闭：运行中按 createdAt 倒序，非运行中严格按 modified 倒序（preferTop 不再压过较新的 modified）
+		expect([...items].sort(compareConversationOrderKeys).map((item) => item.key)).toEqual([2, 3, 6, 7, 0, 4, 5, 1]);
 		expect(
 			compareConversationOrderKeys(
 				key({ key: 9, running: true, modified: 1 }),
