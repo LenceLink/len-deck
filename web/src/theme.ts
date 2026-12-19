@@ -14,7 +14,7 @@ export interface ThemeInfo {
 
 const STORAGE_KEY = "pi-web-ui:theme";
 const VARS_STORAGE_KEY = "pi-web-ui:theme-vars";
-export const DEFAULT_THEME_ID = "catppuccin";
+export const DEFAULT_THEME_ID = "white";
 const LINK_ID = "theme-stylesheet";
 let assetReload = 0;
 const MAX_LINK_RETRIES = 3;

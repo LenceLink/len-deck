@@ -13,23 +13,23 @@ describe("主题分组与现代经典主题测试", () => {
 		const builtins = themes.filter((t) => t.group === "builtin");
 
 		const classicIds = classics.map((t) => t.id);
-		expect(classicIds).toContain("catppuccin");
-		expect(classicIds).toContain("catppuccin-latte");
-		expect(classicIds).toContain("tokyo-night");
-		expect(classicIds).toContain("nord");
-		expect(classicIds).toContain("solarized-light");
-		expect(classicIds).toContain("one-dark");
-		expect(classicIds).toContain("codex");
-		expect(classicIds).toContain("geist");
-		expect(classicIds).toContain("rose-pine-dawn");
-		expect(classicIds).toContain("gruvbox-light");
-		expect(classicIds).toContain("everforest-light");
-		expect(classicIds).toContain("kanagawa-lotus");
-		expect(classicIds).toContain("ayu-light");
+		expect(classicIds).toEqual(["white", "catppuccin", "catppuccin-latte"]);
 
 		const builtinIds = builtins.map((t) => t.id);
+		expect(builtinIds).toContain("tokyo-night");
+		expect(builtinIds).toContain("nord");
+		expect(builtinIds).toContain("solarized-light");
+		expect(builtinIds).toContain("one-dark");
+		expect(builtinIds).toContain("codex");
+		expect(builtinIds).toContain("geist");
+		expect(builtinIds).toContain("rose-pine-dawn");
+		expect(builtinIds).toContain("gruvbox-light");
+		expect(builtinIds).toContain("everforest-light");
+		expect(builtinIds).toContain("kanagawa-lotus");
+		expect(builtinIds).toContain("ayu-light");
+		expect(builtinIds).toContain("vs-code-dark");
+		expect(builtinIds).toContain("claude-code-dark");
 		expect(builtinIds).toContain("paper");
-		expect(builtinIds).toContain("white");
 		expect(builtinIds).toContain("mist");
 		expect(builtinIds).toContain("sakura");
 		expect(builtinIds).toContain("cyberpunk");

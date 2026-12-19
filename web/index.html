@@ -13,8 +13,8 @@
 		<link rel="icon" type="image/png" sizes="512x512" href="/icons/icon-512.png" />
 		<!-- PWA manifest: relative so nginx sub-path deployments (/pi/) resolve correctly -->
 		<link rel="manifest" href="./manifest.webmanifest" crossorigin="use-credentials" />
-		<meta name="theme-color" media="(prefers-color-scheme: light)" content="#1e1e2e" />
-		<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#1e1e2e" />
+		<meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff" />
+		<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#ffffff" />
 		<link rel="apple-touch-icon" href="./icons/icon-192.png" />
 		<meta name="mobile-web-app-capable" content="yes" />
 		<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -24,7 +24,7 @@
 			html,
 			body {
 				margin: 0;
-				background-color: var(--bg, var(--pi-boot-bg, #1e1e2e));
+				background-color: var(--bg, var(--pi-boot-bg, #ffffff));
 			}
 		</style>
 		<!-- 插件公共依赖 Import Maps（支持子路径反代部署） -->
@@ -46,12 +46,10 @@
 						root.style.backgroundColor = "#1e1e2e";
 						return;
 					}
-					const id = saved && saved !== "dark" ? saved : "catppuccin";
+					const id = saved && saved !== "dark" ? saved : "white";
 					root.dataset.theme = id;
-					// 默认主题色先铺底（浅色系统/白色主题优先浅色兜底），主题缓存命中后覆盖
-					const prefersLight =
-						typeof window.matchMedia === "function" && window.matchMedia("(prefers-color-scheme: light)").matches;
-					const fallbackBg = id === "white" || (!saved && prefersLight) ? "#ffffff" : "#1e1e2e";
+					// 默认主题色先铺底（白色主题优先浅色兜底），主题缓存命中后覆盖
+					const fallbackBg = id === "white" ? "#ffffff" : "#1e1e2e";
 					root.style.setProperty("--pi-boot-bg", fallbackBg);
 					try {
 						const rawVars = localStorage.getItem("pi-web-ui:theme-vars");

@@ -81,7 +81,12 @@ export function listThemes(builtinDir: string, userDir: string): ThemeInfo[] {
 	const seen = new Set<string>();
 	return [...builtin, ...user]
 		.filter((t) => (seen.has(t.id) ? false : (seen.add(t.id), true)))
-		.sort((a, b) => a.name.localeCompare(b.name));
+		.sort((a, b) => {
+			// 默认主题「白色」在列表与现代经典分组中始终置顶
+			if (a.id === "white" && b.id !== "white") return -1;
+			if (b.id === "white" && a.id !== "white") return 1;
+			return a.name.localeCompare(b.name);
+		});
 }
 
 export function resolveThemeFile(builtinDir: string, userDir: string, id: string): string | null {
