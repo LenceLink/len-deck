@@ -22166,10 +22166,9 @@
 			flex-shrink: 0;
 			margin-left: 2px;
 		}
-		@media (max-width: 480px) {
-			.fp-attach.full {
-				display: none;
-			}
+		/* 手机端保留最大化按钮；全屏时为头部让出顶部安全区（如刘海屏 / 灵动岛） */
+		.fp.fullscreen .fp-head {
+			padding-top: calc(12px + var(--safe-top));
 		}
 		.tool-info-head .btn,
 		.bg-task-head .btn {
