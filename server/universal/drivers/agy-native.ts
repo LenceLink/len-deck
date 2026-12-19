@@ -17,6 +17,7 @@ import {
 	resolveAgyGeminiRoute,
 } from "../../domains/agy-magpie-route.js";
 import {
+	AgyConnectError,
 	type AgyConnectClient,
 	type AgyCustomAgentSpec,
 	type AgyMcpServerSpec,
@@ -237,8 +238,24 @@ const MAX_SESSION_STREAMS = 8;
 const STREAM_RECONNECT_BASE_MS = 500;
 const STREAM_RECONNECT_MAX_MS = 15_000;
 const STREAM_RECONNECT_MAX_ATTEMPTS = 10;
+/** 可恢复的底层传输断流特征（如 Node fetch/undici 抛出的 TypeError: terminated） */
+const RECOVERABLE_STREAM_ERROR_RE =
+	/\b(terminated|econnreset|socket hang up|fetch failed|epipe|etimedout|econnrefused|premature close|err_stream_premature_close|network error|connection reset|broken pipe)\b/i;
 /** 外部原生 TUI 旁观状态推送节流间隔（ms） */
 const EXTERNAL_SNAPSHOT_DEBOUNCE_MS = 120;
+
+/** 判断状态流中断错误是否属于可自动重连的传输抖动（排除无错误 EOF 与业务/协议终态错误） */
+function isRecoverableStreamError(err: unknown): boolean {
+	if (!err) return false;
+	if (err instanceof AgyConnectError) {
+		if (!err.code) return false;
+		const code = err.code.toLowerCase();
+		return code === "unavailable" || code === "internal" || code === "unknown";
+	}
+	if (RECOVERABLE_STREAM_ERROR_RE.test(messageOf(err))) return true;
+	const cause = (err as { cause?: unknown })?.cause;
+	return Boolean(cause && RECOVERABLE_STREAM_ERROR_RE.test(messageOf(cause)));
+}
 
 export class AgyNativeDriver extends BaseAgentDriver {
 	readonly id = "agy";
@@ -970,9 +987,31 @@ export class AgyNativeDriver extends BaseAgentDriver {
 			this.connected = false;
 		}
 
-		// 仅当前活跃流非主动关闭时，才允许向活跃轮次报告断流错误（防止旧流关闭延迟误杀同 cascadeId 的新回合）
+		// 仅当前活跃流非主动关闭时，才允许续接重连或向活跃轮次报告断流错误（防止旧流关闭延迟误杀同 cascadeId 的新回合）
 		const turn = this.activeTurn;
 		if (isCurrentStream && !entry.manualStop && turn && turn.cascadeId === cascadeId && !turn.finished) {
+			const canReconnectTurn =
+				!turn.reachedTerminal && !turn.aborted && !this.disposed && !this.aborted && isRecoverableStreamError(err);
+			if (canReconnectTurn) {
+				const attempt = this.streamReconnectAttempts.get(cascadeId) ?? 0;
+				if (attempt < STREAM_RECONNECT_MAX_ATTEMPTS) {
+					this.streamReconnectAttempts.set(cascadeId, attempt + 1);
+					const delayMs = Math.min(STREAM_RECONNECT_MAX_MS, STREAM_RECONNECT_BASE_MS * Math.pow(2, attempt));
+					this.clearReconnectTimer(cascadeId);
+					console.warn(
+						`[agy-native] 活跃轮次状态流中断，准备第 ${attempt + 1}/${STREAM_RECONNECT_MAX_ATTEMPTS} 次重连（cascadeId=${cascadeId} delayMs=${delayMs}）：${messageOf(err)}`,
+					);
+					const timer = setTimeout(() => {
+						this.streamReconnectTimers.delete(cascadeId);
+						if (this.disposed || this.aborted || turn.finished || turn.aborted || this.activeTurn !== turn) return;
+						this.openSessionStream(cascadeId, { autoStart: false, expectBaseline: true });
+					}, delayMs);
+					timer.unref?.();
+					this.streamReconnectTimers.set(cascadeId, timer);
+					return;
+				}
+				this.streamReconnectAttempts.delete(cascadeId);
+			}
 			if (!turn.reachedTerminal && !turn.aborted && !this.disposed && !this.aborted) {
 				turn.streamError = turn.streamError ?? (err ? messageOf(err) : "Antigravity 状态流意外中断");
 			}
@@ -1111,10 +1150,10 @@ export class AgyNativeDriver extends BaseAgentDriver {
 					const isRunningFrame = frameStatus.includes("RUNNING") || frameStatus.includes("GENERATING");
 					if (localUserStep >= 0) {
 						suppressUpToStepIndex = localUserStep;
-					} else if (isRunningFrame && turn.baselineStepWaterline >= 0) {
+					} else if ((isRunningFrame || turn.sawRunning) && turn.baselineStepWaterline >= 0) {
 						suppressUpToStepIndex = turn.baselineStepWaterline;
-					} else if (isRunningFrame && lastUserStep >= 0) {
-						// waterline < 0 且服务端未回传 clientMessageId 的 RUNNING 帧：抑制最后一个 USER_INPUT 及之前的旧历史，仅放行本轮回复
+					} else if ((isRunningFrame || turn.sawRunning) && lastUserStep >= 0) {
+						// waterline < 0 且服务端未回传 clientMessageId 的本轮帧：抑制最后一个 USER_INPUT 及之前的旧历史，仅放行本轮回复
 						suppressUpToStepIndex = lastUserStep;
 					} else {
 						// 非 RUNNING 迟到基线或不含本轮边界：整帧按纯基线静默吃掉，绝不重放旧历史

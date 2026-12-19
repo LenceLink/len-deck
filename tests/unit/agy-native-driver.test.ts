@@ -5,7 +5,11 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import type { PromptAttachment } from "../../server/protocol.js";
-import type { AgyConnectClient, AgyStateUpdateEnvelope } from "../../server/universal/agy-connect-client.js";
+import {
+	AgyConnectError,
+	type AgyConnectClient,
+	type AgyStateUpdateEnvelope,
+} from "../../server/universal/agy-connect-client.js";
 import type { AgentEventSink, DriverModelInfo } from "../../server/universal/driver-base.js";
 import { AgyNativeDriver } from "../../server/universal/drivers/agy-native.js";
 import { AgyCascadeProjection } from "../../server/universal/agy-state-mapper.js";
@@ -3532,5 +3536,176 @@ describe("AgyNativeDriver", () => {
 		expect(subConv.externalWorking).toBe(true);
 		expect(subConv.messages).toHaveLength(1);
 		expect(flushSnapshot).toHaveBeenCalledWith(true);
+	});
+
+	it("活跃轮次遭遇可恢复断流（terminated）时自动指数退避重连，保持回合活跃直至终态完成", async () => {
+		vi.useFakeTimers();
+		try {
+			let callCount = 0;
+			let rejectFirst!: (err: unknown) => void;
+			let emitSecond!: (env: AgyStateUpdateEnvelope) => void;
+			let sentClientMessageId = "";
+			const streamAgentState = vi.fn(
+				(
+					_cascadeId: string,
+					onUpdate: (env: AgyStateUpdateEnvelope) => void,
+					_opts?: { signal?: AbortSignal; autoStart?: boolean },
+				) => {
+					callCount += 1;
+					if (callCount === 1) {
+						return new Promise<void>((_resolve, reject) => {
+							rejectFirst = reject;
+							onUpdate(
+								envelope({
+									conversationId: "cas-reconnect-turn-1",
+									status: "CASCADE_RUN_STATUS_RUNNING",
+									mainTrajectoryUpdate: {
+										stepsUpdate: {
+											indices: [0],
+											totalLength: 1,
+											steps: [
+												{
+													type: "CORTEX_STEP_TYPE_PLANNER_RESPONSE",
+													plannerResponse: { response: "前半段" },
+												},
+											],
+										},
+									},
+								}),
+							);
+						});
+					}
+					emitSecond = onUpdate;
+					return new Promise<void>(() => {});
+				},
+			);
+			const client = {
+				startCascade: vi.fn().mockResolvedValue("cas-reconnect-turn-1"),
+				sendCascadeUserMessage: vi.fn(async (req: Record<string, unknown>) => {
+					sentClientMessageId = String(req.clientMessageId ?? "");
+					// 模拟运行中途底层 fetch/undici 抛出 TypeError: terminated
+					queueMicrotask(() => rejectFirst(new TypeError("terminated")));
+					return {};
+				}),
+				cancelInvocation: vi.fn().mockResolvedValue(undefined),
+				streamAgentState,
+				getModelConfigData: vi.fn().mockResolvedValue({ clientModelConfigs: [] }),
+			} as unknown as AgyConnectClient;
+
+			const driver = new AgyNativeDriver("/tmp/proj", { client });
+			const { sink, events } = createRecordingSink();
+			const promptPromise = driver.sendPrompt("测试重连续接", undefined, sink);
+
+			// 等待首次断流与重连定时器（500ms）触发
+			await vi.advanceTimersByTimeAsync(600);
+			expect(streamAgentState).toHaveBeenCalledTimes(2);
+			expect(events.some((e) => e.name === "onError")).toBe(false);
+			expect(events.some((e) => e.name === "onTurnComplete")).toBe(false);
+
+			// 模拟重连后服务端推送完整基线 + 终态 IDLE/fullyIdle（验证未回传 clientMessageId 时仍能收尾）
+			emitSecond(
+				envelope({
+					conversationId: "cas-reconnect-turn-1",
+					status: "CASCADE_RUN_STATUS_IDLE",
+					fullyIdle: true,
+					mainTrajectoryUpdate: {
+						stepsUpdate: {
+							indices: [0, 1],
+							totalLength: 2,
+							steps: [
+								{
+									type: "CORTEX_STEP_TYPE_USER_INPUT",
+									userInput: { items: [{ text: "测试重连续接" }], clientMessageId: sentClientMessageId },
+								},
+								{
+									type: "CORTEX_STEP_TYPE_PLANNER_RESPONSE",
+									plannerResponse: { response: "前半段+后半段" },
+								},
+							],
+						},
+					},
+				}),
+			);
+
+			await promptPromise;
+			expect(events.some((e) => e.name === "onError")).toBe(false);
+			expect(events.some((e) => e.name === "onTurnComplete")).toBe(true);
+			driver.dispose();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("活跃轮次可恢复断流重连耗尽后报 onError 收尾", async () => {
+		vi.useFakeTimers();
+		try {
+			let callCount = 0;
+			let rejectFirst!: (err: unknown) => void;
+			const streamAgentState = vi.fn(() => {
+				callCount += 1;
+				if (callCount === 1) {
+					return new Promise<void>((_resolve, reject) => {
+						rejectFirst = reject;
+					});
+				}
+				return Promise.reject(new TypeError("terminated"));
+			});
+			const client = {
+				startCascade: vi.fn().mockResolvedValue("cas-reconnect-exhaust-1"),
+				sendCascadeUserMessage: vi.fn(async () => {
+					queueMicrotask(() => rejectFirst(new TypeError("terminated")));
+					return {};
+				}),
+				cancelInvocation: vi.fn().mockResolvedValue(undefined),
+				streamAgentState,
+				getModelConfigData: vi.fn().mockResolvedValue({ clientModelConfigs: [] }),
+			} as unknown as AgyConnectClient;
+
+			const driver = new AgyNativeDriver("/tmp/proj", { client });
+			const { sink, events } = createRecordingSink();
+			const promptPromise = driver.sendPrompt("测试重连耗尽", undefined, sink);
+
+			for (let i = 0; i < 15; i++) {
+				await vi.runOnlyPendingTimersAsync();
+			}
+			await promptPromise;
+			expect(streamAgentState).toHaveBeenCalledTimes(11);
+			expect(events.some((e) => e.name === "onTurnComplete")).toBe(false);
+			const errEv = events.find((e) => e.name === "onError");
+			expect(String(errEv?.args?.[0])).toContain("terminated");
+			driver.dispose();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("活跃轮次遭遇不可恢复的 ConnectRPC 业务错误时立即报 onError 不重试", async () => {
+		let rejectFirst!: (err: unknown) => void;
+		const streamAgentState = vi.fn(
+			() =>
+				new Promise<void>((_resolve, reject) => {
+					rejectFirst = reject;
+				}),
+		);
+		const client = {
+			startCascade: vi.fn().mockResolvedValue("cas-non-recoverable-1"),
+			sendCascadeUserMessage: vi.fn(async () => {
+				queueMicrotask(() =>
+					rejectFirst(new AgyConnectError("StreamAgentStateUpdates", "forbidden", { code: "permission_denied" })),
+				);
+				return {};
+			}),
+			cancelInvocation: vi.fn().mockResolvedValue(undefined),
+			streamAgentState,
+			getModelConfigData: vi.fn().mockResolvedValue({ clientModelConfigs: [] }),
+		} as unknown as AgyConnectClient;
+
+		const driver = new AgyNativeDriver("/tmp/proj", { client });
+		const { sink, events } = createRecordingSink();
+		await driver.sendPrompt("测试不可恢复错误", undefined, sink);
+		expect(streamAgentState).toHaveBeenCalledTimes(1);
+		expect(events.some((e) => e.name === "onTurnComplete")).toBe(false);
+		expect(String(events.find((e) => e.name === "onError")?.args?.[0])).toContain("forbidden");
+		driver.dispose();
 	});
 });
