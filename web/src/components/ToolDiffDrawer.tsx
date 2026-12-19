@@ -29,6 +29,10 @@ interface ReviewLine {
 interface ReviewHunk {
 	header: string;
 	lines: ReviewLine[];
+	/** 该 hunk 之前省略的未改动行数（有真实行号且大于 0 时可展开） */
+	gapBefore?: number;
+	gapOldStart?: number;
+	gapNewStart?: number;
 }
 
 function splitDirAndBase(displayPath: string): { base: string; dir: string } {
@@ -158,6 +162,48 @@ export function buildReviewHunks(
 		}
 	}
 
+	// 计算各 hunk 之前的省略行数（以新文件行号为主，避免纯新增 hunk 之后漏算间距）
+	let prevEndOld: number | undefined;
+	let prevEndNew: number | undefined;
+	for (let i = 0; i < hunks.length; i++) {
+		const hunk = hunks[i];
+		let firstOld: number | undefined;
+		let firstNew: number | undefined;
+		let endOld: number | undefined;
+		let endNew: number | undefined;
+		for (const ln of hunk.lines) {
+			if (ln.oldNum !== undefined) {
+				if (firstOld === undefined) firstOld = ln.oldNum;
+				endOld = ln.oldNum + 1;
+			}
+			if (ln.newNum !== undefined) {
+				if (firstNew === undefined) firstNew = ln.newNum;
+				endNew = ln.newNum + 1;
+			}
+		}
+		if (i === 0) {
+			if (!data.isWrite && firstNew !== undefined && firstNew > 1) {
+				hunk.gapBefore = firstNew - 1;
+				hunk.gapOldStart = 1;
+				hunk.gapNewStart = 1;
+			}
+		} else if (prevEndNew !== undefined && firstNew !== undefined && firstNew > prevEndNew) {
+			hunk.gapBefore = firstNew - prevEndNew;
+			hunk.gapOldStart = prevEndOld ?? firstOld;
+			hunk.gapNewStart = prevEndNew;
+		} else if (
+			prevEndNew === undefined &&
+			prevEndOld !== undefined &&
+			firstOld !== undefined &&
+			firstOld > prevEndOld
+		) {
+			hunk.gapBefore = firstOld - prevEndOld;
+			hunk.gapOldStart = prevEndOld;
+		}
+		if (endOld !== undefined) prevEndOld = endOld;
+		if (endNew !== undefined) prevEndNew = endNew;
+	}
+
 	return hunks;
 }
 
@@ -227,6 +273,10 @@ export function ToolDiffDrawer() {
 	const [data, setData] = useState<FileDiffData | null>(null);
 	const drawerZIndex = useOverlayZIndex(data !== null);
 	const [resolvedHunkStarts, setResolvedHunkStarts] = useState<Array<number | null> | null>(null);
+	// 当前打开文件的行缓存与省略行展开态
+	const [fileLines, setFileLines] = useState<string[] | null | undefined>(undefined);
+	const [expandedGaps, setExpandedGaps] = useState<Record<string, boolean>>({});
+	const [loadingGaps, setLoadingGaps] = useState<Record<string, boolean>>({});
 	const hljs = useCodeHighlighter(data?.filePath || "", Boolean(data));
 
 	useEffect(() => {
@@ -235,6 +285,9 @@ export function ToolDiffDrawer() {
 			if (!detail) return;
 			setData(detail);
 			setResolvedHunkStarts(null);
+			setFileLines(undefined);
+			setExpandedGaps({});
+			setLoadingGaps({});
 		};
 		const onClose = () => {
 			setData(null);
@@ -279,11 +332,18 @@ export function ToolDiffDrawer() {
 		fetch(url)
 			.then((res) => (res.ok ? res.text() : null))
 			.then((text) => {
-				if (cancelled || text == null) return;
+				if (cancelled) return;
+				if (text == null) {
+					setFileLines(null);
+					return;
+				}
+				setFileLines(text.replace(/\r\n/g, "\n").split("\n"));
 				const starts = findHunkStartLines(text, data);
 				if (starts.some((s) => s !== null)) setResolvedHunkStarts(starts);
 			})
-			.catch(() => {});
+			.catch(() => {
+				if (!cancelled) setFileLines(null);
+			});
 
 		return () => {
 			cancelled = true;
@@ -298,6 +358,85 @@ export function ToolDiffDrawer() {
 	if (!data) return null;
 
 	const filePath = data.filePath || "";
+
+	const handleToggleGap = async (gapKey: string) => {
+		if (expandedGaps[gapKey]) {
+			setExpandedGaps((prev) => ({ ...prev, [gapKey]: false }));
+			return;
+		}
+		if (fileLines !== undefined || !filePath) {
+			setExpandedGaps((prev) => ({ ...prev, [gapKey]: true }));
+			return;
+		}
+		setLoadingGaps((prev) => ({ ...prev, [gapKey]: true }));
+		try {
+			const url = withToken(
+				appUrl(`/api/file?clientId=${encodeURIComponent(getClientId())}&path=${encodeURIComponent(filePath)}`),
+			);
+			const res = await fetch(url);
+			if (!res.ok) {
+				setFileLines(null);
+			} else {
+				const text = await res.text();
+				setFileLines(text.replace(/\r\n/g, "\n").split("\n"));
+			}
+			setExpandedGaps((prev) => ({ ...prev, [gapKey]: true }));
+		} catch {
+			setFileLines(null);
+			setExpandedGaps((prev) => ({ ...prev, [gapKey]: true }));
+		} finally {
+			setLoadingGaps((prev) => ({ ...prev, [gapKey]: false }));
+		}
+	};
+
+	const renderOmittedGap = (
+		gapKey: string,
+		oldStart: number | undefined,
+		newStart: number | undefined,
+		count: number,
+	) => {
+		const canExpand = Boolean(filePath && newStart !== undefined);
+		if (!canExpand) {
+			return <div className="turn-review-gap">{t("turnReviewExpandUnchanged", { n: count })}</div>;
+		}
+		const isGapExpanded = !!expandedGaps[gapKey];
+		const isGapLoading = !!loadingGaps[gapKey];
+		const slice =
+			isGapExpanded && Array.isArray(fileLines)
+				? fileLines.slice(Math.max(0, newStart! - 1), Math.max(0, newStart! - 1 + count))
+				: null;
+		const label = isGapLoading
+			? t("turnReviewLoadingOmitted")
+			: isGapExpanded
+				? t("turnReviewCollapseUnchanged", { n: slice ? slice.length : count })
+				: t("turnReviewExpandUnchanged", { n: count });
+		return (
+			<>
+				<button
+					type="button"
+					className="turn-review-gap turn-review-gap-btn"
+					disabled={isGapLoading}
+					onClick={() => void handleToggleGap(gapKey)}
+				>
+					{label}
+				</button>
+				{isGapExpanded &&
+					(slice ? (
+						slice.map((text, idx) => (
+							<div key={`gap-${idx}`} className="turn-review-line line-ctx turn-review-line-expanded">
+								<span className="turn-review-ln">{oldStart !== undefined ? oldStart + idx : ""}</span>
+								<span className="turn-review-ln">{newStart! + idx}</span>
+								<span className="turn-review-sign"> </span>
+								<code className="turn-review-code">{text}</code>
+							</div>
+						))
+					) : (
+						<div className="turn-review-gap">{t("turnReviewFileUnreadable")}</div>
+					))}
+			</>
+		);
+	};
+
 	const { base, dir } = splitDirAndBase(filePath || "(unknown)");
 	const status = data.isWrite ? "added" : "modified";
 	const firstChangedLine = (() => {
@@ -379,8 +518,12 @@ export function ToolDiffDrawer() {
 								<div className="turn-review-diff-inner">
 									{hunks.map((hunk, hi) => {
 										const highlighted = hljs ? highlightDiffHunkLines(hljs, filePath, hunk.lines) : null;
+										const gapCount = typeof hunk.gapBefore === "number" ? hunk.gapBefore : 0;
 										return (
 											<div key={hi} className="turn-review-hunk">
+												{gapCount > 0
+													? renderOmittedGap(`hunk-${hi}`, hunk.gapOldStart, hunk.gapNewStart, gapCount)
+													: hi > 0 && <div className="turn-review-gap">···</div>}
 												{hunk.lines.map((ln, li) => (
 													<div key={li} className={`turn-review-line line-${ln.type}`}>
 														<span className="turn-review-ln">{ln.oldNum ?? ""}</span>

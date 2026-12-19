@@ -139,6 +139,40 @@ describe("跨引擎文件读取与编辑工具卡片解析", () => {
 			expect.objectContaining({ type: "del", oldNum: 7, text: "- **旧标题**" }),
 			expect.objectContaining({ type: "add", newNum: 8, text: "- **新标题**" }),
 		]);
+		// 应正确计算各 hunk 前的省略行数（首段之前 2 行；两段之间为 8 - 5 = 3 行）
+		expect(resolved[0].gapBefore).toBe(2);
+		expect(resolved[0].gapOldStart).toBe(1);
+		expect(resolved[0].gapNewStart).toBe(1);
+		expect(resolved[1].gapBefore).toBe(3);
+		expect(resolved[1].gapOldStart).toBe(4);
+		expect(resolved[1].gapNewStart).toBe(5);
+	});
+
+	it("纯新增 hunk 后接下一个不连续 hunk 时仍能按新行号计算 gapBefore", () => {
+		const diff = {
+			toolName: "edit_file",
+			language: "javascript",
+			isWrite: false,
+			filePath: "/tmp/demo.mjs",
+			stats: { additions: 2, deletions: 0 },
+			hunks: [
+				{
+					header: "@@ -395,0 +245,2 @@",
+					lines: [
+						{ type: "add" as const, newLineNum: 245, content: "function a() {}" },
+						{ type: "add" as const, newLineNum: 246, content: "function b() {}" },
+					],
+				},
+				{
+					header: "@@ -395,1 +409,1 @@",
+					lines: [{ type: "context" as const, oldLineNum: 395, newLineNum: 409, content: "function cleanup() {}" }],
+				},
+			],
+		};
+		const hunks = buildReviewHunks(diff);
+		expect(hunks[0].gapBefore).toBe(244);
+		expect(hunks[1].gapBefore).toBe(162);
+		expect(hunks[1].gapNewStart).toBe(247);
 	});
 });
 
