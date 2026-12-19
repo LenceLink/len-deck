@@ -52,6 +52,8 @@ describe("useChatScroll — 视口变矮（软键盘弹起）滚动同步", () =
 		isStreaming?: boolean;
 		fsmRef?: { current: ChatScrollFsmState };
 		withFinalReplyEl?: boolean;
+		msgDocTop?: number;
+		msgHeight?: number;
 	}) {
 		const scrollEl = document.createElement("div");
 		let st = 0;
@@ -73,11 +75,22 @@ describe("useChatScroll — 视口变矮（软键盘弹起）滚动同步", () =
 
 		let msgEl: HTMLDivElement | null = null;
 		if (opts.withFinalReplyEl) {
+			const docTop = opts.msgDocTop ?? 1200;
+			const msgHeight = opts.msgHeight ?? 180;
 			msgEl = document.createElement("div");
 			msgEl.setAttribute("data-msg-id", "a1");
 			msgEl.getBoundingClientRect = () => {
-				const top = 1200 - st;
-				return { top, left: 0, right: 0, bottom: top + 180, width: 0, height: 180, x: 0, y: top } as DOMRect;
+				const top = docTop - st;
+				return {
+					top,
+					left: 0,
+					right: 0,
+					bottom: top + msgHeight,
+					width: 0,
+					height: msgHeight,
+					x: 0,
+					y: top,
+				} as DOMRect;
 			};
 			scrollEl.appendChild(msgEl);
 		}
@@ -150,6 +163,27 @@ describe("useChatScroll — 视口变矮（软键盘弹起）滚动同步", () =
 		h.shrinkTo(300);
 		// jsdom 假元素不做浏览器钳位，pinToBottom 写 scrollHeight(2000) 即证明已触发同步贴底
 		expect(h.getScrollTop()).toBe(2000);
+	});
+
+	it("吸底态已完成回复因视口变矮超出视口时仍贴底，不跳回回复开头截断消息", () => {
+		const fsmRef = { current: createChatScrollFsmState() };
+		// 初始视口 600：回复占 1570..1970（400 高），整条可见 → 吸底（scrollTop 1400）
+		const h = mountHarness({
+			messages,
+			fsmRef,
+			withFinalReplyEl: true,
+			msgDocTop: 1570,
+			msgHeight: 400,
+		});
+		expect(fsmRef.current.mode).toBe("stick-bottom");
+		// jsdom 假元素不做浏览器钳位：吸底写入 scrollHeight(2000)，浏览器实际为 2000 - 600 = 1400
+		expect(h.getScrollTop()).toBe(2000);
+
+		// 待回答问卷卡片出现使视口变矮到 300：回复超出视口，仍应走贴底（写 scrollHeight 2000），
+		// 而不是重新启用顶部停靠跳到回复开头(1567)把尾部截断。
+		h.shrinkTo(300);
+		expect(h.getScrollTop()).toBe(2000);
+		expect(fsmRef.current.mode).toBe("stick-bottom");
 	});
 
 	it("软键盘收起压回高度（kbd-dismiss-hold）：吸底态同步补回 scrollTop，非底部浏览态保持不动", () => {

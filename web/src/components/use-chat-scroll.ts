@@ -208,7 +208,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 	}, [clearScrollTimers, dispatchFsm, progUntilRef]);
 
 	const pinToBottom = useCallback(
-		(force = false) => {
+		(force = false, allowReplyStop = true) => {
 			const el = scrollRef.current;
 			if (!el) return;
 			const fsm = readFsm();
@@ -226,8 +226,12 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 				pendingPromptRef.current &&
 				((domFinalId !== null && prePromptReplyIdsRef.current.has(domFinalId)) ||
 					(finalKey !== null && prePromptReplyIdsRef.current.has(finalKey)));
+			// 布局驱动（视口变矮/卡片撑高/软键盘收放）重贴底时，已贴底态不重新启用「超长最终回复顶部停靠」：
+			// 否则已读完的最终回复会因底部卡片或键盘压缩视口而被跳到回复开头、尾部被裁切；
+			// 已处于 pinned-reply-top 时仍按停靠点维持，避免被布局事件拉离回复开头。
+			const keepReplyStop = allowReplyStop || fsm.mode === "pinned-reply-top";
 			const stopTop =
-				!force && !isPendingOldReply && !isReplyExemptFromStop(fsm, finalKey)
+				keepReplyStop && !force && !isPendingOldReply && !isReplyExemptFromStop(fsm, finalKey)
 					? computeFinalReplyPinTop(el, domFinalId)
 					: null;
 			const targetTop = stopTop ?? Math.max(0, el.scrollHeight - el.clientHeight);
@@ -560,7 +564,8 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 		}
 		const el = scrollRef.current;
 		if (el && shouldPinOnLayoutGrowth(readFsm())) {
-			pinToBottom();
+			// 队列条布局变化只做贴底/维持停靠，不新启用最终回复顶部停靠
+			pinToBottom(false, false);
 		}
 	}, [queueSig, queueTotal, scrollToBottomInternal, pinToBottom, scrollRef, readFsm]);
 
@@ -589,12 +594,13 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 				}
 				prevStRef.current = el.scrollTop;
 			} else if (grew < 0) {
-				// 视口变矮（如移动端软键盘弹起）：仅吸底或变化前距底 <=60px 时才同步贴底，
-				// 非底部阅读（含 pinned-reply-top）保持 scrollTop 不动，避免上方消息区被顶走。
-				if (shouldPinOnViewportShrink(readFsm(), distBefore)) pinToBottom();
+				// 视口变矮（如移动端软键盘弹起/待回答问卷卡片出现）：仅吸底或变化前距底 <=60px 时才同步贴底，
+				// 非底部阅读（含 pinned-reply-top）保持 scrollTop 不动，避免上方消息区被顶走；
+				// 贴底时不得重新启用最终回复顶部停靠，否则已完成回复会被跳到开头截断尾部。
+				if (shouldPinOnViewportShrink(readFsm(), distBefore)) pinToBottom(false, false);
 			} else if (scrollGrew > 0 && shouldPinOnLayoutGrowth(readFsm())) {
 				// padding-block-end 增大（如目标按钮出现）撑大 scrollHeight 时，粘底态立即同步贴底
-				pinToBottom();
+				pinToBottom(false, false);
 			}
 		});
 		ro.observe(el);
@@ -602,7 +608,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 			// 仅吸底态补回因“视口先拉高、随后被 --kbd-dismiss-pad 压回”而被浏览器钳位丢失的 scrollTop；
 			// 非底部浏览态（escaped / pinned-reply-top）保持当前位置不动。
 			if (isFsmStickBottomUi(readFsm())) {
-				pinToBottom();
+				pinToBottom(false, false);
 			}
 		};
 		window.addEventListener(KBD_DISMISS_HOLD_EVENT, onKbdDismissHold);
