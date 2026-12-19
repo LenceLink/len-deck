@@ -20,7 +20,9 @@ describe("顶栏溢出菜单（issue #183）", () => {
 		expect(group).toBeTruthy();
 		expect(group![1]).toMatch(/display:\s*block/);
 		expect(group![1]).toMatch(/text-decoration:\s*none/);
-		const occurrences = [...CSS.matchAll(/\.plugin-topbar-menu\s*>\s*a\.plugin-topbar-menu-link/g)].length;
+		// 排除 html.touch-ui 触屏悬停/按压反馈规则，仅约束基础外观与 :hover 必须与 button 同组
+		const occurrences = [...CSS.matchAll(/(?<!html\.touch-ui\s)\.plugin-topbar-menu\s*>\s*a\.plugin-topbar-menu-link/g)]
+			.length;
 		expect(occurrences).toBe(2);
 		expect(CSS).not.toMatch(/a\.plugin-topbar-menu-link[^{]*\{[^}]*display:\s*flex/s);
 	});
