@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { FiAlertTriangle, FiCheck, FiX } from "react-icons/fi";
+import { useEngineCapabilities } from "../app-globals";
 import { useT } from "../i18n";
 import { useEscapeKey } from "../shortcut-stack";
 import { closeRollbackDialog, confirmRollback, useRollbackState } from "../rollback-state";
 
 export function RollbackDialog() {
 	const t = useT();
+	const capabilities = useEngineCapabilities();
 	const req = useRollbackState();
 	const [restoreWorkspace, setRestoreWorkspace] = useState(true);
 	const dialogRef = useRef<HTMLDivElement>(null);
@@ -77,6 +79,23 @@ export function RollbackDialog() {
 							}}
 						>
 							{t("rollbackBeforeCompactionWarning")}
+						</div>
+					)}
+					{capabilities.messageEdit === false && (
+						<div
+							role="status"
+							style={{
+								margin: "0 0 16px 0",
+								padding: "10px 12px",
+								borderRadius: 8,
+								fontSize: 13,
+								lineHeight: 1.5,
+								color: "var(--amber, #f59e0b)",
+								backgroundColor: "rgba(245, 158, 11, 0.1)",
+								border: "1px solid rgba(245, 158, 11, 0.35)",
+							}}
+						>
+							{t("rollbackRebuildSessionWarning")}
 						</div>
 					)}
 

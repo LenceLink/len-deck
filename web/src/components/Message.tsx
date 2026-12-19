@@ -417,10 +417,12 @@ export const Message = memo(function Message({
 		else onRollbackEdit?.(message.id);
 	};
 	const engineCapabilities = useAppField("engineCapabilities");
-	// DSH 未实现 forkSession / rollbackSession；其他引擎（pi / universal）均已支持
+	// 方案 B：非 DSH 通用引擎即使未原生支持 treeFork / messageEdit 也保留入口，但在确认框与 tooltip 明确告知会重建会话
+	const forkUsesRebuild = engineCapabilities.treeFork === false;
+	const rollbackUsesRebuild = engineCapabilities.messageEdit === false;
 	const canFork = !readOnly && !streaming && !editing && (engine !== "dsh" || engineCapabilities.treeFork);
 	const forkFromHere = async () => {
-		const ok = await appConfirm(t("forkSessionConfirm"), {
+		const ok = await appConfirm(forkUsesRebuild ? t("forkSessionRebuildConfirm") : t("forkSessionConfirm"), {
 			title: t("forkSession"),
 			confirmText: t("forkSession"),
 		});
@@ -780,7 +782,7 @@ export const Message = memo(function Message({
 						key={key}
 						type="button"
 						className="msg-action"
-						title={t("forkSessionTip")}
+						title={forkUsesRebuild ? t("forkSessionRebuildTip") : t("forkSessionTip")}
 						aria-label={label}
 						onClick={() => void forkFromHere()}
 					>
@@ -796,7 +798,7 @@ export const Message = memo(function Message({
 						key={key}
 						type="button"
 						className="msg-action"
-						title={t("rollbackSessionTip")}
+						title={rollbackUsesRebuild ? t("rollbackSessionRebuildTip") : t("rollbackSessionTip")}
 						aria-label={label}
 						onClick={() => {
 							rollbackEdit();
