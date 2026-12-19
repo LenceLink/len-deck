@@ -3,7 +3,6 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { copyTextToClipboard } from "../use-copy-feedback";
 
 import {
-	FiAperture,
 	FiBookOpen,
 	FiBox,
 	FiCalendar,
@@ -596,7 +595,7 @@ function LoadedSettingsModal({
 				]
 			: []),
 		{ id: "quick-ask" as const, icon: <FiMessageCircle />, label: t("quickAskSettingsTitle") },
-		...(isPi ? [{ id: "bots" as const, icon: <FiAperture />, label: t("settingsBotsTitle") }] : []),
+		...(isPi ? [{ id: "bots" as const, icon: <FiCpu />, label: t("settingsBotsTitle") }] : []),
 		{
 			id: "prompt-history",
 			icon: <FiRotateCcw />,
