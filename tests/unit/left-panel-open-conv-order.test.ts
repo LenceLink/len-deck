@@ -552,11 +552,15 @@ describe("左栏会话位置与纯背景高亮守卫", () => {
 		expect(match![1]).toMatch(/background:\s*transparent/);
 	});
 
-	it("历史会话折叠区带有现代 CSS Grid 平滑过渡动画样式", () => {
+	it("历史会话折叠区保留 CSS Grid 挂载结构但禁用布局高度过渡，避免收起/展开闪白抖动", () => {
 		const match = CSS.match(/^\s*\.lp-history-collapsible\s*\{([^}]*)\}/m);
 		expect(match).toBeTruthy();
 		expect(match![1]).toContain("grid-template-rows: 1fr");
-		expect(match![1]).toContain("transition:");
+		expect(match![1]).not.toMatch(/transition\s*:/);
+
+		const childrenMatch = CSS.match(/^\s*\.lp-project-tree-children\s*\{([^}]*)\}/m);
+		expect(childrenMatch).toBeTruthy();
+		expect(childrenMatch![1]).not.toMatch(/transition\s*:/);
 
 		const chevronMatch = CSS.match(/\.lp-project-header-item \.lp-project-chevron\s*\{([^}]*)\}/);
 		expect(chevronMatch).toBeTruthy();

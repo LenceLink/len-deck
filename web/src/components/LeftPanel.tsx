@@ -761,10 +761,8 @@ export const LeftPanel = memo(function LeftPanel({
 			initialRequestedRef.current.clear();
 		}
 	}, [engine, connectionEpoch]);
-	const [hasUserToggledExpand, setHasUserToggledExpand] = useState(false);
 	const toggleProjectExpand = useCallback(
 		(projectPath: string) => {
-			setHasUserToggledExpand(true);
 			const normP = normalizeSessionPathKey(projectPath);
 			const willExpand = !expandedProjects.has(normP);
 			if (!willExpand) {
@@ -2233,10 +2231,7 @@ export const LeftPanel = memo(function LeftPanel({
 	};
 
 	return (
-		<aside
-			ref={panelRef as React.RefObject<HTMLDivElement>}
-			className={`panel panel-left lp-panel${hasUserToggledExpand ? "" : " lp-no-expand-anim"}`}
-		>
+		<aside ref={panelRef as React.RefObject<HTMLDivElement>} className="panel panel-left lp-panel">
 			{collapsible && onToggleCollapse && (
 				<button type="button" className="panel-collapse-btn" title={t("collapsePanel")} onClick={onToggleCollapse}>
 					<FiChevronLeft />
