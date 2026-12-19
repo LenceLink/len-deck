@@ -542,7 +542,9 @@ export function applyAgyNativeExternalSnapshot(
 
 	const prevWorking = Boolean(liveConv.externalWorking);
 	const nextWorking = Boolean(snapshot.isWorking);
+	const enteredWorking = !prevWorking && nextWorking;
 	let changed = false;
+	let hasNewActivity = enteredWorking;
 
 	if (prevWorking !== nextWorking) {
 		liveConv.externalWorking = nextWorking;
@@ -563,10 +565,18 @@ export function applyAgyNativeExternalSnapshot(
 		// 外部镜像会话：仅在覆盖完整基线且不倒退时全量对齐
 		const isStale = prevSynced >= 0 && snapshot.maxStepIndex >= 0 && snapshot.maxStepIndex < prevSynced;
 		if (!isStale && hasCompleteBaseline && projectedMsgs.length > 0) {
+			const prevLen = liveConv.messages.length;
+			const prevLastId = liveConv.messages[prevLen - 1]?.id;
+			const nextLastId = projectedMsgs[projectedMsgs.length - 1]?.id;
 			if (host.hasAgyMessagesChanged(liveConv.messages, projectedMsgs)) {
 				liveConv.messages = projectedMsgs;
 				delete liveConv.turnTiming;
 				changed = true;
+				// 仅在新增消息、尾部消息变更或外部正在/刚结束流式生成时视为新对话活动；
+				// 历史消息的 durationMs/ttftMs/usage 等投影字段差异不得刷新 updatedAt。
+				if (projectedMsgs.length !== prevLen || nextLastId !== prevLastId || prevWorking || nextWorking) {
+					hasNewActivity = true;
+				}
 			}
 			if (snapshot.maxStepIndex > prevSynced) {
 				liveConv.agySyncedStep = snapshot.maxStepIndex;
@@ -591,6 +601,7 @@ export function applyAgyNativeExternalSnapshot(
 			}
 
 			let msgsMutated = false;
+			let addedNewMessage = false;
 			let maxAppliedStep = prevSynced;
 			for (const pMsg of projectedMsgs) {
 				const stepIdx = parseAgyLiveStepIndex(pMsg.id);
@@ -608,6 +619,7 @@ export function applyAgyNativeExternalSnapshot(
 				liveConv.messages.push(pMsg);
 				existingLiveIdxById.set(pMsg.id, liveConv.messages.length - 1);
 				msgsMutated = true;
+				addedNewMessage = true;
 				if (stepIdx > maxAppliedStep) maxAppliedStep = stepIdx;
 			}
 			// 仅在完整基线或已有合法前置水位时推进全局水位，避免稀疏帧跳过中间步骤
@@ -618,6 +630,9 @@ export function applyAgyNativeExternalSnapshot(
 			if (msgsMutated) {
 				delete liveConv.turnTiming;
 				changed = true;
+				if (addedNewMessage || prevWorking || nextWorking) {
+					hasNewActivity = true;
+				}
 			}
 		}
 	}
@@ -635,7 +650,19 @@ export function applyAgyNativeExternalSnapshot(
 	if (!changed) return false;
 
 	host.reconcileAgyStatsFromMessages(liveConv);
-	liveConv.updatedAt = Date.now();
+	if (hasNewActivity) {
+		const latestMsgTs = latestValidMessageTimestamp(liveConv.messages);
+		if (latestMsgTs > 0) {
+			liveConv.updatedAt = Math.max(liveConv.updatedAt || 0, latestMsgTs);
+		} else {
+			const fp = getAgyTranscriptFingerprint(cascadeId);
+			if (fp && fp.mtimeMs > 0) {
+				liveConv.updatedAt = Math.max(liveConv.updatedAt || 0, Math.floor(fp.mtimeMs));
+			} else if (enteredWorking) {
+				liveConv.updatedAt = Math.max(liveConv.updatedAt || 0, Date.now());
+			}
+		}
+	}
 	const cwd = liveConv.cwd || "";
 	if (cwd) {
 		host.store.queueWrite(cwd, liveConv);
@@ -646,8 +673,21 @@ export function applyAgyNativeExternalSnapshot(
 			host.onAgyExternalModelChanged?.(liveConv);
 		}
 	}
-	void host.refreshSessions();
+	if (hasNewActivity || modelChanged) {
+		void host.refreshSessions();
+	}
 	return true;
+}
+
+/** 提取消息列表中最后一个有效的毫秒时间戳（无则返 0，不伪造当前时间） */
+function latestValidMessageTimestamp(messages: UiMessage[]): number {
+	for (let i = messages.length - 1; i >= 0; i--) {
+		const ts = messages[i]?.timestamp;
+		if (typeof ts === "number" && Number.isFinite(ts) && ts > 0) {
+			return Math.floor(ts);
+		}
+	}
+	return 0;
 }
 
 /**

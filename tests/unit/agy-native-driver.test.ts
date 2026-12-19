@@ -3538,6 +3538,97 @@ describe("AgyNativeDriver", () => {
 		expect(flushSnapshot).toHaveBeenCalledWith(true);
 	});
 
+	it("applyAgyNativeExternalSnapshot 仅元数据同步（水位/模型/投影字段差异）时不修改 updatedAt，新增消息时取真实消息时间", () => {
+		const originalUpdatedAt = 1_700_000_000_000;
+		const nextMsgTs = 1_700_000_060_000;
+		const mirrorConv = {
+			id: "agy-meta-only-1",
+			driverSessionId: "cas-meta-only-1",
+			title: "Old mirror",
+			cwd: "/tmp/proj",
+			lastModel: "agy/old-model",
+			messages: [
+				{
+					id: "agy-live-a-0",
+					role: "assistant",
+					content: [{ type: "text", text: "历史回复" }],
+					timestamp: originalUpdatedAt,
+					durationMs: 1200,
+				},
+			],
+			agySyncedStep: -1,
+			createdAt: originalUpdatedAt - 10_000,
+			updatedAt: originalUpdatedAt,
+		} as unknown as UniversalConversation;
+		const refreshSessions = vi.fn().mockResolvedValue(undefined);
+		const host = {
+			disposed: false,
+			conversations: new Map([[mirrorConv.id, mirrorConv]]),
+			agyRollbackSyncSuppressed: new Set<string>(),
+			activeConvId: mirrorConv.id,
+			currentModel: "agy/default",
+			store: { loadConversation: vi.fn(), queueWrite: vi.fn() },
+			isConvStreaming: () => false,
+			flushSnapshot: vi.fn(),
+			refreshSessions,
+			hasAgyMessagesChanged: (a: unknown[], b: unknown[]) => JSON.stringify(a) !== JSON.stringify(b),
+			reconcileAgyStatsFromMessages: () => false,
+		} as unknown as AgyWakeupHost;
+
+		// 1) 基线同步仅带来 durationMs 投影差异、agySyncedStep 初始化与 lastModel 变化 -> 不应刷新 updatedAt
+		const metaUpdated = applyAgyNativeExternalSnapshot(host, "cas-meta-only-1", {
+			conversationId: "cas-meta-only-1",
+			status: "CASCADE_RUN_STATUS_IDLE",
+			isWorking: false,
+			fullyIdle: true,
+			hasCompleteBaseline: true,
+			maxStepIndex: 0,
+			lastModel: "agy/new-model",
+			messages: [
+				{
+					id: "agy-live-a-0",
+					role: "assistant",
+					content: [{ type: "text", text: "历史回复" }],
+					timestamp: originalUpdatedAt,
+					durationMs: 1250,
+				},
+			],
+		});
+		expect(metaUpdated).toBe(true);
+		expect(mirrorConv.updatedAt).toBe(originalUpdatedAt);
+		expect(mirrorConv.agySyncedStep).toBe(0);
+		expect(mirrorConv.lastModel).toBe("agy/new-model");
+
+		// 2) 真正新增消息时，updatedAt 应取消息真实 timestamp 而非 Date.now()
+		const msgAdded = applyAgyNativeExternalSnapshot(host, "cas-meta-only-1", {
+			conversationId: "cas-meta-only-1",
+			status: "CASCADE_RUN_STATUS_IDLE",
+			isWorking: false,
+			fullyIdle: true,
+			hasCompleteBaseline: true,
+			maxStepIndex: 1,
+			lastModel: "agy/new-model",
+			messages: [
+				{
+					id: "agy-live-a-0",
+					role: "assistant",
+					content: [{ type: "text", text: "历史回复" }],
+					timestamp: originalUpdatedAt,
+					durationMs: 1250,
+				},
+				{
+					id: "agy-live-a-1",
+					role: "assistant",
+					content: [{ type: "text", text: "新增回复" }],
+					timestamp: nextMsgTs,
+				},
+			],
+		});
+		expect(msgAdded).toBe(true);
+		expect(mirrorConv.updatedAt).toBe(nextMsgTs);
+		expect(refreshSessions).toHaveBeenCalledTimes(2);
+	});
+
 	it("活跃轮次遭遇可恢复断流（terminated）时自动指数退避重连，保持回合活跃直至终态完成", async () => {
 		vi.useFakeTimers();
 		try {
