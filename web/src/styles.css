@@ -9416,6 +9416,9 @@
 	.main:has(.attach-row) .messages {
 		padding-block-end: 26px;
 	}
+	.main:has(.attach-row) .inputbar {
+		padding-top: 0;
+	}
 	.main:has(.attach-row):has(.goalbar-collapsed):not(:has(.plan-board)):not(:has(.dialog-inline)) .messages {
 		padding-block-end: 54px;
 	}
