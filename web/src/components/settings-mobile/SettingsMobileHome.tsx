@@ -87,17 +87,20 @@ export function SettingsMobileHome({
 		<div className="sm-home">
 			<div className="sm-head">
 				<h1 className="sm-title">{t("settingsTitle")}</h1>
-				<button
-					type="button"
-					className="settings-live-pill sm-save"
-					data-state={saveStatus}
-					title={saveStatus === "failed" ? t("settingsSaveFailed") : t("settingsAutoSavedTip")}
-					onClick={saveStatus === "failed" ? onRetrySave : undefined}
-					aria-live="polite"
-				>
-					<span className="settings-live-dot" aria-hidden="true" />
-					<span className="settings-live-text">{saveText}</span>
-				</button>
+				{/* 仅在保存中或失败时显示状态徽章，正常态不占一级目录页标题栏 */}
+				{saveStatus !== "saved" && (
+					<button
+						type="button"
+						className="settings-live-pill sm-save"
+						data-state={saveStatus}
+						title={saveStatus === "failed" ? t("settingsSaveFailed") : t("settingsAutoSavedTip")}
+						onClick={saveStatus === "failed" ? onRetrySave : undefined}
+						aria-live="polite"
+					>
+						<span className="settings-live-dot" aria-hidden="true" />
+						<span className="settings-live-text">{saveText}</span>
+					</button>
+				)}
 				<button type="button" className="sm-close" onClick={onClose} aria-label={t("close")}>
 					<FiX aria-hidden="true" />
 				</button>

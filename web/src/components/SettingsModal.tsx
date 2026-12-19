@@ -3,17 +3,21 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { copyTextToClipboard } from "../use-copy-feedback";
 
 import {
+	FiBookOpen,
 	FiBox,
+	FiCalendar,
+	FiCheckSquare,
 	FiChevronLeft,
-	FiClock,
+	FiCode,
 	FiCpu,
 	FiEye,
-	FiFileText,
 	FiHelpCircle,
+	FiLayout,
 	FiMessageSquare,
 	FiMonitor,
 	FiPackage,
 	FiRefreshCw,
+	FiRotateCcw,
 	FiSearch,
 	FiSend,
 	FiServer,
@@ -22,7 +26,10 @@ import {
 	FiShield,
 	FiVolume2,
 	FiSliders,
+	FiTarget,
+	FiTerminal,
 	FiTool,
+	FiUser,
 	FiUsers,
 	FiX,
 	FiZap,
@@ -577,22 +584,22 @@ function LoadedSettingsModal({
 					},
 				]
 			: []),
-		...(isPi || isDsh ? [{ id: "prompt" as const, icon: <FiFileText />, label: t("settingsSystemPrompt") }] : []),
+		...(isPi || isDsh ? [{ id: "prompt" as const, icon: <FiTerminal />, label: t("settingsSystemPrompt") }] : []),
 		...(isPi
 			? [
 					{
 						id: "rules" as const,
-						icon: <FiFileText />,
+						icon: <FiBookOpen />,
 						label: t("settingsRules"),
 						count: chat.engineRules?.rules.length || undefined,
 					},
 				]
 			: []),
-		{ id: "quick-ask" as const, icon: <FiMessageSquare />, label: t("quickAskSettingsTitle") },
-		...(isPi ? [{ id: "bots" as const, icon: <FiCpu />, label: t("settingsBotsTitle") }] : []),
+		{ id: "quick-ask" as const, icon: <FiZap />, label: t("quickAskSettingsTitle") },
+		...(isPi ? [{ id: "bots" as const, icon: <FiUser />, label: t("settingsBotsTitle") }] : []),
 		{
 			id: "prompt-history",
-			icon: <FiClock />,
+			icon: <FiRotateCcw />,
 			label: t("settingsPromptHistory"),
 			count: phCount,
 		},
@@ -600,7 +607,7 @@ function LoadedSettingsModal({
 			? [
 					{
 						id: "scheduler" as const,
-						icon: <FiClock />,
+						icon: <FiCalendar />,
 						label: t("settingsScheduler"),
 						count: chat.schedulerTasks.length || undefined,
 					},
@@ -631,7 +638,7 @@ function LoadedSettingsModal({
 			? [
 					{
 						id: "skills" as const,
-						icon: <FiCpu />,
+						icon: <FiCode />,
 						label: t("settingsSkills"),
 						count: settings.skills.filter((s) => (s.engine ?? "pi") === (engine?.startsWith("agy") ? "agy" : "pi"))
 							.length,
@@ -671,10 +678,17 @@ function LoadedSettingsModal({
 					},
 				]
 			: []),
-		{ id: "layout", icon: <FiSliders />, label: t("uiLayoutTitle") },
+		{ id: "layout", icon: <FiLayout />, label: t("uiLayoutTitle") },
 		...(isClaude || isCodex
 			? []
-			: [{ id: "review" as const, icon: <FiZap />, label: t("settingsReview"), count: settings.reviewSkills.length }]),
+			: [
+					{
+						id: "review" as const,
+						icon: <FiTarget />,
+						label: t("settingsReview"),
+						count: settings.reviewSkills.length,
+					},
+				]),
 		...(isPi ? [{ id: "vision" as const, icon: <FiEye />, label: t("settingsVisionBridge") }] : []),
 		...(isPi
 			? [
@@ -691,7 +705,7 @@ function LoadedSettingsModal({
 			? [
 					{
 						id: "dsh-presets" as const,
-						icon: <FiSliders />,
+						icon: <FiCheckSquare />,
 						label: `${t("dshPreset")} & ${t("dshPerm")}`,
 						hint: t("dshDefaultPresetDesc"),
 					},
