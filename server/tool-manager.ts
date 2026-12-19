@@ -237,7 +237,7 @@ export const AGENT_TOOL_CATALOG: AgentToolEntry[] = [
 	{
 		name: PRESENT_FILES_TOOL_NAME,
 		group: "other",
-		defaultOn: true,
+		defaultOn: false,
 		dshVisible: false,
 		descKey: "presentFilesEnabledDesc",
 		offHintKey: "presentFilesOffHint",

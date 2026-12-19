@@ -121,7 +121,7 @@ describe("catalog", () => {
 		).toEqual(["communicate", "conversation"]);
 	});
 
-	it("默认：终端组 / ls / patch / delegate_task / sandbox / worktree / canvas / eval / lsp / codemode 关，其余开", () => {
+	it("默认：终端组 / ls / patch / delegate_task / sandbox / worktree / canvas / eval / lsp / codemode / present_files 关，其余开", () => {
 		const off = new Set(defaultDisabledAgentTools());
 		for (const n of TERMINAL_TOOL_NAMES) expect(off.has(n)).toBe(true);
 		expect(off.has(EVAL_TOOL_NAME)).toBe(true);
@@ -140,7 +140,7 @@ describe("catalog", () => {
 		expect(off.has(ASK_USER_QUESTION_TOOL_NAME)).toBe(false);
 		expect(off.has(CONVERSATION_READ_TOOL_NAME)).toBe(false);
 		expect(off.has(SKILL_TOOL_NAME)).toBe(false);
-		expect(off.has(PRESENT_FILES_TOOL_NAME)).toBe(false);
+		expect(off.has(PRESENT_FILES_TOOL_NAME)).toBe(true);
 		expect(off.has(CLAIM_FILES_TOOL_NAME)).toBe(false);
 		expect(off.has(PLAN_UPDATE_TOOL_NAME)).toBe(false);
 		expect(off.has(COMPACT_CONTEXT_TOOL_NAME)).toBe(false);

@@ -3,11 +3,19 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
+	BROWSER_DESIGN_TOOL_NAME,
+	BROWSER_PAGE_TOOL_NAME,
+	BROWSER_SCRIPT_TOOL_NAME,
 	CANVAS_TOOL_NAME,
 	DELEGATE_TASK_TOOL_NAME,
+	EVAL_TOOL_NAME,
 	MCP_MANAGE_TOOL_NAME,
 	PATCH_TOOL_NAME,
+	PHONE_FILES_TOOL_NAME,
+	PHONE_TOOL_NAME,
+	PRESENT_FILES_TOOL_NAME,
 	SANDBOX_TOOL_NAME,
+	TERMINAL_TOOL_NAME,
 	WORKTREE_TOOL_NAME,
 	defaultDisabledAgentTools,
 	getAgentToolEntry,
@@ -22,6 +30,14 @@ const DEFAULT_OFF_TOOLS = [
 	MCP_MANAGE_TOOL_NAME,
 	PATCH_TOOL_NAME,
 	DELEGATE_TASK_TOOL_NAME,
+	TERMINAL_TOOL_NAME,
+	EVAL_TOOL_NAME,
+	PRESENT_FILES_TOOL_NAME,
+	PHONE_TOOL_NAME,
+	PHONE_FILES_TOOL_NAME,
+	BROWSER_PAGE_TOOL_NAME,
+	BROWSER_SCRIPT_TOOL_NAME,
+	BROWSER_DESIGN_TOOL_NAME,
 	"ls",
 ] as const;
 
@@ -41,25 +57,17 @@ describe("出厂默认关闭的工具", () => {
 	it("重名的重量级工具不会被顺带打开", () => {
 		const off = new Set(DEFAULT_CLIENT_SETTINGS.disabledAgentTools);
 		const onDemand = new Set(DEFAULT_CLIENT_SETTINGS.toolOnDemandTools);
-		// terminal 不在禁用名单，但在按需名单里（= 不常驻，先 load_tools 才下发 schema）
-		expect(off.has("terminal")).toBe(false);
-		expect(onDemand.has("terminal")).toBe(true);
+		// terminal 默认关闭（禁用名单），不再放进按需名单
+		expect(off.has("terminal")).toBe(true);
+		expect(onDemand.has("terminal")).toBe(false);
 		expect(off.has("powershell")).toBe(true);
 		expect(off.has("bash")).toBe(false);
 		expect(off.has("read")).toBe(false);
 	});
 
-	it("出厂按需名单 = 7 个，且与禁用名单不重叠", () => {
+	it("出厂按需名单 = 3 个，且与禁用名单不重叠", () => {
 		expect([...DEFAULT_CLIENT_SETTINGS.toolOnDemandTools].sort()).toEqual(
-			[
-				"agent_bot",
-				"browser_design",
-				"browser_page",
-				"browser_script",
-				"compact_context",
-				"schedule",
-				"terminal",
-			].sort(),
+			["agent_bot", "compact_context", "schedule"].sort(),
 		);
 		const off = new Set(DEFAULT_CLIENT_SETTINGS.disabledAgentTools);
 		for (const name of DEFAULT_CLIENT_SETTINGS.toolOnDemandTools) expect(off.has(name), name).toBe(false);
@@ -88,15 +96,7 @@ describe("全新用户的生效默认（getSettings 而非常量表）", () => {
 	it("按需名单 / 懒加载 / 审批 / 看门狗 / 默认权限都按新出厂值生效", () => {
 		const s = store.getSettings("fresh-client");
 		// normalizeToolOnDemandList(undefined) 会吞掉出厂名单，所以这行盯的就是那条回落
-		expect(s.toolOnDemandTools).toEqual([
-			"terminal",
-			"browser_page",
-			"browser_script",
-			"browser_design",
-			"agent_bot",
-			"schedule",
-			"compact_context",
-		]);
+		expect(s.toolOnDemandTools).toEqual(["agent_bot", "schedule", "compact_context"]);
 		expect(s.toolLazyLoading).toBe(false);
 		expect(s.toolApprovalEnabled).toBe(true);
 		expect(s.toolWatchdogTimeoutMs).toBe(20 * 60_000);
@@ -108,6 +108,10 @@ describe("全新用户的生效默认（getSettings 而非常量表）", () => {
 			"ls",
 			"delegate_task",
 			"phone",
+			"phone_files",
+			"browser_page",
+			"browser_script",
+			"browser_design",
 			"patch",
 			"lsp",
 			"eval",
@@ -116,6 +120,8 @@ describe("全新用户的生效默认（getSettings 而非常量表）", () => {
 			"sandbox",
 			"worktree",
 			"canvas",
+			"terminal",
+			"present_files",
 		]);
 	});
 });
