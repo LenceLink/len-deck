@@ -7602,27 +7602,23 @@
 		box-shadow: none;
 	}
 
-	.topbar button:not(.win-ctrl-close):hover,
-	.topbar a.chip:hover,
-	.topbar [role="button"]:hover,
-	.topbar [role="tab"]:not(.active):not([aria-selected="true"]):hover,
-	.topbar .chip:hover,
-	.topbar .tb-tab:not(.active):not([aria-selected="true"]):hover,
-	.topbar .bar-item:not(.active):not([aria-selected="true"]):hover,
-	.topbar .plugin-topbar-item:not(.active):not([aria-selected="true"]):hover,
-	.topbar .panel-toggle:hover,
-	.topbar .panel-toggle.has-label:hover,
-	.topbar .dropdown.open > .chip,
-	.topbar .dropdown.open > .bar-item,
-	.topbar .dropdown.open > button,
-	.topbar button[aria-expanded="true"],
-	.topbar .topbar-flow button[aria-expanded="true"],
-	.topbar .plugin-topbar-more button[aria-expanded="true"] {
-		background: color-mix(in srgb, var(--text) 10%, transparent);
-		border-color: transparent;
-		color: var(--text);
-		outline: none;
-		box-shadow: none;
+	@media (hover: hover) and (pointer: fine) {
+		.topbar button:not(.win-ctrl-close):not([aria-expanded="true"]):hover,
+		.topbar a.chip:hover,
+		.topbar [role="button"]:not([aria-expanded="true"]):hover,
+		.topbar [role="tab"]:not(.active):not([aria-selected="true"]):not([aria-expanded="true"]):hover,
+		.topbar .chip:not([aria-expanded="true"]):hover,
+		.topbar .tb-tab:not(.active):not([aria-selected="true"]):not([aria-expanded="true"]):hover,
+		.topbar .bar-item:not(.active):not([aria-selected="true"]):not([aria-expanded="true"]):hover,
+		.topbar .plugin-topbar-item:not(.active):not([aria-selected="true"]):not([aria-expanded="true"]):hover,
+		.topbar .panel-toggle:not([aria-expanded="true"]):hover,
+		.topbar .panel-toggle.has-label:not([aria-expanded="true"]):hover {
+			background: color-mix(in srgb, var(--text) 10%, transparent);
+			border-color: transparent;
+			color: var(--text);
+			outline: none;
+			box-shadow: none;
+		}
 	}
 
 	.topbar .bar-item-icon,
@@ -7641,7 +7637,13 @@
 	.topbar .tb-tab.active,
 	.topbar .bar-item.active,
 	.topbar .plugin-topbar-item.active,
-	.topbar button[role="tab"][aria-selected="true"] {
+	.topbar button[role="tab"][aria-selected="true"],
+	.topbar .dropdown.open > .chip,
+	.topbar .dropdown.open > .bar-item,
+	.topbar .dropdown.open > button,
+	.topbar button[aria-expanded="true"],
+	.topbar .topbar-flow button[aria-expanded="true"],
+	.topbar .plugin-topbar-more button[aria-expanded="true"] {
 		background: var(--accent-soft);
 		border-color: transparent;
 		color: var(--accent);
@@ -7653,7 +7655,13 @@
 	.topbar .tb-tab.active:hover,
 	.topbar .bar-item.active:hover,
 	.topbar .plugin-topbar-item.active:hover,
-	.topbar button[role="tab"][aria-selected="true"]:hover {
+	.topbar button[role="tab"][aria-selected="true"]:hover,
+	.topbar .dropdown.open > .chip:hover,
+	.topbar .dropdown.open > .bar-item:hover,
+	.topbar .dropdown.open > button:hover,
+	.topbar button[aria-expanded="true"]:hover,
+	.topbar .topbar-flow button[aria-expanded="true"]:hover,
+	.topbar .plugin-topbar-more button[aria-expanded="true"]:hover {
 		background: var(--accent-soft);
 		border-color: transparent;
 		color: var(--accent);
