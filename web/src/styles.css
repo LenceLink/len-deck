@@ -1003,7 +1003,7 @@
 		color: var(--text);
 	}
 	.lp-section-header:hover .lp-section-chevron {
-		color: var(--text-dim);
+		color: var(--text);
 	}
 	.lp-section-header .lp-section-title {
 		flex: 1 1 auto;
@@ -1124,11 +1124,11 @@
 		padding: 0 8px;
 		border: none;
 		background: transparent;
-		font-size: calc(11px * var(--ui-font-scale, 1));
-		font-weight: 700;
+		font-size: calc(12px * var(--ui-font-scale, 1));
+		font-weight: 600;
 		letter-spacing: 0.6px;
 		text-transform: uppercase;
-		color: var(--text-faint);
+		color: var(--text-dim);
 		cursor: pointer;
 		flex-shrink: 0;
 		transition: color 0.15s;
@@ -1179,7 +1179,7 @@
 		height: 12px;
 		font-size: calc(12px * var(--ui-font-scale, 1));
 		line-height: 1;
-		color: var(--text-faint);
+		color: var(--text-dim);
 		margin-left: 2px;
 		transition: color 0.15s;
 	}
@@ -1664,11 +1664,11 @@
 
 	.panel-section-title {
 		padding: 4px 10px 6px;
-		font-size: calc(11px * var(--ui-font-scale, 1));
-		font-weight: 700;
+		font-size: calc(12px * var(--ui-font-scale, 1));
+		font-weight: 600;
 		letter-spacing: 0.6px;
 		text-transform: uppercase;
-		color: var(--text-faint);
+		color: var(--text-dim);
 	}
 
 	.panel-section-divider {
