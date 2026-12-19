@@ -1,12 +1,30 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { FiAperture, FiCpu, FiDownload, FiEye, FiEyeOff, FiRefreshCw, FiTerminal, FiTrash2 } from "react-icons/fi";
 import { ENGINE_CATALOG } from "../../../../server/engine-catalog";
 import { DEFAULT_HIDDEN_ENGINES } from "../../../../shared/hidden-engines";
 import { SUPPORTED_ENGINES } from "../EnginePicker";
 import { useT } from "../../i18n";
 import type { EngineId, EngineStatus, UiSettingsState } from "../../types";
+import { hoverCapable } from "../../tip-position";
+import { HoverDetail } from "../HoverDetail";
 import { HintTip } from "../HintTip";
 import { FieldRow, type SettingsPatch, ToggleRow } from "./SettingsShared";
+
+/** 引擎描述：桌面端悬停弹出完整文案，触屏端点击描述切换浮层（不触发卡片切换引擎）。 */
+function EngineDesc({ text }: { text: string }) {
+	const ref = useRef<HTMLDivElement>(null);
+	const canHover = hoverCapable();
+	return (
+		<>
+			<div ref={ref} className="set-mode-desc">
+				{text}
+			</div>
+			<HoverDetail anchorRef={ref} hover={canHover} tapToggle={!canHover} className="engine-desc-tip">
+				{text}
+			</HoverDetail>
+		</>
+	);
+}
 
 export interface ModelsTabProps {
 	settings: UiSettingsState;
@@ -320,7 +338,7 @@ export function ModelsTab({
 									)}
 								</div>
 							</div>
-							<div className="set-mode-desc">{t(item.descKey)}</div>
+							<EngineDesc text={t(item.descKey)} />
 						</button>
 					);
 				})}
