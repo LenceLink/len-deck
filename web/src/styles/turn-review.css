@@ -30,7 +30,7 @@
 }
 .turn-diff-card-caret {
 	color: var(--text-muted);
-	font-size: 11px;
+	font-size: calc(11px * var(--ui-font-scale, 1));
 	width: 12px;
 }
 .turn-diff-card-actions {
@@ -42,20 +42,20 @@
 .turn-diff-stat-add {
 	color: #3fb950;
 	font-family: var(--font-mono);
-	font-size: 11.5px;
+	font-size: calc(11.5px * var(--ui-font-scale, 1));
 	font-weight: 600;
 }
 .turn-diff-stat-del {
 	color: #f85149;
 	font-family: var(--font-mono);
-	font-size: 11.5px;
+	font-size: calc(11.5px * var(--ui-font-scale, 1));
 	font-weight: 600;
 }
 .turn-diff-btn {
 	border: 1px solid var(--border);
 	border-radius: 5px;
 	padding: 3px 8px;
-	font-size: 11.5px;
+	font-size: calc(11.5px * var(--ui-font-scale, 1));
 	cursor: pointer;
 	background: var(--bg);
 	color: var(--text);
@@ -78,7 +78,7 @@
 }
 .turn-diff-btn.mini {
 	padding: 2px 6px;
-	font-size: 11px;
+	font-size: calc(11px * var(--ui-font-scale, 1));
 }
 .turn-diff-file-list {
 	border-top: 1px solid var(--border);
@@ -96,7 +96,7 @@
 	color: var(--text);
 	cursor: pointer;
 	text-align: left;
-	font-size: 12px;
+	font-size: calc(12px * var(--ui-font-scale, 1));
 	min-width: 0;
 }
 .turn-diff-file-row:last-child {
@@ -115,7 +115,7 @@
 	width: 16px;
 	height: 16px;
 	border-radius: 4px;
-	font-size: 10px;
+	font-size: calc(10px * var(--ui-font-scale, 1));
 	font-weight: 700;
 	font-family: var(--font-mono);
 	flex-shrink: 0;
@@ -140,7 +140,7 @@
 .turn-diff-file-dir {
 	color: var(--text-muted);
 	font-family: var(--font-mono);
-	font-size: 11px;
+	font-size: calc(11px * var(--ui-font-scale, 1));
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
@@ -156,7 +156,7 @@
 }
 .turn-diff-reverted-pill,
 .turn-diff-reverted-tag {
-	font-size: 11px;
+	font-size: calc(11px * var(--ui-font-scale, 1));
 	color: var(--text-muted);
 	padding: 1px 6px;
 	border-radius: 4px;
@@ -166,7 +166,7 @@
 	border: none;
 	background: transparent;
 	color: var(--accent, #58a6ff);
-	font-size: 12px;
+	font-size: calc(12px * var(--ui-font-scale, 1));
 	padding: 6px 10px;
 	cursor: pointer;
 	text-align: left;
@@ -202,7 +202,7 @@
 	gap: 8px;
 }
 .turn-review-title {
-	font-size: 15px;
+	font-size: calc(15px * var(--ui-font-scale, 1));
 	font-weight: 600;
 }
 .turn-review-header-actions {
@@ -214,7 +214,7 @@
 	border: none;
 	background: transparent;
 	color: var(--text-muted);
-	font-size: 16px;
+	font-size: calc(16px * var(--ui-font-scale, 1));
 	cursor: pointer;
 	padding: 4px 6px;
 	border-radius: 4px;
@@ -236,7 +236,7 @@
 	border: 1px solid var(--border);
 	background: var(--bg);
 	color: var(--text);
-	font-size: 12.5px;
+	font-size: calc(12.5px * var(--ui-font-scale, 1));
 }
 .turn-review-body {
 	flex: 1;
@@ -251,7 +251,7 @@
 	padding: 40px 0;
 	text-align: center;
 	color: var(--text-muted);
-	font-size: 13px;
+	font-size: calc(13px * var(--ui-font-scale, 1));
 }
 .turn-review-file-card {
 	flex-shrink: 0;
@@ -278,7 +278,7 @@
 }
 .turn-review-caret {
 	color: var(--text-muted);
-	font-size: 11px;
+	font-size: calc(11px * var(--ui-font-scale, 1));
 	width: 12px;
 	flex-shrink: 0;
 }
@@ -292,7 +292,7 @@
 }
 .turn-review-file-base {
 	font-family: var(--font-mono);
-	font-size: 12.5px;
+	font-size: calc(12.5px * var(--ui-font-scale, 1));
 	font-weight: 600;
 	overflow: hidden;
 	text-overflow: ellipsis;
@@ -300,14 +300,14 @@
 }
 .turn-review-file-dir {
 	font-family: var(--font-mono);
-	font-size: 11px;
+	font-size: calc(11px * var(--ui-font-scale, 1));
 	color: var(--text-muted);
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
 .turn-review-turn-badge {
-	font-size: 10.5px;
+	font-size: calc(10.5px * var(--ui-font-scale, 1));
 	color: var(--text-muted);
 	border: 1px solid var(--border);
 	border-radius: 4px;
@@ -321,7 +321,7 @@
 	max-height: 60vh;
 	overflow-y: auto;
 	font-family: var(--font-mono);
-	font-size: 12px;
+	font-size: calc(12px * var(--ui-font-scale, 1));
 	line-height: 1.5;
 	background: var(--bg);
 }
@@ -337,7 +337,7 @@
 }
 .turn-review-gap {
 	padding: 3px 10px;
-	font-size: 11px;
+	font-size: calc(11px * var(--ui-font-scale, 1));
 	color: var(--text-muted);
 	background: rgba(88, 166, 255, 0.06);
 	border-top: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.05));

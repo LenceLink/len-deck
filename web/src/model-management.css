@@ -6,7 +6,7 @@
 }
 
 .quick-chips-label {
-	font-size: 11.5px;
+	font-size: calc(11.5px * var(--ui-font-scale, 1));
 	font-weight: 600;
 	text-transform: uppercase;
 	letter-spacing: 0.05em;
@@ -29,7 +29,7 @@
 	border: 1px solid var(--border);
 	border-radius: 8px;
 	color: var(--text);
-	font-size: 12px;
+	font-size: calc(12px * var(--ui-font-scale, 1));
 	font-weight: 500;
 	cursor: pointer;
 	user-select: none;
@@ -59,13 +59,13 @@
 	justify-content: center;
 	width: 15px;
 	height: 15px;
-	font-size: 11px;
+	font-size: calc(11px * var(--ui-font-scale, 1));
 	border-radius: 3px;
 	flex-shrink: 0;
 }
 
 .quick-chip-tag {
-	font-size: 10px;
+	font-size: calc(10px * var(--ui-font-scale, 1));
 	color: var(--text-faint);
 	background: var(--bg);
 	padding: 1px 4px;
@@ -131,13 +131,13 @@
 }
 
 .candidate-title {
-	font-size: 15px;
+	font-size: calc(15px * var(--ui-font-scale, 1));
 	font-weight: 600;
 	color: var(--text);
 }
 
 .candidate-subtitle {
-	font-size: 12px;
+	font-size: calc(12px * var(--ui-font-scale, 1));
 	color: var(--text-dim);
 }
 
@@ -157,7 +157,7 @@
 	border-radius: 7px;
 	color: var(--text);
 	padding: 6px 10px;
-	font-size: 12.5px;
+	font-size: calc(12.5px * var(--ui-font-scale, 1));
 	outline: none;
 	min-width: 0;
 }
@@ -167,7 +167,7 @@
 }
 
 .candidate-select-summary {
-	font-size: 12px;
+	font-size: calc(12px * var(--ui-font-scale, 1));
 	color: var(--text-dim);
 	white-space: nowrap;
 }
@@ -229,7 +229,7 @@
 
 .candidate-id-name {
 	font-family: var(--mono);
-	font-size: 13px;
+	font-size: calc(13px * var(--ui-font-scale, 1));
 	font-weight: 500;
 	color: var(--text);
 	white-space: nowrap;
@@ -267,7 +267,7 @@
 	border: 1px solid var(--border);
 	background: var(--bg-elev2);
 	border-radius: 6px;
-	font-size: 12px;
+	font-size: calc(12px * var(--ui-font-scale, 1));
 	color: var(--text);
 	cursor: pointer;
 	transition: background 0.12s;
@@ -286,7 +286,7 @@
 	display: inline-flex;
 	align-items: center;
 	gap: 5px;
-	font-size: 12px;
+	font-size: calc(12px * var(--ui-font-scale, 1));
 	padding: 2px 7px;
 	border-radius: 12px;
 	background: var(--bg);
@@ -333,7 +333,7 @@
 	gap: 3px;
 	padding: 1px 6px;
 	border-radius: 5px;
-	font-size: 10.5px;
+	font-size: calc(10.5px * var(--ui-font-scale, 1));
 	font-weight: 500;
 	background: var(--bg);
 	color: var(--text-dim);
@@ -384,7 +384,7 @@
 }
 
 .pricing-input-field label {
-	font-size: 10px;
+	font-size: calc(10px * var(--ui-font-scale, 1));
 	color: var(--text-faint);
 }
 
@@ -394,7 +394,7 @@
 	border-radius: 4px;
 	color: var(--text);
 	padding: 3px 6px;
-	font-size: 11px;
+	font-size: calc(11px * var(--ui-font-scale, 1));
 	font-family: var(--mono);
 }
 
@@ -465,7 +465,7 @@
 	gap: 6px;
 	padding: 4px 10px;
 	border-radius: 16px;
-	font-size: 13px;
+	font-size: calc(13px * var(--ui-font-scale, 1));
 	color: var(--text);
 	cursor: pointer;
 	transition: background 0.12s;
@@ -497,7 +497,7 @@
 }
 
 .capsule-ctx-pill {
-	font-size: 9.5px;
+	font-size: calc(9.5px * var(--ui-font-scale, 1));
 	padding: 0 4px;
 	border-radius: 3px;
 	background: var(--bg);
@@ -542,19 +542,19 @@
 }
 
 .metric-card-label {
-	font-size: 11px;
+	font-size: calc(11px * var(--ui-font-scale, 1));
 	color: var(--text-dim);
 }
 
 .metric-card-value {
-	font-size: 19px;
+	font-size: calc(19px * var(--ui-font-scale, 1));
 	font-weight: 700;
 	color: var(--text);
 	font-family: var(--mono);
 }
 
 .metric-card-sub {
-	font-size: 10px;
+	font-size: calc(10px * var(--ui-font-scale, 1));
 	color: var(--text-faint);
 }
 
@@ -584,7 +584,7 @@
 }
 
 .chart-title {
-	font-size: 13px;
+	font-size: calc(13px * var(--ui-font-scale, 1));
 	font-weight: 600;
 	color: var(--text);
 }
@@ -622,7 +622,7 @@
 }
 
 .chart-bar-date {
-	font-size: 10px;
+	font-size: calc(10px * var(--ui-font-scale, 1));
 	color: var(--text-faint);
 }
 
@@ -694,7 +694,7 @@
 }
 
 .variant-count-tag {
-	font-size: 10.5px;
+	font-size: calc(10.5px * var(--ui-font-scale, 1));
 	padding: 1px 6px;
 	border-radius: 10px;
 	background: var(--border-soft);
@@ -714,7 +714,7 @@
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
-	font-size: 12px;
+	font-size: calc(12px * var(--ui-font-scale, 1));
 	padding: 4px 6px;
 	border-radius: 6px;
 }
@@ -742,7 +742,7 @@
 	justify-content: center;
 	padding: 2px 7px;
 	border-radius: 5px;
-	font-size: 11px;
+	font-size: calc(11px * var(--ui-font-scale, 1));
 	font-family: var(--mono);
 	background: var(--bg-elev2);
 	border: 1px solid var(--border);
@@ -796,7 +796,7 @@
 	border: none;
 	padding: 6px 8px;
 	color: var(--text);
-	font-size: 12.5px;
+	font-size: calc(12.5px * var(--ui-font-scale, 1));
 	outline: none;
 	min-width: 0;
 	font-family: var(--mono);
@@ -808,7 +808,7 @@
 	border-left: 1px solid var(--border);
 	color: var(--text-dim);
 	padding: 6px 6px;
-	font-size: 11.5px;
+	font-size: calc(11.5px * var(--ui-font-scale, 1));
 	outline: none;
 	cursor: pointer;
 	max-width: 90px;
@@ -853,7 +853,7 @@
 	border-radius: 8px;
 	background: var(--accent-soft);
 	color: var(--accent);
-	font-size: 15px;
+	font-size: calc(15px * var(--ui-font-scale, 1));
 	flex-shrink: 0;
 }
 
@@ -864,7 +864,7 @@
 }
 
 .studio-header-title {
-	font-size: 15px;
+	font-size: calc(15px * var(--ui-font-scale, 1));
 	font-weight: 600;
 	color: var(--text);
 	margin: 0;
@@ -872,7 +872,7 @@
 }
 
 .studio-header-badge {
-	font-size: 10px;
+	font-size: calc(10px * var(--ui-font-scale, 1));
 	font-weight: 600;
 	font-family: var(--mono);
 	padding: 1px 6px;
@@ -897,7 +897,7 @@
 	padding: 4px 10px;
 	height: 28px;
 	border-radius: 7px;
-	font-size: 12px;
+	font-size: calc(12px * var(--ui-font-scale, 1));
 	border: 1px solid var(--border);
 	background: var(--bg-elev2);
 	color: var(--text-dim);
@@ -929,7 +929,7 @@
 	color: var(--text-dim);
 	cursor: pointer;
 	transition: all 0.12s ease;
-	font-size: 14px;
+	font-size: calc(14px * var(--ui-font-scale, 1));
 	box-sizing: border-box;
 	flex-shrink: 0;
 }
@@ -976,7 +976,7 @@
 }
 
 .studio-sidebar-title {
-	font-size: 11px;
+	font-size: calc(11px * var(--ui-font-scale, 1));
 	font-weight: 600;
 	text-transform: uppercase;
 	letter-spacing: 0.05em;
@@ -992,7 +992,7 @@
 	gap: 8px;
 	padding: 8px 10px;
 	border-radius: 8px;
-	font-size: 12.5px;
+	font-size: calc(12.5px * var(--ui-font-scale, 1));
 	color: var(--text-dim);
 	cursor: pointer;
 	user-select: none;
@@ -1053,7 +1053,7 @@
 }
 
 .studio-provider-switch-label {
-	font-size: 11.5px;
+	font-size: calc(11.5px * var(--ui-font-scale, 1));
 	font-weight: 500;
 	white-space: nowrap;
 }
@@ -1107,7 +1107,7 @@
 }
 
 .studio-card-title {
-	font-size: 14px;
+	font-size: calc(14px * var(--ui-font-scale, 1));
 	font-weight: 600;
 	color: var(--text);
 	display: flex;
@@ -1135,14 +1135,14 @@
 }
 
 .studio-empty-icon {
-	font-size: 26px;
+	font-size: calc(26px * var(--ui-font-scale, 1));
 	opacity: 0.45;
 }
 
 .studio-empty-hint {
 	margin: 0;
 	max-width: 360px;
-	font-size: 12.5px;
+	font-size: calc(12.5px * var(--ui-font-scale, 1));
 	line-height: 1.6;
 	overflow-wrap: anywhere;
 }
@@ -1168,7 +1168,7 @@
 	.studio-header-iconbtn {
 		width: 34px;
 		height: 34px;
-		font-size: 16px;
+		font-size: calc(16px * var(--ui-font-scale, 1));
 		flex-shrink: 0;
 	}
 	.studio-header-iconbtn.close-btn {
@@ -1251,7 +1251,7 @@
 }
 
 .matrix-input-prefix {
-	font-size: 11px;
+	font-size: calc(11px * var(--ui-font-scale, 1));
 	font-weight: 600;
 	color: var(--text-faint);
 	user-select: none;
@@ -1268,7 +1268,7 @@
 	box-shadow: none;
 	color: var(--text);
 	padding: 7px 0;
-	font-size: 12.5px;
+	font-size: calc(12.5px * var(--ui-font-scale, 1));
 	outline: none;
 	min-width: 0;
 }
@@ -1295,7 +1295,7 @@
 	gap: 5px;
 	padding: 4px 9px;
 	border-radius: 7px;
-	font-size: 11.5px;
+	font-size: calc(11.5px * var(--ui-font-scale, 1));
 	font-weight: 500;
 	cursor: pointer;
 	user-select: none;
@@ -1352,7 +1352,7 @@
 	border: 1px solid var(--border);
 	background: var(--bg-elev2);
 	color: var(--text-faint);
-	font-size: 11.5px;
+	font-size: calc(11.5px * var(--ui-font-scale, 1));
 	cursor: pointer;
 	transition: all 0.12s ease;
 	user-select: none;
@@ -1372,7 +1372,7 @@
 }
 
 .matrix-star-icon {
-	font-size: 13px;
+	font-size: calc(13px * var(--ui-font-scale, 1));
 }
 
 .dd-star-btn {
@@ -1386,7 +1386,7 @@
 	background: transparent;
 	color: var(--text-faint);
 	cursor: pointer;
-	font-size: 13px;
+	font-size: calc(13px * var(--ui-font-scale, 1));
 	opacity: 0.3;
 	transition: all 0.12s ease;
 	margin-left: auto;
@@ -1417,7 +1417,7 @@
 	border-radius: 7px;
 	background: color-mix(in srgb, var(--amber) 8%, transparent);
 	border: 1px solid rgba(251, 191, 36, 0.25);
-	font-size: 11.5px;
+	font-size: calc(11.5px * var(--ui-font-scale, 1));
 	box-sizing: border-box;
 }
 
@@ -1431,13 +1431,13 @@
 
 .dd-default-banner-star {
 	color: var(--amber);
-	font-size: 12px;
+	font-size: calc(12px * var(--ui-font-scale, 1));
 	flex-shrink: 0;
 }
 
 .dd-default-banner-label {
 	color: var(--text-dim);
-	font-size: 11px;
+	font-size: calc(11px * var(--ui-font-scale, 1));
 	flex-shrink: 0;
 }
 
@@ -1459,7 +1459,7 @@
 	border: 1px solid rgba(251, 191, 36, 0.3);
 	background: transparent;
 	color: var(--amber);
-	font-size: 10.5px;
+	font-size: calc(10.5px * var(--ui-font-scale, 1));
 	cursor: pointer;
 	flex-shrink: 0;
 	transition: all 0.12s ease;
@@ -1490,7 +1490,7 @@
 	border: 1px solid var(--border);
 	border-radius: 6px;
 	padding: 2px 6px;
-	font-size: 11.5px;
+	font-size: calc(11.5px * var(--ui-font-scale, 1));
 	transition: all 0.12s ease;
 }
 
@@ -1500,7 +1500,7 @@
 
 .spec-combobox-label {
 	color: var(--text-faint);
-	font-size: 10.5px;
+	font-size: calc(10.5px * var(--ui-font-scale, 1));
 	font-weight: 500;
 	user-select: none;
 }
@@ -1509,7 +1509,7 @@
 	background: transparent;
 	border: none;
 	color: var(--text);
-	font-size: 11.5px;
+	font-size: calc(11.5px * var(--ui-font-scale, 1));
 	font-family: var(--mono);
 	outline: none;
 	cursor: pointer;
@@ -1528,7 +1528,7 @@
 	border-radius: 4px;
 	color: var(--text);
 	font-family: var(--mono);
-	font-size: 11px;
+	font-size: calc(11px * var(--ui-font-scale, 1));
 	padding: 2px 5px;
 	outline: none;
 	text-align: right;
@@ -1565,7 +1565,7 @@
 	display: flex;
 	align-items: center;
 	gap: 6px;
-	font-size: 12px;
+	font-size: calc(12px * var(--ui-font-scale, 1));
 	font-weight: 600;
 	color: var(--text);
 	white-space: nowrap;
@@ -1585,7 +1585,7 @@
 }
 
 .thinking-presets-label {
-	font-size: 11px;
+	font-size: calc(11px * var(--ui-font-scale, 1));
 	color: var(--text-faint);
 }
 
@@ -1627,7 +1627,7 @@
 	display: flex;
 	align-items: center;
 	gap: 6px;
-	font-size: 11.5px;
+	font-size: calc(11.5px * var(--ui-font-scale, 1));
 	font-weight: 500;
 	cursor: pointer;
 	user-select: none;
@@ -1640,7 +1640,7 @@
 	border-radius: 4px;
 	color: var(--text);
 	font-family: var(--mono);
-	font-size: 11px;
+	font-size: calc(11px * var(--ui-font-scale, 1));
 	padding: 2px 6px;
 	outline: none;
 	box-sizing: border-box;
@@ -1687,7 +1687,7 @@
 	border-radius: 4px;
 	color: var(--text);
 	font-family: var(--mono);
-	font-size: 11px;
+	font-size: calc(11px * var(--ui-font-scale, 1));
 	padding: 4px 6px;
 	outline: none;
 	resize: vertical;
@@ -1711,7 +1711,7 @@
 	background: transparent;
 	border: none;
 	color: var(--text);
-	font-size: 11px;
+	font-size: calc(11px * var(--ui-font-scale, 1));
 	cursor: pointer;
 	padding: 2px 4px;
 }
@@ -1720,7 +1720,7 @@
 	background: transparent;
 	border: none;
 	color: var(--text-faint);
-	font-size: 13px;
+	font-size: calc(13px * var(--ui-font-scale, 1));
 	line-height: 1;
 	cursor: pointer;
 	padding: 0 2px;
@@ -1748,7 +1748,7 @@
 }
 
 .dd-custom-token-label {
-	font-size: 11px;
+	font-size: calc(11px * var(--ui-font-scale, 1));
 	color: var(--text-faint);
 	font-weight: 500;
 	user-select: none;
@@ -1770,7 +1770,7 @@
 	border-radius: 6px;
 	color: var(--text);
 	font-family: var(--mono);
-	font-size: 12px;
+	font-size: calc(12px * var(--ui-font-scale, 1));
 	padding: 0 8px;
 	outline: none;
 	transition: border-color 0.12s ease;
@@ -1786,7 +1786,7 @@
 	line-height: 26px;
 	border-radius: 6px;
 	padding: 0 12px;
-	font-size: 12px;
+	font-size: calc(12px * var(--ui-font-scale, 1));
 	font-weight: 500;
 	background: var(--button-bg);
 	color: var(--button-fg);
