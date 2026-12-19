@@ -925,7 +925,11 @@ export function MessageList({
 			}
 		}
 		for (const d of diffs) {
-			const anchorId = d.anchorUserMessageId || d.userMessageId;
+			// 插话会让 anchorUserMessageId 指向后来的用户消息；编辑重发/回滚删掉该锚点后，回退到本轮原始 userMessageId，避免 diff 卡片丢失
+			const anchorId =
+				d.anchorUserMessageId && lastIdxByUserMsgId.has(d.anchorUserMessageId)
+					? d.anchorUserMessageId
+					: d.userMessageId;
 			if (anchorId && lastIdxByUserMsgId.has(anchorId)) {
 				map.set(lastIdxByUserMsgId.get(anchorId)!, d);
 			}
