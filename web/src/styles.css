@@ -7616,8 +7616,7 @@
 	.topbar .dropdown.open > .bar-item,
 	.topbar .dropdown.open > button,
 	.topbar button[aria-expanded="true"],
-	.topbar .topbar-flow button[aria-expanded="true"],
-	.topbar .plugin-topbar-more button[aria-expanded="true"] {
+	.topbar .topbar-flow button[aria-expanded="true"] {
 		background: var(--bg-elev2);
 		border-color: transparent;
 		color: var(--text);
@@ -7641,7 +7640,8 @@
 	.topbar .tb-tab.active,
 	.topbar .bar-item.active,
 	.topbar .plugin-topbar-item.active,
-	.topbar button[role="tab"][aria-selected="true"] {
+	.topbar button[role="tab"][aria-selected="true"],
+	.topbar .plugin-topbar-more button[aria-expanded="true"] {
 		background: var(--accent-soft);
 		border-color: transparent;
 		color: var(--accent);
