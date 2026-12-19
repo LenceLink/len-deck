@@ -4791,9 +4791,11 @@
 		overflow: hidden;
 		text-overflow: ellipsis;
 	}
-	.plugin-topbar-menu > button:hover,
-	.plugin-topbar-menu > a.plugin-topbar-menu-link:hover {
-		background: var(--bg-elev2);
+	@media (hover: hover) and (pointer: fine) {
+		.plugin-topbar-menu > button:hover,
+		.plugin-topbar-menu > a.plugin-topbar-menu-link:hover {
+			background: var(--bg-elev2);
+		}
 	}
 
 	.plugin-topbar-menu.portal > .dropdown,
@@ -4822,9 +4824,11 @@
 		padding: 5px 10px;
 	}
 
-	.plugin-topbar-menu.portal > .plugin-topbar-menu-keep > .panel-toggle.has-label:hover {
-		border-color: var(--accent);
-		background: var(--accent-soft);
+	@media (hover: hover) and (pointer: fine) {
+		.plugin-topbar-menu.portal > .plugin-topbar-menu-keep > .panel-toggle.has-label:hover {
+			border-color: var(--accent);
+			background: var(--accent-soft);
+		}
 	}
 
 	.plugin-topbar-menu.portal :is(.chip, .tb-tab, .plugin-topbar-item, .panel-toggle.has-label) {
@@ -6941,9 +6945,11 @@
 			color 0.15s,
 			border-color 0.15s;
 	}
-	.tb-tab:hover {
-		color: var(--text);
-		background: var(--bg-elev2);
+	@media (hover: hover) and (pointer: fine) {
+		.tb-tab:hover {
+			color: var(--text);
+			background: var(--bg-elev2);
+		}
 	}
 	.tb-tab.active {
 		background: var(--accent-soft);
@@ -14938,9 +14944,11 @@
 	.main:has(.dialog-inline) .scroll-bottom {
 		display: none;
 	}
-	.scroll-bottom:hover {
-		color: var(--text);
-		border-color: var(--accent);
+	@media (hover: hover) and (pointer: fine) {
+		.scroll-bottom:hover {
+			color: var(--text);
+			border-color: var(--accent);
+		}
 	}
 
 	.qn-rail {
@@ -23249,13 +23257,15 @@
 		outline: none;
 	}
 
-	.topbar .bar-item:not(.active):hover,
-	.topbar button.bar-item:not(.active):hover {
-		border-color: transparent;
-		background: var(--bg-elev2);
-		color: var(--text);
-		outline: none;
-		box-shadow: none;
+	@media (hover: hover) and (pointer: fine) {
+		.topbar .bar-item:not(.active):not([aria-expanded="true"]):hover,
+		.topbar button.bar-item:not(.active):not([aria-expanded="true"]):hover {
+			border-color: transparent;
+			background: color-mix(in srgb, var(--text) 10%, transparent);
+			color: var(--text);
+			outline: none;
+			box-shadow: none;
+		}
 	}
 
 	.topbar .bar-item.active,
@@ -23491,16 +23501,18 @@
 		cursor: default;
 	}
 
-	.statusbar .bar-item:hover,
-	.statusbar .bar-item.chip:hover,
-	.statusbar .chip:hover,
-	.footer .bar-item:hover,
-	.footer .bar-item.chip:hover,
-	.footer .chip:hover {
-		background: var(--glow-12);
-		color: var(--text);
-		border-color: transparent;
-		border-radius: 2px;
+	@media (hover: hover) and (pointer: fine) {
+		.statusbar .bar-item:hover,
+		.statusbar .bar-item.chip:hover,
+		.statusbar .chip:hover,
+		.footer .bar-item:hover,
+		.footer .bar-item.chip:hover,
+		.footer .chip:hover {
+			background: var(--glow-12);
+			color: var(--text);
+			border-color: transparent;
+			border-radius: 2px;
+		}
 	}
 
 	.statusbar .bar-item.active,
@@ -23547,9 +23559,11 @@
 		transition: opacity 0.15s ease;
 	}
 
-	.statusbar .bar-item:hover .bar-item-icon,
-	.footer .bar-item:hover .bar-item-icon {
-		opacity: 1;
+	@media (hover: hover) and (pointer: fine) {
+		.statusbar .bar-item:hover .bar-item-icon,
+		.footer .bar-item:hover .bar-item-icon {
+			opacity: 1;
+		}
 	}
 
 	.statusbar .bar-item-icon svg,
@@ -23671,10 +23685,12 @@
 		border: 1px solid transparent;
 	}
 
-	.side-dock .bar-item:hover {
-		background: var(--bg-elev2);
-		color: var(--text);
-		border-color: transparent;
+	@media (hover: hover) and (pointer: fine) {
+		.side-dock .bar-item:hover {
+			background: var(--bg-elev2);
+			color: var(--text);
+			border-color: transparent;
+		}
 	}
 
 	.side-dock .bar-item.active {
@@ -23683,8 +23699,10 @@
 		border-color: transparent;
 	}
 
-	.side-dock .bar-item.active:hover {
-		border-color: var(--accent);
+	@media (hover: hover) and (pointer: fine) {
+		.side-dock .bar-item.active:hover {
+			border-color: var(--accent);
+		}
 	}
 
 	/* 激活竖条：贴窗缘、内缩 2px（宽 56 − 按钮 36 = 左右各 10，再 −8 就是 2px） */
@@ -26734,7 +26752,7 @@ body.has-wallpaper {
 	background-color: #ffebe9;
 }
 
-/* 触屏输入态下屏蔽顶栏非激活/非展开按钮的残留 :hover 底色，兼容误报 hover/pointer 媒体查询的手机浏览器 */
+/* 触屏输入态下屏蔽顶栏、下拉菜单、回到底部、状态栏、侧栏 dock 非激活/非展开按钮的残留 :hover 底色与边框，兼容误报 hover/pointer 媒体查询的手机浏览器 */
 html.touch-ui
 	.topbar
 	button:not(.active):not([aria-selected="true"]):not([aria-expanded="true"]):not(.win-ctrl-close):not(:active):hover,
@@ -26747,9 +26765,30 @@ html.touch-ui .topbar .bar-item:not(.active):not([aria-selected="true"]):not([ar
 html.touch-ui .topbar .tb-tab:not(.active):not([aria-selected="true"]):not([aria-expanded="true"]):not(:active):hover,
 html.touch-ui
 	.topbar
-	.plugin-topbar-item:not(.active):not([aria-selected="true"]):not([aria-expanded="true"]):not(:active):hover {
+	.plugin-topbar-item:not(.active):not([aria-selected="true"]):not([aria-expanded="true"]):not(:active):hover,
+html.touch-ui .plugin-topbar-menu > button:not(.active):not(:active):hover,
+html.touch-ui .plugin-topbar-menu > a.plugin-topbar-menu-link:not(.active):not(:active):hover,
+html.touch-ui
+	.plugin-topbar-menu.portal
+	> .plugin-topbar-menu-keep
+	> .panel-toggle.has-label:not(.active):not(:active):hover,
+html.touch-ui .statusbar .bar-item:not(.active):not(:active):hover,
+html.touch-ui .statusbar .chip:not(.active):not(:active):hover,
+html.touch-ui .footer .bar-item:not(.active):not(:active):hover,
+html.touch-ui .footer .chip:not(.active):not(:active):hover,
+html.touch-ui .side-dock .bar-item:not(.active):not(:active):hover {
 	background: transparent;
 	border-color: transparent;
+}
+html.touch-ui .scroll-bottom:not(:active):hover {
+	border-color: var(--border);
+}
+html.touch-ui .side-dock .bar-item.active:not(:active):hover {
+	border-color: transparent;
+}
+html.touch-ui .statusbar .bar-item:not(:active):hover .bar-item-icon,
+html.touch-ui .footer .bar-item:not(:active):hover .bar-item-icon {
+	opacity: 0.75;
 }
 
 /* 触屏按住瞬间保留轻量灰底反馈，松手后立即消失不残留 */
@@ -26761,7 +26800,18 @@ html.touch-ui .topbar [role="button"]:not(.active):not([aria-selected="true"]):n
 html.touch-ui .topbar .chip:not(.active):not([aria-selected="true"]):not([aria-expanded="true"]):active,
 html.touch-ui .topbar .bar-item:not(.active):not([aria-selected="true"]):not([aria-expanded="true"]):active,
 html.touch-ui .topbar .tb-tab:not(.active):not([aria-selected="true"]):not([aria-expanded="true"]):active,
-html.touch-ui .topbar .plugin-topbar-item:not(.active):not([aria-selected="true"]):not([aria-expanded="true"]):active {
+html.touch-ui .topbar .plugin-topbar-item:not(.active):not([aria-selected="true"]):not([aria-expanded="true"]):active,
+html.touch-ui .plugin-topbar-menu > button:not(.active):active,
+html.touch-ui .plugin-topbar-menu > a.plugin-topbar-menu-link:not(.active):active,
+html.touch-ui .plugin-topbar-menu.portal > .plugin-topbar-menu-keep > .panel-toggle.has-label:not(.active):active,
+html.touch-ui .statusbar .bar-item:not(.active):active,
+html.touch-ui .statusbar .chip:not(.active):active,
+html.touch-ui .footer .bar-item:not(.active):active,
+html.touch-ui .footer .chip:not(.active):active,
+html.touch-ui .side-dock .bar-item:not(.active):active {
 	background: color-mix(in srgb, var(--text) 10%, transparent);
 	border-color: transparent;
+}
+html.touch-ui .scroll-bottom:active {
+	border-color: var(--accent);
 }
