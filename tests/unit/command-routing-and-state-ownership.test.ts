@@ -172,7 +172,7 @@ describe("4.3c command routing & state ownership", () => {
 		expect(next.liveOutputs.size).toBe(0);
 
 		const sameEnginePatch = resetStateForEngineSwitch(makeChatState({ engine: "claude-code" }), "claude-code");
-		expect(sameEnginePatch).toEqual({ questionQueue: null });
+		expect(sameEnginePatch).toEqual({});
 
 		const convPatch = resetStateForConversationSwitch();
 		expect(convPatch.question).toBeNull();

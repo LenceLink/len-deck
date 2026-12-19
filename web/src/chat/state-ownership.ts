@@ -160,9 +160,6 @@ export function resetStateForEngineSwitch(state: ChatState, nextEngine: string |
 			toolStatuses: new Map(),
 		};
 	}
-	if (nextEngine && nextEngine !== "pi" && state.questionQueue !== null) {
-		return { questionQueue: null };
-	}
 	return {};
 }
 

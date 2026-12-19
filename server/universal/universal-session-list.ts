@@ -32,6 +32,7 @@ export interface UniversalSessionListHost {
 	onLocalConversations?: (conversations: ConversationSummary[]) => void;
 	isConvStreaming(convId: string): boolean;
 	isConvStreamingLocal(convId: string): boolean;
+	getPendingQuestionForConv?(convId: string): { id: string } | null;
 	listLocalStreamingTurns(): Array<{ cwd: string; conv: UniversalConversation }>;
 	getFollowUpQueue(convId: string): Array<unknown>;
 	dismissConversation(convId: string, withFinishedSubagents?: boolean, force?: boolean): Promise<void>;
@@ -130,6 +131,7 @@ export async function refreshSessions(host: UniversalSessionListHost, _opts?: { 
 		if (!c.isSubagent) return false;
 		if (host.isConvStreaming(c.id) || c.subagentStreaming) return true;
 		if (host.getFollowUpQueue(c.id).length > 0) return true;
+		if (host.getPendingQuestionForConv?.(c.id)) return true;
 		if (c.pinned || c.isEphemeral || c.id === host.activeConvId) return true;
 		return false;
 	};
@@ -144,7 +146,8 @@ export async function refreshSessions(host: UniversalSessionListHost, _opts?: { 
 		if (c.isSubagent) continue;
 		const streaming = Boolean(host.isConvStreaming(c.id) || c.subagentStreaming);
 		const completionPending = host.getFollowUpQueue(c.id).length > 0;
-		if (streaming || completionPending || c.pinned || c.isEphemeral || subagentParentIds.has(c.id)) {
+		const pendingQuestion = host.getPendingQuestionForConv?.(c.id);
+		if (streaming || completionPending || pendingQuestion || c.pinned || c.isEphemeral || subagentParentIds.has(c.id)) {
 			openParentIds.add(c.id);
 		}
 	}
@@ -163,6 +166,7 @@ export async function refreshSessions(host: UniversalSessionListHost, _opts?: { 
 			// 排队续跑（followUp）还没开跑时也必须算「未完成」：否则客户端会把上一轮结束当成
 			// 真正完成（提前响铃 / 标未读），而续跑轮结束时又没有任何状态边沿。
 			const completionPending = host.getFollowUpQueue(c.id).length > 0;
+			const pendingQuestion = host.getPendingQuestionForConv?.(c.id) ?? null;
 			return {
 				id: c.id,
 				title: c.title,
@@ -179,7 +183,7 @@ export async function refreshSessions(host: UniversalSessionListHost, _opts?: { 
 				modified: c.updatedAt,
 				rowKind: conversationRowKind({
 					isStreaming: streaming,
-					completionPending,
+					completionPending: completionPending || Boolean(pendingQuestion),
 					isSubagent: c.isSubagent,
 					parentId: resolvedParentId,
 					pinned: c.pinned,
@@ -187,6 +191,7 @@ export async function refreshSessions(host: UniversalSessionListHost, _opts?: { 
 					hasHistoryRow: true,
 					forceOpen: subagentParentIds.has(c.id),
 				}),
+				...(pendingQuestion ? { hasQuestion: true as const, questionId: pendingQuestion.id } : {}),
 				...(c.isEphemeral ? { isEphemeral: true as const } : {}),
 				...(resolvedParentId ? { parentId: resolvedParentId } : {}),
 				...(c.subagentType ? { agentPreset: c.subagentType } : {}),
@@ -250,6 +255,7 @@ export async function refreshSessions(host: UniversalSessionListHost, _opts?: { 
 	const pushCrossCwdConv = (conv: UniversalConversation, cwd: string, streaming: boolean): void => {
 		const savedTitle = host.stateStore?.getSessionTitle(cwd, conv.id);
 		const title = savedTitle && !isDefaultTitle(savedTitle) ? savedTitle : conv.title;
+		const pendingQuestion = host.getPendingQuestionForConv?.(conv.id) ?? null;
 		convs.push({
 			id: conv.id,
 			title,
@@ -264,6 +270,7 @@ export async function refreshSessions(host: UniversalSessionListHost, _opts?: { 
 			modified: conv.updatedAt,
 			// 与同 cwd 分支一致：父节点因为有子代理而强制自占一行（forceOpen）
 			rowKind: conversationRowKind({ forceOpen: true }),
+			...(pendingQuestion ? { hasQuestion: true as const, questionId: pendingQuestion.id } : {}),
 			...(conv.isEphemeral ? { isEphemeral: true as const } : {}),
 			...(conv.subagentType ? { agentPreset: conv.subagentType } : {}),
 			...(conv.subagentError ? { error: conv.subagentError } : {}),
@@ -290,6 +297,7 @@ export async function refreshSessions(host: UniversalSessionListHost, _opts?: { 
 			includedIds.add(item.conv.id);
 			const savedTitle = host.stateStore?.getSessionTitle(item.cwd, item.conv.id);
 			const title = savedTitle && !isDefaultTitle(savedTitle) ? savedTitle : item.conv.title;
+			const pendingQuestion = host.getPendingQuestionForConv?.(item.conv.id) ?? null;
 			convs.push({
 				id: item.conv.id,
 				title,
@@ -302,6 +310,7 @@ export async function refreshSessions(host: UniversalSessionListHost, _opts?: { 
 				sessionFile: item.conv.id,
 				modified: item.conv.updatedAt,
 				rowKind: "open",
+				...(pendingQuestion ? { hasQuestion: true as const, questionId: pendingQuestion.id } : {}),
 				...(parentId ? { parentId } : {}),
 				...(item.conv.isEphemeral ? { isEphemeral: true as const } : {}),
 				...(item.conv.subagentType ? { agentPreset: item.conv.subagentType } : {}),

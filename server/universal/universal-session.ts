@@ -432,7 +432,7 @@ export class UniversalSession implements DispatchSession {
 	/** 引擎交互式提问挂起表（例如 ACP elicitation/create）：question id -> 请求上下文 */
 	private readonly pendingQuestions = new Map<
 		string,
-		{ requestId: string; driver?: BaseAgentDriver; pending: UiPendingQuestion }
+		{ requestId: string; driver?: BaseAgentDriver; pending: UiPendingQuestion; createdAt: number; cwd: string }
 	>();
 	private readonly sessionDrafts = new SessionDraftCache();
 	private followUpQueues = new Map<string, QueuedMessageEntry[]>();
@@ -1535,6 +1535,7 @@ export class UniversalSession implements DispatchSession {
 							: null,
 				}),
 			});
+			this.emitQuestionQueue();
 		}
 		if (localStreaming && !this.notifyingPeers) {
 			this.notifyingPeers = true;
@@ -2688,6 +2689,8 @@ export class UniversalSession implements DispatchSession {
 							const id = `uq-${reqId}`;
 							if (this.pendingQuestions.delete(id)) {
 								this.send({ type: "question_retracted", id });
+								this.emitQuestionQueue();
+								void this.pushSessionsForCwd(this.cwd).catch(() => {});
 								this.notifyPeerViewers?.(this.cwd, conv.id);
 							}
 							finish(null);
@@ -4550,6 +4553,26 @@ export class UniversalSession implements DispatchSession {
 		return null;
 	}
 
+	/** 汇总本连接所有挂起问卷并推送 question_queue，供切会话或跨项目时在输入框上方队列条展示 */
+	private emitQuestionQueue(): void {
+		const questions: import("../protocol.js").UiQueuedQuestion[] = [];
+		for (const entry of this.pendingQuestions.values()) {
+			questions.push({
+				id: entry.pending.id,
+				questions: entry.pending.questions,
+				// 通用引擎尚未实现 navigate_question，留空 owner 让前端点「查看来源对话」直接走 switch_conversation
+				owner: "",
+				...(entry.pending.conversationId ? { conversationId: entry.pending.conversationId } : {}),
+				...(entry.pending.conversationTitle ? { conversationTitle: entry.pending.conversationTitle } : {}),
+				cwd: entry.cwd,
+				createdAt: entry.createdAt,
+				audience: "user",
+			});
+		}
+		questions.sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
+		this.send({ type: "question_queue", questions });
+	}
+
 	/** 接收驱动发起的交互式提问（如 ACP elicitation/create），推送原生问卷弹窗至前端与协同端 */
 	private requestQuestion(
 		requestId: string,
@@ -4569,7 +4592,8 @@ export class UniversalSession implements DispatchSession {
 			...(convId ? { conversationId: convId } : {}),
 			...(opts?.conversationTitle ? { conversationTitle: opts.conversationTitle } : {}),
 		};
-		this.pendingQuestions.set(id, { requestId, driver, pending });
+		const convCwd = (convId ? this.bgTurns.get(convId)?.cwd : undefined) ?? this.cwd;
+		this.pendingQuestions.set(id, { requestId, driver, pending, createdAt: Date.now(), cwd: convCwd });
 		this.send({
 			type: "question_pending",
 			id,
@@ -4577,6 +4601,8 @@ export class UniversalSession implements DispatchSession {
 			...(convId ? { conversationId: convId } : {}),
 			...(opts?.conversationTitle ? { conversationTitle: opts.conversationTitle } : {}),
 		});
+		this.emitQuestionQueue();
+		void this.pushSessionsForCwd(this.cwd).catch(() => {});
 		if (convId) {
 			this.notifyPeerViewers?.(this.cwd, convId);
 		}
@@ -4595,6 +4621,8 @@ export class UniversalSession implements DispatchSession {
 		this.pendingQuestions.delete(id);
 		void (entry.driver ?? this.driver).respondQuestion(entry.requestId, answers, cancelled, cancelReason);
 		this.send({ type: "question_retracted", id });
+		this.emitQuestionQueue();
+		void this.pushSessionsForCwd(this.cwd).catch(() => {});
 		if (entry.pending.conversationId) {
 			this.notifyPeerViewers?.(this.cwd, entry.pending.conversationId);
 		}
@@ -4605,12 +4633,18 @@ export class UniversalSession implements DispatchSession {
 	private cancelPendingQuestions(reason: string, convId?: string): void {
 		if (this.pendingQuestions.size === 0) return;
 		const notifiedConvs = new Set<string>();
+		let removed = false;
 		for (const [id, entry] of [...this.pendingQuestions.entries()]) {
 			if (convId && entry.pending.conversationId && entry.pending.conversationId !== convId) continue;
 			this.pendingQuestions.delete(id);
+			removed = true;
 			void (entry.driver ?? this.driver).respondQuestion(entry.requestId, [], true, reason);
 			this.send({ type: "question_retracted", id });
 			if (entry.pending.conversationId) notifiedConvs.add(entry.pending.conversationId);
+		}
+		if (removed) {
+			this.emitQuestionQueue();
+			void this.pushSessionsForCwd(this.cwd).catch(() => {});
 		}
 		for (const cid of notifiedConvs) {
 			this.notifyPeerViewers?.(this.cwd, cid);
@@ -8713,6 +8747,8 @@ export class UniversalSession implements DispatchSession {
 		const id = `uq-${requestId}`;
 		if (this.pendingQuestions.delete(id)) {
 			this.send({ type: "question_retracted", id });
+			this.emitQuestionQueue();
+			void this.pushSessionsForCwd(this.cwd).catch(() => {});
 			this.notifyPeerViewers?.(this.cwd, convId);
 		}
 	}
