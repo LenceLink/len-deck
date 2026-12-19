@@ -18,7 +18,7 @@ const DANGEROUS = new Set(["bypassPermissions", "agent-full-access", "autoPick"]
 /** 模式显示名：对齐各引擎官方原名（Claude Code 2.1.336 / CodeBuddy ACP / AGY ACP）。
  *  只保留官方原名与英文回退——界面按官方原名显示，中文译名此前从未被读取，已删。 */
 const MODE_LABELS: Record<string, { en: string; orig: string }> = {
-	autoPick: { en: "Auto-allow (no prompt)", orig: "Auto-allow (no prompt)" },
+	autoPick: { en: "Auto-allow (no prompt)", orig: "driver autoPick" },
 	default: { en: "Ask", orig: "Always Ask" },
 	manual: { en: "Manual", orig: "Manual" },
 	acceptEdits: { en: "Accept edits", orig: "Accept edits" },
