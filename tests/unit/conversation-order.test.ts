@@ -30,7 +30,7 @@ describe("page conversation order", () => {
 		expect(ids(new ConversationOrder().sort(scope, updated, identity))).toEqual(["tie", "older", "newer"]);
 	});
 
-	it("only explicit user prompts move a known conversation above every other conversation", () => {
+	it("only explicit user prompts record promoted state without overriding modified order while PROMOTED_SORT_ENABLED is false", () => {
 		const order = new ConversationOrder();
 		const items = [
 			{ id: "latest", modified: 300 },
@@ -39,9 +39,11 @@ describe("page conversation order", () => {
 		];
 		order.sort(scope, items, identity);
 		order.promote(scope, items[2]);
-		expect(ids(order.sort(scope, items, identity))).toEqual(["oldest", "latest", "middle"]);
+		expect(order.rank(scope, items[2]).promoted).toBeGreaterThan(0);
+		expect(ids(order.sort(scope, items, identity))).toEqual(["latest", "middle", "oldest"]);
 		order.promote(scope, items[1]);
-		expect(ids(order.sort(scope, items, identity))).toEqual(["middle", "oldest", "latest"]);
+		expect(order.rank(scope, items[1]).promoted).toBeGreaterThan(order.rank(scope, items[2]).promoted);
+		expect(ids(order.sort(scope, items, identity))).toEqual(["latest", "middle", "oldest"]);
 	});
 
 	it("keeps the same position when history becomes active, a session is reopened, or ownership changes", () => {
@@ -57,7 +59,8 @@ describe("page conversation order", () => {
 		};
 		expect(ids(order.sort(scope, [active, recent], identity))).toEqual(["recent", "new-owner-id"]);
 		order.promote(scope, active);
-		expect(order.sort(scope, [recent, history], identity)).toEqual([history, recent]);
+		expect(order.rank(scope, history).promoted).toBeGreaterThan(0);
+		expect(order.sort(scope, [recent, history], identity)).toEqual([recent, history]);
 	});
 
 	it("does not merge different sessions when a server restart reuses a runtime conversation ID", () => {
@@ -78,7 +81,9 @@ describe("page conversation order", () => {
 		expect(sessions()).toEqual(["recent-session", "previous-session", "replacement-session"]);
 		expect(order.key(scope, replacement)).not.toBe(previousKey);
 		order.promote(scope, replacement);
-		expect(sessions()).toEqual(["replacement-session", "recent-session", "previous-session"]);
+		expect(order.rank(scope, replacement).promoted).toBeGreaterThan(0);
+		expect(order.rank(scope, previous).promoted).toBe(0);
+		expect(sessions()).toEqual(["recent-session", "previous-session", "replacement-session"]);
 	});
 
 	it("does not lose a first-message promotion when a new conversation gains its session identity", () => {
@@ -91,10 +96,11 @@ describe("page conversation order", () => {
 		order.sort(scope, [history], identity);
 		const saved = { ...pending, sessionFile: history.path, sessionId: history.sessionId };
 		order.sort(scope, [saved], identity);
-		expect(order.sort(scope, [recent, history], identity)).toEqual([history, recent]);
+		expect(order.rank(scope, history).promoted).toBeGreaterThan(0);
+		expect(order.sort(scope, [recent, history], identity)).toEqual([recent, history]);
 	});
 
-	it("a new subagent never promotes its parent; directly messaging a nested subagent promotes the complete tree", () => {
+	it("a new subagent never promotes its parent; directly messaging a nested subagent records promoted on the complete tree", () => {
 		const order = new ConversationOrder();
 		const recent = { id: "recent", modified: 200 };
 		const parent = { id: "parent", modified: 100 };
@@ -104,7 +110,8 @@ describe("page conversation order", () => {
 		order.sort(scope, [grandchild, child, parent, recent], identity);
 		expect(ids(order.sort(scope, [parent, recent], identity))).toEqual(["recent", "parent"]);
 		order.promote(scope, grandchild);
-		expect(ids(order.sort(scope, [parent, recent], identity))).toEqual(["parent", "recent"]);
+		expect(order.rank(scope, parent).promoted).toBeGreaterThan(0);
+		expect(ids(order.sort(scope, [parent, recent], identity))).toEqual(["recent", "parent"]);
 	});
 
 	it("isolates engines and projects while accepting equivalent Windows paths", () => {
@@ -116,8 +123,10 @@ describe("page conversation order", () => {
 		const windowsScope = conversationOrderScope("pi", "E:\\Project\\");
 		order.sort(windowsScope, items, identity);
 		order.promote(windowsScope, items[1]);
-		expect(ids(order.sort(conversationOrderScope("pi", "e:/project"), items, identity))).toEqual(["old", "recent"]);
+		expect(order.rank(conversationOrderScope("pi", "e:/project"), items[1]).promoted).toBeGreaterThan(0);
+		expect(ids(order.sort(conversationOrderScope("pi", "e:/project"), items, identity))).toEqual(["recent", "old"]);
 		for (const other of [conversationOrderScope("dsh", "e:/project"), conversationOrderScope("pi", "/elsewhere")]) {
+			expect(order.rank(other, items[1]).promoted).toBe(0);
 			expect(ids(order.sort(other, items, identity))).toEqual(["recent", "old"]);
 		}
 	});
@@ -129,20 +138,20 @@ describe("page conversation order", () => {
 		conversationOrder.sort(scope, [recent, parent, child], identity);
 		recordUserPrompt({ engine: "pi", cwd: "/worktree", conversationId: "child" }, [child, parent, recent]);
 		// recordUserPrompt 生产路径按 “all” 引擎作用域归集（root 项目路径决定归属），断言需用同一作用域
-		expect(ids(conversationOrder.sort(conversationOrderScope("all", "/project"), [recent, parent], identity))).toEqual([
-			"parent",
-			"recent",
-		]);
+		const rootScope = conversationOrderScope("all", "/project");
+		expect(conversationOrder.rank(rootScope, parent).promoted).toBeGreaterThan(0);
+		expect(ids(conversationOrder.sort(rootScope, [recent, parent], identity))).toEqual(["recent", "parent"]);
 	});
 
-	it("appends a newly discovered conversation until the user sends its first message", () => {
+	it("appends a newly discovered conversation and records promoted on its first message", () => {
 		const order = new ConversationOrder();
 		const existing = { id: "existing", modified: 100 };
 		order.sort(scope, [existing], identity);
 		const newConversation = { id: "new", modified: 900 };
 		expect(ids(order.sort(scope, [newConversation, existing], identity))).toEqual(["existing", "new"]);
 		order.promote(scope, newConversation);
-		expect(ids(order.sort(scope, [existing, newConversation], identity))).toEqual(["new", "existing"]);
+		expect(order.rank(scope, newConversation).promoted).toBeGreaterThan(0);
+		expect(ids(order.sort(scope, [existing, newConversation], identity))).toEqual(["existing", "new"]);
 	});
 
 	it("uses the first live session response to replace cached timestamps during page initialization", () => {
@@ -189,7 +198,7 @@ describe("page conversation order", () => {
 		expect(listener).toHaveBeenCalledOnce();
 	});
 
-	it("places newly discovered active external conversations (preferTop) right below promoted chats instead of the bottom", () => {
+	it("places newly discovered active external conversations (preferTop) at the top while promoted sorting is disabled", () => {
 		const order = new ConversationOrder();
 		const active = { id: "active", modified: 300 };
 		const hist1 = { id: "hist1", modified: 200 };
@@ -198,8 +207,8 @@ describe("page conversation order", () => {
 		order.promote(scope, active);
 		const delegate = { id: "elsewhere:pi-delegate-1:c1", preferTop: true };
 		expect(ids(order.sort(scope, [active, hist1, hist2, delegate], identity))).toEqual([
-			"active",
 			"elsewhere:pi-delegate-1:c1",
+			"active",
 			"hist1",
 			"hist2",
 		]);
@@ -218,26 +227,26 @@ describe("page conversation order", () => {
 		]);
 	});
 
-	it("refreshScope allows re-reading disk modified timestamps while keeping promoted items on top", () => {
+	it("refreshScope allows re-reading disk modified timestamps strictly by modified while promoted sorting is disabled", () => {
 		const order = new ConversationOrder();
 		const hist1 = { path: "/project/hist1.jsonl", sessionId: "h1", modified: 200 };
 		const hist2 = { path: "/project/hist2.jsonl", sessionId: "h2", modified: 100 };
 		order.sort(scope, [hist1, hist2], identity);
 		order.promote(scope, hist1);
-		// 外部 CLI 续写了 hist2 使其时间戳更新，刷新作用域后 hist2 应排到未置顶项之前，但仍在已发送置顶的 hist1 之下
+		// 外部 CLI 续写了 hist2 使其时间戳更新，关闭 promoted 排序后刷新作用域应严格按 modified 倒序
 		const hist3 = { path: "/project/hist3.jsonl", sessionId: "h3", modified: 150 };
 		order.sort(scope, [hist1, hist3, hist2], identity);
 		expect(order.sort(scope, [hist1, hist3, hist2], identity).map((s) => s.sessionId)).toEqual(["h1", "h3", "h2"]);
 		order.refreshScope(scope);
 		const updatedHist2 = { ...hist2, modified: 900 };
 		expect(order.sort(scope, [hist1, hist3, updatedHist2], identity).map((s) => s.sessionId)).toEqual([
-			"h1",
 			"h2",
+			"h1",
 			"h3",
 		]);
 	});
 
-	it("unified display comparator ranks running > promoted > preferTop > modified > key", () => {
+	it("unified display comparator ranks running > preferTop > modified > key while promoted sorting is disabled", () => {
 		const key = (overrides: Record<string, unknown>) => ({
 			promoted: 0,
 			key: 0,
@@ -257,8 +266,8 @@ describe("page conversation order", () => {
 			key({ key: 6, modified: 5, running: true, createdAt: 50, promoted: 1 }),
 			key({ key: 7, modified: 1, running: true, createdAt: 10, promoted: 2 }),
 		];
-		// 运行中始终压在已发送但空闲的会话之上；同为运行中时 promoted 优先，其次 createdAt 倒序
-		expect([...items].sort(compareConversationOrderKeys).map((item) => item.key)).toEqual([7, 6, 2, 3, 1, 0, 4, 5]);
+		// promoted 已关闭：运行中按 createdAt 倒序，非运行中 preferTop 优先，其余严格按 modified 倒序
+		expect([...items].sort(compareConversationOrderKeys).map((item) => item.key)).toEqual([2, 3, 6, 7, 4, 0, 5, 1]);
 		expect(
 			compareConversationOrderKeys(
 				key({ key: 9, running: true, modified: 1 }),

@@ -1205,7 +1205,8 @@ describe("左栏会话位置与纯背景高亮守卫", () => {
 		expect(titles()).toEqual(["较新会话", "较旧会话"]);
 		act(() => recordUserPrompt({ cwd: "/test", conversationId: "c-old" }, conversations));
 		rerender({ conversations });
-		expect(titles()).toEqual(["较旧会话", "较新会话"]);
+		// promoted 排序优先级已关闭，仍按更新时间排序
+		expect(titles()).toEqual(["较新会话", "较旧会话"]);
 	});
 
 	it("在线外部会话（preferTop）非运行态也排在普通历史会话之前", () => {

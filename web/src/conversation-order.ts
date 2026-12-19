@@ -23,15 +23,22 @@ export interface ConversationOrderSortKey {
 }
 
 /**
+ * 是否启用「本页面发送消息置顶（promoted）」排序优先级。
+ * 当前按用户要求关闭，避免旧会话因发过消息长期压住更新时间更近的会话；
+ * 保留 promote/rank 内部记录，后续如需恢复只需改为 true。
+ */
+export const PROMOTED_SORT_ENABLED = false;
+
+/**
  * 左栏最终展示顺序单源（项目内运行中对话与历史会话共用）：
  * 1. 运行中置顶（避免后台/子代理新拉起的运行会话被已发送但空闲的会话压住）
- * 2. 用户发送消息置顶（promoted，后发送的在前）
- * 3. 运行中按创建时间倒序（缺省用修改时间）；非运行项在线外部会话 preferTop 优先，其余按修改时间倒序
- * 4. 首次出现顺序 key 兜底，保证稳定
+ * 2. 运行中按创建时间倒序（缺省用修改时间）；非运行项在线外部会话 preferTop 优先，其余按修改时间倒序
+ * 3. 首次出现顺序 key 兜底，保证稳定
+ * （promoted 发送置顶目前由 PROMOTED_SORT_ENABLED 关闭）
  */
 export function compareConversationOrderKeys(a: ConversationOrderSortKey, b: ConversationOrderSortKey): number {
 	if (a.running !== b.running) return Number(b.running) - Number(a.running);
-	if (a.promoted !== b.promoted) return b.promoted - a.promoted;
+	if (PROMOTED_SORT_ENABLED && a.promoted !== b.promoted) return b.promoted - a.promoted;
 	if (a.running) {
 		const aTime = a.createdAt || a.modified;
 		const bTime = b.createdAt || b.modified;
@@ -157,7 +164,7 @@ export class ConversationOrder {
 		const ranked = entries.map(({ item, target }) => ({ item, position: this.remember(scope, target) }));
 		ranked.sort(
 			(a, b) =>
-				b.position.promoted - a.position.promoted ||
+				(PROMOTED_SORT_ENABLED ? b.position.promoted - a.position.promoted : 0) ||
 				b.position.modified - a.position.modified ||
 				a.position.key - b.position.key,
 		);

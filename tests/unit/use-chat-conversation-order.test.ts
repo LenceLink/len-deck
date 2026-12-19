@@ -102,14 +102,18 @@ afterEach(() => {
 describe("user submission ordering through useChat", () => {
 	it("promotes a UI prompt in its actual engine, while plugin prompts leave order unchanged", () => {
 		const order = mount("dsh");
+		const scope = conversationOrderScope("all", "/project");
+		const promotedOf = (id: string) => conversationOrder.rank(scope, { id }).promoted;
 		act(() => {
 			expect(api.send({ type: "prompt", text: "plugin continuation", targetConversationId: "older" })).toBe(true);
 		});
+		expect(promotedOf("older")).toBe(0);
 		expect(order()).toEqual(["recent", "older"]);
 		act(() => {
 			expect(appSend({ type: "prompt", text: "user message" })).toBe(true);
 		});
-		expect(order()).toEqual(["older", "recent"]);
+		expect(promotedOf("older")).toBeGreaterThan(0);
+		expect(order()).toEqual(["recent", "older"]);
 		const wire = JSON.parse(socket.send.mock.calls.at(-1)![0]);
 		expect(wire).toEqual({ type: "prompt", text: "user message", clientTurnId: expect.stringMatching(/^ct-/) });
 	});
@@ -132,18 +136,24 @@ describe("user submission ordering through useChat", () => {
 
 	it("UI queueing promotes the target conversation, including messages sent to a non-active target", () => {
 		const order = mount();
+		const scope = conversationOrderScope("all", "/project");
+		const promotedOf = (id: string) => conversationOrder.rank(scope, { id }).promoted;
 		act(() => {
 			expect(appSend({ type: "prompt", text: "queued", queue: true })).toBe(true);
 		});
-		expect(order()).toEqual(["older", "recent"]);
+		expect(promotedOf("older")).toBeGreaterThan(0);
+		expect(order()).toEqual(["recent", "older"]);
 		act(() => {
 			expect(appSend({ type: "prompt", text: "targeted user message", targetConversationId: "recent" })).toBe(true);
 		});
+		expect(promotedOf("recent")).toBeGreaterThan(promotedOf("older"));
 		expect(order()).toEqual(["recent", "older"]);
 	});
 
 	it("consumes only explicit native CLI submissions, accepts background targets and ignores replayed events", () => {
 		const order = mount();
+		const scope = conversationOrderScope("all", "/project");
+		const promotedOf = (id: string) => conversationOrder.rank(scope, { id }).promoted;
 		receive({
 			type: "conversations",
 			conversations: conversations.map((conversation) => ({ ...conversation, isStreaming: true, modified: 999 })),
@@ -159,17 +169,23 @@ describe("user submission ordering through useChat", () => {
 			occurredAt: 123,
 		};
 		receive(submitted);
-		expect(order()).toEqual(["older", "recent"]);
+		expect(promotedOf("older")).toBeGreaterThan(0);
+		expect(order()).toEqual(["recent", "older"]);
 		act(() => {
 			expect(appSend({ type: "prompt", text: "later", targetConversationId: "recent" })).toBe(true);
 		});
+		const recentPromoted = promotedOf("recent");
+		expect(recentPromoted).toBeGreaterThan(promotedOf("older"));
 		expect(order()).toEqual(["recent", "older"]);
 		receive(submitted);
+		expect(promotedOf("recent")).toBe(recentPromoted);
 		expect(order()).toEqual(["recent", "older"]);
 	});
 
 	it("promotes conversation when user submits terminal_cli_paste", () => {
 		const order = mount();
+		const scope = conversationOrderScope("all", "/project");
+		const promotedOf = (id: string) => conversationOrder.rank(scope, { id }).promoted;
 		expect(order()).toEqual(["recent", "older"]);
 		act(() => {
 			expect(
@@ -182,6 +198,7 @@ describe("user submission ordering through useChat", () => {
 				}),
 			).toBe(true);
 		});
-		expect(order()).toEqual(["older", "recent"]);
+		expect(promotedOf("older")).toBeGreaterThan(0);
+		expect(order()).toEqual(["recent", "older"]);
 	});
 });
