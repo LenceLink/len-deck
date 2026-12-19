@@ -1383,7 +1383,8 @@ export function FilePreview({
 				)}
 
 				{(editing || (!showMarkdown && !showHtml && kind === "text")) && (
-					<div className="fp-foot">
+					/* 按模式隔离 DOM，避免退出编辑时「保存(.btn.primary)」被 React 复用为「清除(.btn)」触发颜色过渡闪烁 */
+					<div key={editing ? "edit" : "view"} className="fp-foot">
 						{editing ? (
 							<>
 								<span className="fp-hint">{t("editFile")}</span>
