@@ -1,8 +1,8 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { mkdtemp, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { basename, dirname, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import type { PromptAttachment } from "../../server/protocol.js";
 import type { AgyConnectClient, AgyStateUpdateEnvelope } from "../../server/universal/agy-connect-client.js";
@@ -1214,13 +1214,42 @@ describe("AgyNativeDriver", () => {
 		expect(req.media).toEqual([{ mimeType: "image/png", inlineData: pngBytes.toString("base64") }]);
 		expect(req.items[0].text).toBe("看图");
 
+		const baseImpl = mock.sendCascadeUserMessage.getMockImplementation()!;
+		let pdfStagedDuringRpc = "";
+		let pdfStagedTextDuringRpc = "";
+		let videoStagedDuringRpc = "";
+		let videoStagedTextDuringRpc = "";
+		mock.sendCascadeUserMessage
+			.mockImplementationOnce(async (payload) => {
+				const uri = (payload as { media?: Array<{ uri?: string }> }).media?.[0]?.uri;
+				if (uri) {
+					pdfStagedDuringRpc = fileURLToPath(uri);
+					pdfStagedTextDuringRpc = readFileSync(pdfStagedDuringRpc, "utf8");
+				}
+				return baseImpl(payload);
+			})
+			.mockImplementationOnce(async (payload) => {
+				const uri = (payload as { media?: Array<{ uri?: string }> }).media?.[0]?.uri;
+				if (uri) {
+					videoStagedDuringRpc = fileURLToPath(uri);
+					videoStagedTextDuringRpc = readFileSync(videoStagedDuringRpc, "utf8");
+				}
+				return baseImpl(payload);
+			});
+
 		await driver.sendPrompt(
 			"读文档",
 			[{ path: pdfPath, uploadPath: pdfPath, name: "doc.pdf", mimeType: "application/pdf" }],
 			sink,
 		);
 		req = mock.sendCascadeUserMessage.mock.calls.at(-1)?.[0] as typeof req;
-		expect(req.media).toEqual([{ mimeType: "application/pdf", uri: pathToFileURL(pdfPath).href }]);
+		expect(req.media?.[0]?.mimeType).toBe("application/pdf");
+		// 传给 agy server 的是临时副本而非原路径，避免原 uploads 文件被移走；发送完成后临时目录已清理
+		expect(pdfStagedDuringRpc).not.toBe(pdfPath);
+		expect(basename(pdfStagedDuringRpc)).toBe("doc.pdf");
+		expect(pdfStagedTextDuringRpc).toBe("%PDF-1.4 fake");
+		expect(existsSync(pdfPath)).toBe(true);
+		expect(existsSync(dirname(pdfStagedDuringRpc))).toBe(false);
 
 		await driver.sendPrompt(
 			"看视频",
@@ -1228,7 +1257,12 @@ describe("AgyNativeDriver", () => {
 			sink,
 		);
 		req = mock.sendCascadeUserMessage.mock.calls.at(-1)?.[0] as typeof req;
-		expect(req.media).toEqual([{ mimeType: "video/mp4", uri: pathToFileURL(videoPath).href }]);
+		expect(req.media?.[0]?.mimeType).toBe("video/mp4");
+		expect(videoStagedDuringRpc).not.toBe(videoPath);
+		expect(basename(videoStagedDuringRpc)).toBe("clip.mp4");
+		expect(videoStagedTextDuringRpc).toBe("fake-mp4");
+		expect(existsSync(videoPath)).toBe(true);
+		expect(existsSync(dirname(videoStagedDuringRpc))).toBe(false);
 
 		// 代码/纯文本降级文本引用，不塞 media
 		await driver.sendPrompt(

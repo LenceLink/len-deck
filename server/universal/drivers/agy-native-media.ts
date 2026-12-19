@@ -4,8 +4,9 @@
  * - 实现附件三层分流（图片内联 / 富媒体 uri 或小体积 inlineData / 文本引用兜底）；
  * - 所有读盘均走异步 fs/promises，严禁引入同步 I/O 或同步子进程。
  */
-import { readFile, stat } from "node:fs/promises";
-import { isAbsolute, resolve as resolvePath } from "node:path";
+import { copyFile, mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { basename, dirname, isAbsolute, join, resolve as resolvePath } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { PromptAttachment } from "../../protocol.js";
 import { describeCliAttachment } from "../../domains/attachments.js";
@@ -173,9 +174,32 @@ export function modelSupportsImageInline(mime: string, caps: AgyAttachmentModelC
 }
 
 /**
+ * 为传给 agy server 的富媒体创建临时副本，避免 agy server 将原始 uploads 文件移走导致原路径 ENOENT。
+ * 返回副本绝对路径；调用方必须在 SendUserCascadeMessage 结束后调用 cleanupStagedMedia。
+ */
+async function stageRichMediaCopy(localPath: string): Promise<string> {
+	const stagingDir = await mkdtemp(join(tmpdir(), "lendeck-agy-media-"));
+	const stagedPath = join(stagingDir, basename(localPath));
+	try {
+		await copyFile(localPath, stagedPath);
+		return stagedPath;
+	} catch (err) {
+		await rm(stagingDir, { recursive: true, force: true }).catch(() => {});
+		throw err;
+	}
+}
+
+/** 清理 stageRichMediaCopy 创建的临时目录（兼容 agy server 移走或复制两种行为） */
+export async function cleanupStagedMedia(stagedPaths: string[]): Promise<void> {
+	if (stagedPaths.length === 0) return;
+	const dirs = new Set(stagedPaths.map((p) => dirname(p)));
+	await Promise.all([...dirs].map((dir) => rm(dir, { recursive: true, force: true }).catch(() => {})));
+}
+
+/**
  * 多模态三层分流（异步读盘，严禁同步 I/O）：
  * 1) 图片且模型支持、≤10 MiB → media.inlineData；
- * 2) 视频/音频/PDF/Office 且模型显式支持、大小达标 → media.uri（无本地路径的小体积内存内容走 inlineData）；
+ * 2) 视频/音频/PDF/Office 且模型显式支持、大小达标 → 复制临时副本后走 media.uri（无本地路径的小体积内存内容走 inlineData）；
  * 3) 代码/纯文本、超限、模型不支持或读盘失败 → 返回 null 交由文本路径引用，绝不静默丢弃。
  */
 export async function prepareSingleAttachmentMedia(params: {
@@ -183,8 +207,10 @@ export async function prepareSingleAttachmentMedia(params: {
 	cwd: string;
 	att: PromptAttachment;
 	getCaps: () => Promise<AgyAttachmentModelCaps>;
+	/** 记录已创建的富媒体临时副本路径，供调用方在发送结束后统一清理 */
+	onStagedPath?: (stagedPath: string) => void;
 }): Promise<AgyMediaPayload | null> {
-	const { cwd, att, getCaps } = params;
+	const { cwd, att, getCaps, onStagedPath } = params;
 	// 引用类附件（quote/canvas/terminal/page/conversation/lines）始终走文本引用
 	if (
 		att.mode === "quote" ||
@@ -236,7 +262,9 @@ export async function prepareSingleAttachmentMedia(params: {
 		try {
 			const st = await stat(localPath);
 			if (!st.isFile() || st.size <= 0 || st.size > sizeLimit) return null;
-			return { mimeType: mime, uri: pathToFileURL(localPath).href };
+			const stagedPath = await stageRichMediaCopy(localPath);
+			onStagedPath?.(stagedPath);
+			return { mimeType: mime, uri: pathToFileURL(stagedPath).href };
 		} catch {
 			return null;
 		}
@@ -260,10 +288,10 @@ export async function preparePromptAndMedia(params: {
 	prompt: string;
 	attachments?: PromptAttachment[];
 	resolveCaps: () => Promise<AgyAttachmentModelCaps>;
-}): Promise<{ text: string; media: AgyMediaPayload[] }> {
+}): Promise<{ text: string; media: AgyMediaPayload[]; stagedPaths: string[] }> {
 	const { cwd, prompt, attachments, resolveCaps } = params;
 	const list = Array.isArray(attachments) ? attachments : [];
-	if (list.length === 0) return { text: prompt, media: [] };
+	if (list.length === 0) return { text: prompt, media: [], stagedPaths: [] };
 	let capsCache: AgyAttachmentModelCaps | null = null;
 	const getCaps = async () => {
 		if (!capsCache) capsCache = await resolveCaps();
@@ -271,8 +299,14 @@ export async function preparePromptAndMedia(params: {
 	};
 	const media: AgyMediaPayload[] = [];
 	const notes: string[] = [];
+	const stagedPaths: string[] = [];
 	for (const att of list) {
-		const prepared = await prepareSingleAttachmentMedia({ cwd, att, getCaps });
+		const prepared = await prepareSingleAttachmentMedia({
+			cwd,
+			att,
+			getCaps,
+			onStagedPath: (stagedPath) => stagedPaths.push(stagedPath),
+		});
 		if (prepared) {
 			media.push(prepared);
 			continue;
@@ -291,5 +325,5 @@ export async function preparePromptAndMedia(params: {
 	if (!text.trim() && media.length > 0) {
 		text = media.every((item) => item.mimeType.startsWith("image/")) ? "[图片]" : "[附件]";
 	}
-	return { text, media };
+	return { text, media, stagedPaths };
 }

@@ -63,6 +63,7 @@ import {
 import {
 	MAX_INLINE_IMAGE_BYTES,
 	type AgyAttachmentModelCaps,
+	cleanupStagedMedia,
 	preparePromptAndMedia as assemblePromptAndMedia,
 } from "./agy-native-media.js";
 import {
@@ -1498,44 +1499,50 @@ export class AgyNativeDriver extends BaseAgentDriver {
 				let requestedModel: AgyModelOrAlias | null = null;
 				let effectiveText = "";
 				let media: AgyMediaPayload[] = [];
+				let stagedPaths: string[] = [];
 				let customAgentSpec: AgyCustomAgentSpec | undefined;
 				try {
-					requestedModel = await this.resolveRequestedModelForTurn();
-					turnRequestedModel = requestedModel;
-					const prepared = await this.preparePromptAndMedia(prompt, attachments);
-					effectiveText = prepared.text;
-					media = prepared.media;
-					customAgentSpec = this.buildCustomAgentSpec();
-				} catch (err) {
-					if (!turnState.aborted && !this.aborted && !this.disposed) {
-						turnState.streamError = `准备消息失败: ${messageOf(err)}`;
-					}
-					turnState.finish();
-				}
-
-				// 准备期完成后二次检查中止状态，防止用户点停止后仍发出 RPC
-				if (!turnState.finished && !turnState.aborted && !this.aborted && !this.disposed) {
 					try {
-						turnState.baselineStepWaterline = projection.getMaxStepIndex();
-						turnState.dispatched = true;
-						await this.client.sendCascadeUserMessage({
-							cascadeId,
-							clientMessageId,
-							items: [{ text: effectiveText }],
-							...(media.length > 0 ? { media } : {}),
-							cascadeConfig: this.buildCascadeConfig(requestedModel, customAgentSpec),
-						});
-						// 若发送 RPC 期间用户触发了 abort/dispose，补发一次 cancelInvocation 防幽灵运行
-						if (turnState.aborted || this.aborted || this.disposed) {
-							void this.client.cancelInvocation(cascadeId).catch(() => {});
-						}
+						requestedModel = await this.resolveRequestedModelForTurn();
+						turnRequestedModel = requestedModel;
+						const prepared = await this.preparePromptAndMedia(prompt, attachments);
+						effectiveText = prepared.text;
+						media = prepared.media;
+						stagedPaths = prepared.stagedPaths;
+						customAgentSpec = this.buildCustomAgentSpec();
 					} catch (err) {
 						if (!turnState.aborted && !this.aborted && !this.disposed) {
-							this.connected = false;
-							turnState.streamError = `发送消息失败: ${messageOf(err)}`;
+							turnState.streamError = `准备消息失败: ${messageOf(err)}`;
 						}
 						turnState.finish();
 					}
+
+					// 准备期完成后二次检查中止状态，防止用户点停止后仍发出 RPC
+					if (!turnState.finished && !turnState.aborted && !this.aborted && !this.disposed) {
+						try {
+							turnState.baselineStepWaterline = projection.getMaxStepIndex();
+							turnState.dispatched = true;
+							await this.client.sendCascadeUserMessage({
+								cascadeId,
+								clientMessageId,
+								items: [{ text: effectiveText }],
+								...(media.length > 0 ? { media } : {}),
+								cascadeConfig: this.buildCascadeConfig(requestedModel, customAgentSpec),
+							});
+							// 若发送 RPC 期间用户触发了 abort/dispose，补发一次 cancelInvocation 防幽灵运行
+							if (turnState.aborted || this.aborted || this.disposed) {
+								void this.client.cancelInvocation(cascadeId).catch(() => {});
+							}
+						} catch (err) {
+							if (!turnState.aborted && !this.aborted && !this.disposed) {
+								this.connected = false;
+								turnState.streamError = `发送消息失败: ${messageOf(err)}`;
+							}
+							turnState.finish();
+						}
+					}
+				} finally {
+					await cleanupStagedMedia(stagedPaths);
 				}
 			}
 
@@ -1759,7 +1766,7 @@ export class AgyNativeDriver extends BaseAgentDriver {
 	private async preparePromptAndMedia(
 		prompt: string,
 		attachments?: PromptAttachment[],
-	): Promise<{ text: string; media: AgyMediaPayload[] }> {
+	): Promise<{ text: string; media: AgyMediaPayload[]; stagedPaths: string[] }> {
 		return assemblePromptAndMedia({
 			cwd: this.cwd,
 			prompt,
@@ -1797,10 +1804,13 @@ export class AgyNativeDriver extends BaseAgentDriver {
 			return { ok: false, reason: "主消息尚未发出，请稍后排队发送" };
 		}
 		const clientMessageId = `lendeck-steer-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+		let stagedPaths: string[] = [];
 		try {
 			this.ensureProjection(target).registerLocalClientMessageId(clientMessageId);
 			const requestedModel = await this.resolveRequestedModelForTurn();
-			const { text: effectiveText, media } = await this.preparePromptAndMedia(text, attachments);
+			const prepared = await this.preparePromptAndMedia(text, attachments);
+			const { text: effectiveText, media } = prepared;
+			stagedPaths = prepared.stagedPaths;
 			const customAgentSpec = this.buildCustomAgentSpec();
 			if (this.activeTurn?.seq !== turn.seq || turn.aborted || turn.finished) {
 				return { ok: false, reason: "当前会话轮次已结束" };
@@ -1826,6 +1836,8 @@ export class AgyNativeDriver extends BaseAgentDriver {
 			return { ok: true };
 		} catch (err) {
 			return { ok: false, reason: messageOf(err) };
+		} finally {
+			await cleanupStagedMedia(stagedPaths);
 		}
 	}
 
