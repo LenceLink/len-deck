@@ -194,13 +194,12 @@ describe("buildUiSlots / 第 1 层：宿主默认", () => {
 		expect(Object.keys(slots)).toHaveLength(40);
 		expect(slots["composer.leading"]).toEqual([]);
 		expect(ids(slots["composer.actions"])).toEqual([
-			// 权限模式选择器顶替截图原来的锚位，截图被 migrateScreenshotOrder 强制隐藏
-			"host:composer-claude-perm",
 			"host:composer-upload",
 			"host:composer-templates",
 			"host:composer-screenshot",
 			"host:composer-model",
 			"host:composer-thinking",
+			"host:composer-claude-perm",
 			"host:composer-dsh-perm",
 			"host:composer-dsh-preset",
 			"host:composer-send",
@@ -326,13 +325,12 @@ describe("buildUiSlots / 第 1 层：宿主默认", () => {
 		]);
 		expect(ids(slots["composer.leading"])).toEqual(["third:a", "third:b"]);
 		expect(ids(slots["composer.actions"])).toEqual([
-			// 权限模式选择器占用了截图原来的锚位（模板之后），截图被 migrateScreenshotOrder 强制隐藏
-			"host:composer-claude-perm",
 			"host:composer-upload",
 			"host:composer-templates",
 			"host:composer-screenshot",
 			"host:composer-model",
 			"host:composer-thinking",
+			"host:composer-claude-perm",
 			"host:composer-dsh-perm",
 			"host:composer-dsh-preset",
 			"host:composer-send",
@@ -347,13 +345,13 @@ describe("buildUiSlots / 第 1 层：宿主默认", () => {
 			}),
 		]);
 		expect(ids(slots["composer.actions"])).toEqual([
-			"host:composer-claude-perm",
 			"host:composer-upload",
 			"p:x",
 			"host:composer-templates",
 			"host:composer-screenshot",
 			"host:composer-model",
 			"host:composer-thinking",
+			"host:composer-claude-perm",
 			"host:composer-dsh-perm",
 			"host:composer-dsh-preset",
 			"host:composer-send",
@@ -1424,18 +1422,16 @@ describe("左栏插件自定义分区（P4 · leftpanel.sections 接受 kind=vie
 	});
 });
 
-describe("输入框动作栏：截图槽位已被权限模式选择器占用", () => {
-	// dfd86089 起：截图按钮默认强制隐藏，权限模式选择器（host:composer-claude-perm）
-	// 顶替它原来锚定的位置（模板之后，无模板时附件之后）；用户在布局设置里重新勾选截图才恢复显示。
-	it("默认：截图隐藏，权限模式顶替锚位", () => {
+describe("输入框动作栏：截图默认隐藏，权限模式排在思考强度之后", () => {
+	it("默认：截图隐藏，权限模式紧跟思考强度之后", () => {
 		const slots = build([]);
 		expect(ids(slots["composer.actions"])).toEqual([
-			"host:composer-claude-perm",
 			"host:composer-upload",
 			"host:composer-templates",
 			"host:composer-screenshot",
 			"host:composer-model",
 			"host:composer-thinking",
+			"host:composer-claude-perm",
 			"host:composer-dsh-perm",
 			"host:composer-dsh-preset",
 			"host:composer-send",
@@ -1443,7 +1439,7 @@ describe("输入框动作栏：截图槽位已被权限模式选择器占用", (
 		expect(slots["composer.actions"].find((e) => e.id === "host:composer-screenshot")?.hidden).toBe(true);
 	});
 
-	it("老布局的 order 未登记截图时：权限模式锚定到模板之后", () => {
+	it("老布局的 order 含思考强度但未登记权限模式时：权限模式锚定到思考强度之后", () => {
 		const slots = build([], {
 			layout: {
 				order: [
@@ -1455,31 +1451,22 @@ describe("输入框动作栏：截图槽位已被权限模式选择器占用", (
 				],
 			},
 		});
-		expect(ids(slots["composer.actions"]).slice(0, 5)).toEqual([
+		expect(ids(slots["composer.actions"]).slice(0, 6)).toEqual([
 			"host:composer-upload",
 			"host:composer-templates",
-			"host:composer-claude-perm",
 			"host:composer-model",
 			"host:composer-thinking",
+			"host:composer-claude-perm",
+			"host:composer-screenshot",
 		]);
 	});
 
-	it("没有模板按钮时锚定到附件之后，已有排序保持不变", () => {
+	it("老布局的 order 不含思考强度时：按默认 order 排在未排序区（不插到前面）", () => {
 		const slots = build([], { layout: { order: ["host:composer-upload", "host:composer-model"] } });
-		expect(ids(slots["composer.actions"]).slice(0, 3)).toEqual([
-			"host:composer-upload",
-			"host:composer-claude-perm",
-			"host:composer-model",
-		]);
-		// 截图已在 order 里时不被重新插入，权限模式只能追到 order 尾部
-		const ranked = build([], {
-			layout: { order: ["host:composer-screenshot", "host:composer-upload", "host:composer-model"] },
-		});
-		expect(ids(ranked["composer.actions"]).slice(0, 3)).toEqual([
-			"host:composer-screenshot",
-			"host:composer-upload",
-			"host:composer-claude-perm",
-		]);
+		expect(ids(slots["composer.actions"]).slice(0, 2)).toEqual(["host:composer-upload", "host:composer-model"]);
+		expect(ids(slots["composer.actions"]).indexOf("host:composer-claude-perm")).toBeGreaterThan(
+			ids(slots["composer.actions"]).indexOf("host:composer-thinking"),
+		);
 	});
 
 	it("用户在布局设置里重新勾选截图时尊重其选择（不再强制隐藏）", () => {
