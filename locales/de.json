@@ -182,6 +182,8 @@
 		"settingsEngineAgyQDesc": "Antigravity Quick (Native): Minimal mode on the native shared kernel with zero subprocess overhead, streamlined prompts and per-directory quick-ask customization",
 		"settingsEngineCodebuddyAcpTitle": "CODEBUDDY (ACP)",
 		"settingsEngineCodebuddyAcpDesc": "CodeBuddy Code agent over standard ACP stdio JSON-RPC with streaming responses, tool cards, interactive approval and model switching",
+		"settingsEngineQoderAcpTitle": "QODER (ACP)",
+		"settingsEngineQoderAcpDesc": "Qoder agent over standard ACP stdio JSON-RPC with streaming responses, tool cards, interactive approval, file access and model switching",
 		"settingsEngineDurableTitle": "DURABLE",
 		"settingsEngineDurableDesc": "Event-sourced and transactional durable execution engine (SQLite/WAL) with crash-resilience, native task graphs, and mid-run steering",
 		"engineTagUniversal": "Universeller Treiber · Claude",

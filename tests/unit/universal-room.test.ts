@@ -198,7 +198,7 @@ describe("Universal 全局会话 Room（阶段 3）", () => {
 				{ engine: "pi" as EngineId, service: pi.service },
 				{ engine: "agy-acp" as EngineId, service: universal },
 			],
-			getHiddenEngines: () => ["dsh", "claude", "codex", "agy", "agy-quick", "codebuddy-acp", "durable"],
+			getHiddenEngines: () => ["dsh", "claude", "codex", "agy", "agy-quick", "codebuddy-acp", "qoder-acp", "durable"],
 		});
 		try {
 			// 另一客户端在 Universal 引擎创建活跃会话

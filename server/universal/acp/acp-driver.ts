@@ -252,6 +252,14 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 		}
 	}
 
+	/**
+	 * 是否在 `session/new` / `session/load` 返回 -32000 鉴权错误时自动调用 `authenticate` 重试一次。
+	 * 默认关闭，避免误触发其他引擎（如自定义网关的 Codex）的交互式认证方法；需要该行为的子类（如 Qoder）显式开启。
+	 */
+	protected get autoAuthenticateOnSessionError(): boolean {
+		return false;
+	}
+
 	/** Optional hook for engine-specific `session/update` variants. */
 	protected onCustomUpdate(_update: Record<string, any>, _ctx: AcpUpdateContext): void {}
 
@@ -264,6 +272,36 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 		_ctx: AcpRequestContext,
 	): Promise<{ handled: true; result: unknown } | { handled: false }> {
 		return { handled: false };
+	}
+
+	/**
+	 * 在 `session/new` / `session/load` 上封装鉴权重试：
+	 * 引擎返回 -32000 且错误消息含 auth、且 initialize 声明了 authMethods[0].id 时，
+	 * 先 `authenticate` 一次再重试原请求；仍失败或未声明认证方式时原样抛出。
+	 */
+	private async requestSessionWithAuthRetry(
+		connection: AcpConnection,
+		initResult: AcpInitializeResult,
+		method: "session/new" | "session/load",
+		params: Record<string, unknown>,
+	): Promise<Record<string, any> | undefined> {
+		try {
+			return await connection.request<Record<string, any>>(method, params);
+		} catch (error) {
+			const firstMethod = initResult.authMethods?.[0] as { id?: unknown } | undefined;
+			const methodId = typeof firstMethod?.id === "string" ? firstMethod.id : "";
+			if (
+				this.autoAuthenticateOnSessionError &&
+				error instanceof AcpRpcError &&
+				error.code === -32000 &&
+				error.message.toLowerCase().includes("auth") &&
+				methodId
+			) {
+				await connection.request("authenticate", { methodId }, 15_000);
+				return await connection.request<Record<string, any>>(method, params);
+			}
+			throw error;
+		}
 	}
 
 	async createSession(): Promise<string> {
@@ -660,7 +698,7 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 				if (this.sessionId && canLoadSession) {
 					replaying = true;
 					try {
-						sessionResult = (await connection.request("session/load", {
+						sessionResult = (await this.requestSessionWithAuthRetry(connection, initResult, "session/load", {
 							...sessionParams,
 							sessionId: this.sessionId,
 						})) ?? { sessionId: this.sessionId };
@@ -668,7 +706,8 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 						replaying = false;
 					}
 				} else {
-					sessionResult = (await connection.request("session/new", sessionParams)) ?? {};
+					sessionResult =
+						(await this.requestSessionWithAuthRetry(connection, initResult, "session/new", sessionParams)) ?? {};
 				}
 				run.sessionId = String(sessionResult.sessionId ?? run.sessionId);
 				noteSession(run.sessionId);

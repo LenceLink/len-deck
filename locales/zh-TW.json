@@ -182,6 +182,8 @@
 		"settingsEngineAgyQDesc": "Antigravity：基于原生共享内核的极简模式，零子进程开销并大幅精简提示词，支援按目录自定义 quick-ask",
 		"settingsEngineCodebuddyAcpTitle": "CODEBUDDY (ACP)",
 		"settingsEngineCodebuddyAcpDesc": "基于标准 ACP stdio JSON-RPC 的 CodeBuddy Code 引擎，支援流式响应、工具卡片、交互审批与模型切换",
+		"settingsEngineQoderAcpTitle": "QODER (ACP)",
+		"settingsEngineQoderAcpDesc": "基于标准 ACP stdio JSON-RPC 的 Qoder 引擎，支援流式响应、工具卡片、交互审批、檔案读写与模型切换",
 		"settingsEngineDurableTitle": "DURABLE",
 		"settingsEngineDurableDesc": "基於事件溯源與事務化持久化（SQLite/WAL）的長任務自愈執行引擎，支援原生任務圖與插話糾錯",
 		"engineTagUniversal": "通用驅動 · Claude",

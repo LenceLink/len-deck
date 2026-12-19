@@ -121,6 +121,18 @@ const engineRegistry = new Map<string, EngineEntry>([
 			uninstalling: false,
 		},
 	],
+	[
+		"qoder-acp",
+		{
+			status: {
+				id: "qoder-acp",
+				installed: false,
+			},
+			probedAt: 0,
+			updating: false,
+			uninstalling: false,
+		},
+	],
 ]);
 
 function toPublicStatus(entry: EngineEntry): EngineStatus {
@@ -325,6 +337,13 @@ export async function probeEngine(id: string, force = false): Promise<EngineStat
 			};
 		} else if (id === "codebuddy-acp") {
 			const probe = await probeEngineCliVersion("codebuddy-acp");
+			result = {
+				id,
+				installed: probe.available,
+				version: probe.version,
+			};
+		} else if (id === "qoder-acp") {
+			const probe = await probeEngineCliVersion("qoder-acp");
 			result = {
 				id,
 				installed: probe.available,

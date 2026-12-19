@@ -171,6 +171,16 @@ export function createWsEngineRoutes(deps: WsEngineRoutesDeps): WsEngineRoutes {
 						);
 					}
 				});
+			} else if (targetEngine === "qoder-acp") {
+				void resolveBrokerProbe().then((probe) => {
+					if (!probe.installed) {
+						nextCs.emitNotice(
+							"warning",
+							"已切换至 Qoder (ACP) 引擎，但未检测到 qodercli / qoder CLI，请先安装并完成登录。",
+							"Switched to Qoder (ACP) engine, but qodercli / qoder CLI was not found. Please install and log in first.",
+						);
+					}
+				});
 			}
 			return;
 		}
@@ -339,6 +349,22 @@ export function createWsEngineRoutes(deps: WsEngineRoutesDeps): WsEngineRoutes {
 								"info",
 								`已热切换至 CodeBuddy (ACP) 引擎（codebuddy ${probe.version ?? ""}）`,
 								`Switched to CodeBuddy (ACP) engine (codebuddy ${probe.version ?? ""})`,
+							);
+						}
+					});
+				} else if (targetEngine === "qoder-acp") {
+					void resolveSwitchProbe().then((probe) => {
+						if (!probe.installed) {
+							newCs.emitNotice(
+								"warning",
+								"已切换至 Qoder (ACP) 引擎，但 qodercli CLI 探测失败，请确认已安装并完成登录。",
+								"Switched to Qoder (ACP), but qodercli CLI probe failed. Please verify installation and login.",
+							);
+						} else {
+							newCs.emitNotice(
+								"info",
+								`已热切换至 Qoder (ACP) 引擎（qodercli ${probe.version ?? ""}）`,
+								`Switched to Qoder (ACP) engine (qodercli ${probe.version ?? ""})`,
 							);
 						}
 					});

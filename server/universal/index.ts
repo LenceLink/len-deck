@@ -32,4 +32,5 @@ export { ensureAgyQuickAskDir } from "./agy-quick-ask-prompt.js";
 export { AgyNativeDriver, type AgyNativeDriverOptions } from "./drivers/agy-native.js";
 export { AgyConnectClient, getSharedAgyConnectClient } from "./agy-connect-client.js";
 export { CodebuddyAcpDriver, probeCodebuddyAcp, extractCodebuddyCachedReadTokens } from "./drivers/codebuddy-acp.js";
+export { QoderAcpDriver, probeQoderAcp } from "./drivers/qoder-acp.js";
 export type { UniversalConversation, ActiveTurnState } from "./universal-types.js";

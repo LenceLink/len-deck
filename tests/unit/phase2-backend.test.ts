@@ -39,6 +39,7 @@ const LEGACY_ENGINE_IDS = [
 	"agy-q",
 	"durable",
 	"codebuddy-acp",
+	"qoder-acp",
 ] as const;
 
 describe("P3-07 引擎白名单单源（server/engine-catalog.ts）", () => {

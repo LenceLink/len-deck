@@ -27,6 +27,7 @@ import {
 	AgyNativeDriver,
 	AgyAcpDriver,
 	CodebuddyAcpDriver,
+	QoderAcpDriver,
 } from "./universal/index.js";
 import type { UnifiedSessionIndex } from "./unified-sessions.js";
 
@@ -87,6 +88,7 @@ export function createEngineRuntime(deps: EngineRuntimeDeps): EngineRuntime {
 	let agyQuickServiceInstance: UniversalAgentService | null = null;
 	let agyQServiceInstance: UniversalAgentService | null = null;
 	let codebuddyAcpServiceInstance: UniversalAgentService | null = null;
+	let qoderAcpServiceInstance: UniversalAgentService | null = null;
 	let durableServiceInstance: DurableAgentService | null = null;
 	let wireEngineHooks: ((svc: EngineService) => void) | null = null;
 	let sharedSocketCount = 0;
@@ -173,6 +175,7 @@ export function createEngineRuntime(deps: EngineRuntimeDeps): EngineRuntime {
 		if (agyQuickServiceInstance) list.push({ engine: "agy-quick", service: agyQuickServiceInstance });
 		if (agyQServiceInstance) list.push({ engine: "agy-q", service: agyQServiceInstance });
 		if (codebuddyAcpServiceInstance) list.push({ engine: "codebuddy-acp", service: codebuddyAcpServiceInstance });
+		if (qoderAcpServiceInstance) list.push({ engine: "qoder-acp", service: qoderAcpServiceInstance });
 		if (durableServiceInstance) list.push({ engine: "durable", service: durableServiceInstance });
 		return list;
 	}
@@ -284,6 +287,23 @@ export function createEngineRuntime(deps: EngineRuntimeDeps): EngineRuntime {
 				wireRunningRegistryHooks(codebuddyAcpServiceInstance, "codebuddy-acp");
 			}
 			return codebuddyAcpServiceInstance;
+		}
+		if (engine === "qoder-acp") {
+			if (!qoderAcpServiceInstance) {
+				qoderAcpServiceInstance = new UniversalAgentService({
+					cwd: CWD,
+					dataDir: DATA_DIR,
+					agentDir: getAgentDir(),
+					stateStore: sharedStateStore,
+					engine: "qoder-acp",
+					driverFactory: (cwd) => new QoderAcpDriver(cwd, { agentDir: getAgentDir(), dataDir: DATA_DIR }),
+				});
+				for (let i = 0; i < sharedSocketCount; i++) qoderAcpServiceInstance.noteSocketOpen();
+				if (sharedQuiesced) qoderAcpServiceInstance.quiesce();
+				wireEngineHooks?.(qoderAcpServiceInstance);
+				wireRunningRegistryHooks(qoderAcpServiceInstance, "qoder-acp");
+			}
+			return qoderAcpServiceInstance;
 		}
 		if (engine === "agy-quick") {
 			if (!agyQuickServiceInstance) {

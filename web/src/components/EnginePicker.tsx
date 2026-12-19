@@ -21,6 +21,7 @@ export interface EngineMeta {
 		| "settingsEngineAgyQuickTitle"
 		| "settingsEngineAgyQTitle"
 		| "settingsEngineCodebuddyAcpTitle"
+		| "settingsEngineQoderAcpTitle"
 		| "settingsEngineDurableTitle";
 	badge: string;
 	tagKey: "engineTagFull" | "engineTagFast" | "engineTagUniversal" | "engineTagDurable";
@@ -34,6 +35,7 @@ export interface EngineMeta {
 		| "settingsEngineAgyQuickDesc"
 		| "settingsEngineAgyQDesc"
 		| "settingsEngineCodebuddyAcpDesc"
+		| "settingsEngineQoderAcpDesc"
 		| "settingsEngineDurableDesc";
 	colorClass: string;
 	packageName?: string;
@@ -113,6 +115,14 @@ const ENGINE_UI_META: Array<Omit<EngineMeta, "id" | "packageName" | "installComm
 		tagKey: "engineTagUniversal",
 		descKey: "settingsEngineCodebuddyAcpDesc",
 		colorClass: "engine-codebuddy",
+	},
+	{
+		id: "qoder-acp",
+		titleKey: "settingsEngineQoderAcpTitle",
+		badge: "QODER ACP",
+		tagKey: "engineTagUniversal",
+		descKey: "settingsEngineQoderAcpDesc",
+		colorClass: "engine-qoder",
 	},
 	{
 		id: "durable",

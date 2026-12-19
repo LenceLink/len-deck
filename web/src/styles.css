@@ -5548,6 +5548,10 @@
 		color: #fff;
 		background: linear-gradient(135deg, #0891b2, #06b6d4);
 	}
+	.engine-badge.engine-qoder {
+		color: #fff;
+		background: linear-gradient(135deg, #a21caf, #c026d3);
+	}
 	.engine-picker-wrap.engine-codex .engine-picker-icon,
 	.engine-picker-item.engine-codex .engine-picker-item-icon {
 		color: var(--text);
@@ -5559,6 +5563,10 @@
 	.engine-picker-wrap.engine-codebuddy .engine-picker-icon,
 	.engine-picker-item.engine-codebuddy .engine-picker-item-icon {
 		color: #06b6d4;
+	}
+	.engine-picker-wrap.engine-qoder .engine-picker-icon,
+	.engine-picker-item.engine-qoder .engine-picker-item-icon {
+		color: #e879f9;
 	}
 	.engine-badge.engine-durable {
 		color: #fff;
@@ -5835,6 +5843,9 @@
 	}
 	.lp-engine-glyph[data-engine="codebuddy-acp"] {
 		color: color-mix(in srgb, #06b6d4 82%, var(--text-dim));
+	}
+	.lp-engine-glyph[data-engine="qoder-acp"] {
+		color: color-mix(in srgb, #e879f9 82%, var(--text-dim));
 	}
 	.lp-engine-glyph[data-engine="durable"] {
 		color: color-mix(in srgb, #14b8a6 82%, var(--text-dim));

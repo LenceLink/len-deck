@@ -2371,7 +2371,8 @@ export class ClientStateStore {
 			eng === "agy-quick" ||
 			eng === "agy-q" ||
 			eng === "durable" ||
-			eng === "codebuddy-acp"
+			eng === "codebuddy-acp" ||
+			eng === "qoder-acp"
 			? eng
 			: undefined;
 	}
@@ -2395,7 +2396,8 @@ export class ClientStateStore {
 			eng === "agy-quick" ||
 			eng === "agy-q" ||
 			eng === "durable" ||
-			eng === "codebuddy-acp"
+			eng === "codebuddy-acp" ||
+			eng === "qoder-acp"
 			? eng
 			: undefined;
 	}

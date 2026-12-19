@@ -13,7 +13,7 @@ export interface UnifiedBootstrapOptions {
 	projectPaths?: string[];
 }
 
-const UNIVERSAL_ENGINES: readonly EngineId[] = ["claude", "codex", "agy", "durable", "codebuddy-acp"];
+const UNIVERSAL_ENGINES: readonly EngineId[] = ["claude", "codex", "agy", "durable", "codebuddy-acp", "qoder-acp"];
 
 function buildCwdHashLookup(projectPaths?: string[]): Map<string, string> {
 	const map = new Map<string, string>();

@@ -88,6 +88,10 @@ export function resolveEngineCliLaunch(id: NativeCliEngineId, options: EngineCli
 	if (!file && id === "dsh") {
 		file = findNativeCliExecutable("dst", { ...options, autoDetect: true });
 	}
+	// Qoder CLI 在部分安装方式下只暴露短命令 `qoder`，找不到 `qodercli` 时回退探测。
+	if (!file && id === "qoder-acp") {
+		file = findNativeCliExecutable("qoder", { ...options, autoDetect: true });
+	}
 	if (file) return unwrapExecutable(file, args, options);
 
 	const cliPackage = (meta as { cliPackageName?: string | null }).cliPackageName ?? meta.packageName;
@@ -117,13 +121,14 @@ const inFlightCliVersionProbes = new Map<string, Promise<{ available: boolean; v
 export async function probeEngineCliVersion(
 	id: NativeCliEngineId,
 	executablePath?: string,
+	refresh?: boolean,
 ): Promise<{ available: boolean; version?: string; error?: string }> {
-	const key = `${id}\0${executablePath ?? ""}`;
+	const key = `${id}\0${executablePath ?? ""}\0${refresh ? 1 : 0}`;
 	const existing = inFlightCliVersionProbes.get(key);
 	if (existing) return existing;
 	const task = (async () => {
 		try {
-			const launch = resolveEngineCliLaunch(id, { executablePath, args: ["--version"] });
+			const launch = resolveEngineCliLaunch(id, { executablePath, args: ["--version"], refresh });
 			const result = await runProcess({ cmd: launch.file, args: launch.args, timeoutMs: 15000, maxBytes: 8192 });
 			if (result.spawnError) return { available: false, error: result.spawnError };
 			if (result.timedOut) return { available: false, error: "engine CLI --version timed out" };
