@@ -8917,7 +8917,7 @@
 		justify-content: center;
 	}
 
-	.sandbox-modal {
+	.modal.sandbox-modal {
 		width: min(520px, 94vw);
 		max-width: 520px;
 	}
@@ -14438,7 +14438,7 @@
 		background: var(--card-bg, var(--bg-elev));
 	}
 
-	.template-modal {
+	.modal.template-modal {
 		max-width: 660px;
 		width: 100%;
 	}
@@ -17974,8 +17974,9 @@
 	.browser-control-modal .bc-cite:hover {
 		filter: brightness(1.15);
 	}
-	.browser-control-modal {
+	.modal.browser-control-modal {
 		width: min(560px, 92vw);
+		max-width: min(560px, 92vw);
 	}
 	.browser-control-modal .bc-note {
 		margin: 10px 0;
@@ -18529,7 +18530,7 @@
 	}
 
 	@media (max-width: 640px) {
-		.settings-modal {
+		.modal.settings-modal {
 			height: 92vh;
 			max-height: 94vh;
 		}
