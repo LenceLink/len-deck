@@ -7609,7 +7609,7 @@
 	.topbar .chip:hover,
 	.topbar .tb-tab:not(.active):not([aria-selected="true"]):hover,
 	.topbar .bar-item:not(.active):not([aria-selected="true"]):hover,
-	.topbar .plugin-topbar-item:not(.active):not([aria-selected="true"]):hover,
+	.topbar .plugin-topbar-item:not(.active):not([aria-selected="true"]):not([aria-expanded="true"]):hover,
 	.topbar .panel-toggle:hover,
 	.topbar .panel-toggle.has-label:hover,
 	.topbar .dropdown.open > .chip,
@@ -7653,7 +7653,8 @@
 	.topbar .tb-tab.active:hover,
 	.topbar .bar-item.active:hover,
 	.topbar .plugin-topbar-item.active:hover,
-	.topbar button[role="tab"][aria-selected="true"]:hover {
+	.topbar button[role="tab"][aria-selected="true"]:hover,
+	.topbar .plugin-topbar-more button[aria-expanded="true"]:hover {
 		background: var(--accent-soft);
 		border-color: transparent;
 		color: var(--accent);
