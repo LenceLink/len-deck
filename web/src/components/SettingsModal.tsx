@@ -3,16 +3,19 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { copyTextToClipboard } from "../use-copy-feedback";
 
 import {
+	FiAperture,
 	FiBookOpen,
 	FiBox,
 	FiCalendar,
 	FiCheckSquare,
 	FiChevronLeft,
-	FiCode,
 	FiCpu,
 	FiEye,
+	FiFileText,
 	FiHelpCircle,
+	FiLayers,
 	FiLayout,
+	FiMessageCircle,
 	FiMessageSquare,
 	FiMonitor,
 	FiPackage,
@@ -27,12 +30,9 @@ import {
 	FiVolume2,
 	FiSliders,
 	FiTarget,
-	FiTerminal,
 	FiTool,
-	FiUser,
 	FiUsers,
 	FiX,
-	FiZap,
 } from "react-icons/fi";
 
 import { HintTip } from "./HintTip";
@@ -584,7 +584,7 @@ function LoadedSettingsModal({
 					},
 				]
 			: []),
-		...(isPi || isDsh ? [{ id: "prompt" as const, icon: <FiTerminal />, label: t("settingsSystemPrompt") }] : []),
+		...(isPi || isDsh ? [{ id: "prompt" as const, icon: <FiFileText />, label: t("settingsSystemPrompt") }] : []),
 		...(isPi
 			? [
 					{
@@ -595,8 +595,8 @@ function LoadedSettingsModal({
 					},
 				]
 			: []),
-		{ id: "quick-ask" as const, icon: <FiZap />, label: t("quickAskSettingsTitle") },
-		...(isPi ? [{ id: "bots" as const, icon: <FiUser />, label: t("settingsBotsTitle") }] : []),
+		{ id: "quick-ask" as const, icon: <FiMessageCircle />, label: t("quickAskSettingsTitle") },
+		...(isPi ? [{ id: "bots" as const, icon: <FiAperture />, label: t("settingsBotsTitle") }] : []),
 		{
 			id: "prompt-history",
 			icon: <FiRotateCcw />,
@@ -638,7 +638,7 @@ function LoadedSettingsModal({
 			? [
 					{
 						id: "skills" as const,
-						icon: <FiCode />,
+						icon: <FiLayers />,
 						label: t("settingsSkills"),
 						count: settings.skills.filter((s) => (s.engine ?? "pi") === (engine?.startsWith("agy") ? "agy" : "pi"))
 							.length,
