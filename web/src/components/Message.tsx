@@ -94,6 +94,8 @@ interface MessageProps {
 	beforeCompaction?: boolean;
 	editRequest?: object;
 	onEditRequestConsumed?: () => void;
+	/** 编辑态变化回调：父级据此在编辑期间隐藏旧消息旁已恢复到编辑框的附件卡片 */
+	onEditingChange?: (messageId: string, editing: boolean) => void;
 	onKillBash?: () => void;
 	onRetry?: () => void;
 	onCollapse?: (messageId: string) => void;
@@ -143,6 +145,7 @@ export const Message = memo(function Message({
 	beforeCompaction = false,
 	editRequest,
 	onEditRequestConsumed,
+	onEditingChange,
 
 	qnIndex,
 	qnActive,
@@ -169,6 +172,16 @@ export const Message = memo(function Message({
 }: MessageProps) {
 	const t = useT();
 	const [editing, setEditing] = useState(false);
+	// 通知父级当前消息是否处于编辑态（卸载时兜底复位，避免残留隐藏状态）
+	useEffect(() => {
+		onEditingChange?.(message.id, editing);
+	}, [editing, message.id, onEditingChange]);
+	useEffect(
+		() => () => {
+			onEditingChange?.(message.id, false);
+		},
+		[message.id, onEditingChange],
+	);
 	const [draft, setDraft] = useState("");
 	const [editAttachments, setEditAttachments] = useState<PromptAttachment[]>([]);
 	const [editDragOver, setEditDragOver] = useState(false);

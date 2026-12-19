@@ -44,6 +44,8 @@ export interface MessageCardRenderersParams {
 	editRequest: { id: string; session: UiState["sessionFile"] } | null;
 	clearEditRequest: () => void;
 	hasSearchQuery: boolean;
+	/** 编辑态下需要隐藏的旧 custom/file 附件卡片消息 id */
+	hiddenMessageIds?: ReadonlySet<string>;
 }
 
 /** 消息列表静态/实时卡片渲染回调（原 MessageList 内联 useCallback 原样抽离）。 */
@@ -83,10 +85,12 @@ export function useMessageCardRenderers({
 	editRequest,
 	clearEditRequest,
 	hasSearchQuery,
+	hiddenMessageIds,
 }: MessageCardRenderersParams) {
 	// 无活跃实时工具输出/状态的历史轮次复用此稳定回调，避免 liveOutputs/toolStatuses 高频变化击穿历史 TurnWorkCluster 的 memo
 	const renderStaticMessageCard = useCallback(
 		(m: UiMessage, isDenseCluster = false) => {
+			if (hiddenMessageIds?.has(m.id)) return null;
 			const isStreamingThis =
 				Boolean(quietStreamingId && m.id === quietStreamingId) && (m.role === "assistant" || !m.role);
 			const renderKey = stableMessageRenderKey(m);
@@ -173,12 +177,14 @@ export function useMessageCardRenderers({
 			editRequest,
 			clearEditRequest,
 			hasSearchQuery,
+			hiddenMessageIds,
 		],
 	);
 
 	// 仅在轮次内包含当前活跃工具时使用，按 toolCall.id 精准传入 liveOutputs/toolStatuses
 	const renderLiveMessageCard = useCallback(
 		(m: UiMessage, isDenseCluster = false) => {
+			if (hiddenMessageIds?.has(m.id)) return null;
 			const hasLiveOut = messageHasAnyToolId(m, liveOutputs);
 			const hasLiveStatus = messageHasAnyToolId(m, toolStatuses);
 			if (!hasLiveOut && !hasLiveStatus) return renderStaticMessageCard(m, isDenseCluster);
@@ -271,6 +277,7 @@ export function useMessageCardRenderers({
 			editRequest,
 			clearEditRequest,
 			hasSearchQuery,
+			hiddenMessageIds,
 		],
 	);
 

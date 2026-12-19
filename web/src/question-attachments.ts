@@ -187,3 +187,33 @@ export function collectQuestionAttachments(
 	}
 	return m;
 }
+
+/**
+ * 收集紧邻指定 user 消息前/后的 `custom/file` 附件卡片消息 id。
+ * 归属边界与 `collectQuestionAttachments` 保持一致：编辑期间这些卡片已恢复到编辑框，渲染时隐藏避免重复。
+ */
+export function collectAdjacentFileCardIds(
+	messages: readonly {
+		id?: string;
+		role: string;
+		customType?: string;
+	}[],
+	messageId: string,
+): Set<string> {
+	const ids = new Set<string>();
+	const idx = messages.findIndex((m) => m.id === messageId);
+	if (idx < 0) return ids;
+	for (let j = idx - 1; j >= 0 && messages[j].role === "custom" && messages[j].customType === "file"; j--) {
+		const id = messages[j].id;
+		if (id) ids.add(id);
+	}
+	for (
+		let j = idx + 1;
+		j < messages.length && messages[j].role === "custom" && messages[j].customType === "file";
+		j++
+	) {
+		const id = messages[j].id;
+		if (id) ids.add(id);
+	}
+	return ids;
+}

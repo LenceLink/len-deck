@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { collectQuestionAttachments } from "../../web/src/question-attachments.js";
+import { collectAdjacentFileCardIds, collectQuestionAttachments } from "../../web/src/question-attachments.js";
 import type { EditPromptAttachment } from "../../web/src/question-attachments.js";
 
 interface TestBlock {
@@ -247,5 +247,26 @@ describe("collectQuestionAttachments", () => {
 		expect(atts).toHaveLength(2);
 		expect(atts[0].mode).toBe("conversation");
 		expect(atts[1].imageData).toBeDefined();
+	});
+});
+
+describe("collectAdjacentFileCardIds", () => {
+	it("收集紧邻目标 user 消息前后连续的 file 卡片，遇到其他消息即停止", () => {
+		const messages = [
+			assistant("a0"),
+			fileCard("lead1", [], { mode: "quote" }),
+			fileCard("lead2", [], { mode: "quote" }),
+			user("u1", "q"),
+			fileCard("trail1", [], { mode: "quote" }),
+			fileCard("trail2", [], { mode: "quote" }),
+			assistant("a1"),
+			fileCard("far", [], { mode: "quote" }),
+		];
+		expect([...collectAdjacentFileCardIds(messages, "u1")].sort()).toEqual(["lead1", "lead2", "trail1", "trail2"]);
+	});
+
+	it("目标不存在或前后无 file 卡片时返回空集合", () => {
+		expect(collectAdjacentFileCardIds([user("u1", "q")], "missing").size).toBe(0);
+		expect(collectAdjacentFileCardIds([user("u1", "q"), assistant("a1")], "u1").size).toBe(0);
 	});
 });

@@ -14,7 +14,7 @@ import type {
 } from "../types";
 import { Message, asText } from "./Message";
 
-import { collectQuestionAttachments } from "../question-attachments";
+import { collectAdjacentFileCardIds, collectQuestionAttachments } from "../question-attachments";
 import { questionNavLayout } from "../question-nav";
 import { useHideQuestionNav } from "../chat-width-settings";
 import { useLiveStreamingMessage } from "../messages-store";
@@ -79,6 +79,8 @@ import {
 	type ClusterOptions,
 	type StreamKeyTracker,
 } from "./message-cluster";
+
+const EMPTY_HIDDEN_IDS: ReadonlySet<string> = new Set();
 
 interface MessageListProps {
 	messageLabels?: ReadonlyMap<string, string>;
@@ -271,6 +273,18 @@ export function MessageList({
 	}
 	const [editRequest, setEditRequest] = useState<{ id: string; session: typeof state.sessionFile } | null>(null);
 	const clearEditRequest = useCallback(() => setEditRequest(null), []);
+	// 当前处于编辑态的 user 消息 id：编辑期间隐藏紧邻它的旧 custom/file 附件卡片（附件已恢复到编辑框）
+	const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
+	const handleEditingChange = useCallback((messageId: string, editing: boolean) => {
+		setEditingMessageId((prev) => {
+			if (editing) return prev === messageId ? prev : messageId;
+			return prev === messageId ? null : prev;
+		});
+	}, []);
+	const editingHiddenAttachmentIds = useMemo(
+		() => (editingMessageId ? collectAdjacentFileCardIds(liveMessages, editingMessageId) : EMPTY_HIDDEN_IDS),
+		[editingMessageId, liveMessages],
+	);
 	const lastId = useMemo(() => {
 		// clusterMessages 会跳过 system 与 toolResult；若工具执行完刚写入 toolResult 且下一轮尚未开始流式输出，
 		// lastId 仍须指向最后一条可渲染消息，否则正在工作中的 TurnWorkCluster 会因匹配不到而提前收起。
@@ -315,6 +329,10 @@ export function MessageList({
 	const earlierPageSize = windowConfig.preloadStep;
 	const convKey = `${state.conversationId ?? ""}:${state.sessionFile ?? ""}`;
 	const convResetKey = `${convKey}:${preview ? "1" : "0"}`;
+	// 会话切换/重挂时清理编辑态归属，避免残留旧消息的隐藏集合
+	useEffect(() => {
+		setEditingMessageId(null);
+	}, [convResetKey]);
 	// 唯一统一滚动状态机（与 useChatScroll / usePrependAnchor 共享，所有迁移统一经由 dispatchFsm）
 	const scrollFsmRef = useRef<ChatScrollFsmState>(
 		createChatScrollFsmState(null, Boolean(state.isStreaming), convResetKey),
@@ -888,6 +906,7 @@ export function MessageList({
 		editRequest,
 		clearEditRequest,
 		hasSearchQuery,
+		hiddenMessageIds: editingHiddenAttachmentIds,
 	});
 
 	const turnDiffAfterItemIndex = useMemo(() => {
@@ -1082,6 +1101,8 @@ export function MessageList({
 							}
 
 							const m = item.message;
+							// 编辑态下隐藏已恢复到编辑框的旧附件卡片，避免视觉重复
+							if (editingHiddenAttachmentIds.has(m.id)) return null;
 							const fold = reviewFoldKind(m);
 							if (fold && !expanded.has(m.id)) {
 								return (
@@ -1149,6 +1170,7 @@ export function MessageList({
 												: undefined
 										}
 										onEditRequestConsumed={clearEditRequest}
+										onEditingChange={handleEditingChange}
 										questionAttachments={questionAttachments.get(m.id)}
 										onCollapse={fold ? collapse : undefined}
 										searchActive={hasSearchQuery}
