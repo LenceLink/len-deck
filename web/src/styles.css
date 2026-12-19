@@ -5701,6 +5701,22 @@
 	.footer .engine-picker-btn.engine-claude .engine-picker-icon {
 		color: #f97316;
 	}
+	.statusbar .engine-picker-btn.engine-codex .engine-picker-icon,
+	.footer .engine-picker-btn.engine-codex .engine-picker-icon {
+		color: var(--text);
+	}
+	.statusbar .engine-picker-btn.engine-agy .engine-picker-icon,
+	.footer .engine-picker-btn.engine-agy .engine-picker-icon {
+		color: #a78bfa;
+	}
+	.statusbar .engine-picker-btn.engine-codebuddy .engine-picker-icon,
+	.footer .engine-picker-btn.engine-codebuddy .engine-picker-icon {
+		color: #06b6d4;
+	}
+	.statusbar .engine-picker-btn.engine-qoder .engine-picker-icon,
+	.footer .engine-picker-btn.engine-qoder .engine-picker-icon {
+		color: #2adb5c;
+	}
 	.statusbar .engine-picker-btn.engine-durable .engine-picker-icon,
 	.footer .engine-picker-btn.engine-durable .engine-picker-icon {
 		color: #10b981;
