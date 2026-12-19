@@ -135,29 +135,29 @@ describe("buildUiSlots / 第 1 层：宿主默认", () => {
 		const slots = build([]);
 		expect(ids(slots["topbar.primary"])).toEqual([
 			"host:history",
+			"host:new-chat",
+			"host:reload",
 			"host:chat",
+			"host:settings",
 			"host:terminal",
+			"host:theme",
+			"host:open-project",
 			"host:git",
-			"host:canvas",
-			"host:plugins",
-			"host:search",
 			"host:browser",
+			"host:plugins",
 			"host:tasks",
+			"host:search",
 			"host:zen-mode",
 			"host:device-center",
-			"host:settings",
-			"host:reload",
 			"host:language",
-			"host:theme",
-			"host:update",
-			"host:new-chat",
 			"host:new-ephemeral-chat",
-			"host:new-sandbox",
-			"host:new-cli-chat",
+			"host:update",
 			"host:brand",
-			"host:open-project",
+			"host:new-sandbox",
+			"host:canvas",
 			"host:worktrees",
-			// host:files 被 pinTopbarEdges 强制钉到最右，host:github（order 200）因此排在它前面
+			"host:new-cli-chat",
+			// host:files 被 pinTopbarEdges 强制钉到最右，host:github（order 200）排在它前面
 			"host:github",
 			"host:files",
 		]);
@@ -180,7 +180,7 @@ describe("buildUiSlots / 第 1 层：宿主默认", () => {
 		expect(settings?.source).toBe("host");
 		expect(settings?.kind).toBe("action");
 		expect(settings?.hidden).toBe(false);
-		expect(settings?.order).toBe(60);
+		expect(settings?.order).toBe(20);
 		expect(slots["topbar.primary"].find((e) => e.id === "host:device-center")).toMatchObject({
 			source: "host",
 			label: "#deviceCenter",
@@ -188,7 +188,7 @@ describe("buildUiSlots / 第 1 层：宿主默认", () => {
 			kind: "view",
 			view: "devices",
 			hidden: false,
-			order: 59,
+			order: 80,
 			align: "end",
 		});
 		expect(Object.keys(slots)).toHaveLength(40);
@@ -215,30 +215,30 @@ describe("buildUiSlots / 第 1 层：宿主默认", () => {
 		expect(top.filter((e) => e.hidden).map((e) => e.id)).toEqual([
 			"host:browser",
 			"host:language",
-			"host:theme",
 			"host:update",
+			"host:brand",
 			"host:github",
 		]);
 		expect(top.filter((e) => !e.hidden).map((e) => e.id)).toEqual([
 			"host:history",
+			"host:new-chat",
+			"host:reload",
 			"host:chat",
+			"host:settings",
 			"host:terminal",
+			"host:theme",
+			"host:open-project",
 			"host:git",
-			"host:canvas",
 			"host:plugins",
-			"host:search",
 			"host:tasks",
+			"host:search",
 			"host:zen-mode",
 			"host:device-center",
-			"host:settings",
-			"host:reload",
-			"host:new-chat",
 			"host:new-ephemeral-chat",
 			"host:new-sandbox",
-			"host:new-cli-chat",
-			"host:brand",
-			"host:open-project",
+			"host:canvas",
 			"host:worktrees",
+			"host:new-cli-chat",
 			"host:files",
 		]);
 		for (const e of top) expect(e.userOverrides).toEqual([]);
@@ -645,7 +645,7 @@ describe("buildUiSlots / 第 4 层：用户偏好（最高）", () => {
 		const slots = build([], { layout: { order: ["host:github", "host:chat"] } });
 		// pinTopbarEdges 把 host:history / host:files 强制钉到最左/最右，优先级高于用户 order
 		expect(ids(slots["topbar.primary"]).slice(0, 2)).toEqual(["host:history", "host:github"]);
-		expect(ids(slots["topbar.primary"]).slice(2, 5)).toEqual(["host:chat", "host:terminal", "host:git"]);
+		expect(ids(slots["topbar.primary"]).slice(2, 5)).toEqual(["host:chat", "host:new-chat", "host:reload"]);
 		expect(slots["topbar.primary"].find((e) => e.id === "host:chat")?.userOverrides).toEqual(["order"]);
 	});
 
@@ -1062,7 +1062,7 @@ describe("withPluginViewItems（插件视图 tab 进槽位）", () => {
 			withPluginViewItems([plugin("b", { items: [], arrange: [] }), plugin("a", { items: [], arrange: [] })]),
 		);
 		const tabs = ids(slots["topbar.primary"]).filter((id) => id === "host:git" || id.endsWith(":__view"));
-		expect(tabs).toEqual(["host:git", "b:__view", "a:__view"]);
+		expect(tabs).toEqual(["b:__view", "a:__view", "host:git"]);
 		const entry = slots["topbar.primary"].find((e) => e.id === "a:__view")!;
 		expect(entry.kind).toBe("view");
 		expect(entry.view).toBe("plugin:a");
