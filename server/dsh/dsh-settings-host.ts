@@ -1,4 +1,5 @@
 import { normalizeBotDraftSettings } from "../bot-draft-settings.js";
+import { defaultHiddenEngines } from "../../shared/hidden-engines.js";
 import {
 	DEFAULT_AGY_STEER_DELAY_SEC,
 	DEFAULT_KEEP_RECENT_MESSAGES,
@@ -104,7 +105,7 @@ export const DEFAULT_DSH_SETTINGS: DshSettings = {
 	showForkedParentSessions: true,
 	retainFinishedConversations: false,
 	archivedSessions: [],
-	hiddenEngines: ["agy"],
+	hiddenEngines: defaultHiddenEngines(),
 	openRecentSessionOnProjectSwitch: true,
 	disabledPlugins: [],
 	uiLayout: {},
@@ -319,7 +320,9 @@ export function pushSettingsHost(host: DshSettingsHost): void {
 		showForkedParentSessions: host.settings.showForkedParentSessions ?? true,
 		retainFinishedConversations: host.settings.retainFinishedConversations ?? false,
 		archivedSessions: Array.isArray(host.settings.archivedSessions) ? [...host.settings.archivedSessions] : [],
-		hiddenEngines: Array.isArray(host.settings.hiddenEngines) ? [...host.settings.hiddenEngines] : ["agy"],
+		hiddenEngines: Array.isArray(host.settings.hiddenEngines)
+			? [...host.settings.hiddenEngines]
+			: defaultHiddenEngines(),
 		defaultEngine: host.settings.defaultEngine,
 		openRecentSessionOnProjectSwitch: host.settings.openRecentSessionOnProjectSwitch ?? true,
 		skillsFullText: [],
@@ -495,7 +498,9 @@ export async function setSettingsHost(host: DshSettingsHost, partial: DshSetting
 		showForkedParentSessions: host.settings.showForkedParentSessions ?? true,
 		retainFinishedConversations: host.settings.retainFinishedConversations ?? false,
 		archivedSessions: Array.isArray(host.settings.archivedSessions) ? [...host.settings.archivedSessions] : [],
-		hiddenEngines: Array.isArray(host.settings.hiddenEngines) ? [...host.settings.hiddenEngines] : ["agy"],
+		hiddenEngines: Array.isArray(host.settings.hiddenEngines)
+			? [...host.settings.hiddenEngines]
+			: defaultHiddenEngines(),
 		defaultEngine: host.settings.defaultEngine,
 		openRecentSessionOnProjectSwitch: host.settings.openRecentSessionOnProjectSwitch ?? true,
 		disabledPlugins: host.settings.disabledPlugins,

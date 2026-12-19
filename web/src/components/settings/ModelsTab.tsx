@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { FiAperture, FiCpu, FiDownload, FiEye, FiEyeOff, FiRefreshCw, FiTerminal, FiTrash2 } from "react-icons/fi";
 import { ENGINE_CATALOG } from "../../../../server/engine-catalog";
+import { DEFAULT_HIDDEN_ENGINES } from "../../../../shared/hidden-engines";
 import { SUPPORTED_ENGINES } from "../EnginePicker";
 import { useT } from "../../i18n";
 import type { EngineId, EngineStatus, UiSettingsState } from "../../types";
@@ -57,7 +58,7 @@ export function ModelsTab({
 		}, 150);
 	};
 
-	const hiddenEngineList = settings.hiddenEngines ?? ["agy"];
+	const hiddenEngineList = settings.hiddenEngines ?? DEFAULT_HIDDEN_ENGINES;
 	const hiddenEngineSet = new Set(hiddenEngineList);
 	const hiddenCount = SUPPORTED_ENGINES.filter((item) => hiddenEngineSet.has(item.id)).length;
 	const visibleEngines = showHiddenEngines

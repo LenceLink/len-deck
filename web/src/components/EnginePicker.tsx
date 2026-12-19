@@ -2,6 +2,7 @@ import { useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { FiCheck, FiChevronDown, FiDownload } from "react-icons/fi";
 import { ENGINE_CATALOG } from "../../../server/engine-catalog";
+import { DEFAULT_HIDDEN_ENGINES } from "../../../shared/hidden-engines";
 import { appSend, useAppGlobals, useEngineStatuses } from "../app-globals";
 import { useI18n } from "../i18n";
 import type { EngineId } from "../types";
@@ -145,7 +146,7 @@ interface EnginePickerProps {
 }
 
 export function EnginePicker({ direction, align, className, label, caret = false, bar }: EnginePickerProps) {
-	const { engine, hiddenEngines = ["agy"] } = useAppGlobals();
+	const { engine, hiddenEngines = DEFAULT_HIDDEN_ENGINES } = useAppGlobals();
 	const engines = useEngineStatuses();
 	const hiddenSet = new Set(hiddenEngines);
 	const { t } = useI18n();

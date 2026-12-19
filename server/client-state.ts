@@ -1,4 +1,5 @@
 import { readFileSync, renameSync } from "node:fs";
+import { DEFAULT_HIDDEN_ENGINES, defaultHiddenEngines } from "../shared/hidden-engines.js";
 import {
 	DEFAULT_ENGINE_IDLE_TIMEOUT_MIN,
 	DEFAULT_ENGINE_KEEP_COUNT,
@@ -710,7 +711,7 @@ export const DEFAULT_DARK_MINIMAL_SETTINGS: ClientSettings = Object.freeze({
 	showForkedParentSessions: true,
 	retainFinishedConversations: false,
 	archivedSessions: [],
-	hiddenEngines: ["agy"],
+	hiddenEngines: defaultHiddenEngines(),
 	openRecentSessionOnProjectSwitch: true,
 	skillsFullText: [],
 	skillsCatalogMaxDesc: 250,
@@ -1704,7 +1705,7 @@ export class ClientStateStore {
 				: [],
 			hiddenEngines: Array.isArray(stored?.hiddenEngines)
 				? [...new Set(stored.hiddenEngines.filter((x) => typeof x === "string" && x.trim()))]
-				: ["agy"],
+				: [...DEFAULT_HIDDEN_ENGINES],
 			defaultEngine: normalizeStoredEngineId(stored?.defaultEngine ?? this.getDefaultEngine()),
 			openRecentSessionOnProjectSwitch:
 				stored?.openRecentSessionOnProjectSwitch ?? DEFAULT_CLIENT_SETTINGS.openRecentSessionOnProjectSwitch,
@@ -1844,7 +1845,7 @@ export class ClientStateStore {
 				? [...new Set(settings.hiddenEngines.filter((x) => typeof x === "string" && x.trim()))]
 				: Array.isArray(cur.hiddenEngines)
 					? [...cur.hiddenEngines]
-					: ["agy"],
+					: [...DEFAULT_HIDDEN_ENGINES],
 			defaultEngine: (() => {
 				if ("defaultEngine" in settings) {
 					const raw = settings.defaultEngine as unknown;

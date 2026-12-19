@@ -1,6 +1,7 @@
 import { memo, useEffect, useState, useCallback, useRef, useMemo, useLayoutEffect, Fragment } from "react";
 
 import { useFloatingPanel } from "../use-floating-panel";
+import { DEFAULT_HIDDEN_ENGINES } from "../../../shared/hidden-engines";
 import { useCollapsed } from "../use-collapsed";
 import { useSessionListRequests } from "../use-session-list-requests";
 import { loadProjectClickSwitch } from "../project-click-settings";
@@ -262,7 +263,7 @@ export const LeftPanel = memo(function LeftPanel({
 	const storeUnreadKeys = useUnreadConversationKeys();
 	const effectiveUnreadKeys = unreadConvKeys ?? storeUnreadKeys;
 	const hiddenEngines = useAppField("hiddenEngines");
-	const hiddenEngineSet = useMemo(() => new Set(hiddenEngines ?? ["agy"]), [hiddenEngines]);
+	const hiddenEngineSet = useMemo(() => new Set(hiddenEngines ?? DEFAULT_HIDDEN_ENGINES), [hiddenEngines]);
 	const normSessionFileKey = useMemo(() => (sessionFile ? normalizeSessionPathKey(sessionFile) : ""), [sessionFile]);
 
 	const isEngineHidden = useCallback(

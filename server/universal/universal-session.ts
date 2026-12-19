@@ -1,4 +1,5 @@
 import { startTurnTiming, finishTurnTiming } from "../turn-timing.js";
+import { defaultHiddenEngines } from "../../shared/hidden-engines.js";
 import { isUniversalMessagesLastTurnCompleted } from "../domains/restart-resume.js";
 import { capEntries, isDefaultTitle, MAX_MARKER_ORIGINS } from "../domains/session-common.js";
 import { SettingsPresetHost, SnapshotSchedulerHost } from "../domains/session-core/index.js";
@@ -7340,7 +7341,7 @@ export class UniversalSession implements DispatchSession {
 			showForkedParentSessions: true,
 			retainFinishedConversations: false,
 			archivedSessions: Array.isArray(s?.archivedSessions) ? [...s.archivedSessions] : [],
-			hiddenEngines: Array.isArray(s?.hiddenEngines) ? [...s.hiddenEngines] : ["agy"],
+			hiddenEngines: Array.isArray(s?.hiddenEngines) ? [...s.hiddenEngines] : defaultHiddenEngines(),
 			defaultEngine: s?.defaultEngine,
 			openRecentSessionOnProjectSwitch: true,
 			skillsFullText: [],

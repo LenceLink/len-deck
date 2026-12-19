@@ -1,4 +1,5 @@
 import { startTurnTiming, finishTurnTiming } from "../turn-timing.js";
+import { defaultHiddenEngines } from "../../shared/hidden-engines.js";
 import { sleep } from "../async-utils.js";
 import { DEFAULT_DSH_CAPABILITIES } from "../engine-capabilities.js";
 import { conversationRowKind } from "../conversation-rows.js";
@@ -462,7 +463,7 @@ export class DshClientSession implements DispatchSession {
 					: [],
 				hiddenEngines: Array.isArray(savedSettings.hiddenEngines)
 					? [...new Set(savedSettings.hiddenEngines.filter((x) => typeof x === "string" && x.trim()))]
-					: ["agy"],
+					: defaultHiddenEngines(),
 				defaultEngine: normalizeStoredEngineId(savedSettings.defaultEngine),
 				openRecentSessionOnProjectSwitch: savedSettings.openRecentSessionOnProjectSwitch ?? true,
 				disabledPlugins: savedSettings.disabledPlugins ?? [],

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useReducer, useRef } from "react";
+import { defaultHiddenEngines } from "../../shared/hidden-engines";
 
 import {
 	isClientTerminalStream,
@@ -716,7 +717,7 @@ export function useChat() {
 			chatUploadMaxMb: chat.settings?.chatUploadMaxMb ?? 20,
 			workspaceUploadMaxMb: chat.settings?.workspaceUploadMaxMb ?? 100,
 			folderUploadMaxMb: chat.settings?.folderUploadMaxMb ?? 32,
-			hiddenEngines: chat.settings?.hiddenEngines ?? ["agy"],
+			hiddenEngines: chat.settings?.hiddenEngines ?? defaultHiddenEngines(),
 			...(chat.state?.engineCapabilities ? { engineCapabilities: chat.state.engineCapabilities } : {}),
 		});
 	}, [

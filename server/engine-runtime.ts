@@ -6,6 +6,7 @@
  * 引擎契约只从 `server/engine-service.ts` 取。
  */
 import { existsSync } from "node:fs";
+import { defaultHiddenEngines } from "../shared/hidden-engines.js";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
@@ -428,7 +429,7 @@ export function createEngineRuntime(deps: EngineRuntimeDeps): EngineRuntime {
 			allEngines: ENGINE_IDS,
 			ensureEngine,
 			probeEngine: (engine, force) => probeEngine(engine, force),
-			getHiddenEngines: () => sharedStateStore.getSettingsSnapshot(cid).hiddenEngines ?? ["agy"],
+			getHiddenEngines: () => sharedStateStore.getSettingsSnapshot(cid).hiddenEngines ?? defaultHiddenEngines(),
 			getDefaultEngine: () => sharedStateStore.getSettingsSnapshot(cid).defaultEngine,
 			getRemovedProjects: () => sharedStateStore.getRemovedProjects(cid),
 			send: options.send,

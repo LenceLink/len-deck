@@ -1,6 +1,7 @@
 /// <reference lib="dom" />
 
 import { useSyncExternalStore } from "react";
+import { defaultHiddenEngines } from "../../shared/hidden-engines";
 import type { ClientMessage, ConnStatus, UiServiceInfo, AgentEngineCapabilities, EngineStatus } from "./types";
 
 export const DEFAULT_ENGINE_CAPABILITIES: AgentEngineCapabilities = {
@@ -57,7 +58,7 @@ export const DEFAULT_APP_GLOBALS: AppGlobals = {
 	workspaceUploadMaxMb: 100,
 	folderUploadMaxMb: 32,
 	engineCapabilities: DEFAULT_ENGINE_CAPABILITIES,
-	hiddenEngines: ["agy"],
+	hiddenEngines: defaultHiddenEngines(),
 };
 
 let cached: AppGlobals = DEFAULT_APP_GLOBALS;
