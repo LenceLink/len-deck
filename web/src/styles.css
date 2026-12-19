@@ -3131,12 +3131,14 @@
 		z-index: 40;
 		box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
 	}
-	.chip[data-tip]:hover::after,
-	.topbar .bar-item[data-tip]:hover::after,
-	.topbar .tb-tab[data-tip]:hover::after,
-	.topbar .panel-toggle[data-tip]:hover::after,
-	.topbar .plugin-topbar-item[data-tip]:hover::after {
-		opacity: 1;
+	@media (hover: hover) and (pointer: fine) {
+		.chip[data-tip]:hover::after,
+		.topbar .bar-item[data-tip]:hover::after,
+		.topbar .tb-tab[data-tip]:hover::after,
+		.topbar .panel-toggle[data-tip]:hover::after,
+		.topbar .plugin-topbar-item[data-tip]:hover::after {
+			opacity: 1;
+		}
 	}
 
 	.topbar .topbar-flow > [data-tip]::after,
@@ -9411,8 +9413,22 @@
 	.main:has(.attach-row) .messages-wrap {
 		margin-bottom: 0;
 	}
+	.main:has(.attach-row) .messages-wrap::after {
+		content: "";
+		position: absolute;
+		left: 0;
+		right: 0;
+		bottom: 0;
+		height: 22px;
+		pointer-events: none;
+		z-index: 0;
+		background: linear-gradient(to bottom, transparent, var(--msgs-bg, var(--bg)));
+	}
 	.main:has(.attach-row) .messages {
 		padding-block-end: 26px;
+	}
+	.main:has(.attach-row) .inputbar {
+		padding-top: 6px;
 	}
 	.main:has(.attach-row):has(.goalbar-collapsed):not(:has(.plan-board)):not(:has(.dialog-inline)) .messages {
 		padding-block-end: 54px;
