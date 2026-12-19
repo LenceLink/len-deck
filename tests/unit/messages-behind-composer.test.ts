@@ -86,6 +86,23 @@ describe("输入框上方的带子里是消息正文", () => {
 		expect(goalbar).toMatch(/z-index:\s*2/);
 	});
 
+	it("待发附件/引用条在场时，取消 .messages-wrap 负外边距以防正文穿透到引用卡与提示文字背后", () => {
+		expect(bodyOf(".main:has(.attach-row) .messages-wrap")).toMatch(/margin-bottom:\s*0/);
+		expect(bodyOf(".main:has(.attach-row) .messages")).toMatch(/padding-block-end:\s*26px/);
+		expect(
+			bodyOf(
+				".main:has(.attach-row):has(.goalbar-collapsed):not(:has(.plan-board)):not(:has(.dialog-inline)) .messages",
+			),
+		).toMatch(/padding-block-end:\s*54px/);
+		expect(bodyOf(".main:has(.attach-row) .scroll-bottom")).toMatch(/bottom:\s*4px/);
+		expect(
+			bodyOf(
+				".main:has(.attach-row):has(.goalbar-collapsed):not(:has(.plan-board)):not(:has(.dialog-inline)) .scroll-bottom",
+			),
+		).toMatch(/bottom:\s*32px/);
+		expect(bodyOf(".main:has(.attach-row) .qn-rail")).toMatch(/bottom:\s*10px/);
+	});
+
 	it("不给 .messages 加 mask/filter（那会让内部 fixed 后代改包含块）", () => {
 		const body = bodyOf(".messages");
 		expect(/mask(-image)?\s*:/.test(body), "滚动容器上出现 mask 会打歪 fixed 下拉/灯箱").toBe(false);

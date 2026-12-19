@@ -9400,6 +9400,22 @@
 	.main:has(.dialog-inline) .qn-rail {
 		bottom: 10px;
 	}
+	/* 待发附件/引用条属于输入框内容，在场时取消负外边距以防正文穿透到卡片或提示文字背后 */
+	.main:has(.attach-row) .messages-wrap {
+		margin-bottom: 0;
+	}
+	.main:has(.attach-row) .messages {
+		padding-block-end: 26px;
+	}
+	.main:has(.attach-row):has(.goalbar-collapsed):not(:has(.plan-board)):not(:has(.dialog-inline)) .messages {
+		padding-block-end: 54px;
+	}
+	.main:has(.attach-row) .scroll-bottom {
+		bottom: 4px;
+	}
+	.main:has(.attach-row) .qn-rail {
+		bottom: 10px;
+	}
 
 	body.has-wallpaper::before {
 		content: "";
@@ -14878,6 +14894,9 @@
 
 	.main:has(.goalbar-collapsed):not(:has(.plan-board)):not(:has(.dialog-inline)) .scroll-bottom {
 		bottom: calc(32px + var(--composer-strip));
+	}
+	.main:has(.attach-row):has(.goalbar-collapsed):not(:has(.plan-board)):not(:has(.dialog-inline)) .scroll-bottom {
+		bottom: 32px;
 	}
 
 	.main:has(.dialog-inline) .scroll-bottom {
