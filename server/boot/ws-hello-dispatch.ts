@@ -576,6 +576,7 @@ export function createWsHelloDispatch(
 					}
 					// attach 失败时重置连接会话绑定，允许客户端重发 hello 重试，避免 clientId 残留导致后续命令永久滞留
 					ctx.clientId = null;
+					ctx.abortOnDisconnectMs = null;
 					ctx.broker = null;
 					ctx.attachDone = false;
 					pending.clear();

@@ -237,7 +237,7 @@ export function createWsConnectionHandler(deps: WsHelloDeps): (ws: WebSocket) =>
 			helloDispatch.handleIncoming(msg, wireBytes);
 		});
 
-		ws.on("close", () => {
+		ws.on("close", (code) => {
 			clearTimeout(ctx.helloTimer);
 			deps.service.noteSocketClose();
 			ctx.closed = true;
@@ -263,32 +263,47 @@ export function createWsConnectionHandler(deps: WsHelloDeps): (ws: WebSocket) =>
 				deps.runtime.forgetClientEngine(ctx.clientId);
 			}
 			if (disconnectedClientId && disconnectAbortMs !== null) {
-				disconnectAbort.schedule(disconnectedClientId, disconnectAbortMs, async () => {
-					const tryAbortIfDetached = async (
-						cs: (ReturnType<typeof deps.service.get> & { disposed?: boolean; sinkCount?: () => number }) | undefined,
-					): Promise<boolean> => {
-						if (!cs || cs.disposed) return false;
-						// 仅当确实无活跃客户端附着时才中止，避免误杀已重连或被接管的会话
-						if (typeof cs.sinkCount === "function" && cs.sinkCount() > 0) return true;
-						console.log(
-							`[ws-disconnect-abort] clientId=${disconnectedClientId} 未在 ${disconnectAbortMs}ms 内重连，自动中止会话`,
-						);
-						await cs.abort();
-						return true;
+				if (code === 1000) {
+					// 客户端显式正常关闭（如委托任务已正常完成），清理旧定时器并不再挂起断连中止
+					disconnectAbort.cancel(disconnectedClientId);
+				} else {
+					const findSessions = () => {
+						const entries = deps.runtime.activeEngineEntries();
+						const ordered = disconnectedEngine
+							? [
+									...entries.filter((e) => e.engine === disconnectedEngine),
+									...entries.filter((e) => e.engine !== disconnectedEngine),
+								]
+							: entries;
+						const list: Array<ReturnType<typeof deps.service.get> & { disposed?: boolean; sinkCount?: () => number }> =
+							[];
+						for (const { service: svc } of ordered) {
+							const cs = svc.get(disconnectedClientId);
+							if (cs) list.push(cs);
+						}
+						const fallbackCs = deps.service.get(disconnectedClientId);
+						if (fallbackCs && !list.includes(fallbackCs)) list.push(fallbackCs);
+						return list;
 					};
-					// 优先查断连前绑定引擎，再兜底扫描已实例化引擎（不额外触发懒加载）
-					const entries = deps.runtime.activeEngineEntries();
-					const ordered = disconnectedEngine
-						? [
-								...entries.filter((e) => e.engine === disconnectedEngine),
-								...entries.filter((e) => e.engine !== disconnectedEngine),
-							]
-						: entries;
-					for (const { service: svc } of ordered) {
-						if (await tryAbortIfDetached(svc.get(disconnectedClientId))) return;
+					// 若旧连接迟到 close 时已有新连接接管同一 clientId（sinkCount > 0），不挂起定时器避免干扰新连接
+					const alreadyReattached = findSessions().some(
+						(cs) => cs && !cs.disposed && typeof cs.sinkCount === "function" && cs.sinkCount() > 0,
+					);
+					if (!alreadyReattached) {
+						disconnectAbort.schedule(disconnectedClientId, disconnectAbortMs, async () => {
+							for (const cs of findSessions()) {
+								if (!cs || cs.disposed) continue;
+								// 仅当确实无活跃客户端附着时才中止，避免误杀已重连或被接管的会话
+								if (typeof cs.sinkCount === "function" && cs.sinkCount() > 0) return;
+								console.log(
+									`[ws-disconnect-abort] clientId=${disconnectedClientId} 未在 ${disconnectAbortMs}ms 内重连（close=${code ?? "unknown"}），自动中止会话`,
+								);
+								await cs.abort();
+								return;
+							}
+						});
 					}
-					await tryAbortIfDetached(deps.service.get(disconnectedClientId));
-				});
+				}
 			}
 		});
 	};

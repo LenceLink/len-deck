@@ -193,7 +193,7 @@ describe("ws-disconnect-abort", () => {
 		await vi.advanceTimersByTimeAsync(5_000);
 		expect(abort).toHaveBeenCalledTimes(1);
 
-		// 3. 若到期时已有其他客户端附着（sinkCount > 0）-> 跳过 abort
+		// 3. 若旧连接迟到 close 时已有新连接附着（sinkCount > 0）-> 跳过挂起与 abort
 		sinks = 1;
 		const ws3 = new FakeWs();
 		onConn(ws3 as any);
@@ -201,8 +201,20 @@ describe("ws-disconnect-abort", () => {
 			"message",
 			Buffer.from(JSON.stringify({ type: "hello", clientId: "delegate-1", abortOnDisconnectMs: 5_000 })),
 		);
-		ws3.emit("close");
+		ws3.emit("close", 1006);
 		await vi.advanceTimersByTimeAsync(5_000);
+		expect(abort).toHaveBeenCalledTimes(1);
+
+		// 4. 客户端显式正常关闭（code === 1000）-> 清理并不触发断连 abort
+		sinks = 0;
+		const ws4 = new FakeWs();
+		onConn(ws4 as any);
+		ws4.emit(
+			"message",
+			Buffer.from(JSON.stringify({ type: "hello", clientId: "delegate-1", abortOnDisconnectMs: 5_000 })),
+		);
+		ws4.emit("close", 1000);
+		await vi.advanceTimersByTimeAsync(10_000);
 		expect(abort).toHaveBeenCalledTimes(1);
 	});
 });
