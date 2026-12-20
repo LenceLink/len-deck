@@ -5,6 +5,8 @@ import { useAppHostBridges } from "./hooks/useAppHostBridges";
 import { useAppViewLayout } from "./hooks/useAppViewLayout";
 import { useAppAttachments } from "./hooks/useAppAttachments";
 import { useAppScmTab } from "./hooks/useAppScmTab";
+import { useAppBackgroundJobs } from "./hooks/useAppBackgroundJobs";
+import { useAppWorktreeSync } from "./hooks/useAppWorktreeSync";
 import { NoticeToast, PanelRail, ResizeHandle, transitionLabel } from "./components/AppChrome";
 import { buildBottomDockTabs } from "./components/app-bottom-tabs";
 import { useChatSideEffects } from "./hooks/useChatSideEffects";
@@ -40,11 +42,10 @@ const ProjectPickerHost = lazy(() =>
 	import("./components/ProjectPickerHost").then((m) => ({ default: m.ProjectPickerHost })),
 );
 const EMPTY_ARCHIVED_SESSIONS: string[] = [];
-import { useWorktreeRefresh } from "./hooks/useWorktreeRefresh";
 const WorktreeView = lazyWithChunkRecovery(() =>
 	import("./components/WorktreeBanner").then((m) => ({ default: m.WorktreeView })),
 );
-import { FiRefreshCw, FiFeather, FiChevronDown, FiChevronUp } from "react-icons/fi";
+import { FiRefreshCw, FiFeather } from "react-icons/fi";
 import { registerQueueRemoveAck } from "./queue-remove-ack";
 import { useHasMessages } from "./messages-store";
 import { FooterBar } from "./components/FooterBar";
@@ -321,24 +322,14 @@ export function App() {
 		});
 	}, [chat.conversations]);
 
-	const refreshWorktrees = useCallback(() => send({ type: "refresh_worktrees" }), [send]);
-	useWorktreeRefresh(chat.state?.worktree?.mainPath, refreshWorktrees);
-	const pendingWorktreeSwitch = useRef<{ source: string; target: string } | null>(null);
-	useEffect(() => {
-		const pending = pendingWorktreeSwitch.current;
-		if (!pending || !chat.state?.cwd) return;
-		if (view !== "worktrees") {
-			pendingWorktreeSwitch.current = null;
-			return;
-		}
-		if (chat.state.cwd === pending.target || chat.state.worktree?.currentPath === pending.target) {
-			pendingWorktreeSwitch.current = null;
-			setView("chat");
-			focusComposer();
-		} else if (chat.state.cwd !== pending.source) {
-			pendingWorktreeSwitch.current = null;
-		}
-	}, [chat.state?.cwd, chat.state?.worktree?.currentPath, view]);
+	const { refreshWorktrees, pendingWorktreeSwitch } = useAppWorktreeSync({
+		mainPath: chat.state?.worktree?.mainPath,
+		cwd: chat.state?.cwd,
+		currentPath: chat.state?.worktree?.currentPath,
+		view,
+		send,
+		setView,
+	});
 	// UI 槽位领域：槽位表 / 各区域投影 / 槽位点击统一由 useAppUiSlots 编排。
 	const {
 		uiSlots,
@@ -453,14 +444,14 @@ export function App() {
 		(chat.state?.messages?.length ?? 0) > 0 || Boolean(chat.state?.streamingMessage),
 	);
 	const isMinimalEmpty = !isNativeCliConversation && !!chat.settings?.minimalNewChat && !hasMessages;
-	const [bgJobsExpanded, setBgJobsExpanded] = useState(false);
-	// 后台任务条关闭记忆：保存关闭时的任务签名，任务集合变化（新任务出现）后自动重新显示
-	const [bgJobsDismissedSig, setBgJobsDismissedSig] = useState<string | null>(null);
-	const hasRunningBgJobs = useMemo(() => (chat.bgServers ?? []).some((s) => s.kind === "job"), [chat.bgServers]);
-	useEffect(() => {
-		// 任务全部结束后重置展开态，保证下次触发新后台任务时默认收起
-		if (!hasRunningBgJobs) setBgJobsExpanded(false);
-	}, [hasRunningBgJobs]);
+	const { bgJobsPanel } = useAppBackgroundJobs({
+		bgServers: chat.bgServers,
+		conversationId: chat.state?.conversationId,
+		cwd: chat.state?.cwd,
+		engine: chat.engine,
+		send,
+		t,
+	});
 	// 路由 / 通知位置同步（搜索跳转、URL hash 跳转、移动端通知深链、会话 hash 回写）
 	const activeSessionId = chat.state?.sessionId ?? "";
 	const { searchJump, setSearchJump, urlJump, setUrlJump } = useAppLocationSync({
@@ -1491,213 +1482,7 @@ export function App() {
 													hidePlanModeActions={!chat.state?.planMode}
 												/>
 											</Suspense>
-											{(() => {
-												const runningJobs = (chat.bgServers ?? []).filter((s) => s.kind === "job");
-												if (runningJobs.length === 0) return null;
-												// 任务签名按 taskId 排序拼接：关闭后同一批任务保持隐藏，任务增删时重新显示
-												const bgJobsSig = runningJobs
-													.map((s) => s.taskId || `${s.name ?? ""}:${s.port ?? ""}`)
-													.sort()
-													.join("|");
-												if (bgJobsDismissedSig === bgJobsSig) return null;
-												const first = runningJobs[0];
-												return (
-													<div className={`plan-board ${bgJobsExpanded ? "" : "plan-board-collapsed"}`.trim()}>
-														<div
-															className="plan-board-head"
-															onClick={() => setBgJobsExpanded((v) => !v)}
-															title={first.command || first.name || undefined}
-														>
-															<div className="plan-board-head-main">
-																<span className="bg-task-dot" aria-hidden />
-																<span className="plan-board-title">{t("bgTasks")}</span>
-																<span className="plan-board-count">{runningJobs.length}</span>
-																{!bgJobsExpanded && first.name && (
-																	<span className="plan-board-active" title={first.name}>
-																		{first.name}
-																	</span>
-																)}
-															</div>
-															<div className="plan-board-actions">
-																<button
-																	type="button"
-																	className="plan-board-iconbtn"
-																	title={t("bgTaskOpenDetail")}
-																	onClick={(e) => {
-																		e.stopPropagation();
-																		appModalActions.setBgTasksOpen(true);
-																	}}
-																	style={{ width: "auto", padding: "0 7px", fontSize: 11, fontWeight: 600 }}
-																>
-																	详情
-																</button>
-																<button
-																	type="button"
-																	className="plan-board-iconbtn"
-																	title={t("close")}
-																	aria-label={t("close")}
-																	onClick={(e) => {
-																		e.stopPropagation();
-																		setBgJobsDismissedSig(bgJobsSig);
-																		setBgJobsExpanded(false);
-																	}}
-																>
-																	<FiX />
-																</button>
-																<button
-																	type="button"
-																	className="plan-board-iconbtn"
-																	title={bgJobsExpanded ? t("collapseSection") : t("expandSection")}
-																	onClick={(e) => {
-																		e.stopPropagation();
-																		setBgJobsExpanded((v) => !v);
-																	}}
-																>
-																	{bgJobsExpanded ? <FiChevronUp /> : <FiChevronDown />}
-																</button>
-															</div>
-														</div>
-														{bgJobsExpanded && (
-															<>
-																<div style={{ height: 2, background: "var(--border-subtle, rgba(148,163,184,0.2))" }}>
-																	<div
-																		style={{ width: "100%", height: "100%", background: "var(--accent, #38bdf8)" }}
-																	/>
-																</div>
-																<div
-																	style={{
-																		display: "flex",
-																		flexDirection: "column",
-																		gap: 6,
-																		padding: "8px 10px",
-																		maxHeight: "min(40vh, 280px)",
-																		overflowY: "auto",
-																	}}
-																>
-																	{runningJobs.map((job, idx) => (
-																		<div
-																			key={job.taskId || idx}
-																			onClick={() => appModalActions.setBgTasksOpen(true)}
-																			style={{
-																				display: "flex",
-																				alignItems: "flex-start",
-																				justifyContent: "space-between",
-																				flexWrap: "wrap",
-																				rowGap: 4,
-																				minWidth: 0,
-																				padding: "6px 10px",
-																				borderRadius: 6,
-																				backgroundColor: "rgba(56, 189, 248, 0.08)",
-																				border: "1px solid rgba(56, 189, 248, 0.25)",
-																				cursor: "pointer",
-																			}}
-																			title={t("bgTaskCommandTip")}
-																		>
-																			<div style={{ flex: "1 1 180px", minWidth: 0, paddingRight: 10 }}>
-																				<div style={{ display: "flex", alignItems: "flex-start", gap: 6, minWidth: 0 }}>
-																					<span
-																						style={{
-																							fontSize: 11,
-																							fontWeight: 700,
-																							color: "var(--accent, #38bdf8)",
-																							minWidth: 16,
-																						}}
-																					>
-																						{idx + 1}.
-																					</span>
-																					<span
-																						style={{
-																							fontWeight: 600,
-																							color: "var(--text, #f1f5f9)",
-																							minWidth: 0,
-																							overflowWrap: "anywhere",
-																							wordBreak: "break-word",
-																						}}
-																					>
-																						{job.name || job.command || job.taskId}
-																					</span>
-																				</div>
-																				{(job.command || job.taskId || job.originTitle || job.origin) && (
-																					<div
-																						style={{
-																							marginTop: 4,
-																							marginLeft: 22,
-																							fontSize: 11,
-																							fontFamily: "var(--font-mono, ui-monospace, monospace)",
-																							color: "var(--text-dim, #94a3b8)",
-																							whiteSpace: "nowrap",
-																							overflow: "hidden",
-																							textOverflow: "ellipsis",
-																						}}
-																					>
-																						{job.originTitle || job.origin
-																							? `${t("bgTaskOriginLabel", { title: job.originTitle || job.origin?.slice(-8) || "" })} `
-																							: ""}
-																						{job.taskId ? `[${job.taskId.split("/").pop()}] ` : ""}
-																						{job.command || ""}
-																					</div>
-																				)}
-																			</div>
-																			<div
-																				style={{
-																					display: "inline-flex",
-																					alignItems: "center",
-																					gap: 6,
-																					flexShrink: 0,
-																					marginTop: 2,
-																				}}
-																			>
-																				{job.origin && job.origin !== chat.state?.conversationId && (
-																					<button
-																						type="button"
-																						className="plan-board-iconbtn"
-																						style={{ width: "auto", padding: "0 6px", fontSize: 11, fontWeight: 600 }}
-																						title={
-																							job.originTitle
-																								? t("bgTaskSwitchToOriginWithTitle", { title: job.originTitle })
-																								: t("bgTaskSwitchToOrigin")
-																						}
-																						onClick={(e) => {
-																							e.stopPropagation();
-																							if (job.originEngine && job.originEngine !== chat.engine) {
-																								void send({
-																									type: "switch_conversation",
-																									id: job.origin!,
-																									engine: job.originEngine,
-																								});
-																								return;
-																							}
-																							if (job.originCwd && job.originCwd !== chat.state?.cwd) {
-																								void send({ type: "set_cwd", path: job.originCwd });
-																							}
-																							void send({ type: "switch_conversation", id: job.origin! });
-																						}}
-																					>
-																						前往
-																					</button>
-																				)}
-																				<span
-																					style={{
-																						display: "inline-flex",
-																						alignItems: "center",
-																						gap: 4,
-																						color: "var(--accent, #38bdf8)",
-																						fontSize: 12,
-																						fontWeight: 600,
-																					}}
-																				>
-																					<span className="bg-task-dot" aria-hidden />
-																					{t("planBoardInProgress")}
-																				</span>
-																			</div>
-																		</div>
-																	))}
-																</div>
-															</>
-														)}
-													</div>
-												);
-											})()}
+											{bgJobsPanel}
 											{Object.entries(attachmentProgress).map(([id, item]) => (
 												<div key={id} role="status">
 													{item.percent === undefined

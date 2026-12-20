@@ -1,6 +1,7 @@
 import { setAppGlobals } from "../app-globals";
 import { recordUserPrompt } from "../conversation-order";
 import { earlierPageNeedsResync } from "../history-window";
+import { getHostTelemetrySnapshot, updateHostTelemetry } from "../host-telemetry-store";
 import { clearLiveTools, pruneLiveTools, pushToolDelta, pushToolStatus } from "../live-tool-store";
 import { pushMessageDelta } from "../messages-store";
 import { resolveNewChatResult } from "../new-chat-request";
@@ -63,6 +64,10 @@ export const sessionWsHandlers: Record<string, WsMessageHandler> = {
 			latencyMs: initialLatencyMs,
 			engines: msg.engines,
 		});
+		// 与原 reducer 语义一致：仅在握手拿到有效延迟且当前尚无延迟时写入
+		if (typeof initialLatencyMs === "number" && getHostTelemetrySnapshot().latencyMs == null) {
+			updateHostTelemetry({ latencyMs: initialLatencyMs });
+		}
 		const runChanged = msg.runId !== undefined && msg.runId !== serverRunIdRef.current;
 		if (runChanged || msg.runId === undefined) {
 			serverRunIdRef.current = msg.runId ?? null;

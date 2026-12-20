@@ -13,6 +13,7 @@ import { notifySessionSwitch } from "./composer-bridge";
 import { useT } from "./i18n";
 
 import { syncMessagesFromState } from "./messages-store";
+import { resetHostTelemetry } from "./host-telemetry-store";
 import type { ClientMessage, ServerMessage, UiPendingQuestion } from "./types";
 
 import { createOptimisticQueueTracker } from "./optimistic-queue";
@@ -492,7 +493,13 @@ export function useChat() {
 
 	const connect = useCallback(() => {
 		if (!aliveRef.current) return;
-		dispatch({ type: "status", status: "connecting" });
+		// 统一处理连接状态变更：closed 清空宿主指标与延迟，非 open 只清延迟
+		const setConnStatus = (status: "connecting" | "open" | "closed") => {
+			dispatch({ type: "status", status });
+			if (status === "closed") resetHostTelemetry({ clearMetrics: true, clearLatency: true });
+			else if (status !== "open") resetHostTelemetry({ clearLatency: true });
+		};
+		setConnStatus("connecting");
 		const targetUrl = wsUrl();
 		const preWin = window as unknown as {
 			__piPreWs?: { url: string; ws: WebSocket; open: boolean; closed: boolean; msgs: MessageEvent[] };
@@ -521,7 +528,7 @@ export function useChat() {
 
 		ws.onopen = () => {
 			if (wsRef.current !== ws) return;
-			dispatch({ type: "status", status: "open" });
+			setConnStatus("open");
 			lastBeatRef.current = Date.now();
 			helloSentAt = performance.now();
 			const cid = getClientId();
@@ -583,7 +590,7 @@ export function useChat() {
 			wsRef.current = null;
 			bridgeRef.current.clear();
 			if (!aliveRef.current) return;
-			dispatch({ type: "status", status: "closed" });
+			setConnStatus("closed");
 			const delay = Math.min(1000 * 2 ** retryRef.current, 10_000);
 			retryRef.current += 1;
 			timerRef.current = setTimeout(() => {

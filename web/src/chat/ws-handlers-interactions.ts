@@ -4,6 +4,7 @@ import { resolveQueueRemoveAck } from "../queue-remove-ack";
 import { receiveToolInfo } from "../tool-info-state";
 import { receiveToolPrompt } from "../tool-prompt-state";
 import { emitTuiOverlayRender, resetTuiOverlayRender } from "../tui-overlay-bridge";
+import { updateHostTelemetry } from "../host-telemetry-store";
 import { syncServerClock } from "../server-clock";
 import type { ServerMessage } from "../types";
 import type { WsMessageHandler } from "./ws-dispatch-types";
@@ -19,13 +20,13 @@ export const interactionWsHandlers: Record<string, WsMessageHandler> = {
 		receiveToolPrompt(raw as MsgOf<"tool_prompt">);
 	},
 
-	heartbeat: (raw, ctx) => {
+	heartbeat: (raw) => {
 		const msg = raw as MsgOf<"heartbeat">;
 		syncServerClock(msg.serverNow, msg.latencyMs);
 		if (msg.hostMetrics || typeof msg.latencyMs === "number") {
-			ctx.dispatch({
-				type: "host_metrics",
-				metrics: msg.hostMetrics,
+			// 心跳高频写入模块级外部存储，不再 dispatch 进顶层 reducer 触发整树重渲染
+			updateHostTelemetry({
+				hostMetrics: msg.hostMetrics,
 				latencyMs: typeof msg.latencyMs === "number" ? msg.latencyMs : undefined,
 			});
 		}

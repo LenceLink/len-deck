@@ -63,8 +63,70 @@ import { ContextUsage } from "./ContextUsage";
 import { CostUsage } from "./CostUsage";
 import { formatTokens } from "../format-tokens";
 import { useFloatingPanel } from "../use-floating-panel";
+import { useHostMetrics, useWsLatencyMs } from "../host-telemetry-store";
+import type { ChatState } from "../chat/chat-types";
 
 export type { ViewName, BarItemTheme, BarItemProps, BarHostProps } from "./BarItem.types";
+
+interface TelemetryLeafProps {
+	entry: UiSlotEntry;
+	chat: ChatState;
+	onContextMenu: (e: ReactMouseEvent) => void;
+}
+
+/** 连接状态叶节点：独立订阅 WS 延迟，心跳更新不穿透顶层 reducer */
+function ConnBarItem({ entry, chat, onContextMenu }: TelemetryLeafProps) {
+	const t = useT();
+	const storeLatencyMs = useWsLatencyMs();
+	const latencyMs = storeLatencyMs ?? chat.latencyMs;
+	const custom = entry.labelExplicit ? entry.label : "";
+	const withName = (value: string) => (custom ? `${custom} ${value}` : value);
+	const connClass = chat.ready ? "ok" : chat.status === "closed" ? "error" : "busy";
+	const connLabel = chat.ready ? t("connected") : chat.status === "closed" ? t("reconnecting") : t("connecting");
+	const hasLatency = chat.ready && typeof latencyMs === "number" && Number.isFinite(latencyMs) && latencyMs >= 0;
+	const latencyVal = hasLatency ? Math.round(latencyMs as number) : null;
+	const latencyText = latencyVal !== null ? `${latencyVal}ms` : null;
+	const latencyClass = latencyVal === null ? "" : latencyVal < 100 ? "ok" : latencyVal < 300 ? "mid" : "warn";
+	const connTitle = latencyText ? `${connLabel} · ${t("networkLatency")}: ${latencyText}` : connLabel;
+	return (
+		<span
+			className={`bar-item status-item status-conn ${connClass} bar-item-conn`}
+			title={connTitle}
+			data-tip={connTitle}
+			onContextMenu={onContextMenu}
+			data-bar-item={entry.id}
+		>
+			<span className={`status-dot ${connClass}`} />
+			<span className="status-conn-label bar-item-text">{withName(connLabel)}</span>
+			{latencyText && <span className={`status-latency ${latencyClass}`}>{latencyText}</span>}
+		</span>
+	);
+}
+
+/** 宿主资源叶节点：独立订阅 cpu/内存指标，心跳更新不穿透顶层 reducer */
+function HostMetricsBarItem({ entry, chat, onContextMenu }: TelemetryLeafProps) {
+	const t = useT();
+	const storeMetrics = useHostMetrics();
+	const metrics = storeMetrics ?? chat.hostMetrics;
+	if (!metrics) return null;
+	const custom = entry.labelExplicit ? entry.label : "";
+	const withName = (value: string) => (custom ? `${custom} ${value}` : value);
+	const cpu =
+		metrics.cpuPercent === null || !Number.isFinite(metrics.cpuPercent) ? "—" : `${Math.round(metrics.cpuPercent)}%`;
+	const memory = Number.isFinite(metrics.memoryPercent) ? `${Math.round(metrics.memoryPercent)}%` : "—";
+	return (
+		<span
+			className="bar-item status-item status-host-metrics bar-item-host-metrics"
+			title={`${t("hostResourcesTip")}\n${t("hostProcessor")}: ${cpu} · ${t("hostMemory")}: ${memory}`}
+			data-tip={`${t("hostResourcesTip")}\n${t("hostProcessor")}: ${cpu} · ${t("hostMemory")}: ${memory}`}
+			onContextMenu={onContextMenu}
+			data-bar-item={entry.id}
+		>
+			<FiCpu className="bar-item-icon" />
+			<span className="bar-item-text">{withName(`${cpu} · ${memory}`)}</span>
+		</span>
+	);
+}
 
 export function BarItem({
 	entry,
@@ -353,27 +415,7 @@ export function BarItem({
 	}
 
 	if (id === "host:conn") {
-		const connClass = chat.ready ? "ok" : chat.status === "closed" ? "error" : "busy";
-		const connLabel = chat.ready ? t("connected") : chat.status === "closed" ? t("reconnecting") : t("connecting");
-		const hasLatency =
-			chat.ready && typeof chat.latencyMs === "number" && Number.isFinite(chat.latencyMs) && chat.latencyMs >= 0;
-		const latencyVal = hasLatency ? Math.round(chat.latencyMs as number) : null;
-		const latencyText = latencyVal !== null ? `${latencyVal}ms` : null;
-		const latencyClass = latencyVal === null ? "" : latencyVal < 100 ? "ok" : latencyVal < 300 ? "mid" : "warn";
-		const connTitle = latencyText ? `${connLabel} · ${t("networkLatency")}: ${latencyText}` : connLabel;
-		return (
-			<span
-				className={`bar-item status-item status-conn ${connClass} bar-item-conn`}
-				title={connTitle}
-				data-tip={connTitle}
-				onContextMenu={handleContextMenu}
-				data-bar-item={id}
-			>
-				<span className={`status-dot ${connClass}`} />
-				<span className="status-conn-label bar-item-text">{withName(connLabel)}</span>
-				{latencyText && <span className={`status-latency ${latencyClass}`}>{latencyText}</span>}
-			</span>
-		);
+		return <ConnBarItem entry={entry} chat={chat} onContextMenu={handleContextMenu} />;
 	}
 
 	if (id === "host:engine") {
@@ -736,23 +778,7 @@ export function BarItem({
 	}
 
 	if (id === "host:host-metrics") {
-		const metrics = chat.hostMetrics;
-		if (!metrics) return null;
-		const cpu =
-			metrics.cpuPercent === null || !Number.isFinite(metrics.cpuPercent) ? "—" : `${Math.round(metrics.cpuPercent)}%`;
-		const memory = Number.isFinite(metrics.memoryPercent) ? `${Math.round(metrics.memoryPercent)}%` : "—";
-		return (
-			<span
-				className="bar-item status-item status-host-metrics bar-item-host-metrics"
-				title={`${t("hostResourcesTip")}\n${t("hostProcessor")}: ${cpu} · ${t("hostMemory")}: ${memory}`}
-				data-tip={`${t("hostResourcesTip")}\n${t("hostProcessor")}: ${cpu} · ${t("hostMemory")}: ${memory}`}
-				onContextMenu={handleContextMenu}
-				data-bar-item={id}
-			>
-				<FiCpu className="bar-item-icon" />
-				<span className="bar-item-text">{withName(`${cpu} · ${memory}`)}</span>
-			</span>
-		);
+		return <HostMetricsBarItem entry={entry} chat={chat} onContextMenu={handleContextMenu} />;
 	}
 
 	if (id === "host:browser") {
