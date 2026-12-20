@@ -1,0 +1,61 @@
+/* 触屏输入态下屏蔽顶栏、下拉菜单、回到底部、状态栏、侧栏 dock 非激活/非展开按钮的残留 :hover 底色与边框，兼容误报 hover/pointer 媒体查询的手机浏览器 */
+html.touch-ui
+	.topbar
+	button:not(.active):not([aria-selected="true"]):not([aria-expanded="true"]):not(.win-ctrl-close):not(:active):hover,
+html.touch-ui .topbar a.chip:not(.active):not([aria-selected="true"]):not(:active):hover,
+html.touch-ui
+	.topbar
+	[role="button"]:not(.active):not([aria-selected="true"]):not([aria-expanded="true"]):not(:active):hover,
+html.touch-ui .topbar .chip:not(.active):not([aria-selected="true"]):not([aria-expanded="true"]):not(:active):hover,
+html.touch-ui .topbar .bar-item:not(.active):not([aria-selected="true"]):not([aria-expanded="true"]):not(:active):hover,
+html.touch-ui .topbar .tb-tab:not(.active):not([aria-selected="true"]):not([aria-expanded="true"]):not(:active):hover,
+html.touch-ui .topbar .plugin-topbar-item:not(.active):not([aria-selected="true"]):not(:active):hover,
+html.touch-ui .plugin-topbar-menu > button:not(.active):not(:active):hover,
+html.touch-ui .plugin-topbar-menu > a.plugin-topbar-menu-link:not(.active):not(:active):hover,
+html.touch-ui
+	.plugin-topbar-menu.portal
+	> .plugin-topbar-menu-keep
+	> .panel-toggle.has-label:not(.active):not(:active):hover,
+html.touch-ui .statusbar .bar-item:not(.active):not(:active):hover,
+html.touch-ui .statusbar .chip:not(.active):not(:active):hover,
+html.touch-ui .footer .bar-item:not(.active):not(:active):hover,
+html.touch-ui .footer .chip:not(.active):not(:active):hover,
+html.touch-ui .side-dock .bar-item:not(.active):not(:active):hover {
+	background: transparent;
+	border-color: transparent;
+}
+html.touch-ui .scroll-bottom:not(:active):hover {
+	border-color: var(--border);
+}
+html.touch-ui .side-dock .bar-item.active:not(:active):hover {
+	border-color: transparent;
+}
+html.touch-ui .statusbar .bar-item:not(:active):hover .bar-item-icon,
+html.touch-ui .footer .bar-item:not(:active):hover .bar-item-icon {
+	opacity: 0.75;
+}
+
+/* 触屏按住瞬间保留轻量灰底反馈，松手后立即消失不残留 */
+html.touch-ui
+	.topbar
+	button:not(.active):not([aria-selected="true"]):not([aria-expanded="true"]):not(.win-ctrl-close):active,
+html.touch-ui .topbar a.chip:not(.active):not([aria-selected="true"]):active,
+html.touch-ui .topbar [role="button"]:not(.active):not([aria-selected="true"]):not([aria-expanded="true"]):active,
+html.touch-ui .topbar .chip:not(.active):not([aria-selected="true"]):not([aria-expanded="true"]):active,
+html.touch-ui .topbar .bar-item:not(.active):not([aria-selected="true"]):not([aria-expanded="true"]):active,
+html.touch-ui .topbar .tb-tab:not(.active):not([aria-selected="true"]):not([aria-expanded="true"]):active,
+html.touch-ui .topbar .plugin-topbar-item:not(.active):not([aria-selected="true"]):active,
+html.touch-ui .plugin-topbar-menu > button:not(.active):active,
+html.touch-ui .plugin-topbar-menu > a.plugin-topbar-menu-link:not(.active):active,
+html.touch-ui .plugin-topbar-menu.portal > .plugin-topbar-menu-keep > .panel-toggle.has-label:not(.active):active,
+html.touch-ui .statusbar .bar-item:not(.active):active,
+html.touch-ui .statusbar .chip:not(.active):active,
+html.touch-ui .footer .bar-item:not(.active):active,
+html.touch-ui .footer .chip:not(.active):active,
+html.touch-ui .side-dock .bar-item:not(.active):active {
+	background: color-mix(in srgb, var(--text) 10%, transparent);
+	border-color: transparent;
+}
+html.touch-ui .scroll-bottom:active {
+	border-color: var(--accent);
+}

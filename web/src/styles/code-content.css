@@ -1,0 +1,160 @@
+/* 代码块紧凑顶栏操作条（替代悬浮覆盖代码右上角） */
+.codeblock {
+	display: flex;
+	flex-direction: column;
+	background: var(--chip-bg, var(--code-bg));
+	border: 1px solid var(--border);
+	border-radius: 8px;
+	overflow: hidden;
+}
+.codeblock pre,
+.fp-markdown .codeblock pre {
+	width: 100%;
+	min-width: 0;
+	margin: 0;
+	border: 0;
+	border-radius: 0;
+	background: transparent;
+}
+.fp-markdown .codeblock {
+	border-radius: 10px;
+}
+.codeblock-actions {
+	position: static;
+	top: auto;
+	right: auto;
+	width: 100%;
+	box-sizing: border-box;
+	display: flex;
+	align-items: center;
+	justify-content: flex-end;
+	gap: 2px;
+	padding: 3px 6px;
+	border-bottom: 1px solid var(--border-soft, var(--border));
+	background: color-mix(in srgb, var(--bg-elev, transparent) 70%, transparent);
+	opacity: 0.82;
+	transition: opacity 0.15s;
+}
+.codeblock.is-collapsed .codeblock-actions {
+	border-bottom: none;
+}
+.codeblock-fold-btn {
+	margin-right: auto;
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	height: 24px;
+	padding: 0 6px;
+	border: none;
+	border-radius: 5px;
+	background: transparent;
+	color: var(--text-muted);
+	font-family: var(--mono);
+	font-size: calc(11px * var(--ui-font-scale, 1));
+	line-height: 1;
+	cursor: pointer;
+	transition:
+		color 0.12s,
+		background-color 0.12s;
+}
+.codeblock-fold-btn:hover,
+.codeblock-fold-btn:focus-visible {
+	color: var(--text);
+	background: color-mix(in srgb, var(--text) 8%, transparent);
+}
+.codeblock-fold-meta {
+	white-space: nowrap;
+}
+.codeblock:hover .codeblock-actions,
+.codeblock-actions:focus-within {
+	opacity: 1;
+}
+@media (hover: none) {
+	.codeblock-actions {
+		opacity: 1;
+	}
+}
+
+/* 浅色主题代码高亮兜底（权重与 github-dark.css 同级且排在其后，同时可被后续加载的主题样式表覆盖） */
+:where([data-color-scheme="light"]) .hljs {
+	color: #1f2328;
+	background: transparent;
+}
+:where([data-color-scheme="light"]) .hljs-doctag,
+:where([data-color-scheme="light"]) .hljs-keyword,
+:where([data-color-scheme="light"]) .hljs-meta .hljs-keyword,
+:where([data-color-scheme="light"]) .hljs-template-tag,
+:where([data-color-scheme="light"]) .hljs-template-variable,
+:where([data-color-scheme="light"]) .hljs-type,
+:where([data-color-scheme="light"]) .hljs-variable.language_ {
+	color: #cf222e;
+}
+:where([data-color-scheme="light"]) .hljs-title,
+:where([data-color-scheme="light"]) .hljs-title.function_ {
+	color: #6639ba;
+}
+:where([data-color-scheme="light"]) .hljs-title.class_,
+:where([data-color-scheme="light"]) .hljs-title.class_.inherited__ {
+	color: #953800;
+}
+:where([data-color-scheme="light"]) .hljs-params {
+	color: #1f2328;
+}
+:where([data-color-scheme="light"]) .hljs-attr,
+:where([data-color-scheme="light"]) .hljs-attribute,
+:where([data-color-scheme="light"]) .hljs-literal,
+:where([data-color-scheme="light"]) .hljs-meta,
+:where([data-color-scheme="light"]) .hljs-number,
+:where([data-color-scheme="light"]) .hljs-operator,
+:where([data-color-scheme="light"]) .hljs-variable,
+:where([data-color-scheme="light"]) .hljs-selector-attr,
+:where([data-color-scheme="light"]) .hljs-selector-class,
+:where([data-color-scheme="light"]) .hljs-selector-id {
+	color: #0550ae;
+}
+:where([data-color-scheme="light"]) .hljs-regexp,
+:where([data-color-scheme="light"]) .hljs-string,
+:where([data-color-scheme="light"]) .hljs-meta .hljs-string {
+	color: #0a3069;
+}
+:where([data-color-scheme="light"]) .hljs-built_in,
+:where([data-color-scheme="light"]) .hljs-symbol {
+	color: #953800;
+}
+:where([data-color-scheme="light"]) .hljs-comment,
+:where([data-color-scheme="light"]) .hljs-code,
+:where([data-color-scheme="light"]) .hljs-formula {
+	color: #57606a;
+}
+:where([data-color-scheme="light"]) .hljs-name,
+:where([data-color-scheme="light"]) .hljs-quote,
+:where([data-color-scheme="light"]) .hljs-selector-tag,
+:where([data-color-scheme="light"]) .hljs-selector-pseudo {
+	color: #116329;
+}
+:where([data-color-scheme="light"]) .hljs-subst {
+	color: #1f2328;
+}
+:where([data-color-scheme="light"]) .hljs-section {
+	color: #0550ae;
+	font-weight: 700;
+}
+:where([data-color-scheme="light"]) .hljs-bullet {
+	color: #953800;
+}
+:where([data-color-scheme="light"]) .hljs-emphasis {
+	color: #1f2328;
+	font-style: italic;
+}
+:where([data-color-scheme="light"]) .hljs-strong {
+	color: #1f2328;
+	font-weight: 700;
+}
+:where([data-color-scheme="light"]) .hljs-addition {
+	color: #116329;
+	background-color: #dafbe1;
+}
+:where([data-color-scheme="light"]) .hljs-deletion {
+	color: #82071e;
+	background-color: #ffebe9;
+}

@@ -16,63 +16,17 @@ import {
 } from "../optimistic-queue";
 import { updateApprovalQueue } from "../pending-queue";
 import { PROTOCOL_VERSION } from "../protocol-version";
-import type { ToolStatus, UiState } from "../types";
+import type { UiState } from "../types";
 import { normalizeSessionPathKey, readCachedSessions, writeCachedProjects, writeCachedSessions } from "./chat-storage";
+import {
+	appendDisconnectLossNotice,
+	capLiveOutput,
+	pruneLiveOutputs,
+	pruneToolStatuses,
+	resolveSnapshotTransition,
+} from "./reducer-session-helpers";
 import { resetStateForConversationSwitch, resetStateForEngineSwitch } from "./state-ownership";
 import type { Action, ChatState } from "./chat-types";
-
-const MAX_LIVE_OUTPUT = 200_000;
-const LIVE_OMIT_MARK = "LIVE_OMIT";
-let reducerNoticeSeq = 900_000_000;
-
-function appendDisconnectLossNotice(
-	notices: ChatState["notices"],
-	droppedEchoCount: number,
-	droppedAddCount: number,
-): ChatState["notices"] {
-	if (droppedEchoCount === 0 && droppedAddCount === 0) return notices;
-	return enqueueNotice(notices, {
-		id: ++reducerNoticeSeq,
-		level: "error",
-		text: "连接断开导致刚发送的消息未送达服务端，请重试",
-		textEn: "Connection dropped before your last message reached the server — please retry",
-	});
-}
-
-function pruneLiveOutputs(
-	live: Map<string, { toolName: string; text: string }>,
-	state: UiState,
-): Map<string, { toolName: string; text: string }> {
-	const completed = new Set<string>();
-	for (const m of state.messages) {
-		if (m.role === "toolResult" && m.toolCallId) completed.add(m.toolCallId);
-		if (m.role === "bashExecution") completed.add(`bash-${m.id}`);
-	}
-	let next: Map<string, { toolName: string; text: string }> | null = null;
-	for (const id of live.keys()) {
-		if (completed.has(id)) {
-			if (!next) next = new Map(live);
-			next.delete(id);
-		}
-	}
-	return next ?? live;
-}
-
-function pruneToolStatuses(statuses: Map<string, ToolStatus>, state: UiState): Map<string, ToolStatus> {
-	if (statuses.size === 0) return statuses;
-	const landed = new Set<string>();
-	for (const m of state.messages) {
-		if (m.role === "toolResult" && m.toolCallId) landed.add(m.toolCallId);
-	}
-	let next: Map<string, ToolStatus> | null = null;
-	for (const id of statuses.keys()) {
-		if (landed.has(id)) {
-			if (!next) next = new Map(statuses);
-			next.delete(id);
-		}
-	}
-	return next ?? statuses;
-}
 
 export function reduceSessionAction(state: ChatState, action: Action): ChatState | null {
 	switch (action.type) {
@@ -153,53 +107,7 @@ export function reduceSessionAction(state: ChatState, action: Action): ChatState
 					};
 				}
 			}
-			const normPath = (s?: string) => (s ?? "").trim().replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
-			let nextTransition = state.transition;
-			if (nextTransition) {
-				const normTarget = normPath(nextTransition.target);
-				const normSessionFile = normPath(action.state.sessionFile);
-				const normConvId = normPath(action.state.conversationId);
-				const normSessionId = normPath(action.state.sessionId);
-				const normSharedOwner = normPath(action.state.sharedConversation?.owner);
-				const stateViewSeq = typeof action.state.viewSeq === "number" ? action.state.viewSeq : undefined;
-				const expectedViewSeq = nextTransition.expectedViewSeq;
-				const viewSeqMatched =
-					typeof expectedViewSeq === "number" && typeof stateViewSeq === "number" && stateViewSeq >= expectedViewSeq;
-
-				if (nextTransition.phase === "done" || nextTransition.phase === "error") {
-					nextTransition = null;
-				} else if (nextTransition.kind === "cwd" && normPath(action.state.cwd) === normTarget) {
-					nextTransition = null;
-				} else if (
-					nextTransition.kind === "session" &&
-					(normSessionFile === normTarget ||
-						normSessionId === normTarget ||
-						normConvId === normTarget ||
-						(normSessionId && (normSessionId.includes(normTarget) || normTarget.includes(normSessionId))) ||
-						(normSessionFile &&
-							(normSessionFile.includes(normTarget) ||
-								normSessionFile.endsWith("/" + normTarget) ||
-								normTarget.endsWith("/" + normSessionFile))))
-				) {
-					nextTransition = null;
-				} else if (
-					nextTransition.kind === "conversation" &&
-					(viewSeqMatched ||
-						(normConvId === normTarget &&
-							(!nextTransition.targetOwner || normSharedOwner === normPath(nextTransition.targetOwner))))
-				) {
-					// 命中目标视图（含 expectedViewSeq 匹配）：保留到 done 由最短可见时长延时清除，保证有明确加载反馈
-					nextTransition =
-						viewSeqMatched || nextTransition.targetOwner ? { ...nextTransition, phase: "done", progress: 100 } : null;
-				} else if (nextTransition.kind === "engine" && normPath(state.engine) === normTarget) {
-					nextTransition = null;
-				} else if (
-					nextTransition.kind === "new_chat" &&
-					(!prevConvId || action.state.conversationId !== prevConvId || action.state.messages.length === 0)
-				) {
-					nextTransition = null;
-				}
-			}
+			const nextTransition = resolveSnapshotTransition(state.transition, prevConvId, state.engine, action.state);
 			const echoReconciled = reconcileOptimisticPromptEchoes(state.optimisticQueue, action.state);
 			const reconciled = reconcileOptimisticQueue(echoReconciled.tracker, echoReconciled.state);
 			const nextNotices = appendDisconnectLossNotice(
@@ -409,10 +317,7 @@ export function reduceSessionAction(state: ChatState, action: Action): ChatState
 				text = prevText + action.delta;
 			}
 
-			const capped =
-				text.length > MAX_LIVE_OUTPUT
-					? `…[${LIVE_OMIT_MARK}:${text.length - MAX_LIVE_OUTPUT}]…\n` + text.slice(text.length - MAX_LIVE_OUTPUT)
-					: text;
+			const capped = capLiveOutput(text);
 			const liveOutputs = new Map(state.liveOutputs);
 			liveOutputs.set(action.toolCallId, {
 				toolName: action.toolName,

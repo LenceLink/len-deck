@@ -5,6 +5,8 @@ import { App } from "./App";
 import { LanguageProvider } from "./i18n";
 import "highlight.js/styles/github-dark.css";
 import "./styles.css";
+import "./styles/code-content.css";
+import "./styles/touch-ui.css";
 import "./styles/quick-ask.css";
 import "./styles/scheduler.css";
 import "./styles/tpl-wizard.css";
