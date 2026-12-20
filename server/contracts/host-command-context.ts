@@ -9,12 +9,36 @@
  * 边界：本文件只放纯类型，零运行时依赖；禁止 import 任何服务模块（agent-service / index / universal / dsh）。
  */
 
-import type { ClientMessage, ServerMessage } from "../protocol.js";
+import type { ClientMessage, PromptAttachment, ServerMessage } from "../protocol.js";
 
 /** 宿主命令所需的最小会话形状：对象身份（工作区命令队列的键）与统一提示通道。 */
 export interface HostCommandSession {
 	/** 统一提示通道：域处理器把失败翻译成用户可读的中英双语提示。 */
 	emitNotice(level: "info" | "warning" | "error", text: string, textEn?: string): void;
+}
+
+/** 工作区命令入队选项（与 `server/workspace-queue.ts` 的 `WorkspaceCommandOptions` 结构一致）。 */
+export interface HostWorkspaceCommandOptions {
+	/** 单条命令超时时间（毫秒）；<= 0 表示不设超时。 */
+	timeoutMs?: number;
+	/** 命令超时或异常时的诊断标签。 */
+	label?: string;
+}
+
+/**
+ * 原生 CLI 粘贴上下文（与 `server/native-cli.ts` 的 `NativeCliPasteContext` 结构兼容）。
+ * 在契约层按结构声明，避免纯类型文件反向 import 服务模块。
+ */
+export interface HostNativeCliPasteContext {
+	clientId: string;
+	dataDir?: string;
+	settings: { chatUploadMaxMb?: number; workspaceUploadMaxMb?: number; folderUploadMaxMb?: number };
+	send: (message: ServerMessage) => void;
+	materializeAttachments?: (
+		attachments: PromptAttachment[],
+		conversationId?: string,
+		pasteText?: string,
+	) => Promise<PromptAttachment[]>;
 }
 
 /**
@@ -34,10 +58,18 @@ export interface HostCommandContext<TSession extends HostCommandSession = HostCo
 	/** 统一提示通道（适配层委托给 `session.emitNotice`，域处理器优先用这个入口）。 */
 	emitNotice(level: "info" | "warning" | "error", text: string, textEn?: string): void;
 	/**
+	 * 原生 CLI 粘贴上下文。仅终端域接线；未接线时为 `undefined`，
+	 * 依赖它的 `terminal_cli_control` / `terminal_cli_paste` 必须按原有语义直接认领返回。
+	 */
+	readonly nativeCliPaste?: HostNativeCliPasteContext;
+	/**
 	 * 工作区命令入队。唯一实现仍是 `server/workspace-queue.ts`（按会话 FIFO），
 	 * 保证「切工作区 → 建会话 → 沙盒切换」的先后语义不因迁域而改变。
 	 */
-	enqueueWorkspaceCommand<T>(run: () => Promise<T> | T): Promise<T>;
+	enqueueWorkspaceCommand<T>(
+		run: (signal: AbortSignal) => Promise<T> | T,
+		options?: HostWorkspaceCommandOptions,
+	): Promise<T>;
 }
 
 /** 宿主命令处理器：认领并处理该消息返回 `true`；与本域无关返回 `false` 交给下一个域。 */

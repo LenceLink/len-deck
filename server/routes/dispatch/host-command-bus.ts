@@ -14,6 +14,8 @@ import type {
 	HostCommandContext,
 	HostCommandHandler,
 	HostCommandSession,
+	HostNativeCliPasteContext,
+	HostWorkspaceCommandOptions,
 } from "../../contracts/host-command-context.js";
 import type { ClientMessage, ServerMessage } from "../../protocol.js";
 import { runWorkspaceCommand } from "../../workspace-queue.js";
@@ -22,6 +24,8 @@ import { runWorkspaceCommand } from "../../workspace-queue.js";
 export interface HostCommandBusOptions {
 	/** 域回包通道；只有需要主动回包的域才接线，未接线时上下文里的 `send` 保持 `undefined`。 */
 	send?: (message: ServerMessage) => void;
+	/** 终端域原生 CLI 粘贴上下文；未接线时上下文里的 `nativeCliPaste` 保持 `undefined`。 */
+	nativeCliPaste?: HostNativeCliPasteContext;
 }
 
 /**
@@ -32,12 +36,16 @@ export function buildHostCommandContext<TSession extends HostCommandSession>(
 	session: TSession,
 	options: HostCommandBusOptions = {},
 ): HostCommandContext<TSession> {
-	const { send } = options;
+	const { send, nativeCliPaste } = options;
 	return {
 		session,
 		...(send ? { send } : {}),
+		...(nativeCliPaste ? { nativeCliPaste } : {}),
+		// 惰性委托：部分测试假体只实现单个切片方法，未触达提示通道时不得读取 emitNotice。
 		emitNotice: (level, text, textEn) => session.emitNotice(level, text, textEn),
-		enqueueWorkspaceCommand: <T>(run: () => Promise<T> | T) => runWorkspaceCommand(session, run),
+		// 透传队列选项（label / timeoutMs），保证 set_cwd 等命令的 180s 超时语义不因迁域丢失。
+		enqueueWorkspaceCommand: <T>(run: (signal: AbortSignal) => Promise<T> | T, opts?: HostWorkspaceCommandOptions) =>
+			runWorkspaceCommand(session, run, opts),
 	};
 }
 

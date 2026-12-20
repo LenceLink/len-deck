@@ -1,16 +1,25 @@
-/** 终端 / 原生 CLI 域消息处理。 */
-import type { ClientMessage } from "../../protocol.js";
-import type { DispatchSession } from "../../engine-service.js";
-import { getGlobalRemoteSshService, isRemoteWorkspaceUri, type RemoteSshService } from "../../remote-ssh-service.js";
+/** 终端 / 原生 CLI 域消息处理（架构重构 10.2b：宿主命令总线）。 */
+import type {
+	HostCommandContext,
+	HostCommandHandler,
+	HostCommandSession,
+} from "../../contracts/host-command-context.js";
+import type { DispatchSession, TerminalSession } from "../../engine-service.js";
 import { prepareRemoteNativeCliPaste } from "../../native-cli-remote-files.js";
 import { remoteNativeCliCleanupQueue } from "../../native-cli-remote-cleanup.js";
 import { prepareNativeCliPaste, type NativeCliPasteContext } from "../../native-cli.js";
+import type { ClientMessage } from "../../protocol.js";
+import { getGlobalRemoteSshService, isRemoteWorkspaceUri, type RemoteSshService } from "../../remote-ssh-service.js";
+import { buildHostCommandContext, dispatchHostCommand } from "./host-command-bus.js";
 
-export function handleTerminalMessage(
-	msg: ClientMessage,
-	cs: DispatchSession,
-	context?: NativeCliPasteContext,
-): boolean {
+/** 终端域会话切片：只声明本域真正用到的能力。 */
+export type TerminalCommandSession = TerminalSession & HostCommandSession;
+/** 终端域宿主命令上下文。 */
+export type TerminalCommandContext = HostCommandContext<TerminalCommandSession>;
+
+/** 处理终端 / 原生 CLI 域命令：认领返回 `true`，与本域无关返回 `false`。 */
+export function handleTerminalCommand(msg: ClientMessage, ctx: TerminalCommandContext): boolean {
+	const cs = ctx.session;
 	switch (msg.type) {
 		case "terminal_attach": {
 			const tm = cs.findTerminalManager
@@ -30,7 +39,8 @@ export function handleTerminalMessage(
 				!isAgentBash &&
 				(!msg.conversationId || cli?.terminalId !== msg.terminalId)
 			) {
-				context?.send({
+				// 与原实现一致：只有接线了粘贴上下文（即带 send）时才提示，未接线不伪造回包。
+				ctx.nativeCliPaste?.send({
 					type: "notice",
 					level: "error",
 					text: "CLI 终端不属于该对话",
@@ -65,7 +75,8 @@ export function handleTerminalMessage(
 			return true;
 		}
 		case "terminal_cli_control": {
-			if (!context) return true;
+			const pasteCtx = ctx.nativeCliPaste;
+			if (!pasteCtx) return true;
 			void (async () => {
 				try {
 					if (
@@ -85,7 +96,7 @@ export function handleTerminalMessage(
 					if (!cli || cli.terminalId !== msg.terminalId || !cs.controlNativeCli)
 						throw new Error("CLI terminal does not belong to this conversation");
 					await cs.controlNativeCli(msg.conversationId, msg.terminalId, msg.action);
-					context.send({
+					pasteCtx.send({
 						type: "terminal_cli_control_result",
 						requestId: msg.requestId,
 						terminalId: msg.terminalId,
@@ -93,7 +104,7 @@ export function handleTerminalMessage(
 						ok: true,
 					});
 				} catch (error) {
-					context.send({
+					pasteCtx.send({
 						type: "terminal_cli_control_result",
 						requestId: msg.requestId,
 						terminalId: msg.terminalId,
@@ -106,7 +117,8 @@ export function handleTerminalMessage(
 			return true;
 		}
 		case "terminal_cli_paste": {
-			if (!context) return true;
+			const pasteCtx = ctx.nativeCliPaste;
+			if (!pasteCtx) return true;
 			void (async () => {
 				let cleanup: (() => Promise<void>) | undefined;
 				let cleanupRetained = false;
@@ -131,10 +143,10 @@ export function handleTerminalMessage(
 					if (!target) throw new Error("Native CLI terminal not found or its process has exited");
 					if (msg.attachments !== undefined && (!Array.isArray(msg.attachments) || msg.attachments.length > 32))
 						throw new Error("Invalid native CLI attachments (max 32)");
-					if (context.materializeAttachments && !captured)
+					if (pasteCtx.materializeAttachments && !captured)
 						throw new Error("Native CLI process identity cannot be captured");
-					const attachments = context.materializeAttachments
-						? await context.materializeAttachments(msg.attachments ?? [], msg.conversationId, msg.data)
+					const attachments = pasteCtx.materializeAttachments
+						? await pasteCtx.materializeAttachments(msg.attachments ?? [], msg.conversationId, msg.data)
 						: msg.attachments;
 					if (captured?.signal?.aborted)
 						throw new Error("Native CLI terminal exited or was restarted before this prompt was ready");
@@ -147,9 +159,9 @@ export function handleTerminalMessage(
 						const prepared = await prepareRemoteNativeCliPaste(
 							{
 								cwd: target.cwd,
-								clientId: context.clientId,
-								dataDir: context.dataDir,
-								settings: context.settings,
+								clientId: pasteCtx.clientId,
+								dataDir: pasteCtx.dataDir,
+								settings: pasteCtx.settings,
 								service,
 								signal: captured.signal,
 								onCleanupFailure: (paths) => remoteNativeCliCleanupQueue.enqueue(service, target.cwd, paths),
@@ -166,7 +178,7 @@ export function handleTerminalMessage(
 								remoteNativeCliCleanupQueue.enqueue(service, target.cwd, prepared.paths);
 							}
 						};
-					} else text = prepareNativeCliPaste(msg.data, attachments, target.cwd, context);
+					} else text = prepareNativeCliPaste(msg.data, attachments, target.cwd, pasteCtx);
 					if (cleanup) {
 						cleanupRetained = captured!.retainCleanup!(cleanup, stagedPaths);
 						if (!cleanupRetained) throw new Error("Native CLI exited before uploaded references could be retained");
@@ -176,7 +188,7 @@ export function handleTerminalMessage(
 						cleanupRetained = false;
 						throw new Error("Native CLI terminal exited or was restarted before this prompt was ready");
 					}
-					context.send({
+					pasteCtx.send({
 						type: "terminal_cli_paste_result",
 						requestId: msg.requestId,
 						terminalId: msg.terminalId,
@@ -186,7 +198,7 @@ export function handleTerminalMessage(
 					const paths = (err as { paths?: unknown }).paths;
 					if (remoteService && remoteCwd && Array.isArray(paths) && paths.every((path) => typeof path === "string"))
 						remoteNativeCliCleanupQueue.enqueue(remoteService, remoteCwd, paths);
-					context.send({
+					pasteCtx.send({
 						type: "terminal_cli_paste_result",
 						requestId: msg.requestId,
 						terminalId: msg.terminalId,
@@ -235,4 +247,24 @@ export function handleTerminalMessage(
 		default:
 			return false;
 	}
+}
+
+/** 终端域处理器注册表（宿主命令总线按序尝试）。 */
+export const TERMINAL_HOST_COMMAND_HANDLERS: readonly HostCommandHandler<TerminalCommandSession>[] = [
+	handleTerminalCommand,
+];
+
+/** 兼容包装：保留原签名，内部统一走宿主命令总线派发（原生 CLI 粘贴上下文经总线透传）。 */
+export function handleTerminalMessage(
+	msg: ClientMessage,
+	cs: DispatchSession,
+	context?: NativeCliPasteContext,
+): boolean {
+	return dispatchHostCommand(
+		msg,
+		buildHostCommandContext(cs, {
+			...(context ? { send: context.send, nativeCliPaste: context } : {}),
+		}),
+		TERMINAL_HOST_COMMAND_HANDLERS,
+	);
 }

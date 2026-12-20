@@ -1,8 +1,29 @@
-/** 设置 / 预设 / DSH 配置域消息处理。 */
+/** 设置 / 预设 / DSH 配置域消息处理（架构重构 10.2b：宿主命令总线）。 */
+import type {
+	HostCommandContext,
+	HostCommandHandler,
+	HostCommandSession,
+} from "../../contracts/host-command-context.js";
+import type { SettingsPluginSession } from "../../contracts/session-slices.js";
+import type { DispatchSession, TerminalSession } from "../../engine-service.js";
 import type { ClientMessage, ServerMessage } from "../../protocol.js";
-import type { DispatchSession } from "../../engine-service.js";
+import { buildHostCommandContext, dispatchHostCommand } from "./host-command-bus.js";
 
-export function handlePresetAndDshMessage(msg: ClientMessage, cs: DispatchSession): boolean {
+/** 预设 / 审批 / DSH 域会话切片。 */
+export type PresetAndDshCommandSession = SettingsPluginSession & HostCommandSession;
+/** 预设 / 审批 / DSH 域宿主命令上下文。 */
+export type PresetAndDshCommandContext = HostCommandContext<PresetAndDshCommandSession>;
+
+/** 设置域会话切片：设置与插件能力 + 终端域的命令列表能力。 */
+export type SettingsCommandSession = SettingsPluginSession &
+	Pick<TerminalSession, "listCommands" | "saveCommands"> &
+	HostCommandSession;
+/** 设置域宿主命令上下文。 */
+export type SettingsCommandContext = HostCommandContext<SettingsCommandSession>;
+
+/** 处理预设 / 审批 / DSH 域命令：认领返回 `true`，与本域无关返回 `false`。 */
+export function handlePresetAndDshCommand(msg: ClientMessage, ctx: PresetAndDshCommandContext): boolean {
+	const cs = ctx.session;
 	switch (msg.type) {
 		case "dsh_patches_list":
 			void cs.listDshPatches?.();
@@ -87,11 +108,20 @@ export function handlePresetAndDshMessage(msg: ClientMessage, cs: DispatchSessio
 	}
 }
 
-export function handleSettingsMessage(
-	msg: ClientMessage,
-	cs: DispatchSession,
-	send?: (message: ServerMessage) => void,
-): boolean {
+/** 预设 / 审批 / DSH 域处理器注册表（宿主命令总线按序尝试）。 */
+export const PRESET_AND_DSH_HOST_COMMAND_HANDLERS: readonly HostCommandHandler<PresetAndDshCommandSession>[] = [
+	handlePresetAndDshCommand,
+];
+
+/** 兼容包装：保留原签名，内部统一走宿主命令总线派发。 */
+export function handlePresetAndDshMessage(msg: ClientMessage, cs: DispatchSession): boolean {
+	return dispatchHostCommand(msg, buildHostCommandContext(cs), PRESET_AND_DSH_HOST_COMMAND_HANDLERS);
+}
+
+/** 处理设置域命令：认领返回 `true`，与本域无关返回 `false`。 */
+export function handleSettingsCommand(msg: ClientMessage, ctx: SettingsCommandContext): boolean {
+	const cs = ctx.session;
+	const send = ctx.send;
 	switch (msg.type) {
 		case "list_commands":
 			void cs.listCommands();
@@ -274,4 +304,18 @@ export function handleSettingsMessage(
 		default:
 			return false;
 	}
+}
+
+/** 设置域处理器注册表（宿主命令总线按序尝试）。 */
+export const SETTINGS_HOST_COMMAND_HANDLERS: readonly HostCommandHandler<SettingsCommandSession>[] = [
+	handleSettingsCommand,
+];
+
+/** 兼容包装：保留原签名，内部统一走宿主命令总线派发。 */
+export function handleSettingsMessage(
+	msg: ClientMessage,
+	cs: DispatchSession,
+	send?: (message: ServerMessage) => void,
+): boolean {
+	return dispatchHostCommand(msg, buildHostCommandContext(cs, send ? { send } : {}), SETTINGS_HOST_COMMAND_HANDLERS);
 }

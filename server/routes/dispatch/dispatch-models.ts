@@ -1,8 +1,23 @@
-/** 模型与 Provider 配置域消息处理。 */
-import type { ClientMessage } from "../../protocol.js";
+/** 模型与 Provider 配置域消息处理（架构重构 10.2b：宿主命令总线）。 */
+import type {
+	HostCommandContext,
+	HostCommandHandler,
+	HostCommandSession,
+} from "../../contracts/host-command-context.js";
+import type { ModelProviderSession } from "../../contracts/session-slices.js";
 import type { DispatchSession } from "../../engine-service.js";
+import type { ClientMessage } from "../../protocol.js";
+import { buildHostCommandContext, dispatchHostCommand } from "./host-command-bus.js";
 
-export function handleModelAndProviderMessage(msg: ClientMessage, cs: DispatchSession): boolean {
+/** 模型与 Provider 域会话切片：只声明本域真正用到的能力。 */
+export type ModelProviderCommandSession = ModelProviderSession & HostCommandSession;
+
+/** 模型与 Provider 域宿主命令上下文。 */
+export type ModelProviderCommandContext = HostCommandContext<ModelProviderCommandSession>;
+
+/** 处理模型与 Provider 域命令：认领返回 `true`，与本域无关返回 `false`。 */
+export function handleModelProviderCommand(msg: ClientMessage, ctx: ModelProviderCommandContext): boolean {
+	const cs = ctx.session;
 	switch (msg.type) {
 		case "list_models":
 			void cs.listModels();
@@ -100,4 +115,14 @@ export function handleModelAndProviderMessage(msg: ClientMessage, cs: DispatchSe
 		default:
 			return false;
 	}
+}
+
+/** 模型与 Provider 域处理器注册表（宿主命令总线按序尝试）。 */
+export const MODEL_PROVIDER_HOST_COMMAND_HANDLERS: readonly HostCommandHandler<ModelProviderCommandSession>[] = [
+	handleModelProviderCommand,
+];
+
+/** 兼容包装：保留原签名，内部统一走宿主命令总线派发。 */
+export function handleModelAndProviderMessage(msg: ClientMessage, cs: DispatchSession): boolean {
+	return dispatchHostCommand(msg, buildHostCommandContext(cs), MODEL_PROVIDER_HOST_COMMAND_HANDLERS);
 }

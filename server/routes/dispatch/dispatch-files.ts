@@ -1,14 +1,35 @@
-/** 文件 / SCM / 后台服务域消息处理。 */
+/** 文件 / SCM / 后台服务域消息处理（架构重构 10.2b：宿主命令总线）。 */
+import type {
+	HostCommandContext,
+	HostCommandHandler,
+	HostCommandSession,
+} from "../../contracts/host-command-context.js";
+import type { CoreSession, FileSession, SandboxSession } from "../../contracts/session-slices.js";
+import type { DispatchSession, TerminalSession } from "../../engine-service.js";
 import type { ClientMessage, ServerMessage } from "../../protocol.js";
-import type { DispatchSession } from "../../engine-service.js";
-import { runWorkspaceCommand } from "../../workspace-queue.js";
-import { buildHostCommandContext, dispatchHostCommand } from "./host-command-bus.js";
 import { SANDBOX_HOST_COMMAND_HANDLERS } from "./dispatch-sandbox.js";
+import { buildHostCommandContext, dispatchHostCommand } from "./host-command-bus.js";
 
-export function handleFileMessage(msg: ClientMessage, cs: DispatchSession): boolean {
-	// 沙盒域已迁到宿主命令总线（架构重构 10.2b 单域试点）：这里只做一次会话适配 + 派发，
-	// 命中即返回，未命中继续走下面的文件域分支，派发顺序与抽离前一致。
-	if (dispatchHostCommand(msg, buildHostCommandContext(cs), SANDBOX_HOST_COMMAND_HANDLERS)) return true;
+/** 文件域会话切片：只声明本域真正用到的能力。 */
+export type FileCommandSession = FileSession & Pick<CoreSession, "setCwd" | "setWorkspaceRoots"> & HostCommandSession;
+/** 文件域宿主命令上下文。 */
+export type FileCommandContext = HostCommandContext<FileCommandSession>;
+
+/** SCM 与工作树域会话切片。 */
+export type ScmCommandSession = Pick<FileSession, "scmQuery" | "scmGenCommitMessage"> &
+	SandboxSession &
+	HostCommandSession;
+/** SCM 与工作树域宿主命令上下文。 */
+export type ScmCommandContext = HostCommandContext<ScmCommandSession>;
+
+/** 后台服务域会话切片。 */
+export type BgServerCommandSession = TerminalSession & HostCommandSession;
+/** 后台服务域宿主命令上下文。 */
+export type BgServerCommandContext = HostCommandContext<BgServerCommandSession>;
+
+/** 处理文件域命令：认领返回 `true`，与本域无关返回 `false`。 */
+export function handleFileCommand(msg: ClientMessage, ctx: FileCommandContext): boolean {
+	const cs = ctx.session;
 	switch (msg.type) {
 		case "list_files":
 			void cs.listFiles(msg.path);
@@ -57,60 +78,68 @@ export function handleFileMessage(msg: ClientMessage, cs: DispatchSession): bool
 		case "make_dir":
 			// 新建目录并设为工作区 = 一次工作区绑定，入队保持与后续建会话/切会话的先后顺序。
 			if (msg.setAsCwd === true) {
-				void runWorkspaceCommand(
-					cs,
-					async () => {
-						await cs.makeDir(msg.path, true);
-					},
-					{ label: "make_dir" },
-				).catch((err) => {
-					cs.emitNotice(
-						"error",
-						`创建目录失败：${(err as Error).message}`,
-						`Failed to create directory: ${(err as Error).message}`,
-					);
-				});
+				void ctx
+					.enqueueWorkspaceCommand(
+						async () => {
+							await cs.makeDir(msg.path, true);
+						},
+						{ label: "make_dir" },
+					)
+					.catch((err) => {
+						ctx.emitNotice(
+							"error",
+							`创建目录失败：${(err as Error).message}`,
+							`Failed to create directory: ${(err as Error).message}`,
+						);
+					});
 			} else void cs.makeDir(msg.path, false);
 			return true;
 		case "set_cwd":
 			// 入队（见 workspace-queue）：后续工作区命令（建会话 / 切会话）会等它落定，不会拿旧 cwd 开工。
 			// DSH / 跨引擎切目录可能伴随底层 runtime 重启，超时放宽到 180s 避免被默认 60s 误杀。
-			void runWorkspaceCommand(
-				cs,
-				async () => {
-					await cs.setCwd(msg.path);
-				},
-				{ label: "set_cwd", timeoutMs: 180_000 },
-			).catch((err) => {
-				cs.emitNotice(
-					"error",
-					`切换工作目录失败：${(err as Error).message}`,
-					`Failed to switch workspace: ${(err as Error).message}`,
-				);
-			});
+			void ctx
+				.enqueueWorkspaceCommand(
+					async () => {
+						await cs.setCwd(msg.path);
+					},
+					{ label: "set_cwd", timeoutMs: 180_000 },
+				)
+				.catch((err) => {
+					ctx.emitNotice(
+						"error",
+						`切换工作目录失败：${(err as Error).message}`,
+						`Failed to switch workspace: ${(err as Error).message}`,
+					);
+				});
 			return true;
 		case "set_workspace_roots":
 			// 纳入工作区命令队列，确保在 set_cwd 落定后再针对目标工作目录保存额外根目录
-			void runWorkspaceCommand(
-				cs,
-				async () => {
-					await cs.setWorkspaceRoots(msg.roots);
-				},
-				{ label: "set_workspace_roots" },
-			).catch((err) => {
-				cs.emitNotice(
-					"error",
-					`设置额外工作区根失败：${(err as Error).message}`,
-					`Failed to set workspace roots: ${(err as Error).message}`,
-				);
-			});
+			void ctx
+				.enqueueWorkspaceCommand(
+					async () => {
+						await cs.setWorkspaceRoots(msg.roots);
+					},
+					{ label: "set_workspace_roots" },
+				)
+				.catch((err) => {
+					ctx.emitNotice(
+						"error",
+						`设置额外工作区根失败：${(err as Error).message}`,
+						`Failed to set workspace roots: ${(err as Error).message}`,
+					);
+				});
 			return true;
 		default:
 			return false;
 	}
 }
 
-export function handleScmMessage(msg: ClientMessage, cs: DispatchSession, send: (msg: ServerMessage) => void): boolean {
+/** 文件域处理器注册表（宿主命令总线按序尝试）。 */
+export const FILE_HOST_COMMAND_HANDLERS: readonly HostCommandHandler<FileCommandSession>[] = [handleFileCommand];
+
+/** 处理 SCM 与工作树域命令：认领返回 `true`，与本域无关返回 `false`。 */
+export function handleScmCommand(msg: ClientMessage, ctx: ScmCommandContext): boolean {
+	const cs = ctx.session;
 	switch (msg.type) {
 		case "scm_status":
 			void cs.scmQuery("status", msg.reqId);
@@ -128,7 +157,8 @@ export function handleScmMessage(msg: ClientMessage, cs: DispatchSession, send: 
 			if (typeof cs.scmGenCommitMessage === "function") {
 				void cs.scmGenCommitMessage(msg.reqId);
 			} else {
-				send({
+				// 未接线 send 时不伪造回包；接线时按原格式回执失败结果。
+				ctx.send?.({
 					type: "scm_data",
 					reqId: msg.reqId,
 					kind: "commitmsg",
@@ -151,7 +181,12 @@ export function handleScmMessage(msg: ClientMessage, cs: DispatchSession, send: 
 	}
 }
 
-export function handleBgServerMessage(msg: ClientMessage, cs: DispatchSession): boolean {
+/** SCM 与工作树域处理器注册表（宿主命令总线按序尝试）。 */
+export const SCM_HOST_COMMAND_HANDLERS: readonly HostCommandHandler<ScmCommandSession>[] = [handleScmCommand];
+
+/** 处理后台服务域命令：认领返回 `true`，与本域无关返回 `false`。 */
+export function handleBgServerCommand(msg: ClientMessage, ctx: BgServerCommandContext): boolean {
+	const cs = ctx.session;
 	switch (msg.type) {
 		case "kill_background_server":
 			void cs.killBackgroundServer(msg.port, msg.taskId);
@@ -180,4 +215,29 @@ export function handleBgServerMessage(msg: ClientMessage, cs: DispatchSession): 
 		default:
 			return false;
 	}
+}
+
+/** 后台服务域处理器注册表（宿主命令总线按序尝试）。 */
+export const BG_SERVER_HOST_COMMAND_HANDLERS: readonly HostCommandHandler<BgServerCommandSession>[] = [
+	handleBgServerCommand,
+];
+
+/**
+ * 兼容包装：保留原签名，内部统一走宿主命令总线派发。
+ * 先派发沙盒域再派发文件域，保持与抽离前一致的认领顺序。
+ */
+export function handleFileMessage(msg: ClientMessage, cs: DispatchSession): boolean {
+	const ctx = buildHostCommandContext(cs);
+	if (dispatchHostCommand(msg, ctx, SANDBOX_HOST_COMMAND_HANDLERS)) return true;
+	return dispatchHostCommand(msg, ctx, FILE_HOST_COMMAND_HANDLERS);
+}
+
+/** 兼容包装：保留原签名，内部统一走宿主命令总线派发。 */
+export function handleScmMessage(msg: ClientMessage, cs: DispatchSession, send: (msg: ServerMessage) => void): boolean {
+	return dispatchHostCommand(msg, buildHostCommandContext(cs, { send }), SCM_HOST_COMMAND_HANDLERS);
+}
+
+/** 兼容包装：保留原签名，内部统一走宿主命令总线派发。 */
+export function handleBgServerMessage(msg: ClientMessage, cs: DispatchSession): boolean {
+	return dispatchHostCommand(msg, buildHostCommandContext(cs), BG_SERVER_HOST_COMMAND_HANDLERS);
 }
