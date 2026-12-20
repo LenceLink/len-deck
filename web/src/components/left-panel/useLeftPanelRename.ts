@@ -22,6 +22,15 @@ export function useLeftPanelRename({ sessions, projectSessions, conversations, p
 	const [renameOverrides, setRenameOverrides] = useState<Record<string, string>>({});
 	const renameActiveRef = useRef<string | null>(null);
 	renameActiveRef.current = renaming;
+	const renameTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
+
+	useEffect(() => {
+		const timers = renameTimersRef.current;
+		return () => {
+			for (const timer of timers) clearTimeout(timer);
+			timers.clear();
+		};
+	}, []);
 
 	const cancelRename = () => {
 		renameActiveRef.current = null;
@@ -45,7 +54,8 @@ export function useLeftPanelRename({ sessions, projectSessions, conversations, p
 		if (!name || name === currentTitle) return;
 		panelSend({ ...msg, name });
 		setRenameOverrides((prev) => ({ ...prev, [overrideKey]: name }));
-		setTimeout(() => {
+		const timer = setTimeout(() => {
+			renameTimersRef.current.delete(timer);
 			setRenameOverrides((prev) => {
 				if (prev[overrideKey] !== name) return prev;
 				const next = { ...prev };
@@ -53,6 +63,7 @@ export function useLeftPanelRename({ sessions, projectSessions, conversations, p
 				return next;
 			});
 		}, 10_000);
+		renameTimersRef.current.add(timer);
 	};
 
 	useEffect(() => {

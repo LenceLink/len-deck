@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useReducer, useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef } from "react";
 import { defaultHiddenEngines } from "../../shared/hidden-engines";
 
 import {
@@ -795,31 +795,31 @@ export function useChat() {
 		syncMessagesFromState(chat.state);
 	}, [chat.state]);
 
-	const chatApi = useRef({
-		chat,
-		send,
-		pushNotice,
-		dismissNotice,
-		terminal: {
+	// 固定 terminal 动作集合引用，避免下游 useCallback/useMemo（如 createShell → chatActions）逐帧失效
+	const terminal = useMemo(
+		() => ({
 			create: terminalCreate,
 			close: terminalClose,
 			register: terminalRegister,
 			restart: terminalRestart,
 			select: terminalSelect,
-		},
+		}),
+		[terminalCreate, terminalClose, terminalRegister, terminalRestart, terminalSelect],
+	);
+
+	const chatApi = useRef({
+		chat,
+		send,
+		pushNotice,
+		dismissNotice,
+		terminal,
 	});
 	chatApi.current = {
 		chat,
 		send,
 		pushNotice,
 		dismissNotice,
-		terminal: {
-			create: terminalCreate,
-			close: terminalClose,
-			register: terminalRegister,
-			restart: terminalRestart,
-			select: terminalSelect,
-		},
+		terminal,
 	};
 	return chatApi.current;
 }

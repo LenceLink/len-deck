@@ -1,4 +1,5 @@
 import { createContext, useContext, type ReactNode } from "react";
+import type { AppSendContext } from "./app-globals";
 import type { ClientMessage } from "./types";
 import type { UiSlotEntry } from "./ui-slots";
 import type { UiSlotActionTarget } from "./hooks/useAppUiSlots";
@@ -11,10 +12,10 @@ import type { UiSlotActionTarget } from "./hooks/useAppUiSlots";
  */
 export interface ChatActions {
 	/** 发送一条客户端消息 */
-	send: (msg: ClientMessage, context?: any) => boolean | void | Promise<void>;
+	send: (msg: ClientMessage, context?: AppSendContext) => boolean | void | Promise<void>;
 	/** UI 槽位动作统一出口 */
 	onUiAction: (item: UiSlotEntry, value?: string, target?: UiSlotActionTarget) => void;
-	/** 打开设置弹窗（可指定初始分区） */
+	/** 打开设置弹窗（当前 SettingsInitialSection 仅支持 "plugins" | undefined，其余值归默认分区） */
 	onOpenSettings: (section?: string) => void;
 	/** 打开插件管理 */
 	onManagePlugins: () => void;

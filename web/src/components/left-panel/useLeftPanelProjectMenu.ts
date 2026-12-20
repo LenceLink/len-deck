@@ -160,7 +160,8 @@ export function useLeftPanelProjectMenu({
 						return;
 					}
 					if (entry.id === "host:project-copy-path") {
-						navigator.clipboard?.writeText(project.path).catch(() => {});
+						// 剪贴板在无权限/非安全上下文下可能拒绝，属预期静默降级
+						navigator.clipboard?.writeText(project.path).catch(() => undefined);
 						return;
 					}
 					if (entry.id === "host:project-remove") {
@@ -174,7 +175,17 @@ export function useLeftPanelProjectMenu({
 				},
 			});
 		},
-		[cwd, expandedProjects, moveProject, panelSend, stableProjects, t, toggleProjectExpand, uiContextProject],
+		[
+			cwd,
+			expandedProjects,
+			markProjectDismissed,
+			moveProject,
+			panelSend,
+			stableProjects,
+			t,
+			toggleProjectExpand,
+			uiContextProject,
+		],
 	);
 
 	const openProjectMenu = useCallback(

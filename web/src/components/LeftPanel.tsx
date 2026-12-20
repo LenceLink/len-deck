@@ -46,13 +46,7 @@ import type { HistoryRunningInfo, RowConv } from "./left-panel/left-panel-types"
 import { HalfRingSpinner } from "./HalfRingSpinner";
 import { focusComposer } from "../composer-bridge";
 import { SessionIdentityIndex, sessionLookupKeys } from "../session-identity";
-import {
-	clearCachedProject,
-	clearLastCwdIfMatches,
-	isSessionMatchingProject,
-	normalizeSessionPathKey,
-	readCachedSessions,
-} from "../chat/chat-storage";
+import { clearCachedProject, clearLastCwdIfMatches, normalizeSessionPathKey } from "../chat/chat-storage";
 import type { WorkspaceTransitionState } from "../chat/chat-types";
 
 interface LeftPanelProps {

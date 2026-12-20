@@ -4,7 +4,7 @@ import { normalizeSessionPathKey } from "../../chat/chat-storage";
 import { conversationOrder, conversationOrderScope } from "../../conversation-order";
 import { planLeftSections, withDeviceGroupSection, type LpSectionKey } from "../../left-sections";
 import { applySashDrag } from "../../panel-sash";
-import type { ProjectSummary, SessionSummary } from "../../types";
+import type { ProjectSummary } from "../../types";
 import type { UiSlotEntry } from "../../ui-slots";
 import { LP_COLLAPSED_HEADER_PX, LP_MIN_SECTION_PX, type LpWeights } from "./left-panel-utils";
 
@@ -60,8 +60,8 @@ export function useLeftPanelSectionLayout({
 	initialRequestedRef,
 	requestSessions,
 }: UseLeftPanelSectionLayoutParams) {
-	const sectionPlan = withDeviceGroupSection(planLeftSections(uiSections));
-	const shownPlan = sectionPlan.filter((p) => p.shown);
+	const sectionPlan = useMemo(() => withDeviceGroupSection(planLeftSections(uiSections)), [uiSections]);
+	const shownPlan = useMemo(() => sectionPlan.filter((p) => p.shown), [sectionPlan]);
 	const hasGroupsSection = shownPlan.some((p) => p.key === "groups");
 
 	// 智能体 / 群组块住在「项目」分区里（三者都是可点开的对象），只有项目分区被 uiSections

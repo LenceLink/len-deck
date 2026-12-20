@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
@@ -7,21 +7,39 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const LEFT_PANEL_DIR = join(ROOT, "web/src/components/left-panel");
 const LEFT_PANEL_FILE = join(ROOT, "web/src/components/LeftPanel.tsx");
 
+function collectTsFiles(dir: string): string[] {
+	const out: string[] = [];
+	for (const entry of readdirSync(dir, { withFileTypes: true })) {
+		const full = join(dir, entry.name);
+		if (entry.isDirectory()) {
+			out.push(...collectTsFiles(full));
+		} else if (/\.(ts|tsx)$/.test(entry.name) && !entry.name.endsWith(".d.ts")) {
+			out.push(full);
+		}
+	}
+	return out;
+}
+
 describe("LeftPanel 拆解边界守卫", () => {
 	it("LeftPanel.tsx 不超过 1500 行", () => {
-		const lines = readFileSync(LEFT_PANEL_FILE, "utf8").split("\n").length;
+		const lines = readFileSync(LEFT_PANEL_FILE, "utf8").trimEnd().split("\n").length;
 		expect(lines).toBeLessThanOrEqual(1500);
 	});
 
 	it("left-panel/ 下每个模块不超过 600 行且不反向引用顶层巨型组件", () => {
-		const files = readdirSync(LEFT_PANEL_DIR).filter((name) => /\.(ts|tsx)$/.test(name) && !name.endsWith(".d.ts"));
+		const files = collectTsFiles(LEFT_PANEL_DIR);
 		expect(files.length).toBeGreaterThan(0);
 		const violations: string[] = [];
-		for (const name of files) {
-			const src = readFileSync(join(LEFT_PANEL_DIR, name), "utf8");
-			const lines = src.split("\n").length;
+		for (const full of files) {
+			const name = relative(LEFT_PANEL_DIR, full);
+			const src = readFileSync(full, "utf8");
+			const lines = src.trimEnd().split("\n").length;
 			if (lines > 600) violations.push(`${name}: ${lines} 行`);
-			if (/from\s+["'](?:\.\.\/)+(?:App|use-chat|components\/LeftPanel|LeftPanel)(?:\.js)?["']/.test(src)) {
+			if (
+				/(?:from\s+|import\s*\(\s*|require\s*\(\s*)["'](?:\.\.\/)+(?:App|use-chat|components\/LeftPanel|LeftPanel)(?:\.[jt]sx?)?["']/.test(
+					src,
+				)
+			) {
 				violations.push(`${name}: 反向引用顶层入口`);
 			}
 		}
