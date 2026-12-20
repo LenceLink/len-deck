@@ -52,7 +52,7 @@ const LEGACY_FRONTEND_LINE_BASELINE: Record<string, number> = {
 	"web/src/components/GroupIntegration.tsx": 853,
 	"web/src/components/GroupWebhooks.tsx": 870,
 	"web/src/components/InstalledPluginsPanel.tsx": 626,
-	"web/src/components/LeftPanel.tsx": 2232,
+	"web/src/components/LeftPanel.tsx": 1350,
 	"web/src/components/LocalBots.tsx": 697,
 	"web/src/components/McpServersPanel.tsx": 1170,
 	"web/src/components/Message.tsx": 1566,
@@ -82,12 +82,12 @@ const LEGACY_FRONTEND_LINE_BASELINE: Record<string, number> = {
 };
 
 /** 单文件全局样式表行数冻结基线（精确零缓冲，只降不升；新增样式一律落到 web/src/styles/<domain>.css） */
-const STYLES_CSS_LINE_BASELINE = 26680;
+const STYLES_CSS_LINE_BASELINE = 26620;
 
 /** 尚未拆完的存量超标后端核心文件行数基线（只降不升，每完成一个 4.x 子步同步下调） */
 const LEGACY_SERVER_LINE_BASELINE: Record<string, number> = {
 	"server/agent-service.ts": 17280,
-	"server/universal/universal-session.ts": 8280,
+	"server/universal/universal-session.ts": 7250,
 	"server/dsh/dsh-agent-service.ts": 5200,
 	"server/index.ts": 1180,
 	"server/agent-service-daemon.ts": 1487,

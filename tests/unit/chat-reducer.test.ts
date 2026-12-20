@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from "vitest";
 import { reducer, writeLocalUiLayout } from "../../web/src/chat/chat-reducer.js";
+import { createOptimisticQueueTracker, recordOptimisticQueueAdd } from "../../web/src/optimistic-queue.js";
 
 function baseState(): any {
 	return {
@@ -12,6 +13,7 @@ function baseState(): any {
 		files: [],
 		fileChanged: null,
 		fileContent: null,
+		optimisticQueue: createOptimisticQueueTracker(),
 	};
 }
 
@@ -32,6 +34,27 @@ describe("chat-reducer", () => {
 		expect(closed.terminals).toEqual([]);
 		expect(closed.hostMetrics).toBeNull();
 		expect(closed.latencyMs).toBeNull();
+	});
+
+	it("status closed 为未确认的乐观排队项标记 disconnectedAt", () => {
+		const recorded = recordOptimisticQueueAdd(
+			createOptimisticQueueTracker(),
+			{
+				isStreaming: true,
+				delegateMode: false,
+				conversationId: "conv-1",
+				queue: { steering: [], followUp: [] },
+				messages: [],
+			} as any,
+			{ text: "hello", now: 1000 },
+		);
+		expect(recorded.tracker.adds).toHaveLength(1);
+		const closed = reducer({ ...baseState(), status: "open", optimisticQueue: recorded.tracker }, {
+			type: "status",
+			status: "closed",
+		} as any);
+		expect(closed.optimisticQueue.adds).toHaveLength(1);
+		expect(typeof closed.optimisticQueue.adds[0].disconnectedAt).toBe("number");
 	});
 
 	it("domain action 更新对应字段", () => {
