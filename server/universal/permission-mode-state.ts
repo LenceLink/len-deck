@@ -33,10 +33,13 @@ export function resolveNewChatPermissionMode(ctx: PermissionModeStateContext): s
 	if (options.length === 0) return undefined;
 	const savedNewChat = ctx.stateStore?.getNewChatPermissionMode?.(ctx.engine);
 	if (savedNewChat && options.includes(savedNewChat)) return savedNewChat;
-	try {
-		const legacy = ctx.stateStore?.getSettings?.(ctx.clientId)?.claudePermissionMode;
-		if (legacy && options.includes(legacy)) return legacy;
-	} catch {}
+	// 旧全局 claudePermissionMode 只属于 Claude 引擎，避免污染 Qoder 等其他引擎的新会话默认模式
+	if (ctx.engine === "claude" || ctx.engine === "claude-code") {
+		try {
+			const legacy = ctx.stateStore?.getSettings?.(ctx.clientId)?.claudePermissionMode;
+			if (legacy && options.includes(legacy)) return legacy;
+		} catch {}
+	}
 	if (
 		(ctx.engine === "agy-acp" || ctx.engine === "agy" || ctx.engine === "claude") &&
 		options.includes("bypassPermissions")

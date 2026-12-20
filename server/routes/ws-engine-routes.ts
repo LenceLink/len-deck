@@ -6,7 +6,7 @@
  * 访问器转接，避免抽离后变成副本语义。
  */
 import type { ClientMessage, EngineId, EngineStatus, ServerMessage } from "../protocol.js";
-import { ENGINE_IDS, isEngineId } from "../engine-catalog.js";
+import { ENGINE_CATALOG, ENGINE_IDS, isEngineId } from "../engine-catalog.js";
 import type { EngineService } from "../engine-service.js";
 import {
 	ENGINE_PACKAGES,
@@ -29,10 +29,15 @@ const ENGINE_DISPLAY_NAMES: Record<string, { zh: string; en: string }> = {
 	claude: { zh: "Claude Code", en: "Claude Code" },
 	codex: { zh: "Codex", en: "Codex" },
 	durable: { zh: "Pi Durable", en: "Pi Durable" },
+	"qoder-acp": { zh: "Qoder (ACP)", en: "Qoder (ACP)" },
 };
 
 function resolveEngineDisplayName(engineId: string): { zh: string; en: string } {
-	return ENGINE_DISPLAY_NAMES[engineId] ?? { zh: engineId.toUpperCase(), en: engineId.toUpperCase() };
+	const explicit = ENGINE_DISPLAY_NAMES[engineId];
+	if (explicit) return explicit;
+	const catalogName = (ENGINE_CATALOG as Record<string, { name?: string } | undefined>)[engineId]?.name;
+	if (catalogName) return { zh: catalogName, en: catalogName };
+	return { zh: engineId.toUpperCase(), en: engineId.toUpperCase() };
 }
 
 export interface WsEngineRoutesDeps {

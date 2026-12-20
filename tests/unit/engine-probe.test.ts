@@ -70,6 +70,10 @@ describe("引擎探测与更新检测模块 (server/engine-probe.ts)", () => {
 		expect(qoder.id).toBe("qoder-acp");
 		expect(qoder.packageName).toBe("@qoder-ai/qodercli");
 		expect(typeof qoder.installed).toBe("boolean");
+		if (qoder.installed && qoder.version !== undefined) {
+			// 探测版本号应已清洗为纯版本格式（不含 `qodercli ` 等命令前缀）
+			expect(qoder.version).toMatch(/^\d+\.\d+(?:\.\d+)?(?:[-+][0-9A-Za-z.-]+)?$/);
+		}
 	}, 15000);
 
 	it("probeAllEngines() 批量获取全量引擎状态并支持缓存与同步获取", async () => {

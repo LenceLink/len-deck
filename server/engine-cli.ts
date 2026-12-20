@@ -104,7 +104,8 @@ export function resolveEngineCliLaunch(id: NativeCliEngineId, options: EngineCli
 			const bin =
 				typeof manifest.bin === "string"
 					? manifest.bin
-					: (manifest.bin?.[meta.cliCommand] ?? (id === "dsh" ? manifest.bin?.dst : undefined));
+					: (manifest.bin?.[meta.cliCommand] ??
+						(id === "dsh" ? manifest.bin?.dst : id === "qoder-acp" ? manifest.bin?.qoder : undefined));
 			if (typeof bin === "string") {
 				const entry = resolve(pkg.packagePath, bin);
 				if (statSync(entry).isFile()) return unwrapExecutable(entry, args, options);

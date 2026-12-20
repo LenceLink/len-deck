@@ -331,11 +331,13 @@ export async function probeEngine(id: string, force = false): Promise<EngineStat
 				version: probe.version,
 			};
 		} else if (id === "qoder-acp") {
-			const probe = await probeEngineCliVersion("qoder-acp");
+			const probe = await probeEngineCliVersion("qoder-acp", undefined, force);
+			// 清洗 `qodercli 1.2.1` 等带命令前缀的输出，避免版本比较误判 hasUpdate
+			const version = probe.version?.match(/(\d+\.\d+(?:\.\d+)?(?:[-+][0-9A-Za-z.-]+)?)/)?.[1] ?? probe.version;
 			result = {
 				id,
 				installed: probe.available,
-				version: probe.version,
+				version,
 				packageName: ENGINE_PACKAGES["qoder-acp"].packageName,
 			};
 		} else {
