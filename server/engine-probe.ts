@@ -121,18 +121,6 @@ const engineRegistry = new Map<string, EngineEntry>([
 			uninstalling: false,
 		},
 	],
-	[
-		"qoder-acp",
-		{
-			status: {
-				id: "qoder-acp",
-				installed: false,
-			},
-			probedAt: 0,
-			updating: false,
-			uninstalling: false,
-		},
-	],
 ]);
 
 function toPublicStatus(entry: EngineEntry): EngineStatus {
@@ -348,6 +336,7 @@ export async function probeEngine(id: string, force = false): Promise<EngineStat
 				id,
 				installed: probe.available,
 				version: probe.version,
+				packageName: ENGINE_PACKAGES["qoder-acp"].packageName,
 			};
 		} else {
 			result = { id: id as any, installed: false };

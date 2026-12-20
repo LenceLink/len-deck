@@ -114,7 +114,7 @@ export const ENGINE_CATALOG = {
 	"qoder-acp": {
 		id: "qoder-acp",
 		name: "Qoder (ACP)",
-		packageName: null,
+		packageName: "@qoder-ai/qodercli",
 		cliPackageName: null,
 		acpPackageName: null,
 		installCommand: "npm i -g @qoder-ai/qodercli",
@@ -156,8 +156,9 @@ export function isNativeCliEngineId(value: unknown): value is NativeCliEngineId 
 
 /**
  * 引擎 id 白名单单源（P3-07）。收窄类型就是协议层的 `EngineId`：
- * `EngineId` = `BuiltinEngineId | "agy" | "agy-acp" | "agy-quick" | "agy-q" | "codebuddy-acp" | "qoder-acp"`，
- * 正好是 `ENGINE_CATALOG` 的 11 个 key（`NativeCliEngineId` 与它同构，见 tests/unit/phase2-backend.test.ts）。
+ * `EngineId` = `BuiltinEngineId | "agy" | "agy-acp" | "agy-quick" | "agy-q" | "codebuddy-acp"`，
+ * 其中 `BuiltinEngineId` 已自动包含 `"qoder-acp"`（因其 `packageName` 非空）；
+ * 并集正好是 `ENGINE_CATALOG` 的 11 个 key（`NativeCliEngineId` 与它同构，见 tests/unit/phase2-backend.test.ts）。
  */
 export function isEngineId(value: unknown): value is EngineId {
 	return typeof value === "string" && Object.hasOwn(ENGINE_CATALOG, value);

@@ -26,6 +26,8 @@ describe("引擎探测与更新检测模块 (server/engine-probe.ts)", () => {
 		expect(ENGINE_PACKAGES.claude.installCommand).toBe("npm i -g @anthropic-ai/claude-code");
 		expect(ENGINE_PACKAGES.codex.packageName).toBe("@openai/codex");
 		expect(ENGINE_PACKAGES.codex.installCommand).toBe("npm i -g @openai/codex");
+		expect(ENGINE_PACKAGES["qoder-acp"].packageName).toBe("@qoder-ai/qodercli");
+		expect(ENGINE_PACKAGES["qoder-acp"].installCommand).toBe("npm i -g @qoder-ai/qodercli");
 	});
 
 	it("probePi() 恒返回 installed: true 且带有包名和版本", () => {
@@ -63,6 +65,11 @@ describe("引擎探测与更新检测模块 (server/engine-probe.ts)", () => {
 		const unknown = await probeEngine("some-fake-engine");
 		expect(unknown.id).toBe("some-fake-engine");
 		expect(unknown.installed).toBe(false);
+
+		const qoder = await probeEngine("qoder-acp");
+		expect(qoder.id).toBe("qoder-acp");
+		expect(qoder.packageName).toBe("@qoder-ai/qodercli");
+		expect(typeof qoder.installed).toBe("boolean");
 	}, 15000);
 
 	it("probeAllEngines() 批量获取全量引擎状态并支持缓存与同步获取", async () => {
