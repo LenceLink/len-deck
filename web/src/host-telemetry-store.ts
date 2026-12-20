@@ -31,11 +31,17 @@ function emitLatency(): void {
 	for (const fn of latencyListeners) fn();
 }
 
-/** 判断两份宿主资源指标数值上是否等价（字段级比较，避免心跳重复触发订阅） */
+/** 判断两份宿主资源指标数值上是否等价（浅字段级比较，避免心跳重复触发订阅且兼容未来扩字段） */
 function sameHostMetrics(a: UiHostMetrics | null, b: UiHostMetrics | null): boolean {
 	if (a === b) return true;
 	if (!a || !b) return false;
-	return Object.is(a.cpuPercent, b.cpuPercent) && Object.is(a.memoryPercent, b.memoryPercent);
+	const aEntries = Object.entries(a);
+	const bMap = new Map<string, unknown>(Object.entries(b));
+	if (aEntries.length !== bMap.size) return false;
+	for (const [key, value] of aEntries) {
+		if (!bMap.has(key) || !Object.is(value, bMap.get(key))) return false;
+	}
+	return true;
 }
 
 /** 写入心跳遥测：仅当字段值真实变化时才替换快照并通知对应订阅者 */

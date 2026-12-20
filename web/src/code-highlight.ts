@@ -218,19 +218,19 @@ function loadCommonHighlighter(): Promise<HljsLike> {
  * - 不传参数保持旧行为（加载全部扩展语言），兼容既有调用方。
  */
 export async function loadHighlighter(lang?: string | null): Promise<HljsLike> {
-	const hljs = await loadCommonHighlighter();
 	if (lang === undefined) {
-		const extraLangs = await loadExtraHighlightLanguages();
+		const [hljs, extraLangs] = await Promise.all([loadCommonHighlighter(), loadExtraHighlightLanguages()]);
 		for (const [name, fn] of Object.entries(extraLangs)) {
 			if (!hljs.getLanguage(name)) hljs.registerLanguage(name, fn);
 		}
 		return hljs;
 	}
-	if (lang && EXTRA_LANGUAGE_LOADERS[lang] && !hljs.getLanguage(lang)) {
-		const fn = await loadExtraHighlightLanguage(lang);
+	if (lang && Object.hasOwn(EXTRA_LANGUAGE_LOADERS, lang)) {
+		const [hljs, fn] = await Promise.all([loadCommonHighlighter(), loadExtraHighlightLanguage(lang)]);
 		if (fn && !hljs.getLanguage(lang)) hljs.registerLanguage(lang, fn);
+		return hljs;
 	}
-	return hljs;
+	return loadCommonHighlighter();
 }
 
 /** 若高亮引擎已缓存则同步返回，否则返回 null */

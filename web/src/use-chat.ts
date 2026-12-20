@@ -684,6 +684,8 @@ export function useChat() {
 			wsRef.current?.close();
 			wsRef.current = null;
 			bridgeRef.current.clear();
+			// 组件卸载时同步清空模块级遥测快照，避免重新挂载前短暂展示上一实例残留指标
+			resetHostTelemetry({ clearMetrics: true, clearLatency: true });
 		};
 	}, [connect]);
 

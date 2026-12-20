@@ -23,6 +23,8 @@ describe("首屏 highlight 分包规则", () => {
 		expect(test.test("/app/node_modules/lowlight/index.js")).toBe(true);
 		expect(test.test("C:\\app\\node_modules\\highlight.js\\lib\\common.js")).toBe(true);
 		expect(test.test("/app/node_modules/highlight.js/styles/github-dark.css")).toBe(false);
+		expect(test.test("/app/node_modules/highlight.js/lib/languages/dockerfile.js")).toBe(false);
+		expect(test.test("C:\\app\\node_modules\\highlight.js\\lib\\languages\\powershell.js")).toBe(false);
 	});
 });
 

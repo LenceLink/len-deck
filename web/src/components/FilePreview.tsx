@@ -51,13 +51,7 @@ import {
 	PREVIEW_ZOOM_STEP,
 	saveStoredPreviewZoom,
 } from "../file-preview-zoom";
-import {
-	canHighlightText,
-	getCachedHighlighter,
-	highlightTextToLines,
-	inferHighlightLanguage,
-	loadHighlighter,
-} from "../code-highlight";
+import { canHighlightText, highlightTextToLines, useCodeHighlighter } from "../code-highlight";
 import "../styles/file-preview.css";
 
 const MAX_PREVIEW_LINES = 10000;
@@ -159,7 +153,6 @@ export function FilePreview({
 	const [wrap, setWrap] = useState(() => shouldDefaultWrap(file.name || file.path));
 	const [fullscreen, setFullscreen] = useState(false);
 	const [zoom, setZoom] = useState(loadStoredPreviewZoom);
-	const [highlighterReady, setHighlighterReady] = useState(() => Boolean(getCachedHighlighter()));
 	const anchorRef = useRef(0);
 	const draggingRef = useRef(false);
 	const codeContainerRef = useRef<HTMLDivElement | null>(null);
@@ -562,35 +555,21 @@ export function FilePreview({
 	const lineCount = loaded?.lines ?? 0;
 	const truncatedLines = lineCount > MAX_PREVIEW_LINES;
 
-	// 按需异步加载 highlight.js/lib/common，仅对受支持且未超阈值的文本文件触发
-	useEffect(() => {
-		if (highlighterReady || !loaded || loaded.binary || lines.length === 0) return;
-		if (!inferHighlightLanguage(file.name) || !canHighlightText(loaded.text, lines.length)) return;
-		let cancelled = false;
-		loadHighlighter()
-			.then(() => {
-				if (!cancelled) setHighlighterReady(true);
-			})
-			.catch(() => {});
-		return () => {
-			cancelled = true;
-		};
-	}, [highlighterReady, loaded, lines.length, file.name]);
+	const canHighlightLoaded = Boolean(
+		loaded && !loaded.binary && lines.length > 0 && canHighlightText(loaded.text, lines.length),
+	);
+	const highlighter = useCodeHighlighter(file.name, canHighlightLoaded);
 
 	const highlightedLines = useMemo(() => {
-		if (!loaded || loaded.binary || lines.length === 0 || !highlighterReady) return null;
-		const hljs = getCachedHighlighter();
-		if (!hljs) return null;
-		return highlightTextToLines(hljs, loaded.text, file.name, lines.length);
-	}, [loaded, lines.length, highlighterReady, file.name]);
+		if (!loaded || loaded.binary || lines.length === 0 || !highlighter) return null;
+		return highlightTextToLines(highlighter, loaded.text, file.name, lines.length);
+	}, [loaded, lines.length, highlighter, file.name]);
 
 	// 编辑态实时高亮：未加载高亮引擎或不支持的语言由渲染层回退纯文本
 	const highlightedEditLines = useMemo(() => {
-		if (!editing || !loaded || loaded.binary || !highlighterReady || editLines.length === 0) return null;
-		const hljs = getCachedHighlighter();
-		if (!hljs) return null;
-		return highlightTextToLines(hljs, draft, file.name, editHighlightLineCount);
-	}, [editing, loaded, highlighterReady, draft, file.name, editLines.length, editHighlightLineCount]);
+		if (!editing || !loaded || loaded.binary || !highlighter || editLines.length === 0) return null;
+		return highlightTextToLines(highlighter, draft, file.name, editHighlightLineCount);
+	}, [editing, loaded, highlighter, draft, file.name, editLines.length, editHighlightLineCount]);
 
 	// 当外部携带 startLine / endLine 打开预览时，自动高亮并滚动到对应读取位置
 	useEffect(() => {
