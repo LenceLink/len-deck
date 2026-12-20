@@ -95,6 +95,17 @@ function mergeAcpUsage(prev: AgentTurnUsage | undefined, next: AgentTurnUsage | 
  * Subclasses only need to supply `id`, `name`, `capabilities`, `resolveLaunch`, and any
  * engine-specific model/thinking/extension hooks.
  */
+/** 会话配置类 RPC（model / mode / config_option）默认超时时间（ms）。 */
+const DEFAULT_CONFIG_OPTION_TIMEOUT_MS = 20_000;
+
+/** 为会话配置 RPC 的超时/异常补充具体参数上下文，便于排查卡顿项。 */
+function withConfigErrorContext(error: unknown, context: string): unknown {
+	if (error instanceof Error && !error.message.includes(`(${context})`)) {
+		return new Error(`${error.message} (${context})`, { cause: error });
+	}
+	return error;
+}
+
 export abstract class AcpAgentDriver extends BaseAgentDriver {
 	protected sessionId = "";
 	protected systemPromptAppendix = "";
@@ -217,24 +228,30 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 		connection: AcpConnection,
 		sessionId: string,
 		modelId: string,
+		timeoutMs = DEFAULT_CONFIG_OPTION_TIMEOUT_MS,
 	): Promise<Record<string, any> | undefined> {
 		if (!sessionId || !modelId || modelId === "default") return undefined;
 		try {
-			return await connection.request<Record<string, any>>("session/set_model", { sessionId, modelId }, 10_000);
+			return await connection.request<Record<string, any>>("session/set_model", { sessionId, modelId }, timeoutMs);
 		} catch (error) {
 			if (error instanceof AcpRpcError && (error.code === -32601 || error.code === -32602)) return undefined;
-			throw error;
+			throw withConfigErrorContext(error, `modelId=${modelId}, timeoutMs=${timeoutMs}`);
 		}
 	}
 
 	/** Best-effort `session/set_mode`; ignores unsupported method (-32601) or unknown mode (-32602). */
-	protected async trySetSessionMode(connection: AcpConnection, sessionId: string, modeId: string): Promise<void> {
+	protected async trySetSessionMode(
+		connection: AcpConnection,
+		sessionId: string,
+		modeId: string,
+		timeoutMs = DEFAULT_CONFIG_OPTION_TIMEOUT_MS,
+	): Promise<void> {
 		if (!sessionId || !modeId) return;
 		try {
-			await connection.request("session/set_mode", { sessionId, modeId }, 10_000);
+			await connection.request("session/set_mode", { sessionId, modeId }, timeoutMs);
 		} catch (error) {
 			if (error instanceof AcpRpcError && (error.code === -32601 || error.code === -32602)) return;
-			throw error;
+			throw withConfigErrorContext(error, `modeId=${modeId}, timeoutMs=${timeoutMs}`);
 		}
 	}
 
@@ -244,17 +261,18 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 		sessionId: string,
 		configId: string,
 		value: unknown,
+		timeoutMs = DEFAULT_CONFIG_OPTION_TIMEOUT_MS,
 	): Promise<Record<string, any> | undefined> {
 		if (!sessionId || !configId || value === undefined) return undefined;
 		try {
 			return await connection.request<Record<string, any>>(
 				"session/set_config_option",
 				{ sessionId, configId, value },
-				10_000,
+				timeoutMs,
 			);
 		} catch (error) {
 			if (error instanceof AcpRpcError && (error.code === -32601 || error.code === -32602)) return undefined;
-			throw error;
+			throw withConfigErrorContext(error, `configId=${configId}, timeoutMs=${timeoutMs}`);
 		}
 	}
 

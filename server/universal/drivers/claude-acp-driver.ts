@@ -242,12 +242,16 @@ export class ClaudeAcpDriver extends AcpAgentDriver {
 		const { targetModel } = this.resolveTargetModelAndProvider();
 		if (targetModel && targetModel !== "default") {
 			const setModelRes = await this.trySetSessionModel(connection, sessionId, targetModel);
-			if (Array.isArray(setModelRes?.configOptions)) {
-				this.applyConfigOptions(setModelRes.configOptions, sink);
-			}
-			const setOptModelRes = await this.trySetConfigOption(connection, sessionId, "model", targetModel);
-			if (Array.isArray(setOptModelRes?.configOptions)) {
-				this.applyConfigOptions(setOptModelRes.configOptions, sink);
+			if (setModelRes !== undefined) {
+				if (Array.isArray(setModelRes?.configOptions)) {
+					this.applyConfigOptions(setModelRes.configOptions, sink);
+				}
+			} else {
+				// 仅在 session/set_model 不支持或未识别模型时回退到 config_option，避免重复往返。
+				const setOptModelRes = await this.trySetConfigOption(connection, sessionId, "model", targetModel);
+				if (Array.isArray(setOptModelRes?.configOptions)) {
+					this.applyConfigOptions(setOptModelRes.configOptions, sink);
+				}
 			}
 		}
 		const rawMode = this.currentPermissionMode();
@@ -258,9 +262,20 @@ export class ClaudeAcpDriver extends AcpAgentDriver {
 		if (this.thinkingLevel) {
 			// claude-agent-acp 的配置项 ID 为 "effort"（"off" 需映射为 "default" 以清空 effort pin）
 			const effortVal = this.thinkingLevel === "off" ? "default" : this.thinkingLevel;
-			const setEffortRes = await this.trySetConfigOption(connection, sessionId, "effort", effortVal);
-			if (Array.isArray(setEffortRes?.configOptions)) {
-				this.applyConfigOptions(setEffortRes.configOptions, sink);
+			try {
+				const setEffortRes = await this.trySetConfigOption(connection, sessionId, "effort", effortVal);
+				if (Array.isArray(setEffortRes?.configOptions)) {
+					this.applyConfigOptions(setEffortRes.configOptions, sink);
+				}
+			} catch (error) {
+				// effort 属于非关键思考档位项，超时时告警降级继续本轮，避免偶发慢响应阻断对话。
+				if (error instanceof Error && /timed out/i.test(error.message)) {
+					console.warn(
+						`[claude-acp] setting effort timed out, continuing without update (sessionId=${sessionId}, effort=${effortVal}): ${error.message}`,
+					);
+				} else {
+					throw error;
+				}
 			}
 		}
 	}

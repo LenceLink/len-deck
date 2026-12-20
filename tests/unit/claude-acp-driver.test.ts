@@ -600,6 +600,63 @@ describe("ClaudeAcpDriver", () => {
 		expect(setEffortCalls[0]?.params?.value).toBe("medium");
 		await driver.dispose();
 	});
+
+	it("skips redundant set_config_option(model) when session/set_model succeeds", async () => {
+		resolveAcpLaunchMock.mockReturnValue({ file: "node", args: ["/bin/claude-agent-acp"] });
+		const child = makeFakeAcpChild((msg) => {
+			if (msg.method === "initialize") return { protocolVersion: 1, agentCapabilities: { loadSession: true } };
+			if (msg.method === "session/new") return { sessionId: "claude-model-1" };
+			if (
+				msg.method === "session/set_model" ||
+				msg.method === "session/set_mode" ||
+				msg.method === "session/set_config_option"
+			) {
+				return {};
+			}
+			if (msg.method === "session/prompt") return { stopReason: "end_turn" };
+			return {};
+		});
+		spawnMock.mockReturnValueOnce(child);
+
+		const driver = new ClaudeAcpDriver(process.cwd(), { acpExecutablePath: "claude-agent-acp" });
+		await driver.setModel("claude-code/sonnet");
+		await driver.sendPrompt("test model", undefined, makeSink() as unknown as AgentEventSink);
+
+		expect(child.messages.filter((m) => m.method === "session/set_model")).toHaveLength(1);
+		expect(
+			child.messages.filter((m) => m.method === "session/set_config_option" && m.params?.configId === "model"),
+		).toHaveLength(0);
+		await driver.dispose();
+	});
+
+	it("continues turn with warning when set_config_option(effort) times out", async () => {
+		resolveAcpLaunchMock.mockReturnValue({ file: "node", args: ["/bin/claude-agent-acp"] });
+		const child = makeFakeAcpChild((msg) => {
+			if (msg.method === "initialize") return { protocolVersion: 1, agentCapabilities: { loadSession: true } };
+			if (msg.method === "session/new") return { sessionId: "claude-effort-timeout" };
+			if (msg.method === "session/set_model" || msg.method === "session/set_mode") return {};
+			if (msg.method === "session/prompt") return { stopReason: "end_turn" };
+			return {};
+		});
+		spawnMock.mockReturnValueOnce(child);
+
+		const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+		const driver = new ClaudeAcpDriver(process.cwd(), { acpExecutablePath: "claude-agent-acp" });
+		await driver.setModel("claude-code/sonnet");
+		driver.setThinkingLevel("high");
+		vi.spyOn(driver as any, "trySetConfigOption").mockRejectedValueOnce(
+			new Error("Claude ACP request timed out: session/set_config_option (configId=effort, timeoutMs=20000)"),
+		);
+
+		try {
+			await driver.sendPrompt("test effort timeout", undefined, makeSink() as unknown as AgentEventSink);
+			expect(child.messages.filter((m) => m.method === "session/prompt")).toHaveLength(1);
+			expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining("configId=effort"));
+		} finally {
+			warnSpy.mockRestore();
+			await driver.dispose();
+		}
+	});
 });
 
 describe("CodexAcpDriver 权限模式", () => {
