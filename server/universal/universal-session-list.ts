@@ -55,13 +55,13 @@ export interface UniversalSessionListHost {
 	emitNotice(level: "info" | "warning" | "error", text: string, textEn?: string): void;
 }
 
-const sessionListStates = new WeakMap<object, { limits: Map<string, number> }>();
+const sessionListStates = new WeakMap<object, { limits: Map<string, number>; refreshSeq: number }>();
 
-/** 获取（惰性创建）指定会话的列表分页上限状态 */
-export function sessionListState(host: object): { limits: Map<string, number> } {
+/** 获取（惰性创建）指定会话的列表分页上限与刷新代际状态 */
+export function sessionListState(host: object): { limits: Map<string, number>; refreshSeq: number } {
 	let state = sessionListStates.get(host);
 	if (!state) {
-		state = { limits: new Map<string, number>() };
+		state = { limits: new Map<string, number>(), refreshSeq: 0 };
 		sessionListStates.set(host, state);
 	}
 	return state;
@@ -165,8 +165,14 @@ export async function sessionConversationsAsync(
 			// 摘要列表里没有 messages：仅当读回完整会话时才替换内存态，读取失败时保留内存会话以免抹掉消息
 			const full = await loadConversationForHost(host.store, targetCwd, c.id);
 			if (full) {
-				if (c.turnTiming && !full.turnTiming && full.messages.length === c.messages.length) {
-					full.turnTiming = c.turnTiming;
+				// 跨 await 后二次校验内存态：若期间已被删、开始流式或已有更新快照，则不覆盖内存会话
+				const latestMem = host.conversations.get(c.id);
+				if (!latestMem || host.isConvStreamingLocal(c.id) || latestMem.updatedAt > full.updatedAt) {
+					if (latestMem) convMap.set(c.id, latestMem);
+					continue;
+				}
+				if (latestMem.turnTiming && !full.turnTiming && full.messages.length === latestMem.messages.length) {
+					full.turnTiming = latestMem.turnTiming;
 				}
 				if (full.driverSessionId) {
 					host.driver.invalidateSession?.(full.driverSessionId);
@@ -198,7 +204,10 @@ export async function sessionConversationsAsync(
 }
 
 export async function refreshSessions(host: UniversalSessionListHost, _opts?: { force?: boolean }): Promise<void> {
+	const listState = sessionListState(host);
+	const mySeq = ++listState.refreshSeq;
 	const { list: allList, activeConvUpdated } = await sessionConversationsAsync(host, host.cwd);
+	if (listState.refreshSeq !== mySeq) return;
 	// 动态兜底：若子代理记录的 subagentParentId 是 agy-<uuid>，而当前已有对应 driverSessionId=<uuid> 的会话（如 uconv-*），则映射至真实父会话 id
 	const driverToConvId = new Map<string, string>();
 	for (const c of allList) {
@@ -412,9 +421,11 @@ export async function refreshSessions(host: UniversalSessionListHost, _opts?: { 
 		}
 	};
 	await pushExternalRunning(localExternalRunning);
+	if (listState.refreshSeq !== mySeq) return;
 	// 直报纯本地会话列表（含本会话跨工作区 bgTurn，不含对端聚合），供服务端全局运行态注册表使用
 	host.onLocalConversations?.(convs.slice());
 	await pushExternalRunning(peerExternalRunning);
+	if (listState.refreshSeq !== mySeq) return;
 
 	host.send({ type: "conversations", conversations: convs, activeId: host.activeConvId });
 

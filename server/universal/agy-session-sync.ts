@@ -76,10 +76,8 @@ export interface AgySessionSyncStore {
 	getDeletedAgyIds?: (cwd: string) => Set<string>;
 	/** 返回全局所有工作区下非 agy-*（如 uconv-*）会话已绑定的 driverSessionId，防止跨工作区重复生成 agy-* 镜像 */
 	getGlobalDriverSessionIds?: () => Set<string>;
-	/** 可选异步版全局 driverSessionId 扫描：存在时优先使用，缺失时降级回同步方法兼容旧 mock */
-	getGlobalDriverSessionIdsAsync?: () => Promise<Set<string>>;
 	loadConversation(cwd: string, convId: string): AgySyncedConversation | null;
-	/** 可选异步版会话读取：存在时优先使用，缺失时降级回同步方法兼容旧 mock */
+	/** 可选异步版会话读取：存在时在 scheduleAgyBiliEnrich 中优先使用，缺失时降级回同步方法兼容旧 mock */
 	loadConversationAsync?: (cwd: string, convId: string) => Promise<AgySyncedConversation | null>;
 	saveConversation(cwd: string, conv: UniversalConversation): void;
 }
@@ -1982,9 +1980,10 @@ function scheduleAgyBiliEnrich(cwd: string, targetId: string, convId: string, st
 		const samples = getCachedBiliSamples(convId);
 		if (!samples || samples.length === 0) return;
 		const latest =
-			(typeof store.loadConversationAsync === "function"
+			typeof store.loadConversationAsync === "function"
 				? await store.loadConversationAsync(cwd, targetId)
-				: store.loadConversation(cwd, targetId)) ?? current;
+				: store.loadConversation(cwd, targetId);
+		// 若文件已不存在（例如 enrich 等待期间被用户删除），不再回退 current 写回，防止已删会话复活
 		if (!latest || !Array.isArray(latest.messages) || latest.messages.length === 0) return;
 		const changed = applyBiliSamplesToAgyMessages(latest.messages, samples);
 		if (!changed) return;

@@ -37,6 +37,8 @@ interface SharedStoreCache {
 	driverSessionIdCache: Map<string, { mtimeMs: number; size: number; driverSessionId: string | null }>;
 	/** 全局 driverSessionId 扫描结果缓存（按 baseDir 共享，写/删立即失效，附短 TTL 兜底外部变更） */
 	globalDriverSessionIdsCache: { ids: Set<string>; expiresAt: number } | null;
+	/** 全局 driverSessionId 缓存代际号：写/删/重置时递增，防止并发旧扫描回写污染新缓存 */
+	globalDriverSessionIdsEpoch: number;
 	/**
 	 * 列表专用元信息缓存（messages 与 turnDiffs 已剥离 + messageCount），按 (mtimeMs, size) 校验。
 	 * 背景：`refreshSessions` 在会话刷新/流式期间会被高频调用，重启冷启动与启动引导也会扫描整目录大文件。
@@ -250,6 +252,7 @@ function getSharedCache(baseDir: string): SharedStoreCache {
 			fileCacheBytes: 0,
 			driverSessionIdCache: new Map(),
 			globalDriverSessionIdsCache: null,
+			globalDriverSessionIdsEpoch: 0,
 			summaryCache: new Map(),
 			summaryIndexDirty: false,
 			summaryFlushTimer: null,
@@ -268,12 +271,16 @@ export function resetUniversalStoreCacheForTests(baseDir?: string): void {
 	if (baseDir) {
 		const c = sharedCachesByBaseDir.get(baseDir);
 		if (c?.summaryFlushTimer) clearTimeout(c.summaryFlushTimer);
-		if (c) c.globalDriverSessionIdsCache = null;
+		if (c) {
+			c.globalDriverSessionIdsEpoch += 1;
+			c.globalDriverSessionIdsCache = null;
+		}
 		sharedCachesByBaseDir.delete(baseDir);
 		return;
 	}
 	for (const c of sharedCachesByBaseDir.values()) {
 		if (c.summaryFlushTimer) clearTimeout(c.summaryFlushTimer);
+		c.globalDriverSessionIdsEpoch += 1;
 		c.globalDriverSessionIdsCache = null;
 	}
 	sharedCachesByBaseDir.clear();
@@ -384,8 +391,9 @@ export class UniversalSessionStore {
 		return join(this.cwdDirPath(cwd), `${safeId}.json`);
 	}
 
-	/** 写/删后立即失效全局 driverSessionId 缓存，保证写后读立即可见 */
+	/** 写/删后立即失效全局 driverSessionId 缓存并递增代际号，保证写后读立即可见且旧扫描无法回写覆盖 */
 	private invalidateGlobalDriverSessionIdsCache(): void {
+		this.sharedCache.globalDriverSessionIdsEpoch += 1;
 		this.sharedCache.globalDriverSessionIdsCache = null;
 	}
 
@@ -396,12 +404,14 @@ export class UniversalSessionStore {
 		return new Set(cached.ids);
 	}
 
-	/** 写入全局 driverSessionId 缓存并返回独立副本 */
-	private writeCachedGlobalDriverSessionIds(ids: Set<string>): Set<string> {
-		this.sharedCache.globalDriverSessionIdsCache = {
-			ids: new Set(ids),
-			expiresAt: Date.now() + GLOBAL_DRIVER_SESSION_IDS_TTL_MS,
-		};
+	/** 仅当代际号未变化时写入全局 driverSessionId 缓存，并返回独立副本 */
+	private writeCachedGlobalDriverSessionIds(ids: Set<string>, expectedEpoch: number): Set<string> {
+		if (this.sharedCache.globalDriverSessionIdsEpoch === expectedEpoch) {
+			this.sharedCache.globalDriverSessionIdsCache = {
+				ids: new Set(ids),
+				expiresAt: Date.now() + GLOBAL_DRIVER_SESSION_IDS_TTL_MS,
+			};
+		}
 		return new Set(ids);
 	}
 
@@ -562,8 +572,9 @@ export class UniversalSessionStore {
 			let files: string[];
 			try {
 				files = await readdir(dir);
-			} catch {
-				return [];
+			} catch (error) {
+				if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+				throw error;
 			}
 			const items: UniversalConversation[] = [];
 			for (const file of files) {
@@ -641,8 +652,9 @@ export class UniversalSessionStore {
 			let files: string[];
 			try {
 				files = await readdir(dir);
-			} catch {
-				return [];
+			} catch (error) {
+				if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+				throw error;
 			}
 			const items: UniversalConversation[] = [];
 			for (const file of files) {
@@ -807,6 +819,7 @@ export class UniversalSessionStore {
 	getGlobalDriverSessionIds(): Set<string> {
 		const cached = this.readCachedGlobalDriverSessionIds();
 		if (cached) return cached;
+		const startEpoch = this.sharedCache.globalDriverSessionIdsEpoch;
 		const ids = new Set<string>();
 		if (!existsSync(this.baseDir)) return ids;
 		try {
@@ -868,13 +881,14 @@ export class UniversalSessionStore {
 		} catch {
 			return ids;
 		}
-		return this.writeCachedGlobalDriverSessionIds(ids);
+		return this.writeCachedGlobalDriverSessionIds(ids, startEpoch);
 	}
 
-	/** 异步版全局 driverSessionId 扫描：结果与同步版一致，复用各层缓存并共享写失效短缓存 */
+	/** 异步版全局 driverSessionId 扫描：结果与同步版一致，复用各层缓存并共享写失效短缓存（带代际保护防旧扫描回写） */
 	async getGlobalDriverSessionIdsAsync(): Promise<Set<string>> {
 		const cached = this.readCachedGlobalDriverSessionIds();
 		if (cached) return cached;
+		const startEpoch = this.sharedCache.globalDriverSessionIdsEpoch;
 		const ids = new Set<string>();
 		let entries: import("node:fs").Dirent[];
 		try {
@@ -942,7 +956,7 @@ export class UniversalSessionStore {
 				}
 			}
 		}
-		return this.writeCachedGlobalDriverSessionIds(ids);
+		return this.writeCachedGlobalDriverSessionIds(ids, startEpoch);
 	}
 
 	loadConversation(
@@ -1247,19 +1261,33 @@ export class UniversalSessionStore {
 		this.importLegacy(cwd);
 		this.clearPendingLegacyImport(this.cwdHash(cwd), convId);
 		const p = this.convPath(cwd, convId);
-		await this.flushWrites(p);
 		await this.flushLegacyMigrations();
-		this.cacheDelete(p);
-		this.invalidateGlobalDriverSessionIdsCache();
-		try {
-			await unlink(p);
-		} catch (error) {
-			const code = (error as NodeJS.ErrnoException).code;
-			if (code !== "ENOENT") {
-				console.error("[universal] 删除会话文件失败：", p, error);
-			}
-		}
-		this.invalidateGlobalDriverSessionIdsCache();
+		// 将删除挂入同文件的串行写链，与并发 saveConversation/queueWrite 全序化，消除 flushWrites 与 unlink 之间的竞态
+		const previous = this.writeChains.get(p) ?? Promise.resolve();
+		const run = previous
+			.catch(() => {})
+			.then(async () => {
+				this.cacheDelete(p);
+				this.invalidateGlobalDriverSessionIdsCache();
+				try {
+					await unlink(p);
+				} catch (error) {
+					const code = (error as NodeJS.ErrnoException).code;
+					if (code !== "ENOENT") {
+						console.error("[universal] 删除会话文件失败：", p, error);
+						throw error;
+					}
+				} finally {
+					this.cacheDelete(p);
+					this.invalidateGlobalDriverSessionIdsCache();
+				}
+			});
+		const tail = run.catch(() => {});
+		this.writeChains.set(p, tail);
+		void tail.then(() => {
+			if (this.writeChains.get(p) === tail) this.writeChains.delete(p);
+		});
+		await run;
 		if (String(convId).startsWith("agy-")) {
 			// 记录已删除的 agy-* 会话，防止 syncAgyCliSessions 下次拉列表时从全局 db 重新导入
 			await this.markAgyDeleted(cwd, String(convId));

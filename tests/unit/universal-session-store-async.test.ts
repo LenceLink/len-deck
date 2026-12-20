@@ -344,4 +344,51 @@ describe("UniversalSessionStore 异步只读热路径", () => {
 		const sessionsMsg = syncSent.find((m): m is Extract<ServerMessage, { type: "sessions" }> => m.type === "sessions");
 		expect(sessionsMsg?.sessions.map((s) => s.sessionId)).toEqual(["uconv-list-1"]);
 	});
+
+	it("refreshSessions 触发 loadConversationAsync 刷新内存会话且并发乱序只保留最新帧", async () => {
+		const cwd = "/tmp/universal-session-list-seq";
+		const now = Date.now();
+		const memOld = makeConv({ id: "uconv-seq", title: "旧内存标题", engine: "claude", updatedAt: now });
+		const diskNew = makeConv({ id: "uconv-seq", title: "磁盘新标题", engine: "claude", updatedAt: now + 50 });
+		const sent: ServerMessage[] = [];
+		let asyncLoadCalls = 0;
+		let resolveSlow!: (v: UniversalConversation[]) => void;
+		let callCount = 0;
+		const host = makeHost(
+			cwd,
+			{
+				listConversationSummaries: () => [],
+				loadConversation: () => null,
+				listConversationSummariesAsync: () => {
+					callCount += 1;
+					if (callCount === 1) {
+						return new Promise<UniversalConversation[]>((r) => {
+							resolveSlow = r;
+						});
+					}
+					return Promise.resolve([{ ...diskNew, messageCount: 1, messages: [] }]);
+				},
+				loadConversationAsync: async () => {
+					asyncLoadCalls += 1;
+					return diskNew;
+				},
+			},
+			sent,
+		);
+		host.conversations.set(memOld.id, memOld);
+
+		// 发起较慢的第一次刷新，再发起较快的第二次刷新
+		const slowRefresh = refreshSessions(host);
+		const fastRefresh = refreshSessions(host);
+		await fastRefresh;
+		expect(asyncLoadCalls).toBe(1);
+		expect(host.conversations.get("uconv-seq")?.title).toBe("磁盘新标题");
+
+		// 慢刷新后返回旧摘要，因 refreshSeq 已过期应被静默丢弃，不再重复发帧
+		const sentCountAfterFast = sent.length;
+		resolveSlow([{ ...memOld, title: "过时慢帧", messageCount: 1, messages: [] }]);
+		await slowRefresh;
+		expect(sent.length).toBe(sentCountAfterFast);
+		expect(host.conversations.get("uconv-seq")?.title).toBe("磁盘新标题");
+	});
 });

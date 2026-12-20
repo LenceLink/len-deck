@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { capEntries, deletePrefixedEntries } from "../domains/session-common.js";
+import { deletePrefixedEntries } from "../domains/session-common.js";
 import { legacyHubHosts } from "./hub-origins.js";
 import express from "express";
 import { validInteractionAnswer, validInteractionProjection } from "./human-interaction.js";
@@ -38,7 +38,6 @@ import {
 	secretMatches,
 } from "./store.js";
 import { atomicApproveGroupPlan } from "./group-plan-guard.js";
-import { computeAttenuatedTools } from "./bot-execution.js";
 import { validateTaskPlan } from "./task-plan.js";
 import {
 	ALLOWED_WEBHOOK_EVENTS,
@@ -52,7 +51,7 @@ import {
 } from "./hub-webhooks.js";
 import type { GroupWebhook, Room, RoomMessage } from "./store.js";
 import { groupRoomsOf, pruneLegacyDirectRooms } from "./direct-rooms.js";
-import { activeTaskForBot, BOT_QUEUE_MAX_PENDING, queuePriorityForCreation } from "./bot-queue.js";
+import { activeTaskForBot } from "./bot-queue.js";
 import { createBotQueueDispatcher } from "./hub-task-queue.js";
 import {
 	GROUP_RETENTION_LIMIT,
@@ -62,10 +61,6 @@ import {
 	type GroupTaskContext,
 } from "./group-context.js";
 import type {
-	DeviceTaskClaim,
-	DeviceTaskClaimResult,
-	DeviceTaskLeaseRenew,
-	DeviceTaskLeaseResult,
 	DeviceTaskState,
 	DeviceTaskUpdateRequest,
 	DeviceExecutionMode,
@@ -80,7 +75,6 @@ type DeliveryTask = HubTask & {
 	contextManifest?: ContextManifest;
 };
 import {
-	createWorkContract,
 	createContextManifest,
 	contractInputReferences,
 	MAX_CONTRACT_REQUEST_BYTES,
@@ -89,7 +83,7 @@ import {
 	canonicalizeJson,
 } from "./work-contract.js";
 import type { HubTask, Handoff, HubState } from "./store.js";
-import { createHubLockManager, validateResourceLocks } from "./hub-locks.js";
+import { createHubLockManager } from "./hub-locks.js";
 import { createAccountAuth, hashPassword, verifyPassword, SESSION_TTL, HubRateLimiter } from "./hub-auth.js";
 import type { DevicePortals } from "./device-portals.js";
 import {
@@ -127,7 +121,7 @@ import { installHubOrchestration } from "./hub-orchestration.js";
 import { createBlackboardRouteHandlers } from "./hub-blackboard-routes.js";
 import { createPostRoomMessageHandler } from "./hub-room-message-route.js";
 import { createHubTaskLifecycleHandlers } from "./hub-task-lifecycle.js";
-import { queueRouterJob, nextRouterAction, type RouterJob } from "./group-router.js";
+import { queueRouterJob, type RouterJob } from "./group-router.js";
 
 export interface HubTaskEvent extends Omit<DeviceTaskEventFrame, "type"> {}
 

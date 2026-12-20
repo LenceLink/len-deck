@@ -51,9 +51,9 @@ afterEach(() => {
 });
 
 describe("plugin split guard", () => {
-	it("server/plugins.ts 行数保持在 4200 行以内", () => {
+	it("server/plugins.ts 行数保持在 4100 行以内", () => {
 		const lines = readFileSync(join(root, "server", "plugins.ts"), "utf8").split("\n").length;
-		expect(lines).toBeLessThanOrEqual(4200);
+		expect(lines).toBeLessThanOrEqual(4100);
 	});
 
 	it("三个新建子模块不得反向导入 ./plugins.js", () => {
