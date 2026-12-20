@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync } from "node:fs";
-import { readdir, readFile, stat, unlink } from "node:fs/promises";
+import { access, readdir, readFile, stat, unlink } from "node:fs/promises";
 import { basename, join, relative, sep } from "node:path";
 import { createHash } from "node:crypto";
 import { writeJsonAtomic } from "../atomic-file.js";
@@ -16,6 +16,8 @@ const SUMMARY_CACHE_MAX_ENTRIES = 2000;
 const SUMMARY_INDEX_FILENAME = ".summary-index.json";
 const SUMMARY_INDEX_FORMAT = "pi-universal-summary-v1";
 const SUMMARY_INDEX_FLUSH_DEBOUNCE_MS = 500;
+/** 全局 driverSessionId 扫描结果短缓存 TTL：写入/删除会立即失效，未失效时最多复用 3 秒 */
+const GLOBAL_DRIVER_SESSION_IDS_TTL_MS = 3000;
 
 interface SummaryCacheEntry {
 	mtimeMs: number;
@@ -33,6 +35,8 @@ interface SharedStoreCache {
 	fileCache: Map<string, { mtimeMs: number; size: number; conv: UniversalConversation }>;
 	fileCacheBytes: number;
 	driverSessionIdCache: Map<string, { mtimeMs: number; size: number; driverSessionId: string | null }>;
+	/** 全局 driverSessionId 扫描结果缓存（按 baseDir 共享，写/删立即失效，附短 TTL 兜底外部变更） */
+	globalDriverSessionIdsCache: { ids: Set<string>; expiresAt: number } | null;
 	/**
 	 * 列表专用元信息缓存（messages 与 turnDiffs 已剥离 + messageCount），按 (mtimeMs, size) 校验。
 	 * 背景：`refreshSessions` 在会话刷新/流式期间会被高频调用，重启冷启动与启动引导也会扫描整目录大文件。
@@ -245,6 +249,7 @@ function getSharedCache(baseDir: string): SharedStoreCache {
 			fileCache: new Map(),
 			fileCacheBytes: 0,
 			driverSessionIdCache: new Map(),
+			globalDriverSessionIdsCache: null,
 			summaryCache: new Map(),
 			summaryIndexDirty: false,
 			summaryFlushTimer: null,
@@ -263,11 +268,13 @@ export function resetUniversalStoreCacheForTests(baseDir?: string): void {
 	if (baseDir) {
 		const c = sharedCachesByBaseDir.get(baseDir);
 		if (c?.summaryFlushTimer) clearTimeout(c.summaryFlushTimer);
+		if (c) c.globalDriverSessionIdsCache = null;
 		sharedCachesByBaseDir.delete(baseDir);
 		return;
 	}
 	for (const c of sharedCachesByBaseDir.values()) {
 		if (c.summaryFlushTimer) clearTimeout(c.summaryFlushTimer);
+		c.globalDriverSessionIdsCache = null;
 	}
 	sharedCachesByBaseDir.clear();
 }
@@ -353,9 +360,13 @@ export class UniversalSessionStore {
 		return createHash("sha256").update(normalizePathKey(cwd)).digest("hex").slice(0, 16);
 	}
 
+	/** 只计算工作区目录路径，不触发建目录副作用（异步只读路径用） */
+	private cwdDirPath(cwd: string): string {
+		return join(this.baseDir, this.cwdHash(cwd));
+	}
+
 	private cwdDir(cwd: string): string {
-		const hash = this.cwdHash(cwd);
-		const dir = join(this.baseDir, hash);
+		const dir = this.cwdDirPath(cwd);
 		if (!existsSync(dir)) {
 			mkdirSync(dir, { recursive: true });
 		}
@@ -365,6 +376,33 @@ export class UniversalSessionStore {
 	private convPath(cwd: string, convId: string): string {
 		const safeId = convId.replace(/[^a-zA-Z0-9_-]/g, "_");
 		return join(this.cwdDir(cwd), `${safeId}.json`);
+	}
+
+	/** 只计算会话文件路径，不触发建目录副作用（异步只读路径用） */
+	private convPathNoCreate(cwd: string, convId: string): string {
+		const safeId = convId.replace(/[^a-zA-Z0-9_-]/g, "_");
+		return join(this.cwdDirPath(cwd), `${safeId}.json`);
+	}
+
+	/** 写/删后立即失效全局 driverSessionId 缓存，保证写后读立即可见 */
+	private invalidateGlobalDriverSessionIdsCache(): void {
+		this.sharedCache.globalDriverSessionIdsCache = null;
+	}
+
+	/** 命中未过期的全局 driverSessionId 缓存时返回副本，避免调用方修改污染缓存 */
+	private readCachedGlobalDriverSessionIds(): Set<string> | null {
+		const cached = this.sharedCache.globalDriverSessionIdsCache;
+		if (!cached || cached.expiresAt <= Date.now()) return null;
+		return new Set(cached.ids);
+	}
+
+	/** 写入全局 driverSessionId 缓存并返回独立副本 */
+	private writeCachedGlobalDriverSessionIds(ids: Set<string>): Set<string> {
+		this.sharedCache.globalDriverSessionIdsCache = {
+			ids: new Set(ids),
+			expiresAt: Date.now() + GLOBAL_DRIVER_SESSION_IDS_TTL_MS,
+		};
+		return new Set(ids);
 	}
 
 	private cacheDelete(file: string): void {
@@ -450,6 +488,48 @@ export class UniversalSessionStore {
 		}
 	}
 
+	/** 异步单文件读取：与 readConversationFile 共享缓存与 mtimeMs+size 校验语义，热路径不阻塞事件循环 */
+	private async readConversationFileAsync(
+		full: string,
+		opts?: { ignoreEngineFilter?: boolean; skipCacheWrite?: boolean },
+	): Promise<UniversalConversation | null> {
+		let st: Awaited<ReturnType<typeof stat>>;
+		try {
+			st = await stat(full);
+		} catch {
+			this.cacheDelete(full);
+			return null;
+		}
+		const cached = this.sharedCache.fileCache.get(full);
+		if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
+			// 命中时刷新 LRU 顺序
+			this.sharedCache.fileCache.delete(full);
+			this.sharedCache.fileCache.set(full, cached);
+			if (!opts?.ignoreEngineFilter && !this.matchesEngine(cached.conv.engine, cached.conv.id)) {
+				return null;
+			}
+			return { ...withoutExternalWorking(cached.conv), messages: cached.conv.messages.slice() };
+		}
+		try {
+			const raw = JSON.parse(await readFile(full, "utf-8")) as UniversalConversation;
+			if (!raw || !raw.id || !Array.isArray(raw.messages)) {
+				this.cacheDelete(full);
+				return null;
+			}
+			const data = withoutExternalWorking(raw);
+			if (!opts?.skipCacheWrite) {
+				this.cachePut(full, { mtimeMs: st.mtimeMs, size: st.size, conv: data });
+			}
+			if (!opts?.ignoreEngineFilter && !this.matchesEngine(data.engine, data.id)) {
+				return null;
+			}
+			return { ...data, messages: data.messages.slice() };
+		} catch {
+			this.cacheDelete(full);
+			return null;
+		}
+	}
+
 	listConversations(cwd: string): UniversalConversation[] {
 		const legacy = this.importLegacy(cwd);
 		const dir = this.cwdDir(cwd);
@@ -469,6 +549,35 @@ export class UniversalSessionStore {
 		if (this.engine === "agy" || this.engine === "agy-acp") {
 			const changed = syncAgyCliSessions(cwd, this, list, this.storageEngine);
 			if (changed) list = readAll();
+		}
+		list = this.mergeLegacyConversations(list, legacy);
+		return list.sort((a, b) => b.updatedAt - a.updatedAt);
+	}
+
+	/** 异步版 listConversations：与同步版结果一致（含 agy 原生同步与 legacy 合并），读盘走 fs/promises */
+	async listConversationsAsync(cwd: string): Promise<UniversalConversation[]> {
+		const legacy = this.importLegacy(cwd);
+		const dir = this.cwdDirPath(cwd);
+		const readAll = async (): Promise<UniversalConversation[]> => {
+			let files: string[];
+			try {
+				files = await readdir(dir);
+			} catch {
+				return [];
+			}
+			const items: UniversalConversation[] = [];
+			for (const file of files) {
+				if (!file.endsWith(".json")) continue;
+				// 与同步版一致：列目录时不把冷门历史会话写进常驻 fileCache
+				const conv = await this.readConversationFileAsync(join(dir, file), { skipCacheWrite: true });
+				if (conv) items.push(conv);
+			}
+			return items;
+		};
+		let list = await readAll();
+		if (this.engine === "agy" || this.engine === "agy-acp") {
+			const changed = syncAgyCliSessions(cwd, this, list, this.storageEngine);
+			if (changed) list = await readAll();
 		}
 		list = this.mergeLegacyConversations(list, legacy);
 		return list.sort((a, b) => b.updatedAt - a.updatedAt);
@@ -524,6 +633,41 @@ export class UniversalSessionStore {
 		return list.sort((a, b) => b.updatedAt - a.updatedAt);
 	}
 
+	/** 异步版 listConversationSummaries：复用 summaryCache 与 (mtimeMs, size) 校验，结果与同步版一致 */
+	async listConversationSummariesAsync(cwd: string): Promise<UniversalConversation[]> {
+		const legacy = this.importLegacy(cwd);
+		const dir = this.cwdDirPath(cwd);
+		const readAll = async (): Promise<UniversalConversation[]> => {
+			let files: string[];
+			try {
+				files = await readdir(dir);
+			} catch {
+				return [];
+			}
+			const items: UniversalConversation[] = [];
+			for (const file of files) {
+				if (!file.endsWith(".json")) continue;
+				const conv = await this.readConversationSummaryAsync(join(dir, file));
+				if (conv) items.push(conv);
+			}
+			return items;
+		};
+		let list = await readAll();
+		if (this.engine === "agy" || this.engine === "agy-acp") {
+			const changed = syncAgyCliSessions(cwd, this, list, this.storageEngine);
+			if (changed) list = await readAll();
+		}
+		if (legacy.length > 0) {
+			const seen = new Set(list.map((c) => c.id));
+			for (const conv of legacy) {
+				if (seen.has(conv.id) || !this.matchesEngine(conv.engine, conv.id)) continue;
+				seen.add(conv.id);
+				list.push({ ...toConversationSummary(conv), messages: [] });
+			}
+		}
+		return list.sort((a, b) => b.updatedAt - a.updatedAt);
+	}
+
 	/**
 	 * 带 (mtimeMs, size) 指纹的元信息读取：命中时只做 stat + 浅拷贝，未命中才全量解析一次。
 	 * 解析结果缓存时就把 messages 与 turnDiffs 丢掉，避免大体积会话（含内联 base64 图片、每轮完整 patch）常驻堆内存。
@@ -544,6 +688,39 @@ export class UniversalSessionStore {
 		}
 		try {
 			const data = JSON.parse(readFileSync(full, "utf-8")) as UniversalConversation;
+			if (!data || !data.id || !Array.isArray(data.messages)) {
+				deleteSummaryCache(this.sharedCache, full);
+				return null;
+			}
+			const summary = toConversationSummary(data);
+			putSummaryCache(this.sharedCache, full, { mtimeMs: st.mtimeMs, size: st.size, conv: summary });
+			if (!opts?.ignoreEngineFilter && !this.matchesEngine(summary.engine, summary.id)) return null;
+			return { ...summary, messages: [] };
+		} catch {
+			deleteSummaryCache(this.sharedCache, full);
+			return null;
+		}
+	}
+
+	/** 异步版摘要读取：与 readConversationSummary 共用 summaryCache 与 (mtimeMs, size) 校验 */
+	private async readConversationSummaryAsync(
+		full: string,
+		opts?: { ignoreEngineFilter?: boolean },
+	): Promise<UniversalConversation | null> {
+		let st: Awaited<ReturnType<typeof stat>>;
+		try {
+			st = await stat(full);
+		} catch {
+			deleteSummaryCache(this.sharedCache, full);
+			return null;
+		}
+		const cached = this.sharedCache.summaryCache.get(full);
+		if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
+			if (!opts?.ignoreEngineFilter && !this.matchesEngine(cached.conv.engine, cached.conv.id)) return null;
+			return { ...withoutExternalWorking(cached.conv), messages: [] };
+		}
+		try {
+			const data = JSON.parse(await readFile(full, "utf-8")) as UniversalConversation;
 			if (!data || !data.id || !Array.isArray(data.messages)) {
 				deleteSummaryCache(this.sharedCache, full);
 				return null;
@@ -610,9 +787,14 @@ export class UniversalSessionStore {
 		}
 		// 清理磁盘上已删除的残留摘要条目，避免 .summary-index.json 无限膨胀
 		for (const cachedFull of preExistingKeys) {
-			if (!liveFiles.has(cachedFull) && !existsSync(cachedFull)) {
-				deleteSummaryCache(this.sharedCache, cachedFull);
+			if (liveFiles.has(cachedFull)) continue;
+			let stillExists = true;
+			try {
+				await access(cachedFull);
+			} catch {
+				stillExists = false;
 			}
+			if (!stillExists) deleteSummaryCache(this.sharedCache, cachedFull);
 		}
 		await writeSummaryIndexNow(this.sharedCache);
 		return results;
@@ -623,6 +805,8 @@ export class UniversalSessionStore {
 	 * 走轻量 driverSessionIdCache（仅缓存几十字节元数据），既不污染 fileCache 也不重复同步解析数百 MB 会话。
 	 */
 	getGlobalDriverSessionIds(): Set<string> {
+		const cached = this.readCachedGlobalDriverSessionIds();
+		if (cached) return cached;
 		const ids = new Set<string>();
 		if (!existsSync(this.baseDir)) return ids;
 		try {
@@ -655,9 +839,9 @@ export class UniversalSessionStore {
 						if (dsid) ids.add(dsid);
 						continue;
 					}
-					const cached = this.sharedCache.fileCache.get(full);
-					if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
-						const dsid = cached.conv.driverSessionId ?? null;
+					const fileCached = this.sharedCache.fileCache.get(full);
+					if (fileCached && fileCached.mtimeMs === st.mtimeMs && fileCached.size === st.size) {
+						const dsid = fileCached.conv.driverSessionId ?? null;
 						this.sharedCache.driverSessionIdCache.set(full, {
 							mtimeMs: st.mtimeMs,
 							size: st.size,
@@ -681,8 +865,84 @@ export class UniversalSessionStore {
 					}
 				}
 			}
-		} catch {}
-		return ids;
+		} catch {
+			return ids;
+		}
+		return this.writeCachedGlobalDriverSessionIds(ids);
+	}
+
+	/** 异步版全局 driverSessionId 扫描：结果与同步版一致，复用各层缓存并共享写失效短缓存 */
+	async getGlobalDriverSessionIdsAsync(): Promise<Set<string>> {
+		const cached = this.readCachedGlobalDriverSessionIds();
+		if (cached) return cached;
+		const ids = new Set<string>();
+		let entries: import("node:fs").Dirent[];
+		try {
+			entries = await readdir(this.baseDir, { withFileTypes: true });
+		} catch {
+			return ids;
+		}
+		for (const entry of entries) {
+			if (!entry.isDirectory()) continue;
+			const subDir = join(this.baseDir, entry.name);
+			let files: string[];
+			try {
+				files = await readdir(subDir);
+			} catch {
+				continue;
+			}
+			for (const file of files) {
+				if (!file.endsWith(".json") || file.startsWith("agy-")) continue;
+				const full = join(subDir, file);
+				let st: Awaited<ReturnType<typeof stat>>;
+				try {
+					st = await stat(full);
+				} catch {
+					this.sharedCache.driverSessionIdCache.delete(full);
+					continue;
+				}
+				const meta = this.sharedCache.driverSessionIdCache.get(full);
+				if (meta && meta.mtimeMs === st.mtimeMs && meta.size === st.size) {
+					if (meta.driverSessionId) ids.add(meta.driverSessionId);
+					continue;
+				}
+				const summaryCached = this.sharedCache.summaryCache.get(full);
+				if (summaryCached && summaryCached.mtimeMs === st.mtimeMs && summaryCached.size === st.size) {
+					const dsid = summaryCached.conv.driverSessionId ?? null;
+					this.sharedCache.driverSessionIdCache.set(full, {
+						mtimeMs: st.mtimeMs,
+						size: st.size,
+						driverSessionId: dsid,
+					});
+					if (dsid) ids.add(dsid);
+					continue;
+				}
+				const fileCached = this.sharedCache.fileCache.get(full);
+				if (fileCached && fileCached.mtimeMs === st.mtimeMs && fileCached.size === st.size) {
+					const dsid = fileCached.conv.driverSessionId ?? null;
+					this.sharedCache.driverSessionIdCache.set(full, {
+						mtimeMs: st.mtimeMs,
+						size: st.size,
+						driverSessionId: dsid,
+					});
+					if (dsid) ids.add(dsid);
+					continue;
+				}
+				try {
+					const data = JSON.parse(await readFile(full, "utf-8")) as { driverSessionId?: string };
+					const dsid = typeof data?.driverSessionId === "string" && data.driverSessionId ? data.driverSessionId : null;
+					this.sharedCache.driverSessionIdCache.set(full, {
+						mtimeMs: st.mtimeMs,
+						size: st.size,
+						driverSessionId: dsid,
+					});
+					if (dsid) ids.add(dsid);
+				} catch {
+					this.sharedCache.driverSessionIdCache.delete(full);
+				}
+			}
+		}
+		return this.writeCachedGlobalDriverSessionIds(ids);
 	}
 
 	loadConversation(
@@ -702,6 +962,33 @@ export class UniversalSessionStore {
 			return null;
 		}
 		const data = this.readConversationFile(p, { ignoreEngineFilter: opts?.allowSiblingEngines });
+		return data && data.id === convId ? data : null;
+	}
+
+	/** 异步版 loadConversation：与同步版语义一致（legacy 回退、引擎过滤、缓存浅拷贝） */
+	async loadConversationAsync(
+		cwd: string,
+		convId: string,
+		opts?: { allowSiblingEngines?: boolean },
+	): Promise<UniversalConversation | null> {
+		const legacy = this.importLegacy(cwd);
+		const p = this.convPathNoCreate(cwd, convId);
+		let exists = true;
+		try {
+			await access(p);
+		} catch {
+			exists = false;
+		}
+		if (!exists) {
+			const migrated = legacy.find((c) => c.id === convId);
+			if (migrated) {
+				if (!opts?.allowSiblingEngines && !this.matchesEngine(migrated.engine, migrated.id)) return null;
+				return { ...withoutExternalWorking(migrated), messages: migrated.messages.slice() };
+			}
+			this.cacheDelete(p);
+			return null;
+		}
+		const data = await this.readConversationFileAsync(p, { ignoreEngineFilter: opts?.allowSiblingEngines });
 		return data && data.id === convId ? data : null;
 	}
 
@@ -732,6 +1019,7 @@ export class UniversalSessionStore {
 		const clean = withoutExternalWorking(data);
 		const snapshot: UniversalConversation = { ...clean, messages: clean.messages.slice() };
 		this.cacheDelete(file);
+		this.invalidateGlobalDriverSessionIdsCache();
 		const previous = this.writeChains.get(file) ?? Promise.resolve();
 		// 前一笔失败不阻断后一笔：一次 EPERM 不能让这份会话从此再也写不进去。
 		const next = previous
@@ -741,12 +1029,15 @@ export class UniversalSessionStore {
 				try {
 					const st = statSync(file);
 					this.cachePut(file, { mtimeMs: st.mtimeMs, size: st.size, conv: snapshot });
+					this.invalidateGlobalDriverSessionIdsCache();
 				} catch {
 					this.cacheDelete(file);
+					this.invalidateGlobalDriverSessionIdsCache();
 				}
 			})
 			.catch((err) => {
 				this.cacheDelete(file);
+				this.invalidateGlobalDriverSessionIdsCache();
 				throw err;
 			});
 		const tail = next.catch(() => {});
@@ -924,6 +1215,7 @@ export class UniversalSessionStore {
 		const ids = this.deletedAgySet(cwd);
 		if (ids.has(convId)) return;
 		ids.add(convId);
+		this.invalidateGlobalDriverSessionIdsCache();
 		const p = this.deletedAgyPath(cwd);
 		// 同一文件串行落盘：内存立即生效，紧随其后的同步读盘可见，连续删除不会互相覆盖；
 		// 写盘失败时回滚本次新增 id 并向上抛错，避免重启后已删 agy 会话复活。
@@ -944,7 +1236,11 @@ export class UniversalSessionStore {
 		void tail.then(() => {
 			if (this.sharedCache.deletedAgyWriteChains.get(p) === tail) this.sharedCache.deletedAgyWriteChains.delete(p);
 		});
-		await run;
+		try {
+			await run;
+		} finally {
+			this.invalidateGlobalDriverSessionIdsCache();
+		}
 	}
 
 	async deleteConversation(cwd: string, convId: string): Promise<void> {
@@ -954,11 +1250,16 @@ export class UniversalSessionStore {
 		await this.flushWrites(p);
 		await this.flushLegacyMigrations();
 		this.cacheDelete(p);
-		if (existsSync(p)) {
-			try {
-				unlinkSync(p);
-			} catch {}
+		this.invalidateGlobalDriverSessionIdsCache();
+		try {
+			await unlink(p);
+		} catch (error) {
+			const code = (error as NodeJS.ErrnoException).code;
+			if (code !== "ENOENT") {
+				console.error("[universal] 删除会话文件失败：", p, error);
+			}
 		}
+		this.invalidateGlobalDriverSessionIdsCache();
 		if (String(convId).startsWith("agy-")) {
 			// 记录已删除的 agy-* 会话，防止 syncAgyCliSessions 下次拉列表时从全局 db 重新导入
 			await this.markAgyDeleted(cwd, String(convId));

@@ -21,7 +21,20 @@ export interface UniversalSessionListHost {
 	stateStore?: { getSessionTitle(cwd: string, convId: string): string | undefined };
 	store: {
 		listConversationSummaries(cwd: string): UniversalConversation[];
-		loadConversation(cwd: string, convId: string): UniversalConversation | null;
+		loadConversation(
+			cwd: string,
+			convId: string,
+			opts?: { allowSiblingEngines?: boolean },
+		): UniversalConversation | null;
+		/** 可选异步读方法：存在时优先走异步（不阻塞事件循环），缺失时降级回同步方法兼容旧 mock */
+		listConversationSummariesAsync?(cwd: string): Promise<UniversalConversation[]>;
+		listConversationsAsync?(cwd: string): Promise<UniversalConversation[]>;
+		loadConversationAsync?(
+			cwd: string,
+			convId: string,
+			opts?: { allowSiblingEngines?: boolean },
+		): Promise<UniversalConversation | null>;
+		getGlobalDriverSessionIdsAsync?(): Promise<Set<string>>;
 	};
 	driver: {
 		invalidateSession?(sessionId: string): void;
@@ -52,6 +65,27 @@ export function sessionListState(host: object): { limits: Map<string, number> } 
 		sessionListStates.set(host, state);
 	}
 	return state;
+}
+
+/** 优先调用 store 的异步摘要读方法，旧 mock 只实现同步方法时优雅降级 */
+async function listConversationSummariesForHost(
+	store: UniversalSessionListHost["store"],
+	cwd: string,
+): Promise<UniversalConversation[]> {
+	return typeof store.listConversationSummariesAsync === "function"
+		? await store.listConversationSummariesAsync(cwd)
+		: store.listConversationSummaries(cwd);
+}
+
+/** 优先调用 store 的异步会话读方法，旧 mock 只实现同步方法时优雅降级 */
+async function loadConversationForHost(
+	store: UniversalSessionListHost["store"],
+	cwd: string,
+	convId: string,
+): Promise<UniversalConversation | null> {
+	return typeof store.loadConversationAsync === "function"
+		? await store.loadConversationAsync(cwd, convId)
+		: store.loadConversation(cwd, convId);
 }
 
 export function sessionConversations(
@@ -108,8 +142,63 @@ export function sessionConversations(
 	};
 }
 
+/** sessionConversations 的异步版：只读列表与回读完整会话均优先走 store 的异步方法 */
+export async function sessionConversationsAsync(
+	host: UniversalSessionListHost,
+	targetCwd: string,
+): Promise<{ list: UniversalConversation[]; activeConvUpdated: boolean }> {
+	const isCurrentCwd = normalizePathKey(targetCwd) === normalizePathKey(host.cwd);
+	const memoryConvs = isCurrentCwd ? Array.from(host.conversations.values()) : [];
+	const diskConvs = await listConversationSummariesForHost(host.store, targetCwd);
+	const convMap = new Map<string, UniversalConversation>();
+	for (const c of diskConvs) {
+		convMap.set(c.id, c);
+	}
+	let activeConvUpdated = false;
+	for (const c of memoryConvs) {
+		// 尚未开始对话的空白新建草稿不列入会话目录，首次发送消息后再正式落盘展示
+		if (host.unpersistedConvIds.has(c.id) && c.messages.length === 0 && !host.isConvStreaming(c.id)) {
+			continue;
+		}
+		const disk = convMap.get(c.id);
+		if (!c.isEphemeral && disk && disk.updatedAt > c.updatedAt && !host.isConvStreamingLocal(c.id)) {
+			// 摘要列表里没有 messages：仅当读回完整会话时才替换内存态，读取失败时保留内存会话以免抹掉消息
+			const full = await loadConversationForHost(host.store, targetCwd, c.id);
+			if (full) {
+				if (c.turnTiming && !full.turnTiming && full.messages.length === c.messages.length) {
+					full.turnTiming = c.turnTiming;
+				}
+				if (full.driverSessionId) {
+					host.driver.invalidateSession?.(full.driverSessionId);
+				}
+				host.conversations.set(c.id, full);
+				if (c.id === host.activeConvId) activeConvUpdated = true;
+				continue;
+			}
+		}
+		convMap.set(c.id, c);
+	}
+	if (isCurrentCwd) {
+		for (const bgTurn of host.bgTurns.values()) {
+			if (normalizePathKey(bgTurn.cwd) === normalizePathKey(targetCwd)) {
+				convMap.set(bgTurn.conv.id, bgTurn.conv);
+			}
+		}
+	}
+	for (const c of convMap.values()) {
+		const savedTitle = host.stateStore?.getSessionTitle(targetCwd, c.id);
+		if (savedTitle && !isDefaultTitle(savedTitle)) {
+			c.title = savedTitle;
+		}
+	}
+	return {
+		list: Array.from(convMap.values()).sort((a, b) => b.updatedAt - a.updatedAt),
+		activeConvUpdated,
+	};
+}
+
 export async function refreshSessions(host: UniversalSessionListHost, _opts?: { force?: boolean }): Promise<void> {
-	const { list: allList, activeConvUpdated } = sessionConversations(host, host.cwd);
+	const { list: allList, activeConvUpdated } = await sessionConversationsAsync(host, host.cwd);
 	// 动态兜底：若子代理记录的 subagentParentId 是 agy-<uuid>，而当前已有对应 driverSessionId=<uuid> 的会话（如 uconv-*），则映射至真实父会话 id
 	const driverToConvId = new Map<string, string>();
 	for (const c of allList) {
@@ -208,47 +297,48 @@ export async function refreshSessions(host: UniversalSessionListHost, _opts?: { 
 	const peerExternalRunning = host.listPeerStreamingTurns?.() ?? [];
 	// 跨目录子代理必须连父会话一起下发：只带 isSubagent 不带 parentId 时，
 	// 客户端拿不到父行，只能把它当根行平铺到项目最上面（切目录后就不折叠了）。
-	const crossCwdLists = new Map<string, UniversalConversation[]>();
-	const listConvsOfCwd = (cwd: string): UniversalConversation[] => {
+	const crossCwdLists = new Map<string, Promise<UniversalConversation[]>>();
+	const listConvsOfCwd = (cwd: string): Promise<UniversalConversation[]> => {
 		const key = normalizePathKey(cwd);
 		const cached = crossCwdLists.get(key);
 		if (cached) return cached;
-		let list: UniversalConversation[] = [];
-		try {
-			list = host.store.listConversationSummaries(cwd);
-		} catch {
-			list = [];
-		}
-		crossCwdLists.set(key, list);
-		return list;
+		const pending = (async () => {
+			try {
+				return await listConversationSummariesForHost(host.store, cwd);
+			} catch {
+				return [];
+			}
+		})();
+		crossCwdLists.set(key, pending);
+		return pending;
 	};
 	/**
 	 * 按 id / driverSessionId 在指定目录里找会话：先 O(1) 直读文件，未命中再退回整目录列表。
 	 * 父 id 可能是 `agy-<uuid>`，此时真实父会话是 `uconv-*`（driverSessionId 对应），需要两条都试。
 	 */
-	const findConvInCwd = (cwd: string, rawId: string): UniversalConversation | undefined => {
-		const direct = host.store.loadConversation(cwd, rawId);
+	const findConvInCwd = async (cwd: string, rawId: string): Promise<UniversalConversation | undefined> => {
+		const direct = await loadConversationForHost(host.store, cwd, rawId);
 		if (direct) return direct;
 		const driverId = rawId.startsWith("agy-") ? rawId.slice(4) : rawId;
-		return listConvsOfCwd(cwd).find(
+		return (await listConvsOfCwd(cwd)).find(
 			(c) => c.id === rawId || (Boolean(c.driverSessionId) && c.driverSessionId === driverId),
 		);
 	};
 	/** 父会话可能不在子代理自己的 cwd（子代理允许指定 cwd）：再试当前 cwd，最后按 agy 索引反查工作区 */
-	const findParentConv = (
+	const findParentConv = async (
 		subCwd: string,
 		rawParentId: string,
-	): { conv: UniversalConversation; cwd: string } | undefined => {
-		const direct = findConvInCwd(subCwd, rawParentId);
+	): Promise<{ conv: UniversalConversation; cwd: string } | undefined> => {
+		const direct = await findConvInCwd(subCwd, rawParentId);
 		if (direct) return { conv: direct, cwd: subCwd };
 		if (normalizePathKey(subCwd) !== curCwdKey) {
-			const here = findConvInCwd(host.cwd, rawParentId);
+			const here = await findConvInCwd(host.cwd, rawParentId);
 			if (here) return { conv: here, cwd: host.cwd };
 		}
 		if (!rawParentId.startsWith("agy-")) return undefined;
 		for (const ws of findAgyConversationWorkspaces(rawParentId.slice(4))) {
 			if (!ws || !existsSync(ws) || normalizePathKey(ws) === normalizePathKey(subCwd)) continue;
-			const found = findConvInCwd(ws, rawParentId);
+			const found = await findConvInCwd(ws, rawParentId);
 			if (found) return { conv: found, cwd: ws };
 		}
 		return undefined;
@@ -278,7 +368,7 @@ export async function refreshSessions(host: UniversalSessionListHost, _opts?: { 
 			...(conv.lastTurnClientId ? { lastTurnClientId: conv.lastTurnClientId } : {}),
 		});
 	};
-	const pushExternalRunning = (items: Array<{ cwd: string; conv: UniversalConversation }>): void => {
+	const pushExternalRunning = async (items: Array<{ cwd: string; conv: UniversalConversation }>): Promise<void> => {
 		for (const item of items) {
 			if (!item?.conv?.id || !item.cwd) continue;
 			if (normalizePathKey(item.cwd) === curCwdKey) continue;
@@ -287,7 +377,7 @@ export async function refreshSessions(host: UniversalSessionListHost, _opts?: { 
 			if (item.conv.isSubagent) {
 				const rawParentId = (item.conv.subagentParentId ?? "").trim();
 				// 父会话定位不到（父文件被删/索引失效）→ 宁可不出这一行，也不留一条飘在项目顶部的孤儿行
-				const parent = rawParentId ? findParentConv(item.cwd, rawParentId) : undefined;
+				const parent = rawParentId ? await findParentConv(item.cwd, rawParentId) : undefined;
 				if (!parent) continue;
 				if (!includedIds.has(parent.conv.id)) {
 					includedIds.add(parent.conv.id);
@@ -321,10 +411,10 @@ export async function refreshSessions(host: UniversalSessionListHost, _opts?: { 
 			});
 		}
 	};
-	pushExternalRunning(localExternalRunning);
+	await pushExternalRunning(localExternalRunning);
 	// 直报纯本地会话列表（含本会话跨工作区 bgTurn，不含对端聚合），供服务端全局运行态注册表使用
 	host.onLocalConversations?.(convs.slice());
-	pushExternalRunning(peerExternalRunning);
+	await pushExternalRunning(peerExternalRunning);
 
 	host.send({ type: "conversations", conversations: convs, activeId: host.activeConvId });
 
@@ -419,6 +509,8 @@ export async function pushSessionsForCwd(
 	_opts?: { force?: boolean },
 ): Promise<void> {
 	try {
+		// 该函数被 list_sessions 处理路径 fire-and-forget 调用，且调用方/既有契约依赖首帧同步发出；
+		// 因此这里保持同步列表读取（命中缓存时零解析），异步读热路径由 refreshSessions 承担。
 		sendSessionList(host, targetCwd, sessionConversations(host, targetCwd).list);
 	} catch {
 		host.emitNotice(
