@@ -28,14 +28,26 @@ export interface MarkerHost {
 	refreshMarkers: () => void;
 	onActionsChange?: (conversationId: string) => void;
 	lang?: () => ServerLang;
+	/** 可选的共享标记状态存储（按 convId 隔离）：同引擎多会话注入同一份，保证 actionSuggestions 单源 */
+	sharedStates?: Map<string, Map<string, unknown>>;
+	/** 可选的共享串行链（按 convId 隔离）：多会话并发处理同一会话标记时串行执行 */
+	sharedChains?: Map<string, Promise<void>>;
+	/** 可选的共享纪元表（按 convId 隔离）：清空/删除时递增，防止在途异步解析写回旧状态 */
+	sharedEpochs?: Map<string, number>;
 }
 
 export class MarkerService {
 	private settings: MarkerSettings;
-	private memStore = new Map<string, Map<string, unknown>>();
+	private memStore: Map<string, Map<string, unknown>>;
+	private chains: Map<string, Promise<void>>;
+	private epochs: Map<string, number>;
 	private overlayCache = new Map<string, string[]>();
 
 	constructor(private readonly host: MarkerHost) {
+		// 注入共享状态时多个会话读写同一份按 convId 隔离的标记态、串行链与纪元，避免双写覆盖与删除后复活
+		this.memStore = host.sharedStates ?? new Map<string, Map<string, unknown>>();
+		this.chains = host.sharedChains ?? new Map<string, Promise<void>>();
+		this.epochs = host.sharedEpochs ?? new Map<string, number>();
 		const loaded = this.host.stateStore.getMarkerSettings(this.host.clientId);
 		this.settings = { disabledMarkers: [...loaded.disabledMarkers] };
 		// 旧版有独立的「启用标记工具（全局）」开关：曾经全局关闭的用户迁移成「所有标记关闭」，
@@ -160,12 +172,11 @@ export class MarkerService {
 		);
 	}
 
-	private chains = new Map<string, Promise<void>>();
-
 	handleAssistantText(conversationId: string, text: string): Promise<void> {
+		const epochAtEnqueue = this.epochs.get(conversationId) ?? 0;
 		const prev = this.chains.get(conversationId) ?? Promise.resolve();
 		const next = prev
-			.then(() => this.processAssistantText(conversationId, text))
+			.then(() => this.processAssistantText(conversationId, text, epochAtEnqueue))
 			.catch((e) => {
 				console.error("[markers] handleAssistantText failed:", e);
 			})
@@ -189,11 +200,14 @@ export class MarkerService {
 	}
 
 	clearConversation(conversationId: string): void {
+		this.epochs.set(conversationId, (this.epochs.get(conversationId) ?? 0) + 1);
 		this.chains.delete(conversationId);
+		this.overlayCache.delete(conversationId);
 	}
 
-	private async processAssistantText(conversationId: string, text: string): Promise<void> {
+	private async processAssistantText(conversationId: string, text: string, epochAtEnqueue: number): Promise<void> {
 		if (!text || !this.isGlobalEnabled()) return;
+		if ((this.epochs.get(conversationId) ?? 0) !== epochAtEnqueue) return;
 		const tokens = parseMarkers(text);
 		if (tokens.length === 0) return;
 
@@ -259,6 +273,9 @@ export class MarkerService {
 			}
 		}
 
+		// 写回前二次校验纪元：若 await marker.apply 期间发生 clearActions 或 deleteConversation，则放弃写回防复活
+		if ((this.epochs.get(conversationId) ?? 0) !== epochAtEnqueue) return;
+
 		for (const ns of dirty) {
 			const mutated = states.get(ns);
 			if (mutated !== undefined) this.saveState(conversationId, ns, mutated);
@@ -321,6 +338,8 @@ export class MarkerService {
 	}
 
 	clearActions(conversationId: string): void {
+		// 递增纪元，防止并发在途的 processAssistantText 在清空后把旧 actions 写回复活
+		this.epochs.set(conversationId, (this.epochs.get(conversationId) ?? 0) + 1);
 		const st = this.getState<ActionState>(conversationId, ACTION_NAMESPACE, initActionState);
 		if (st && st.actions && st.actions.length > 0) {
 			st.actions = [];

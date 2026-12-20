@@ -61,7 +61,10 @@ describe("引擎契约单源", () => {
 			["durable", "server/durable/durable-agent-service.ts"],
 		];
 		for (const [engine, path] of engines) {
-			expect(read(path), engine).toMatch(/^export class \w+ implements EngineService\b/m);
+			// 允许在显式 implements EngineService 的同时继承 UniversalAgentService（已由同表守卫显式实现契约）
+			expect(read(path), engine).toMatch(
+				/^export class \w+(?:\s+extends\s+UniversalAgentService)?\s+implements\s+EngineService\b/m,
+			);
 		}
 	});
 });

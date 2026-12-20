@@ -204,6 +204,7 @@ import {
 } from "../domains/workspace-sandbox.js";
 import { buildRemovedProjectKeys, pickFallbackCwdAfterProjectRemoval } from "../domains/project-registry.js";
 import { MarkerService } from "../marker-service.js";
+import { UniversalConversationStateStore, type UniversalConversationStateSlice } from "./universal-conv-state.js";
 import { SlashCommandsService, parseSlash } from "../slash-commands.js";
 import { discoverDiskSkills, readSkillInstruction, type DiscoveredSkill } from "../skill-discovery.js";
 import {
@@ -360,6 +361,7 @@ export class UniversalSession implements DispatchSession {
 		userPreview?: string;
 		/** 本轮是否调用过 update_steps（用于回合结束时清理跨轮僵尸任务看板） */
 		planTouched?: boolean;
+		planVersionAtStart?: number;
 		/** 每轮模型调用（invocation）在 streamingMessage.content 中的首块锚点，用于滞后 Hook 原地归位 */
 		invocationAnchors: InvocationStreamAnchor[];
 		/** 当前是否正等待下一轮 invocation 的首块到达 */
@@ -426,7 +428,28 @@ export class UniversalSession implements DispatchSession {
 	private readonly approvalCoordinator = new ApprovalCoordinator<BaseAgentDriver | undefined>({
 		getClientId: () => this.clientId,
 		hasAttachedClients: () => this.sinks.size > 0,
-		send: (msg) => this.send(msg),
+		send: (msg) => {
+			// 审批状态变更（pending / resolved，含超时与批量拒绝）经统一出口扇出并通知同会话其他在线端
+			if (msg.type === "tool_approval_pending") {
+				const convId = (msg as { conversationId?: string }).conversationId ?? this.turnConvId ?? this.activeConvId;
+				if (convId) {
+					const cwd = this.convCwdFor(convId);
+					this.emitConvEvent(cwd, convId, msg, { local: true });
+					this.notifyPeerViewers?.(cwd, convId);
+					return;
+				}
+			} else if (msg.type === "tool_approval_resolved") {
+				const convId = this.approvalConvIds.get(msg.id) ?? this.turnConvId ?? this.activeConvId;
+				this.approvalConvIds.delete(msg.id);
+				if (convId) {
+					const cwd = this.convCwdFor(convId);
+					this.emitConvEvent(cwd, convId, msg, { local: true });
+					this.notifyPeerViewers?.(cwd, convId);
+					return;
+				}
+			}
+			this.send(msg);
+		},
 		flushSnapshot: () => this.flushSnapshot(),
 		emitNotice: (level, text, textEn) => this.emitNotice(level, text, textEn),
 	});
@@ -577,6 +600,22 @@ export class UniversalSession implements DispatchSession {
 	/** 当前前台 `this.driver` 所属的槽位键 */
 	private activeDriverSlotKey = "";
 	private readonly findStreamingPeer?: (cwd: string, convId: string) => UniversalSession | undefined;
+	/** 本地未命中审批时向同引擎其他会话转发（由 UniversalAgentService 注入，强制按 convId 校验归属） */
+	private readonly resolvePeerToolApproval?: (
+		convId: string,
+		id: string,
+		decision: "approve" | "edit" | "deny",
+		editedParams?: Record<string, unknown>,
+		reason?: string,
+	) => boolean;
+	/** 本地未命中问卷时向同引擎其他会话转发（由 UniversalAgentService 注入，强制按 convId 校验归属） */
+	private readonly resolvePeerQuestion?: (
+		convId: string,
+		id: string,
+		answers: QuestionAnswer[],
+		cancelled?: boolean,
+		cancelReason?: string,
+	) => boolean;
 	/** 对端正在流式运行当前会话时，确保本端登记为该 Room 的只读观战订阅者（供 set_room_mode 切换）。 */
 	private readonly ensurePeerRoomViewer?: (convId: string) => void;
 	private readonly listPeerStreamingTurns?: () => Array<{ cwd: string; conv: UniversalConversation }>;
@@ -595,13 +634,19 @@ export class UniversalSession implements DispatchSession {
 	private notifyingPeers = false;
 	private readonly subagentDrivers = new Map<string, BaseAgentDriver>();
 	private subagentHandoffs: SubagentHandoffRecord[] = [];
+	/** 引擎级会话单源内存态仓库（共享或本地 fallback） */
+	private readonly convStateStore: UniversalConversationStateStore;
+	/** 是否使用本地私有 fallback 仓库：仅此时 dispose() 才清理内存态与定时器 */
+	private readonly ownsConvStateStore: boolean;
 	/** 按会话隔离保存 update_steps 同步过来的 PlanState，供现有 PlanBoard 展示 */
-	private convPlans = new Map<string, PlanState>();
-	/** 引擎官方 plan 模式：按会话记住进入前的权限模式，供 `/plan off` 还原 */
+	private get convPlans() {
+		return this.convStateStore.convPlans;
+	}
+	/** 引擎官方 plan 模式：按当前会话/驱动实例记住进入前的权限模式，不跨 driver 共享以免覆盖 */
 	private planModePrevByConv = new Map<string, string>();
 
-	/** 按会话隔离管理“全部 done 后延迟清空看板”的定时器，防止旧定时器误删新计划 */
-	private convPlanClearTimers = new Map<string, NodeJS.Timeout>();
+	/** 审批 id → 所属会话 id，供跨端广播与清理定位 */
+	private readonly approvalConvIds = new Map<string, string>();
 	/** 临时记录进行中 toolCall 的元数据，供 onToolEnd 识别 agy / Claude 后台任务 */
 	private toolCallMeta = new Map<
 		string,
@@ -633,9 +678,24 @@ export class UniversalSession implements DispatchSession {
 		lang?: string;
 		engine?: string;
 		initialConvId?: string;
+		convStateStore?: UniversalConversationStateStore;
 		pluginCommandsProvider?: () => PluginCommandDef[];
 		onQuit?: () => boolean;
 		findStreamingPeer?: (cwd: string, convId: string) => UniversalSession | undefined;
+		resolvePeerToolApproval?: (
+			convId: string,
+			id: string,
+			decision: "approve" | "edit" | "deny",
+			editedParams?: Record<string, unknown>,
+			reason?: string,
+		) => boolean;
+		resolvePeerQuestion?: (
+			convId: string,
+			id: string,
+			answers: QuestionAnswer[],
+			cancelled?: boolean,
+			cancelReason?: string,
+		) => boolean;
 		ensurePeerRoomViewer?: (convId: string) => void;
 		listPeerStreamingTurns?: () => Array<{ cwd: string; conv: UniversalConversation }>;
 		notifyPeerViewers?: (
@@ -664,6 +724,17 @@ export class UniversalSession implements DispatchSession {
 		restoreConversationPermissionMode(this.permModeCtx());
 		this.driverFactory = opts.driverFactory;
 		this.findStreamingPeer = opts.findStreamingPeer;
+		this.resolvePeerToolApproval = opts.resolvePeerToolApproval;
+		this.resolvePeerQuestion = opts.resolvePeerQuestion;
+		// 缺省自建本地仓库，保证存量单测直接 new UniversalSession 时行为 100% 兼容
+		this.ownsConvStateStore = !opts.convStateStore;
+		this.convStateStore = opts.convStateStore ?? new UniversalConversationStateStore();
+		if (this.ownsConvStateStore) {
+			this.convStateStore.setPlanAutoClearedHandler((convId, cwd) => {
+				if (this.disposed) return;
+				this.emitPlanUpdated(convId, null, cwd);
+			});
+		}
 		this.ensurePeerRoomViewer = opts.ensurePeerRoomViewer;
 		this.listPeerStreamingTurns = opts.listPeerStreamingTurns;
 		this.notifyPeerViewers = opts.notifyPeerViewers;
@@ -882,8 +953,13 @@ export class UniversalSession implements DispatchSession {
 			refreshMarkers: () => this.flushSnapshot(),
 			onActionsChange: (convId) => {
 				if (convId === this.activeConvId) this.flushSnapshot();
+				// 共享标记状态变更（含非流式期 B 端清空）时通知同会话其他在线端刷新快照
+				this.notifyPeerViewers?.(this.convCwdFor(convId), convId);
 			},
 			lang: () => this.getLang() as any,
+			sharedStates: this.convStateStore.markerStates,
+			sharedChains: this.convStateStore.markerChains,
+			sharedEpochs: this.convStateStore.markerEpochs,
 		});
 		if (opts.driver.id === "claude-code") {
 			this.currentModel = "default";
@@ -1265,51 +1341,159 @@ export class UniversalSession implements DispatchSession {
 		this.send(msg);
 	}
 
-	/** 当本端正在对 convId 进行本地流式生成时，向其他协同查看端提供实时内存视图 */
-	public getLiveTurnSnapshotForPeer(convId: string): {
-		messages: UiMessage[];
-		streamingMessage: UiMessage | null;
-		turnTiming: UniversalConversation["turnTiming"] | null;
-		turnDiffs: UniversalConversation["turnDiffs"];
-		queue: UiState["queue"];
-		pendingQuestion: UiPendingQuestion | null;
-		pendingApproval: UiState["pendingApproval"];
-		pendingApprovals: UiState["pendingApprovals"];
-		actionSuggestions: UiState["actionSuggestions"];
-		plan: PlanState | null;
-		model: string;
-	} | null {
-		const activeTurn =
-			this.isStreaming && this.turn && this.turnConvId === convId ? this.turn : (this.bgTurns.get(convId) ?? null);
-		if (!activeTurn) return null;
-		const conv = activeTurn.conv;
+	/** 统一会话级实时事件出口：本端需要时发本地 sink，同时统一扇出给查看同一会话的同引擎其他客户端 */
+	private emitConvEvent(cwd: string, convId: string, msg: ServerMessage, opts?: { local?: boolean }): void {
+		const shouldSendLocal = opts?.local ?? convId === this.activeConvId;
+		if (shouldSendLocal) this.send(msg);
+		this.broadcastPeerDelta?.(cwd || this.cwd, convId, msg);
+	}
+
+	/** 解析会话所属工作目录（后台轮次/内存会话优先，缺省回退当前 cwd） */
+	private convCwdFor(convId: string): string {
+		return this.bgTurns.get(convId)?.cwd ?? this.conversations.get(convId)?.cwd ?? this.cwd;
+	}
+
+	/**
+	 * 会话级单源状态切片：本地快照与对端 viewer 投影的唯一构造入口。
+	 * 涵盖 messages / streamingMessage / isStreaming / turnTiming / turnDiffs / pending* /
+	 * queue / actionSuggestions / plan / modelId / lastTurnClientId / stats / contextUsage。
+	 */
+	private buildConversationStateSlice(
+		conv: UniversalConversation,
+		localStreaming: boolean,
+		convTurn: NonNullable<UniversalSession["turn"]> | null,
+		modelIdOverride?: string,
+	): UniversalConversationStateSlice {
+		const convId = conv.id;
+		const convModelId = this.resolveConversationModelId(conv);
+		const viewingOtherDuringBgTurn = Boolean(this.isStreaming && this.turnConvId && this.turnConvId !== convId);
+		const viewedModelId =
+			modelIdOverride ??
+			(viewingOtherDuringBgTurn
+				? convModelId || (conv.messages.length === 0 ? this.resolveNewChatModel() : this.resolveProjectDefaultModel())
+				: this.currentModel);
+		const curModel =
+			viewedModelId && viewedModelId !== this.currentModel
+				? this.resolveModelInfoById(viewedModelId)
+				: this.resolveCurrentModelInfo();
+		const win = curModel.contextWindow ?? this.resolveCurrentModelContextWindow();
+		const convStats = conv.stats ?? {
+			tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+			cost: 0,
+			contextUsage: { tokens: null, contextWindow: win, percent: null },
+		};
+		const contextUsage = {
+			...convStats.contextUsage,
+			contextWindow: win,
+			percent:
+				convStats.contextUsage.tokens !== null && win > 0
+					? Math.min(100, Math.round((convStats.contextUsage.tokens / win) * 100))
+					: null,
+		};
+		const pendingToolResults = convTurn?.pendingToolResults ?? [];
+		const messages = externalizeUiMessageImages(
+			pendingToolResults.length > 0 ? [...conv.messages, ...pendingToolResults] : [...conv.messages],
+		);
+		const followUp = this.getFollowUpQueue(convId);
+		const steering = convTurn?.steeringQueue ?? [];
+		const queue: UiState["queue"] = {
+			steering: steering.map((q) => formatQueuedPromptDisplay(q.text, q.attachments)),
+			followUp: followUp.map((q) => formatQueuedPromptDisplay(q.text, q.attachments)),
+			entries: {
+				steering: steering.map((q) => ({
+					id: q.id,
+					text: q.text,
+					attachments: q.attachments,
+					createdAt: q.createdAt,
+					committed: q.committed,
+				})),
+				followUp: toQueuedPromptItems(followUp),
+			},
+		};
+		const turnTiming = conv.turnTiming ?? null;
+		const activeLiveUsage =
+			localStreaming && turnTiming && turnTiming.finishedAt === undefined ? turnTiming.turnUsage : undefined;
+		const [liveIn, liveOut, liveCr, liveCw] = [
+			activeLiveUsage?.inputTokens ?? 0,
+			activeLiveUsage?.outputTokens ?? 0,
+			activeLiveUsage?.cacheReadTokens ?? 0,
+			activeLiveUsage?.cacheWriteTokens ?? 0,
+		];
+		const hasLiveUsage = liveIn > 0 || liveOut > 0 || liveCr > 0 || liveCw > 0;
+		const effectiveTokens = hasLiveUsage
+			? {
+					input: convStats.tokens.input + liveIn,
+					output: convStats.tokens.output + liveOut,
+					cacheRead: convStats.tokens.cacheRead + liveCr,
+					cacheWrite: convStats.tokens.cacheWrite + liveCw,
+					total: convStats.tokens.total + liveIn + liveOut + liveCr + liveCw,
+				}
+			: convStats.tokens;
+		const pricingConv = hasLiveUsage
+			? {
+					...conv,
+					messages: [
+						...conv.messages,
+						{
+							role: "assistant" as const,
+							model: viewedModelId ?? conv.lastModel ?? this.currentModel,
+							usage: {
+								inputTokens: liveIn,
+								outputTokens: liveOut,
+								cacheReadTokens: liveCr,
+								cacheWriteTokens: liveCw,
+								...(typeof turnTiming?.costUSD === "number" ? { costUSD: turnTiming.costUSD } : {}),
+							},
+						},
+					],
+					stats: { ...convStats, tokens: effectiveTokens },
+				}
+			: conv;
+		const costInfo = computeConversationCostBreakdown(pricingConv, this.currentModel, this.driver?.id);
+		const stats: UiState["stats"] = {
+			totalMessages: conv.messages.length,
+			tokens: effectiveTokens,
+			cost: costInfo.total,
+			costBreakdown: costInfo.breakdown
+				? {
+						input: costInfo.breakdown.input,
+						output: costInfo.breakdown.output,
+						cacheRead: costInfo.breakdown.cacheRead,
+						cacheWrite: costInfo.breakdown.cacheWrite,
+					}
+				: null,
+			contextUsage,
+		};
 		return {
-			messages:
-				activeTurn.pendingToolResults.length > 0 ? [...conv.messages, ...activeTurn.pendingToolResults] : conv.messages,
-			streamingMessage: activeTurn.streamingMessage,
-			turnTiming: conv.turnTiming ?? null,
+			messages,
+			streamingMessage:
+				convTurn?.streamingMessage ??
+				(localStreaming && (!this.turnConvId || this.turnConvId === convId) ? this.streamingMessage : null),
+			isStreaming: localStreaming,
+			turnTiming,
 			turnDiffs: conv.turnDiffs ?? [],
 			pendingQuestion: this.getPendingQuestionForConv(convId),
 			pendingApproval: this.getPendingApprovalForConv(convId),
 			pendingApprovals: this.getPendingApprovalsForConv(convId),
+			queue,
 			actionSuggestions: this.markerSvc.getActionSuggestions(convId) ?? null,
-			plan: this.convPlans.get(convId) ?? null,
-			model: activeTurn.model,
-			queue: {
-				steering: activeTurn.steeringQueue.map((q) => formatQueuedPromptDisplay(q.text, q.attachments)),
-				followUp: this.getFollowUpQueue(convId).map((q) => formatQueuedPromptDisplay(q.text, q.attachments)),
-				entries: {
-					steering: activeTurn.steeringQueue.map((q) => ({
-						id: q.id,
-						text: q.text,
-						attachments: q.attachments,
-						createdAt: q.createdAt,
-						committed: q.committed,
-					})),
-					followUp: toQueuedPromptItems(this.getFollowUpQueue(convId)),
-				},
-			},
+			plan: this.convStateStore.convPlans.get(convId) ?? null,
+			modelId: viewedModelId,
+			lastTurnClientId: conv.lastTurnClientId ?? convTurn?.conv.lastTurnClientId,
+			stats,
+			contextUsage,
 		};
+	}
+
+	/**
+	 * 当本端正在对 convId 进行本地流式生成时，向同引擎其他 viewer 提供会话级单源状态切片，
+	 * 复用 buildConversationStateSlice 同一套构造逻辑（不再手抄镜像字段）。
+	 */
+	public buildConversationStateSliceForPeer(convId: string): UniversalConversationStateSlice | null {
+		const activeTurn =
+			this.isStreaming && this.turn && this.turnConvId === convId ? this.turn : (this.bgTurns.get(convId) ?? null);
+		if (!activeTurn) return null;
+		return this.buildConversationStateSlice(activeTurn.conv, true, activeTurn, activeTurn.model);
 	}
 
 	/** 将本地生成的自定义消息卡片（如 /usage）追加到目标会话；若正在流式产生工具结果则紧跟其后，并在宿主/查看端同步 */
@@ -1363,162 +1547,59 @@ export class UniversalSession implements DispatchSession {
 		const conv = this.activeConv;
 		const localStreaming = (!this.turnConvId || this.turnConvId === conv.id) && this.isStreaming;
 		const peerOwner = !localStreaming ? this.findStreamingPeer?.(this.cwd, conv.id) : undefined;
-		const peerLive = peerOwner?.getLiveTurnSnapshotForPeer(conv.id) ?? null;
+		const convTurn = this.turn && this.turnConvId === conv.id ? this.turn : (this.bgTurns.get(conv.id) ?? null);
+		const peerSlice = peerOwner && peerOwner !== this ? peerOwner.buildConversationStateSliceForPeer(conv.id) : null;
 		// 对端正在流式运行当前会话：发送本帧前先确保本端已登记为只读 Room 订阅者，
 		// 使首帧快照即带 readOnly=true，且后续 set_room_mode 可正常切换。
-		if (peerOwner && peerLive) {
+		if (peerOwner && peerSlice) {
 			try {
 				this.ensurePeerRoomViewer?.(conv.id);
 			} catch {}
 		}
-		const viewingOtherDuringBgTurn = Boolean(this.isStreaming && this.turnConvId && this.turnConvId !== conv.id);
-		const convModelId = this.resolveConversationModelId(conv);
-		const viewedModelId = peerLive?.model
-			? peerLive.model
-			: viewingOtherDuringBgTurn
-				? convModelId || (conv.messages.length === 0 ? this.resolveNewChatModel() : this.resolveProjectDefaultModel())
-				: this.currentModel;
+		// 会话级单源状态统一由同一套切片构造：对端流式时复用对端切片，否则用本端单源构造
+		const slice = peerSlice ?? this.buildConversationStateSlice(conv, localStreaming, convTurn);
 		const curModel =
-			viewedModelId && viewedModelId !== this.currentModel
-				? this.resolveModelInfoById(viewedModelId)
+			slice.modelId && slice.modelId !== this.currentModel
+				? this.resolveModelInfoById(slice.modelId)
 				: this.resolveCurrentModelInfo();
-		const win = curModel.contextWindow ?? this.resolveCurrentModelContextWindow();
-		const convStats = conv.stats ?? {
-			tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-			cost: 0,
-			contextUsage: { tokens: null, contextWindow: win, percent: null },
-		};
-		const contextUsage = {
-			...convStats.contextUsage,
-			contextWindow: win,
-			percent:
-				convStats.contextUsage.tokens !== null && win > 0
-					? Math.min(100, Math.round((convStats.contextUsage.tokens / win) * 100))
-					: null,
-		};
-		const curMessages = externalizeUiMessageImages(
-			peerLive
-				? [...peerLive.messages]
-				: this.turnConvId === conv.id && this.pendingToolResults.length > 0
-					? [...conv.messages, ...this.pendingToolResults]
-					: [...conv.messages],
-		);
-		const convTurn = this.turn && this.turnConvId === conv.id ? this.turn : (this.bgTurns.get(conv.id) ?? null);
-		const convFollowUp = this.getFollowUpQueue(conv.id);
-		const liveTurnTiming = peerLive ? peerLive.turnTiming : (conv.turnTiming ?? null);
-		const activeLiveUsage =
-			(localStreaming || Boolean(peerLive)) && liveTurnTiming && liveTurnTiming.finishedAt === undefined
-				? liveTurnTiming.turnUsage
-				: undefined;
-		const [liveIn, liveOut, liveCr, liveCw] = [
-			activeLiveUsage?.inputTokens ?? 0,
-			activeLiveUsage?.outputTokens ?? 0,
-			activeLiveUsage?.cacheReadTokens ?? 0,
-			activeLiveUsage?.cacheWriteTokens ?? 0,
-		];
-		const hasLiveUsage = liveIn > 0 || liveOut > 0 || liveCr > 0 || liveCw > 0;
-		const effectiveTokens = hasLiveUsage
-			? {
-					input: convStats.tokens.input + liveIn,
-					output: convStats.tokens.output + liveOut,
-					cacheRead: convStats.tokens.cacheRead + liveCr,
-					cacheWrite: convStats.tokens.cacheWrite + liveCw,
-					total: convStats.tokens.total + liveIn + liveOut + liveCr + liveCw,
-				}
-			: convStats.tokens;
-		const pricingConv = hasLiveUsage
-			? {
-					...conv,
-					messages: [
-						...conv.messages,
-						{
-							role: "assistant" as const,
-							model: viewedModelId ?? conv.lastModel ?? this.currentModel,
-							usage: {
-								inputTokens: liveIn,
-								outputTokens: liveOut,
-								cacheReadTokens: liveCr,
-								cacheWriteTokens: liveCw,
-								...(typeof liveTurnTiming?.costUSD === "number" ? { costUSD: liveTurnTiming.costUSD } : {}),
-							},
-						},
-					],
-					stats: { ...convStats, tokens: effectiveTokens },
-				}
-			: conv;
-		const costInfo = computeConversationCostBreakdown(pricingConv, this.currentModel, this.driver?.id);
-		const lastTurnClientId =
-			(peerLive ? peerOwner?.findRoomConversation(conv.id)?.lastTurnClientId : undefined) ?? conv.lastTurnClientId;
+		const peerLive = peerSlice;
+		const curMessages = slice.messages;
 		const lightState: Omit<UiState, "messages" | "rev"> & { rev: number } = {
 			clientId: this.clientId,
-			...(lastTurnClientId ? { lastTurnClientId } : {}),
+			...(slice.lastTurnClientId ? { lastTurnClientId: slice.lastTurnClientId } : {}),
 			sharedConversation: peerOwner && peerLive ? { owner: peerOwner.clientId, conversationId: conv.id } : null,
 			cwd: this.cwd,
 			sessionId: conv.id,
 			sessionFile: conv.id,
 			conversationId: conv.id,
 			rev,
-			streamingMessage: peerLive
-				? peerLive.streamingMessage
-				: !this.turnConvId || this.turnConvId === conv.id
-					? this.streamingMessage
-					: null,
-			isStreaming: Boolean(peerLive) || localStreaming,
+			streamingMessage: slice.streamingMessage,
+			isStreaming: slice.isStreaming,
 			...(conv.externalWorking ? { externalWorking: true } : {}),
-			turnTiming: peerLive ? peerLive.turnTiming : (conv.turnTiming ?? null),
-			turnDiffs: peerLive ? (peerLive.turnDiffs ?? []) : (conv.turnDiffs ?? []),
-			pendingQuestion: peerLive ? (peerLive.pendingQuestion ?? null) : this.getPendingQuestionForConv(conv.id),
+			turnTiming: slice.turnTiming,
+			turnDiffs: slice.turnDiffs ?? [],
+			pendingQuestion: slice.pendingQuestion,
 			// 与原生 pi 引擎一致：把挂起审批写进快照，前端 snapshot 分支才能在其后重新收到弹窗
-			pendingApproval: peerLive ? (peerLive.pendingApproval ?? null) : this.getPendingApprovalForConv(conv.id),
-			pendingApprovals: peerLive ? (peerLive.pendingApprovals ?? []) : this.getPendingApprovalsForConv(conv.id),
+			pendingApproval: slice.pendingApproval,
+			pendingApprovals: slice.pendingApprovals,
 			isEphemeral: Boolean(conv.isEphemeral),
 			draft: this.sessionDrafts.get(conv.id) ?? null,
 			model: { id: curModel.id, name: curModel.name, provider: curModel.provider, vision: curModel.vision },
 			thinkingLevel: this.thinkingLevel,
 			availableThinkingLevels: this.getAvailableThinkingLevels(this.currentModel),
-			queue: peerLive
-				? peerLive.queue
-				: {
-						steering: (convTurn?.steeringQueue ?? []).map((q) => formatQueuedPromptDisplay(q.text, q.attachments)),
-						followUp: convFollowUp.map((q) => formatQueuedPromptDisplay(q.text, q.attachments)),
-						entries: {
-							steering: (convTurn?.steeringQueue ?? []).map((q) => ({
-								id: q.id,
-								text: q.text,
-								attachments: q.attachments,
-								createdAt: q.createdAt,
-								committed: q.committed,
-							})),
-							followUp: toQueuedPromptItems(convFollowUp),
-						},
-					},
+			queue: slice.queue,
 			tools: [],
 			version: this.version,
 			engineCapabilities: this.driver.getEngineCapabilities?.() ?? DEFAULT_UNIVERSAL_CAPABILITIES,
 			sandbox: this.sandboxes.getByCwd(this.cwd) ?? null,
 			worktree: this.worktreeInfo,
 			workspaceRoots: this.stateStore?.getWorkspaceRoots(this.clientId, this.cwd) ?? [],
-			actionSuggestions: peerLive
-				? (peerLive.actionSuggestions ?? null)
-				: (this.markerSvc.getActionSuggestions(conv.id) ?? null),
-			plan: peerLive ? (peerLive.plan ?? null) : (this.convPlans.get(conv.id) ?? null),
+			actionSuggestions: slice.actionSuggestions,
+			plan: slice.plan,
 			subagentHandoffs: this.subagentHandoffs.length > 0 ? [...this.subagentHandoffs] : undefined,
 			piConfigured: true,
 			piAgentInstalled: true,
-			stats: {
-				totalMessages: conv.messages.length,
-				tokens: effectiveTokens,
-				cost: costInfo.total,
-				costBreakdown: costInfo.breakdown
-					? {
-							input: costInfo.breakdown.input,
-							output: costInfo.breakdown.output,
-							cacheRead: costInfo.breakdown.cacheRead,
-							cacheWrite: costInfo.breakdown.cacheWrite,
-						}
-					: null,
-				contextUsage,
-			},
+			stats: slice.stats,
 		};
 
 		const prev = this.emittedMessages;
@@ -1914,6 +1995,7 @@ export class UniversalSession implements DispatchSession {
 			turnDiffAnchorUserMessageId: undefined as string | undefined,
 			userPreview: undefined as string | undefined,
 			planTouched: false,
+			planVersionAtStart: this.convStateStore.getPlanVersion(conv.id),
 			invocationAnchors: [] as InvocationStreamAnchor[],
 			awaitingInvocationAnchor: true,
 			pendingThinkingBlock: null as UiContentBlock | null,
@@ -2366,10 +2448,7 @@ export class UniversalSession implements DispatchSession {
 						toolName,
 						delta: safeText,
 					};
-					if (isForeground()) {
-						this.send(deltaMsg);
-					}
-					this.broadcastPeerDelta?.(turn.cwd, conv.id, deltaMsg);
+					this.emitConvEvent(turn.cwd, conv.id, deltaMsg, { local: isForeground() });
 				},
 				onToolEnd: (callId: string, result: { output?: string; error?: string }) => {
 					turn.inToolWait = false;
@@ -2713,11 +2792,10 @@ export class UniversalSession implements DispatchSession {
 							const id = `uq-${reqId}`;
 							if (this.pendingQuestions.delete(id)) {
 								const retractedMsg: ServerMessage = { type: "question_retracted", id };
-								this.send(retractedMsg);
-								this.broadcastPeerDelta?.(this.cwd, conv.id, retractedMsg);
+								this.emitConvEvent(this.cwd, conv.id, retractedMsg, { local: true });
 								this.emitQuestionQueue();
 								void this.pushSessionsForCwd(this.cwd).catch(() => {});
-								this.notifyPeerViewers?.(this.cwd, conv.id);
+								this.notifyPeerViewers?.(this.convCwdFor(conv.id), conv.id);
 							}
 							finish(null);
 						};
@@ -2835,8 +2913,7 @@ export class UniversalSession implements DispatchSession {
 			usage: null,
 			assistantMessageEvent,
 		};
-		this.send(deltaMsg);
-		this.broadcastPeerDelta?.(this.cwd, targetConvId, deltaMsg);
+		this.emitConvEvent(this.cwd, targetConvId, deltaMsg, { local: true });
 	}
 
 	private emitPeerDeltaForTurn(
@@ -2845,14 +2922,19 @@ export class UniversalSession implements DispatchSession {
 		assistantMessageEvent: { type: string; delta?: string },
 	): void {
 		if (!turn.streamingMessage) return;
-		this.broadcastPeerDelta?.(turn.cwd, convId, {
-			type: "message_delta",
-			conversationId: convId,
-			seq: ++this.deltaSeq,
-			messageId: turn.streamingMessage.id,
-			usage: null,
-			assistantMessageEvent,
-		});
+		this.emitConvEvent(
+			turn.cwd,
+			convId,
+			{
+				type: "message_delta",
+				conversationId: convId,
+				seq: ++this.deltaSeq,
+				messageId: turn.streamingMessage.id,
+				usage: null,
+				assistantMessageEvent,
+			},
+			{ local: false },
+		);
 	}
 
 	/**
@@ -3699,14 +3781,18 @@ export class UniversalSession implements DispatchSession {
 		finishTurnTiming(conv);
 		// 本轮结束时同步刷新一次后台任务列表，确保已完成的 agy 后台任务自动从输入框上方状态条消失
 		this.bg.push();
-		// 本轮结束时，若进度看板已全部完成，或跨轮未被更新且无运行中后台任务，自动关闭看板
+		// 本轮结束时，若进度看板已全部完成，或跨轮未被任何端更新且无运行中后台任务，自动关闭看板
 		const currentPlan = this.convPlans.get(conv.id);
 		if (currentPlan) {
 			const allDone = currentPlan.steps.length > 0 && currentPlan.steps.every((s) => s.status === "done");
-			const staleAcrossTurn = !turn.planTouched && !this.hasRunningBgTaskForConv(conv);
+			const planUntouchedGlobally =
+				!turn.planTouched &&
+				(turn.planVersionAtStart === undefined ||
+					this.convStateStore.getPlanVersion(conv.id) === turn.planVersionAtStart);
+			const staleAcrossTurn = planUntouchedGlobally && !this.hasRunningBgTaskForConv(conv);
 			if (allDone || staleAcrossTurn) {
 				this.clearPlanClearTimer(conv.id);
-				this.convPlans.delete(conv.id);
+				this.convStateStore.deletePlan(conv.id);
 				this.emitPlanUpdated(conv.id, null, turn.cwd);
 			}
 		}
@@ -4532,7 +4618,8 @@ export class UniversalSession implements DispatchSession {
 			...(opts?.conversationTitle ? { conversationTitle: opts.conversationTitle } : {}),
 			...(opts?.suggestions ? { suggestions: opts.suggestions } : {}),
 		} as UiToolApproval;
-		this.approvalCoordinator.enqueue({
+		this.approvalConvIds.set(id, convId);
+		const enqueued = this.approvalCoordinator.enqueue({
 			id,
 			requestId,
 			toolName,
@@ -4542,6 +4629,7 @@ export class UniversalSession implements DispatchSession {
 				void (driver ?? this.driver).respondApproval(requestId, decision, editedParams, reason);
 			},
 		});
+		if (!enqueued) this.approvalConvIds.delete(id);
 	}
 
 	resolveToolApproval(
@@ -4551,7 +4639,26 @@ export class UniversalSession implements DispatchSession {
 		reason?: string,
 		_scope?: unknown,
 	): boolean {
-		return this.approvalCoordinator.resolve(id, decision, editedParams, reason);
+		if (this.resolveToolApprovalLocal(id, decision, editedParams, reason)) return true;
+		// 本地未命中：仅按当前活动会话 convId 跨端转发给持有该会话审批的同引擎其他会话
+		return this.resolvePeerToolApproval?.(this.activeConvId, id, decision, editedParams, reason) ?? false;
+	}
+
+	/** 仅处理本会话挂起的审批（供本地入口与跨端转发复用；跨端时强制校验审批归属 expectedConvId） */
+	public resolveToolApprovalLocal(
+		id: string,
+		decision: "approve" | "edit" | "deny",
+		editedParams?: Record<string, unknown>,
+		reason?: string,
+		expectedConvId?: string,
+	): boolean {
+		const recordedConvId = this.approvalConvIds.get(id);
+		if (expectedConvId && recordedConvId !== expectedConvId) return false;
+		const ok = this.approvalCoordinator.resolve(id, decision, editedParams, reason);
+		if (!ok) return false;
+		// coordinator.send 钩子已广播 tool_approval_resolved 并调用 notifyPeerViewers，此处仅兜底清理映射
+		this.approvalConvIds.delete(id);
+		return true;
 	}
 
 	/** Deny every outstanding approval (turn aborted/ended) so the engine never hangs. */
@@ -4620,41 +4727,56 @@ export class UniversalSession implements DispatchSession {
 		};
 		const convCwd = (convId ? this.bgTurns.get(convId)?.cwd : undefined) ?? this.cwd;
 		this.pendingQuestions.set(id, { requestId, driver, pending, createdAt: Date.now(), cwd: convCwd });
-		this.send({
+		const pendingMsg: ServerMessage = {
 			type: "question_pending",
 			id,
 			questions,
 			...(convId ? { conversationId: convId } : {}),
 			...(opts?.conversationTitle ? { conversationTitle: opts.conversationTitle } : {}),
-		});
+		};
+		if (convId) {
+			this.emitConvEvent(convCwd, convId, pendingMsg, { local: true });
+		} else {
+			this.send(pendingMsg);
+		}
 		this.emitQuestionQueue();
 		void this.pushSessionsForCwd(this.cwd).catch(() => {});
 		if (convId) {
-			this.notifyPeerViewers?.(this.cwd, convId);
+			this.notifyPeerViewers?.(convCwd, convId);
 		}
 	}
 
-	/** 处理前端提交或取消的问卷应答，并支持跨端委托给正在运行该会话的宿主端 */
+	/** 处理前端提交或取消的问卷应答，并支持跨端按当前会话 convId 精确委托给宿主端 */
 	resolveQuestion(id: string, answers: QuestionAnswer[], cancelled?: boolean, cancelReason?: string): boolean {
+		if (this.resolveQuestionLocal(id, answers, cancelled, cancelReason)) return true;
+		// 统一走服务层按 convId + 权限门禁校验转发，避免裸 id 跨会话误命中或 ro 越权
+		return this.resolvePeerQuestion?.(this.activeConvId, id, answers, cancelled, cancelReason) ?? false;
+	}
+
+	/** 仅处理本会话挂起的问卷（供本地入口与跨端转发复用；跨端时强制校验问卷归属 expectedConvId） */
+	public resolveQuestionLocal(
+		id: string,
+		answers: QuestionAnswer[],
+		cancelled?: boolean,
+		cancelReason?: string,
+		expectedConvId?: string,
+	): boolean {
 		const entry = this.pendingQuestions.get(id);
-		if (!entry) {
-			const peerOwner = this.findStreamingPeer?.(this.cwd, this.activeConvId);
-			if (peerOwner && peerOwner !== this) {
-				return peerOwner.resolveQuestion(id, answers, cancelled, cancelReason);
-			}
-			return false;
-		}
+		if (!entry) return false;
+		if (expectedConvId && entry.pending.conversationId !== expectedConvId) return false;
 		this.pendingQuestions.delete(id);
 		void (entry.driver ?? this.driver).respondQuestion(entry.requestId, answers, cancelled, cancelReason);
+		const convId = entry.pending.conversationId;
 		const retractedMsg: ServerMessage = { type: "question_retracted", id };
-		this.send(retractedMsg);
-		if (entry.pending.conversationId) {
-			this.broadcastPeerDelta?.(this.cwd, entry.pending.conversationId, retractedMsg);
+		if (convId) {
+			this.emitConvEvent(this.convCwdFor(convId), convId, retractedMsg, { local: true });
+		} else {
+			this.send(retractedMsg);
 		}
 		this.emitQuestionQueue();
 		void this.pushSessionsForCwd(this.cwd).catch(() => {});
-		if (entry.pending.conversationId) {
-			this.notifyPeerViewers?.(this.cwd, entry.pending.conversationId);
+		if (convId) {
+			this.notifyPeerViewers?.(this.convCwdFor(convId), convId);
 		}
 		return true;
 	}
@@ -4670,10 +4792,13 @@ export class UniversalSession implements DispatchSession {
 			removed = true;
 			void (entry.driver ?? this.driver).respondQuestion(entry.requestId, [], true, reason);
 			const retractedMsg: ServerMessage = { type: "question_retracted", id };
-			this.send(retractedMsg);
 			if (entry.pending.conversationId) {
-				this.broadcastPeerDelta?.(this.cwd, entry.pending.conversationId, retractedMsg);
+				this.emitConvEvent(this.convCwdFor(entry.pending.conversationId), entry.pending.conversationId, retractedMsg, {
+					local: true,
+				});
 				notifiedConvs.add(entry.pending.conversationId);
+			} else {
+				this.send(retractedMsg);
 			}
 		}
 		if (removed) {
@@ -4681,7 +4806,7 @@ export class UniversalSession implements DispatchSession {
 			void this.pushSessionsForCwd(this.cwd).catch(() => {});
 		}
 		for (const cid of notifiedConvs) {
-			this.notifyPeerViewers?.(this.cwd, cid);
+			this.notifyPeerViewers?.(this.convCwdFor(cid), cid);
 		}
 	}
 
@@ -5603,6 +5728,8 @@ export class UniversalSession implements DispatchSession {
 			return;
 		}
 		await this.store.deleteConversation(targetCwd, targetId);
+		// 显式删除会话时清理共享单源内存态（计划/标记）与本端模式记忆，单个 session.dispose() 不清理共享态
+		this.convStateStore.deleteConversation(targetId);
 		this.planModePrevByConv.delete(targetId);
 		this.stateStore?.deleteSessionTitle(targetCwd, targetId);
 		if (this.conversations.has(targetId)) {
@@ -6459,19 +6586,12 @@ export class UniversalSession implements DispatchSession {
 	}
 
 	private clearPlanClearTimer(convId: string): void {
-		const timer = this.convPlanClearTimers.get(convId);
-		if (timer) {
-			clearTimeout(timer);
-			this.convPlanClearTimers.delete(convId);
-		}
+		this.convStateStore.clearPlanClearTimer(convId);
 	}
 
 	private emitPlanUpdated(convId: string, plan: PlanState | null, cwd?: string): void {
 		const msg: ServerMessage = { type: "plan_updated", conversationId: convId, plan };
-		if (convId === this.activeConvId) {
-			this.send(msg);
-		}
-		this.broadcastPeerDelta?.(cwd || this.cwd, convId, msg);
+		this.emitConvEvent(cwd || this.cwd, convId, msg, { local: convId === this.activeConvId });
 	}
 
 	private parseUpdateStepsArgs(rawSteps: unknown): PlanStep[] {
@@ -6512,7 +6632,7 @@ export class UniversalSession implements DispatchSession {
 		};
 		turn.planTouched = true;
 		this.clearPlanClearTimer(convId);
-		this.convPlans.set(convId, plan);
+		this.convStateStore.setPlan(convId, plan);
 		this.emitPlanUpdated(convId, plan, turn.cwd);
 		// 全部步骤已完成时，延迟 1.5s 自动收起清空，避免后续还有后台任务时一直挂在输入框上方
 		if (steps.every((s) => s.status === "done")) {
@@ -6521,18 +6641,8 @@ export class UniversalSession implements DispatchSession {
 	}
 
 	private scheduleAutoClearPlan(convId: string, cwd?: string): void {
-		this.clearPlanClearTimer(convId);
-		const timer = setTimeout(() => {
-			this.convPlanClearTimers.delete(convId);
-			if (this.disposed) return;
-			const cur = this.convPlans.get(convId);
-			if (cur && cur.steps.length > 0 && cur.steps.every((s) => s.status === "done")) {
-				this.convPlans.delete(convId);
-				this.emitPlanUpdated(convId, null, cwd);
-			}
-		}, 1500);
-		timer.unref?.();
-		this.convPlanClearTimers.set(convId, timer);
+		// 定时器生命周期与广播回调由共享仓库/服务层驱动，绝不绑定本 session.disposed
+		this.convStateStore.schedulePlanClear(convId, cwd, 1500);
 	}
 
 	private hasRunningBgTaskForConv(conv: UniversalConversation): boolean {
@@ -6548,7 +6658,7 @@ export class UniversalSession implements DispatchSession {
 		if (!targetConvId) return;
 		this.clearPlanClearTimer(targetConvId);
 		if (!Array.isArray(steps) || steps.length === 0) {
-			this.convPlans.delete(targetConvId);
+			this.convStateStore.deletePlan(targetConvId);
 			this.emitPlanUpdated(targetConvId, null);
 			return;
 		}
@@ -6562,7 +6672,7 @@ export class UniversalSession implements DispatchSession {
 			activeStepId: validActiveId,
 			updatedAt: Date.now(),
 		};
-		this.convPlans.set(targetConvId, plan);
+		this.convStateStore.setPlan(targetConvId, plan);
 		this.emitPlanUpdated(targetConvId, plan);
 		if (steps.every((s) => s.status === "done")) {
 			this.scheduleAutoClearPlan(targetConvId);
@@ -8797,11 +8907,10 @@ export class UniversalSession implements DispatchSession {
 		const id = `uq-${requestId}`;
 		if (this.pendingQuestions.delete(id)) {
 			const retractedMsg: ServerMessage = { type: "question_retracted", id };
-			this.send(retractedMsg);
-			this.broadcastPeerDelta?.(this.cwd, convId, retractedMsg);
+			this.emitConvEvent(this.cwd, convId, retractedMsg, { local: true });
 			this.emitQuestionQueue();
 			void this.pushSessionsForCwd(this.cwd).catch(() => {});
-			this.notifyPeerViewers?.(this.cwd, convId);
+			this.notifyPeerViewers?.(this.convCwdFor(convId), convId);
 		}
 	}
 
@@ -8826,10 +8935,9 @@ export class UniversalSession implements DispatchSession {
 		}
 		this.projectGeneration++;
 		this.clearSnapshotTimer();
-		for (const timer of this.convPlanClearTimers.values()) {
-			clearTimeout(timer);
-		}
-		this.convPlanClearTimers.clear();
+		// 仅本地 fallback 仓库随会话销毁；共享仓库的计划/标记态与定时器归服务层统一管理，
+		// 避免发起端提前关闭页签导致其他端计划卡死不消
+		if (this.ownsConvStateStore) this.convStateStore.dispose();
 		for (const bgTurn of [...this.bgTurns.values()]) {
 			this.clearTurnSteeringTimers(bgTurn);
 			this.finalizeTurn(undefined, bgTurn, { aborted: true, stopReason: "aborted" });
@@ -8850,6 +8958,7 @@ export class UniversalSession implements DispatchSession {
 		this.subagentWaitListeners.clear();
 		this.files.unwatchDir();
 		this.approvalCoordinator.dispose();
+		this.approvalConvIds.clear();
 		this.modelAdmin.dispose();
 		this.webUi.dispose();
 		this.terminals.killAll({ shutdown: true });

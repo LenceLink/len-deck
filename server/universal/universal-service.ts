@@ -4,6 +4,7 @@ import type {
 	ClientMessage,
 	ConversationSummary,
 	EngineId,
+	QuestionAnswer,
 	RoomAttachMode,
 	ServerMessage,
 	UiServiceInfo,
@@ -16,6 +17,7 @@ import { RESTART_RESUME_PROMPT, runEngineInterruptedResume } from "../domains/re
 import type { PluginCommandDef } from "../plugins.js";
 import { UniversalSessionStore } from "./session-store.js";
 import { UniversalSession } from "./universal-session.js";
+import { UniversalConversationStateStore } from "./universal-conv-state.js";
 import { resolveRoomAttachMode } from "../conversation-registry.js";
 import { UniversalRoomHub, type UniversalRoomSessionLike } from "./universal-room-hub.js";
 import type { BaseAgentDriver } from "./driver-base.js";
@@ -36,6 +38,8 @@ export class UniversalAgentService implements EngineService {
 	private readonly pending = new Map<string, Promise<UniversalSession>>();
 	private readonly agentDir?: string;
 	private readonly engine: string;
+	/** 引擎级会话单源内存态仓库：所有 UniversalSession 共享同一份 */
+	private readonly convStateStore: UniversalConversationStateStore;
 	private roomHubStore?: UniversalRoomHub;
 	/** 原始 sink → (clientId → 已包装 Room 帧装饰的 sink)，避免重复 attach 叠加包装 */
 	private readonly sinkWrappers = new WeakMap<
@@ -100,6 +104,10 @@ export class UniversalAgentService implements EngineService {
 		this.store = new UniversalSessionStore(opts.dataDir, this.engine);
 		this.stateStore = opts.stateStore;
 		this.driverFactory = opts.driverFactory ?? ((cwd: string) => new MockAgentDriver(cwd));
+		// 计划自动清空由服务层统一广播，定时器不绑定任何单个 UniversalSession 的生命周期
+		this.convStateStore = new UniversalConversationStateStore({
+			onPlanAutoCleared: (convId, cwd) => this.broadcastPlanAutoCleared(convId, cwd),
+		});
 	}
 
 	async attach(clientId: string, send: (msg: ServerMessage) => void): Promise<DispatchSession> {
@@ -143,9 +151,14 @@ export class UniversalAgentService implements EngineService {
 						driverFactory: this.driverFactory,
 						engine: this.engine,
 						initialConvId: engineSaved?.sessionRef,
+						convStateStore: this.convStateStore,
 						pluginCommandsProvider: () => this.pluginCommandsProvider?.() ?? [],
 						onQuit: () => this.onQuit?.() ?? false,
 						findStreamingPeer: (cwd, convId) => this.findStreamingPeer(clientId, cwd, convId),
+						resolvePeerToolApproval: (convId, id, decision, editedParams, reason) =>
+							this.resolvePeerToolApproval(clientId, convId, id, decision, editedParams, reason),
+						resolvePeerQuestion: (convId, id, answers, cancelled, cancelReason) =>
+							this.resolvePeerQuestion(clientId, convId, id, answers, cancelled, cancelReason),
 						ensurePeerRoomViewer: (convId) => this.ensurePeerRoomViewer(clientId, convId),
 						listPeerStreamingTurns: () => this.listPeerStreamingTurns(clientId),
 						notifyPeerViewers: (cwd, convId, opts) => this.notifyPeerViewers(clientId, cwd, convId, opts),
@@ -182,7 +195,7 @@ export class UniversalAgentService implements EngineService {
 		return session;
 	}
 
-	private async triggerInterruptedResume(clientId: string, session: UniversalSession): Promise<void> {
+	protected async triggerInterruptedResume(clientId: string, session: UniversalSession): Promise<void> {
 		if (!this.stateStore || session.isDisposed) return;
 		await runEngineInterruptedResume({
 			clientId,
@@ -556,6 +569,75 @@ export class UniversalAgentService implements EngineService {
 		);
 	}
 
+	/** 计划全部 done 后由共享仓库延迟清空：广播 plan_updated(null) 给所有正在查看该会话的在线 session */
+	private broadcastPlanAutoCleared(convId: string, _cwd?: string): void {
+		if (!convId) return;
+		const msg: ServerMessage = { type: "plan_updated", conversationId: convId, plan: null };
+		for (const session of this.sessions.values()) {
+			if (!session || session.isDisposed) continue;
+			if (session.activeConversationId() !== convId) continue;
+			try {
+				session.forwardPeerDelta(msg);
+			} catch {}
+		}
+	}
+
+	/** 判断发起端在目标会话的 Room 中是否处于只读观战模式（ro 下禁止跨端批准工具或作答问卷） */
+	private isViewerReadOnlyForConv(sourceClientId: string, convId: string): boolean {
+		const view = this.roomHubStore?.viewerOf(sourceClientId);
+		if (!view || view.mode !== "ro") return false;
+		return !view.roomId || !convId || view.roomId === convId;
+	}
+
+	/** 跨端审批转发：校验非只读且仅命中归属目标 convId 的挂起审批，防止多会话同前缀 ID 错会话执行 */
+	private resolvePeerToolApproval(
+		sourceClientId: string,
+		convId: string,
+		id: string,
+		decision: "approve" | "edit" | "deny",
+		editedParams?: Record<string, unknown>,
+		reason?: string,
+	): boolean {
+		if (!convId || this.isViewerReadOnlyForConv(sourceClientId, convId)) return false;
+		// 优先按 Room 登记的宿主定向转发，再按 convId 精确匹配其余会话，绝不按裸 id 盲扫
+		const ownerId = this.roomHubStore?.registry.getRoom(convId)?.payload?.ownerClientId;
+		if (ownerId && ownerId !== sourceClientId) {
+			const ownerSession = this.sessions.get(ownerId);
+			if (ownerSession && !ownerSession.isDisposed) {
+				if (ownerSession.resolveToolApprovalLocal(id, decision, editedParams, reason, convId)) return true;
+			}
+		}
+		for (const [otherClientId, session] of this.sessions.entries()) {
+			if (otherClientId === sourceClientId || otherClientId === ownerId || !session || session.isDisposed) continue;
+			if (session.resolveToolApprovalLocal(id, decision, editedParams, reason, convId)) return true;
+		}
+		return false;
+	}
+
+	/** 跨端问卷转发：校验非只读且仅命中归属目标 convId 的挂起问卷，防止多会话同前缀 ID 错会话执行 */
+	private resolvePeerQuestion(
+		sourceClientId: string,
+		convId: string,
+		id: string,
+		answers: QuestionAnswer[],
+		cancelled?: boolean,
+		cancelReason?: string,
+	): boolean {
+		if (!convId || this.isViewerReadOnlyForConv(sourceClientId, convId)) return false;
+		const ownerId = this.roomHubStore?.registry.getRoom(convId)?.payload?.ownerClientId;
+		if (ownerId && ownerId !== sourceClientId) {
+			const ownerSession = this.sessions.get(ownerId);
+			if (ownerSession && !ownerSession.isDisposed) {
+				if (ownerSession.resolveQuestionLocal(id, answers, cancelled, cancelReason, convId)) return true;
+			}
+		}
+		for (const [otherClientId, session] of this.sessions.entries()) {
+			if (otherClientId === sourceClientId || otherClientId === ownerId || !session || session.isDisposed) continue;
+			if (session.resolveQuestionLocal(id, answers, cancelled, cancelReason, convId)) return true;
+		}
+		return false;
+	}
+
 	/** 查找正在对指定 convId 进行本地流式生成的其他客户端宿主会话（含宿主已切去其他目录但挂在 bgTurns 里的轮次） */
 	private findStreamingPeer(sourceClientId: string, cwd: string, convId: string): UniversalSession | undefined {
 		if (!cwd || !convId) return undefined;
@@ -619,6 +701,8 @@ export class UniversalAgentService implements EngineService {
 		this.sessions.clear();
 		this.roomHubStore?.dispose();
 		this.roomHubStore = undefined;
+		// 服务销毁时统一清理共享会话单源状态与自动清空定时器
+		this.convStateStore.dispose();
 		// 等待 dispose -> finalizeTurn 排队的异步会话写入全部原子落盘，防止优雅重启/停机掐断进行中轮次的工作记录
 		try {
 			await this.store.flush();
