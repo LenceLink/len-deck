@@ -47,7 +47,8 @@ export default defineConfig({
 						},
 						{
 							name: "highlight",
-							test: /node_modules[\\/](rehype-highlight|highlight\.js|lowlight)[\\/]/,
+							// 仅匹配 JS 模块，排除 highlight.js/styles 等样式资源，避免 1.1MB 高亮脚本被首屏 CSS 导入带成 modulepreload
+							test: /node_modules[\\/](rehype-highlight|highlight\.js|lowlight)[\\/](?!.*styles[\\/]).*\.(?:js|mjs|cjs)(?:$|\?)/,
 						},
 						{
 							name: "math",

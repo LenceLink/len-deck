@@ -29,9 +29,11 @@ const EXTRA_LANGUAGE_LOADERS: Record<string, () => Promise<{ default: LanguageFn
 	http: () => import("highlight.js/lib/languages/http"),
 };
 
-let hljsPromise: Promise<HljsLike> | null = null;
+let commonPromise: Promise<HljsLike> | null = null;
 let cachedHljs: HljsLike | null = null;
 let extraLangsPromise: Promise<Record<string, LanguageFn>> | null = null;
+/** 单语言按需加载缓存：按语言名缓存 pending Promise，失败时删除以便重试 */
+const extraLangPromises = new Map<string, Promise<LanguageFn | null>>();
 
 /** 按需异步加载 common 之外的补充语言定义（供文件预览与 rehype-highlight 共用） */
 export function loadExtraHighlightLanguages(): Promise<Record<string, LanguageFn>> {
@@ -50,6 +52,25 @@ export function loadExtraHighlightLanguages(): Promise<Record<string, LanguageFn
 			});
 	}
 	return extraLangsPromise;
+}
+
+/**
+ * 按需加载单个 common 之外的扩展语言定义。
+ * 非扩展语言直接返回 null（不触发任何网络/分包加载）；同一语言复用 pending Promise，失败时清空缓存允许重试。
+ */
+export function loadExtraHighlightLanguage(lang: string): Promise<LanguageFn | null> {
+	if (!Object.hasOwn(EXTRA_LANGUAGE_LOADERS, lang)) return Promise.resolve(null);
+	const loader = EXTRA_LANGUAGE_LOADERS[lang];
+	const cached = extraLangPromises.get(lang);
+	if (cached) return cached;
+	const pending = loader()
+		.then((mod) => mod.default)
+		.catch((err) => {
+			extraLangPromises.delete(lang);
+			throw err;
+		});
+	extraLangPromises.set(lang, pending);
+	return pending;
 }
 
 /** 按文件名推断 highlight.js 语言标识（仅列 common 子集常用语言） */
@@ -172,25 +193,44 @@ export function canHighlightText(text: string, lineCount: number): boolean {
 	return true;
 }
 
-/** 异步加载 highlight.js/lib/common 并注册补充语言；复用同一个 pending Promise */
-export function loadHighlighter(): Promise<HljsLike> {
+/** 加载 highlight.js/lib/common 基础引擎并缓存（不触发任何扩展语言下载） */
+function loadCommonHighlighter(): Promise<HljsLike> {
 	if (cachedHljs) return Promise.resolve(cachedHljs);
-	if (!hljsPromise) {
-		hljsPromise = Promise.all([import("highlight.js/lib/common"), loadExtraHighlightLanguages()])
-			.then(([mod, extraLangs]) => {
+	if (!commonPromise) {
+		commonPromise = import("highlight.js/lib/common")
+			.then((mod) => {
 				const hljs = (mod.default ?? mod) as HljsLike;
-				for (const [name, fn] of Object.entries(extraLangs)) {
-					if (!hljs.getLanguage(name)) hljs.registerLanguage(name, fn);
-				}
 				cachedHljs = hljs;
 				return hljs;
 			})
 			.catch((err) => {
-				hljsPromise = null;
+				commonPromise = null;
 				throw err;
 			});
 	}
-	return hljsPromise;
+	return commonPromise;
+}
+
+/**
+ * 异步加载 highlight.js/lib/common 并按目标语言按需注册扩展语言。
+ * - 传入扩展语言名（如 dockerfile）时仅加载并注册该单一语言；
+ * - 传入 common 语言或 null 时不下载任何扩展语言；
+ * - 不传参数保持旧行为（加载全部扩展语言），兼容既有调用方。
+ */
+export async function loadHighlighter(lang?: string | null): Promise<HljsLike> {
+	const hljs = await loadCommonHighlighter();
+	if (lang === undefined) {
+		const extraLangs = await loadExtraHighlightLanguages();
+		for (const [name, fn] of Object.entries(extraLangs)) {
+			if (!hljs.getLanguage(name)) hljs.registerLanguage(name, fn);
+		}
+		return hljs;
+	}
+	if (lang && EXTRA_LANGUAGE_LOADERS[lang] && !hljs.getLanguage(lang)) {
+		const fn = await loadExtraHighlightLanguage(lang);
+		if (fn && !hljs.getLanguage(lang)) hljs.registerLanguage(lang, fn);
+	}
+	return hljs;
 }
 
 /** 若高亮引擎已缓存则同步返回，否则返回 null */
@@ -255,21 +295,33 @@ export function highlightTextToLines(
  * 仅在 enabled 且文件名可识别语言时触发一次异步加载，加载完成后返回可用的 HljsLike 实例。
  */
 export function useCodeHighlighter(fileName: string, enabled = true): HljsLike | null {
-	const [ready, setReady] = useState(() => Boolean(cachedHljs));
+	const lang = fileName ? inferHighlightLanguage(fileName) : null;
+	// 空文件名沿用旧行为加载全部扩展语言；已知 common 语言不触发扩展下载；扩展语言仅按需加载单一语言
+	const legacyLoadAll = !fileName;
+	const needsExtra = legacyLoadAll || Boolean(lang && EXTRA_LANGUAGE_LOADERS[lang]);
+	const [, bumpVersion] = useState(0);
+	const hljs = cachedHljs;
+	const extraReady = !needsExtra
+		? true
+		: legacyLoadAll
+			? Boolean(hljs && Object.keys(EXTRA_LANGUAGE_LOADERS).every((name) => hljs.getLanguage(name)))
+			: Boolean(hljs && lang && hljs.getLanguage(lang));
+	const available = Boolean(hljs && extraReady);
+
 	useEffect(() => {
-		if (ready || !enabled) return;
-		if (fileName && !inferHighlightLanguage(fileName)) return;
+		if (!enabled || available) return;
+		if (fileName && !lang) return;
 		let cancelled = false;
-		loadHighlighter()
+		loadHighlighter(legacyLoadAll ? undefined : lang)
 			.then(() => {
-				if (!cancelled) setReady(true);
+				if (!cancelled) bumpVersion((v) => v + 1);
 			})
 			.catch(() => {});
 		return () => {
 			cancelled = true;
 		};
-	}, [ready, enabled, fileName]);
-	return ready ? cachedHljs : null;
+	}, [enabled, available, fileName, lang, legacyLoadAll]);
+	return available ? hljs : null;
 }
 
 export interface DiffHighlightLineInput {
