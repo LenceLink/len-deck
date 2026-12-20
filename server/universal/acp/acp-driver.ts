@@ -155,6 +155,11 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 		return this.keepAliveIdleMs > 0;
 	}
 
+	/** 恢复已有会话时是否优先走 `session/resume`（不重放历史）；不支持时回退 `session/load`。 */
+	protected get preferSessionResume(): boolean {
+		return false;
+	}
+
 	/** 生成用于判断常驻子进程能否复用的启动签名（cwd/env/args 变更时需重建进程）。 */
 	protected getLaunchReuseKey(launch: AcpLaunchSpec): string {
 		return JSON.stringify({ file: launch.file, args: launch.args, env: launch.env ?? null });
@@ -275,18 +280,19 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 	}
 
 	/**
-	 * 在 `session/new` / `session/load` 上封装鉴权重试：
+	 * 在 `session/new` / `session/load` / `session/resume` / `session/fork` 上封装鉴权重试：
 	 * 引擎返回 -32000 且错误消息含 auth、且 initialize 声明了 authMethods[0].id 时，
 	 * 先 `authenticate` 一次再重试原请求；仍失败或未声明认证方式时原样抛出。
 	 */
 	private async requestSessionWithAuthRetry(
 		connection: AcpConnection,
 		initResult: AcpInitializeResult,
-		method: "session/new" | "session/load",
+		method: "session/new" | "session/load" | "session/resume" | "session/fork",
 		params: Record<string, unknown>,
+		timeoutMs?: number,
 	): Promise<Record<string, any> | undefined> {
 		try {
-			return await connection.request<Record<string, any>>(method, params);
+			return await connection.request<Record<string, any>>(method, params, timeoutMs);
 		} catch (error) {
 			const firstMethod = initResult.authMethods?.[0] as { id?: unknown } | undefined;
 			const methodId = typeof firstMethod?.id === "string" ? firstMethod.id : "";
@@ -298,7 +304,7 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 				methodId
 			) {
 				await connection.request("authenticate", { methodId }, 15_000);
-				return await connection.request<Record<string, any>>(method, params);
+				return await connection.request<Record<string, any>>(method, params, timeoutMs);
 			}
 			throw error;
 		}
@@ -350,7 +356,9 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 			if (!sessionCaps?.fork) return "";
 			const mcpServers = this.getMcpServers(cwd);
 			const sessionParams = this.getSessionParams(cwd, mcpServers);
-			const forked = await connection.request<{ sessionId?: string }>(
+			const forked = await this.requestSessionWithAuthRetry(
+				connection,
+				initResult,
 				"session/fork",
 				{ ...sessionParams, sessionId },
 				15_000,
@@ -365,6 +373,17 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 
 	getActiveSessionId(): string {
 		return this.sessionId;
+	}
+
+	/** 覆写基类可选探测：当前活跃或常驻保活连接任一生效即视为持有存活子进程。 */
+	override hasLiveProcess(): boolean {
+		return Boolean(this.active?.connection.isAlive() || this.persistent?.connection.isAlive());
+	}
+
+	/** 返回空闲常驻保活连接与已加载会话 ID（供子类在空闲态即时下发配置）。 */
+	protected getPersistentAcpConnection(): { connection: AcpConnection; sessionId: string } | undefined {
+		if (!this.persistent || !this.persistent.connection.isAlive()) return undefined;
+		return { connection: this.persistent.connection, sessionId: this.persistent.loadedSessionId };
 	}
 
 	/** 返回当前正在运行的 ACP 连接与事件回调（供子类实现原生中途插队等扩展能力）。 */
@@ -695,7 +714,33 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 			} else {
 				const sessionParams = this.getSessionParams(cwd, mcpServers);
 				let sessionResult: Record<string, any>;
-				if (this.sessionId && canLoadSession) {
+				const resumeSupported = Boolean(
+					initResult.agentCapabilities?.sessionCapabilities?.resume ??
+					initResult.agentCapabilities?.session_capabilities?.resume,
+				);
+				if (this.sessionId && this.preferSessionResume && resumeSupported) {
+					// session/resume 不重放历史（replaying 保持 false），仅在方法不被支持时回退 session/load
+					try {
+						sessionResult = (await this.requestSessionWithAuthRetry(connection, initResult, "session/resume", {
+							...sessionParams,
+							sessionId: this.sessionId,
+						})) ?? { sessionId: this.sessionId };
+					} catch (error) {
+						if (error instanceof AcpRpcError && error.code === -32601 && canLoadSession) {
+							replaying = true;
+							try {
+								sessionResult = (await this.requestSessionWithAuthRetry(connection, initResult, "session/load", {
+									...sessionParams,
+									sessionId: this.sessionId,
+								})) ?? { sessionId: this.sessionId };
+							} finally {
+								replaying = false;
+							}
+						} else {
+							throw error;
+						}
+					}
+				} else if (this.sessionId && canLoadSession) {
 					replaying = true;
 					try {
 						sessionResult = (await this.requestSessionWithAuthRetry(connection, initResult, "session/load", {
