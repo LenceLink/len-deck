@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { appConfirm } from "./AppDialog";
 import { apiFetch } from "../api-client";
 import { useT } from "../i18n";
 import { openBotChat } from "../bot-chat";
@@ -11,7 +12,6 @@ import { UniversalPathPicker } from "./UniversalPathPicker";
 import { UniversalModelPicker } from "./UniversalModelPicker";
 import { LocalBotCatalogPicker, type BotCatalogEntry } from "./LocalBotCatalogPicker";
 import "./agent-bots.css";
-import "../styles/device-center.css";
 
 export type Bot = {
 	id: string;
@@ -86,10 +86,8 @@ export function LocalBots({
 	const [draft, setDraft] = useState<(ReturnType<typeof blank> & Partial<Pick<Bot, "id" | "revision">>) | null>(() =>
 		editBot ? structuredClone(editBot) : createOnly ? blank(initialCwd ?? "") : null,
 	);
-	const [deleteConfirm, setDeleteConfirm] = useState(false);
 	const closeDraft = () => {
 		setDraft(null);
-		setDeleteConfirm(false);
 		onCancel?.();
 	};
 	const [busy, setBusy] = useState(false);
@@ -111,9 +109,6 @@ export function LocalBots({
 	const drawer = useRef<HTMLDialogElement>(null);
 	const drawerOpen = draft !== null;
 	const toolsInitialized = useRef(false);
-	useEffect(() => {
-		setDeleteConfirm(false);
-	}, [draft?.id]);
 	useEffect(() => {
 		toolsInitialized.current = false;
 		if (!drawerOpen) return;
@@ -619,40 +614,18 @@ export function LocalBots({
 								>
 									{t("localBotCancel")}
 								</button>
-								{draft.id &&
-									(deleteConfirm ? (
-										<div className="dc-bot-delete-confirm" role="alertdialog" aria-label={t("localBotDeleteConfirm")}>
-											<span>{t("localBotDeleteConfirm")}</span>
-											<button
-												className="dc-button is-danger"
-												type="button"
-												disabled={busy}
-												onClick={() => {
-													setDeleteConfirm(false);
-													void mutate(true);
-												}}
-											>
-												{t("localBotDelete")}
-											</button>
-											<button
-												className="dc-button"
-												type="button"
-												disabled={busy}
-												onClick={() => setDeleteConfirm(false)}
-											>
-												{t("cancel")}
-											</button>
-										</div>
-									) : (
-										<button
-											className="dc-button is-danger"
-											type="button"
-											disabled={busy}
-											onClick={() => setDeleteConfirm(true)}
-										>
-											{t("localBotDelete")}
-										</button>
-									))}
+								{draft.id && (
+									<button
+										className="dc-button is-danger"
+										type="button"
+										disabled={busy}
+										onClick={async () => {
+											if (await appConfirm(t("localBotDeleteConfirm"), { danger: true })) void mutate(true);
+										}}
+									>
+										{t("localBotDelete")}
+									</button>
+								)}
 							</footer>
 						</form>
 					</dialog>

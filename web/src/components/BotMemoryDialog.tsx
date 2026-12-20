@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { createPortal } from "react-dom";
 import { requestJson } from "../api-client";
 import { useT } from "../i18n";
 import { useEscapeKey } from "../shortcut-stack";
@@ -162,7 +161,7 @@ export function BotMemoryDialog({ botId, botName, onClose }: { botId: string; bo
 		}
 	}, [botId, botName, t]);
 
-	return createPortal(
+	return (
 		<div
 			className="lp-memory-backdrop"
 			role="dialog"
@@ -271,7 +270,6 @@ export function BotMemoryDialog({ botId, botName, onClose }: { botId: string; bo
 					})}
 				</div>
 			</div>
-		</div>,
-		document.body,
+		</div>
 	);
 }

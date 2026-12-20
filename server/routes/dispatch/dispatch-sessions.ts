@@ -92,16 +92,7 @@ export function handleSessionLifecycleMessage(
 		}
 		// 私聊入口：可能切会话/工作区，同样入队列（顺序与 new_chat 一致）。
 		case "open_bot_chat":
-			if (typeof cs.openBotChat !== "function") {
-				send?.({
-					type: "notice",
-					level: "warning",
-					text: "当前引擎暂不支持 Bot 私聊，请切换到 pi 引擎使用",
-					textEn: "Bot private chat is not supported on the current engine. Switch to pi engine.",
-				});
-				return true;
-			}
-			void runWorkspaceCommand(cs, () => cs.openBotChat!(msg.botId, { fresh: msg.fresh }), {
+			void runWorkspaceCommand(cs, () => cs.openBotChat?.(msg.botId, { fresh: msg.fresh }), {
 				label: "open_bot_chat",
 			}).catch((err) => {
 				send?.({

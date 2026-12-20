@@ -139,13 +139,12 @@ describe("左栏会话位置与纯背景高亮守卫", () => {
 		expect(collapsedIcon).not.toBe(expandedIcon);
 	});
 
-	it("项目头操作按钮走 flex 占位，与右侧「…」按钮并列而不覆盖它", () => {
+	it("项目头操作按钮绝对定位，hover 时不引起行内按钮宽度缩进或边框抖动", () => {
 		const match = CSS.match(/\.lp-project-actions\s*\{([^}]*)\}/);
 		expect(match).toBeTruthy();
 		const body = match![1];
-		expect(body).toContain("display: none");
-		expect(body).toContain("flex: 0 0 auto");
-		expect(body).not.toContain("position: absolute");
+		expect(body).toContain("position: absolute");
+		expect(body).toContain("right: 6px");
 	});
 
 	it("临时对话具备专用的临时胶囊标识样式且无刺眼实体边框", () => {

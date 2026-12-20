@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useEscapeKey } from "../shortcut-stack";
-import "../styles/device-center.css";
 import { LocalBots } from "./LocalBots";
 import { FiUsers, FiPlus, FiMessageSquare, FiMonitor, FiSearch } from "react-icons/fi";
 import type { DeviceGroupNavigation } from "../device-group-navigation";
@@ -53,7 +52,7 @@ export function DeviceGroupCreateDialog({ onClose }: { onClose: () => void }) {
 	return createPortal(
 		<div className="modal-backdrop" onClick={onClose}>
 			<div
-				className="dc-card device-group-create-dialog"
+				className="device-group-create-dialog"
 				role="dialog"
 				aria-modal="true"
 				aria-label={t("deviceGroupsCreate")}

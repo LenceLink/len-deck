@@ -339,7 +339,7 @@ export function LeftPanelHistoryRow(props: LeftPanelHistoryRowProps) {
 						onClick={(e) => {
 							e.stopPropagation();
 							setConfirmDel(null);
-							setRenameDraft(s.name ?? displayName(s));
+							setRenameDraft(s.name ?? "");
 							setRenaming(s.path);
 						}}
 					>

@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useState } from "react";
-import { createPortal } from "react-dom";
 import { appSend } from "../app-globals";
 import { requestJson } from "../api-client";
 import { useT } from "../i18n";
@@ -68,7 +67,7 @@ export function BotChatHistoryDialog({
 		onClose();
 	};
 
-	return createPortal(
+	return (
 		<div
 			className="lp-memory-backdrop"
 			role="dialog"
@@ -108,7 +107,6 @@ export function BotChatHistoryDialog({
 					</ul>
 				)}
 			</div>
-		</div>,
-		document.body,
+		</div>
 	);
 }

@@ -87,6 +87,7 @@ export function LeftPanelProjectChildren({
 		pRunningRows,
 		idleSessions,
 		activeIdleCount,
+		totalHistory,
 		orderedBlocks,
 		maxVisible,
 		hasMore,
@@ -211,9 +212,7 @@ export function LeftPanelProjectChildren({
 									...prev,
 									[pNorm]: nextVisible,
 								}));
-								// activeIdleCount 是本地已加载条数，totalHistory 是服务端总数；
-								// 一旦新配额达到或超过本地存货且服务端还有更多，就必须立刻拉取下一页，避免多次空点。
-								if (serverHasMore && nextVisible >= activeIdleCount) {
+								if (serverHasMore && nextVisible >= (totalHistory ?? activeIdleCount)) {
 									// 多要一页当本地余量；服务端按这个数决定解析多少个文件
 									const limit = Math.max(
 										SESSION_LIST_FIRST_PAGE,

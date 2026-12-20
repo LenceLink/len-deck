@@ -173,12 +173,8 @@ export function reduceSessionAction(state: ChatState, action: Action): ChatState
 				(ui.sharedConversation?.owner ?? "") !== (d.state.sharedConversation?.owner ?? "")
 			)
 				return state;
-			// d.state 是除 messages 外的完整轻量快照；严禁展开 ...ui 继承服务端已省略的可选字段（如 externalWorking），
-			// 仅在服务端未下发分页基线时保留前端 earlier_messages 维护的历史窗口字段，确保与全量 snapshot 等价。
 			const rawMerged: UiState = {
-				...(ui.historyStart !== undefined ? { historyStart: ui.historyStart } : {}),
-				...(ui.historyTotal !== undefined ? { historyTotal: ui.historyTotal } : {}),
-				...(ui.historyGeneration !== undefined ? { historyGeneration: ui.historyGeneration } : {}),
+				...ui,
 				...d.state,
 				messages: d.appended.length > 0 ? [...ui.messages, ...d.appended] : ui.messages,
 			};

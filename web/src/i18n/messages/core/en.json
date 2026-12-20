@@ -401,7 +401,6 @@
 	"openProject": "Open project",
 	"openLocalProject": "Open local project",
 	"openRemoteProject": "Open remote project",
-	"openRemoteProjectUnsupported": "The current engine does not support remote SSH workspaces",
 	"newChatAction": "New Chat",
 	"newChatInCurrentProjectTip": "Start a new conversation in this project",
 	"streaming": "Streaming…",

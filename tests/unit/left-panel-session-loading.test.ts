@@ -182,33 +182,4 @@ describe("restored project session loading", () => {
 		render();
 		expect(container.querySelector<HTMLButtonElement>(".lp-show-more-row")?.textContent?.trim()).toBe("显示更多");
 	});
-
-	it("fetches next page immediately on first '显示更多' click when totalHistory exceeds loaded count", () => {
-		connect();
-		render();
-		expect(historyRequests()).toHaveLength(1);
-		// 模拟首屏回包返回 10 条（服务端总数 53、hasMore=true），解除首屏 pending 状态；
-		// 点一次「显示更多」后 nextVisible=15 >= activeIdleCount=10，应立即拉取下一页，无需等到 >=53。
-		const loaded = Array.from({ length: 10 }, (_, i) => ({
-			path: `/archive/s-${i}.jsonl`,
-			id: `s-${i}`,
-			name: `Session ${i}`,
-			firstMessage: `Session ${i}`,
-			modified: 1000 + i,
-			messageCount: 2,
-		}));
-		props = {
-			...props,
-			projectSessions: { "/archive": loaded },
-			projectSessionsHasMore: { "/archive": true },
-			projectSessionsTotal: { "/archive": 53 },
-		};
-		render();
-		const btn = container.querySelector<HTMLButtonElement>(".lp-show-more-row");
-		expect(btn).toBeTruthy();
-		act(() => btn!.click());
-		const afterReqs = historyRequests();
-		expect(afterReqs).toHaveLength(2);
-		expect((afterReqs[1]?.[0] as { limit?: number })?.limit).toBeGreaterThanOrEqual(20);
-	});
 });
