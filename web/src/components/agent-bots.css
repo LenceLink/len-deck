@@ -864,3 +864,44 @@
 	-webkit-box-orient: vertical;
 	overflow: hidden;
 }
+
+/* 移动端：左栏智能体区按钮与记忆弹窗的触控命中区 / 窄屏头部换行保护 */
+@media (hover: none), (pointer: coarse) {
+	.lp-panel .lp-bots-header {
+		height: auto;
+		min-height: 44px;
+	}
+	.lp-bots-toggle {
+		min-height: 38px;
+	}
+	.lp-bots-group,
+	.lp-bots-manage,
+	.lp-bots-import {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		min-width: 38px;
+		min-height: 38px;
+		padding: 0 8px;
+	}
+	.lp-memory-head {
+		flex-wrap: wrap;
+		min-width: 0;
+	}
+	.lp-memory-head > div:first-child,
+	.lp-memory-head strong {
+		min-width: 0;
+		overflow-wrap: anywhere;
+	}
+	.lp-memory-head-actions {
+		flex: 1 1 auto;
+		flex-wrap: wrap;
+		justify-content: flex-end;
+		min-width: 0;
+	}
+	.lp-memory-head-actions button,
+	.lp-memory-entry-actions button {
+		min-height: 36px;
+		padding: 6px 10px;
+	}
+}

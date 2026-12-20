@@ -963,6 +963,7 @@ export function App() {
 								quickAskReferenceMenus={chat.settings?.quickAskReferenceMenus !== false}
 								collapsible={!isMobile}
 								onToggleCollapse={toggleLeft}
+								onCloseDrawer={isMobile ? () => setDrawer(null) : undefined}
 								panelSend={panelSend}
 								onCreateCli={openNativeCliCreate}
 								active={!isMobile || drawer === "left"}
@@ -1606,6 +1607,7 @@ export function App() {
 									quickAskReferenceMenus={chat.settings?.quickAskReferenceMenus !== false}
 									collapsible={!isMobile}
 									onToggleCollapse={toggleRight}
+									onCloseDrawer={isMobile ? () => setDrawer(null) : undefined}
 									panelSend={panelSend}
 									files={chat.files}
 									fileSearch={chat.fileSearch}

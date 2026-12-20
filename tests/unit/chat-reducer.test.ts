@@ -105,4 +105,47 @@ describe("chat-reducer", () => {
 		} as any);
 		expect(nextLocal.activeConversationId).toBe("local-conv-2");
 	});
+
+	it("snapshot_delta 省略可选字段（如 externalWorking）时立即清除旧值，且保留前端分页窗口字段", () => {
+		const prev = {
+			...baseState(),
+			ready: true,
+			status: "open",
+			liveOutputs: new Map(),
+			toolStatuses: new Map(),
+			notices: [],
+			state: {
+				conversationId: "conv-1",
+				rev: 1,
+				isStreaming: false,
+				externalWorking: true,
+				subagentHandoffs: [{ id: "h1" }],
+				historyStart: 10,
+				historyTotal: 50,
+				historyGeneration: 2,
+				messages: [{ id: "m1", role: "user", content: [{ type: "text", text: "hi" }] }],
+			},
+		};
+		const next = reducer(prev, {
+			type: "snapshot_delta",
+			msg: {
+				type: "snapshot_delta",
+				conversationId: "conv-1",
+				baseRev: 1,
+				state: {
+					conversationId: "conv-1",
+					rev: 2,
+					isStreaming: false,
+					// 模拟服务端省略 externalWorking / subagentHandoffs
+				},
+				appended: [{ id: "m2", role: "assistant", content: [{ type: "text", text: "done" }] }],
+			},
+		} as any);
+		expect(next.state?.externalWorking).toBeUndefined();
+		expect(next.state?.subagentHandoffs).toBeUndefined();
+		expect(next.state?.historyStart).toBe(10);
+		expect(next.state?.historyTotal).toBe(50);
+		expect(next.state?.historyGeneration).toBe(2);
+		expect(next.state?.messages).toHaveLength(2);
+	});
 });

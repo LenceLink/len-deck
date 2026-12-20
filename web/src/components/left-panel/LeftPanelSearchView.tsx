@@ -18,6 +18,7 @@ import type { ConnStatus, ConversationSummary, ProjectSummary, SessionSummary } 
 import type { Translate } from "../../i18n";
 import type { UiSlotEntry } from "../../ui-slots";
 import { useOverlayZIndex } from "../../overlay-stack";
+import { useEngineCapabilities } from "../../app-globals";
 import { LuFlaskConical } from "../extra-icons";
 import { LeftPanelInlineFileTree } from "./LeftPanelInlineFileTree";
 import { focusTreeItem } from "./tree-nav";
@@ -198,6 +199,8 @@ export function LeftPanelSearchView(props: LeftPanelSearchViewProps) {
 		children,
 		t,
 	} = props;
+	const capabilities = useEngineCapabilities();
+	const remoteSshSupported = capabilities.remoteSsh !== false;
 	// 菜单经 createPortal 挂到 body，移动端左栏抽屉（z-index: 130）会遮挡写死的低层级，统一接入叠栈管理
 	const workspaceMenuZIndex = useOverlayZIndex(workspaceMenuOpen);
 
@@ -299,7 +302,15 @@ export function LeftPanelSearchView(props: LeftPanelSearchViewProps) {
 								<button
 									type="button"
 									className="lp-workspace-menu-item lp-manage-projects-btn"
+									disabled={!remoteSshSupported}
+									title={remoteSshSupported ? undefined : t("openRemoteProjectUnsupported")}
+									aria-label={
+										remoteSshSupported
+											? t("openRemoteProject")
+											: `${t("openRemoteProject")} - ${t("openRemoteProjectUnsupported")}`
+									}
 									onClick={() => {
+										if (!remoteSshSupported) return;
 										setWorkspaceMenuOpen(false);
 										setProjectPickerInitialTab("remote");
 										setProjectPickerOpen(true);

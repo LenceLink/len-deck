@@ -58,6 +58,8 @@ interface RightPanelProps {
 	onNotice: (level: "info" | "warning" | "error", text: string) => void;
 	collapsible?: boolean;
 	onToggleCollapse?: () => void;
+	/** 移动端抽屉：传入后在面板顶部渲染显式关闭按钮 */
+	onCloseDrawer?: () => void;
 
 	uiRightPanelTabs?: UiSlotEntry[];
 	uiContextFile?: UiSlotEntry[];
@@ -85,6 +87,7 @@ export const RightPanel = memo(function RightPanel({
 	onNotice,
 	collapsible,
 	onToggleCollapse,
+	onCloseDrawer,
 	uiRightPanelTabs,
 	uiContextFile,
 	scmTab,
@@ -1068,6 +1071,19 @@ export const RightPanel = memo(function RightPanel({
 
 	return (
 		<aside className="panel panel-right" ref={panelRef}>
+			{onCloseDrawer && (
+				<div className="panel-mobile-head">
+					<button
+						type="button"
+						className="panel-mobile-close"
+						title={t("close")}
+						aria-label={t("close")}
+						onClick={onCloseDrawer}
+					>
+						<FiX />
+					</button>
+				</div>
+			)}
 			{collapsible && onToggleCollapse && (
 				<button type="button" className="panel-collapse-btn" title={t("collapsePanel")} onClick={onToggleCollapse}>
 					<FiChevronRight />

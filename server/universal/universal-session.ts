@@ -18,6 +18,7 @@ import { upsertTurnDiff } from "../domains/turn-diff-store.js";
 import { normalizeQuickAskSettings } from "../quick-ask-settings.js";
 import { normalizeBotDraftSettings } from "../bot-draft-settings.js";
 import { resolveQuickAskConversation, runQuickAskStatelessPrompt } from "../domains/quick-ask.js";
+import { createConversationReadHost } from "../tool-host-factories.js";
 import { executeSessionMcpMutation, listAllEnginesMcpServers } from "../domains/engine-mcp-config.js";
 import { buildEngineChromeSnapshot } from "../domains/engine-chrome.js";
 import {
@@ -1497,7 +1498,8 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 			rev,
 			streamingMessage: slice.streamingMessage,
 			isStreaming: slice.isStreaming,
-			...(conv.externalWorking ? { externalWorking: true } : {}),
+			// 显式下发布尔值，避免从 true 切回 false 时在增量快照合并中残留旧值
+			externalWorking: Boolean(conv.externalWorking),
 			turnTiming: slice.turnTiming,
 			turnDiffs: slice.turnDiffs ?? [],
 			pendingQuestion: slice.pendingQuestion,
@@ -3709,6 +3711,24 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 							sessionFile: conv.id,
 							messages: conv.messages,
 							cwd: this.cwd,
+						}
+					: undefined;
+			},
+			readFromDisk: async (src) => {
+				// 历史会话引用传入的是磁盘 .jsonl 完整路径，复用共享 ConversationReadHost 回退读盘
+				const host = createConversationReadHost({
+					getConversations: () => [],
+					getConversation: () => undefined,
+					getConvTranscript: () => [],
+					getCwd: () => this.cwd,
+				});
+				const history = await host.readHistorySession(src.sessionFile!);
+				return history
+					? {
+							title: history.title,
+							sessionPath: history.sessionPath,
+							messages: history.messages,
+							cwd: history.cwd,
 						}
 					: undefined;
 			},

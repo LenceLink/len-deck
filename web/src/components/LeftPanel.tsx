@@ -8,7 +8,7 @@ import { DeviceGroupSection } from "./DeviceGroupSection";
 import { AgentBotsSection } from "./AgentBotsSection";
 
 import { NativeCliCreateEntry } from "./NativeCliCreateEntry";
-import { FiCheck, FiChevronLeft, FiPlus, FiTrash2 } from "react-icons/fi";
+import { FiCheck, FiChevronLeft, FiPlus, FiTrash2, FiX } from "react-icons/fi";
 import { LuFolder, LuFolderOpen } from "react-icons/lu";
 import { LuFlaskConical } from "./extra-icons";
 import type {
@@ -113,6 +113,8 @@ interface LeftPanelProps {
 	active: boolean;
 	collapsible?: boolean;
 	onToggleCollapse?: () => void;
+	/** 移动端抽屉：传入后在面板顶部渲染显式关闭按钮 */
+	onCloseDrawer?: () => void;
 
 	uiContextSession?: UiSlotEntry[];
 	quickAskReferenceMenus?: boolean;
@@ -217,6 +219,7 @@ export const LeftPanel = memo(function LeftPanel({
 	active,
 	collapsible,
 	onToggleCollapse,
+	onCloseDrawer,
 	pathCompletions,
 	uiContextSession,
 	quickAskReferenceMenus = true,
@@ -1288,6 +1291,19 @@ export const LeftPanel = memo(function LeftPanel({
 
 	return (
 		<aside ref={panelRef as React.RefObject<HTMLDivElement>} className="panel panel-left lp-panel">
+			{onCloseDrawer && (
+				<div className="panel-mobile-head">
+					<button
+						type="button"
+						className="panel-mobile-close"
+						title={t("close")}
+						aria-label={t("close")}
+						onClick={onCloseDrawer}
+					>
+						<FiX />
+					</button>
+				</div>
+			)}
 			{collapsible && onToggleCollapse && (
 				<button type="button" className="panel-collapse-btn" title={t("collapsePanel")} onClick={onToggleCollapse}>
 					<FiChevronLeft />
