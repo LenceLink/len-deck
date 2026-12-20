@@ -1,52 +1,29 @@
-import type { ParsedToken, ApplyResult, MarkerOverlay, MarkerContext, MarkerTool } from "./markers/index.js";
+import type { MarkerTool } from "./markers/index.js";
 import { registerMarker, unregisterMarker, isBuiltinMarker } from "./markers/index.js";
-import {
-	ensurePluginAsset,
-	getPluginAssetStatus,
-	type PluginAssetSpec,
-	type PluginAssetStatus,
-	type PluginAssetResult,
-	type PluginAssetProgress,
-} from "./plugin-assets.js";
+import { ensurePluginAsset, getPluginAssetStatus } from "./plugin-assets.js";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { ttsService, type TtsClient, type TtsEngine } from "./tts-service.js";
+import { ttsService } from "./tts-service.js";
 import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { cpSync, existsSync, lstatSync, readFileSync, readdirSync, watch as fsWatch } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { writeJsonAtomic } from "./atomic-file.js";
 import { openVersionedDoc } from "./versioned-doc.js";
 import { normalizePluginChatAttachments } from "./plugin-chat-attachments.js";
 import {
 	type ServerMessage,
-	type UiMessage,
 	type UiPluginAgentTool,
 	type UiPluginInfo,
-	type PluginRequires,
-	type UiContribution,
-	type UiAlign,
-	type UiArrangeOp,
 	type UiPluginUi,
 	type BgServer,
-	type UiPluginSettingField,
-	type UiSelectOption,
 	type UiPluginCatalogEntry,
 	type PluginBusEvent,
 	type PluginModelInfo,
 	type PluginStats,
-	type PromptAttachment,
 } from "./protocol.js";
-import { UI_SLOTS } from "./plugin-ui-slots.js";
 import { LeftPanelRunningStore } from "./left-panel-running.js";
 import type { PluginPanelGroup } from "./protocol.js";
 import { pick, type ServerLang } from "./i18n.js";
-import {
-	PluginStorage,
-	PluginSecrets,
-	ensurePluginDeps,
-	WorkspaceFS,
-	withFileRmwLockSync,
-} from "./plugin-facilities.js";
+import { PluginStorage, PluginSecrets, ensurePluginDeps, WorkspaceFS } from "./plugin-facilities.js";
 import { flushQueuedJson } from "./plugin-secrets.js";
 import {
 	parseCronSpec,
@@ -58,7 +35,6 @@ import {
 	type CronParts,
 } from "./plugin-schedule.js";
 import { PluginPermissionStore, type PermissionFamily } from "./plugin-permissions.js";
-import { getAppVersion } from "./pkg-info.js";
 import {
 	readCatalog,
 	addCustomEntry,
@@ -93,534 +69,122 @@ import {
 } from "./plugin-tool-guard.js";
 import { normalizeWorkspaceRoots } from "./client-state.js";
 import { compareVersions, ensureBackup } from "./plugin-updater.js";
-import { createProject, type ProjectCreateSpec, type ProjectCreateResult } from "./plugin-project.js";
+import { createProject } from "./plugin-project.js";
 import { assertInsideRoots, isInsideRoots } from "./path-boundary.js";
-import {
-	listAllMcpServers,
-	checkMcpServer,
-	installMcpServer,
-	type McpCheckResult,
-	type McpInstallSpec,
-	type McpInstallResult,
-} from "./mcp-manager.js";
+import { listAllMcpServers, checkMcpServer, installMcpServer } from "./mcp-manager.js";
 import type { McpProjectRuntimeRegistry } from "./mcp-project-runtime.js";
-import type { UiMcpServer } from "./protocol.js";
 import type { Request, Response } from "express";
 import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 
-const ID_RE = /^[A-Za-z0-9_-]+$/;
+import type {
+	PluginToolEvent,
+	PluginConversationQuery,
+	PluginConversationSnapshot,
+	PluginRunEvent,
+	PluginChatRequest,
+	PluginChatResult,
+	PluginLoadScope,
+	PluginConversationListItem,
+	PluginMarkerDef,
+	PluginAgentTool,
+	PluginLogLevel,
+	PluginLogEntry,
+	PluginLogsWireDown,
+	PluginHost,
+	PluginCommandDef,
+	PluginBgTask,
+} from "./plugin-runtime-types.js";
+import {
+	ID_RE,
+	PLUGIN_LOG_CAP,
+	PLUGIN_LOG_TEXT_MAX,
+	MAX_BUS_PAYLOAD_CHARS,
+	normalizePluginLogLevel,
+	formatPluginLogText,
+	isPluginLogsRequest,
+	PluginEffectStack,
+	PLUGIN_API_VERSION,
+	satisfiesEnginesConstraint,
+	readHostVersion,
+	parseRequires,
+	sortByRequires,
+	copySnapshotForPlugins,
+} from "./plugin-runtime-types.js";
+import {
+	UI_SLOTS,
+	UI_SLOT_ALIASES,
+	mergeUiPluginUi,
+	parseUiArrange,
+	parseUiContributions,
+	parseUiItem,
+	type UiRuntimeUi,
+} from "./plugin-ui-parse.js";
+import {
+	parseSettingsSchema,
+	readSettingsOverlayFile,
+	cleanOverlaySettings,
+	resolveSettingsValues,
+	readManifestVersion,
+	readStoredSettings,
+	runtimeSettingsValues,
+	saveSettingsValues,
+} from "./plugin-settings.js";
+
+export type {
+	PluginToolEvent,
+	PluginConversationQuery,
+	PluginConversationSnapshot,
+	PluginRunEvent,
+	PluginChatRequest,
+	PluginChatResult,
+	PluginLoadScope,
+	PluginConversationListItem,
+	PluginMarkerDef,
+	PluginAgentTool,
+	PluginLogLevel,
+	PluginLogEntry,
+	PluginLogsWireUp,
+	PluginLogsWireDown,
+	PluginHost,
+	PluginEffect,
+	PluginCommandDef,
+	PluginBgTask,
+} from "./plugin-runtime-types.js";
+export {
+	PLUGIN_LOG_CAP,
+	PLUGIN_LOG_TEXT_MAX,
+	MAX_BUS_PAYLOAD_CHARS,
+	PLUGIN_LOGS_HOST_KEY,
+	normalizePluginLogLevel,
+	formatPluginLogText,
+	isPluginLogsRequest,
+	PluginEffectStack,
+	PLUGIN_API_VERSION,
+	satisfiesEnginesConstraint,
+	readHostVersion,
+	parseRequires,
+	sortByRequires,
+} from "./plugin-runtime-types.js";
+export {
+	UI_SLOTS,
+	UI_SLOT_ALIASES,
+	UI_STRUCTURAL_KEYS,
+	UI_KINDS,
+	parseUiAlign,
+	parseUiItem,
+	parseUiContributions,
+	parseUiArrange,
+} from "./plugin-ui-parse.js";
 
 const SERVICE_NAME_RE = /^[A-Za-z0-9_.-]+$/;
-
-export interface PluginToolEvent {
-	phase: "start" | "end";
-	toolName: string;
-	conversationId?: string;
-	toolCallId?: string;
-	durationMs?: number;
-	isError?: boolean;
-}
-
-export interface PluginConversationQuery {
-	clientId?: string;
-	fallback?: "latest-non-subagent";
-}
-
-function copySnapshotForPlugins(snap: PluginConversationSnapshot): PluginConversationSnapshot {
-	return {
-		...snap,
-		messages: snap.messages.map((m) => {
-			try {
-				return structuredClone(m);
-			} catch {
-				try {
-					return JSON.parse(JSON.stringify(m)) as typeof m;
-				} catch {
-					return { ...m };
-				}
-			}
-		}),
-	};
-}
-
-export interface PluginConversationSnapshot {
-	clientId: string;
-	conversationId: string;
-	isSubagent: boolean;
-	sessionId?: string;
-	sessionFile?: string;
-	sessionDir?: string;
-	title: string;
-	model?: string;
-	at: number;
-	isStreaming: boolean;
-	messages: UiMessage[];
-	streamingMessage: UiMessage | null;
-	stats: {
-		totalMessages: number;
-		tokens: { input: number; output: number; total: number };
-		cost: number;
-	};
-}
-
-export interface PluginRunEvent {
-	sessionId?: string;
-	type:
-		"run_start" | "run_end" | "turn_start" | "turn_end" | "turn_first_token" | "message" | "tool_start" | "tool_end";
-	conversationId?: string;
-	clientId?: string;
-	runId?: string;
-	at: number;
-	task?: string;
-	message?: UiMessage;
-	toolCallId?: string;
-	toolName?: string;
-	argsText?: string;
-	resultText?: string;
-	durationMs?: number;
-	isError?: boolean;
-	stopReason?: string;
-}
-
-export interface PluginChatRequest {
-	independent?: boolean;
-	attachments?: PromptAttachment[];
-	text: string;
-	accountId?: string;
-	cwd?: string;
-	conversationId?: string;
-	model?: string;
-	thinkingLevel?: string;
-}
-
-export interface PluginChatResult {
-	sessionId?: string;
-	conversationId: string;
-	clientId: string;
-	runId?: string;
-}
-
-/**
- * 加载作用域：
- * - `all`：全部插件（首个客户端 attach / 手动扫描时）
- * - `alwaysOn`：仅 manifest.alwaysOn === true 的常驻插件（宿主启动时，无 WebSocket 连接）
- */
-export type PluginLoadScope = "all" | "alwaysOn";
-export interface PluginConversationListItem {
-	id: string;
-	title: string;
-	cwd: string;
-	kind: string;
-	isStreaming: boolean;
-}
-
-export interface PluginMarkerDef<State = unknown> {
-	name: string;
-	label?: string;
-	guidance: string[];
-	getGuidance?: (lang: ServerLang) => string[];
-	apply: (
-		token: ParsedToken,
-		ctx: MarkerContext,
-		state: State,
-		lang?: ServerLang,
-	) => Promise<ApplyResult> | ApplyResult;
-	overlay?: (state: State, ctx: MarkerContext) => MarkerOverlay | undefined;
-	init?: () => State;
-}
-
-export interface PluginAgentTool {
-	pluginId?: string;
-	name: string;
-	label?: string;
-	description: string;
-	promptSnippet?: string;
-	promptGuidelines?: string[];
-	parameters?: Record<string, unknown>;
-	/**
-	 * Group the tool belongs to（MCP 服务器就是 `mcp__<server>`）。原样透传给 SDK 的 ToolDefinition，
-	 * 门控与提示词按 namespace + exposure 判定 MCP / 延迟工具，缺了它就只能当直接工具下发。
-	 */
-	namespace?: { name: string; description?: string; instructions?: string };
-	/** 模型怎么拿到这个工具：`direct`（默认）/ `codemode` / `deferred` / `model-only` / `hidden`。 */
-	exposure?: "direct" | "model-only" | "codemode" | "deferred" | "hidden";
-	execute(
-		toolCallId: string,
-		params: Record<string, unknown>,
-		signal?: AbortSignal,
-		onUpdate?: (partial: unknown) => void,
-	): Promise<unknown>;
-}
-
-export type PluginLogLevel = "debug" | "info" | "warn" | "error";
-
-export interface PluginLogEntry {
-	ts: number;
-	level: PluginLogLevel;
-	text: string;
-}
-
-export const PLUGIN_LOG_CAP = 200;
-export const PLUGIN_LOG_TEXT_MAX = 500;
-
-/**
- * 插件事件总线单条载荷的序列化上限（字符数）。超过就**拒收**而不是 slice：
- * 截断后的半截 JSON 字符串不是合法 JSON，订阅方 `JSON.parse` 必炸（I-06）。
- */
-export const MAX_BUS_PAYLOAD_CHARS = 4096;
-
-const PLUGIN_LOG_LEVELS: ReadonlySet<string> = new Set(["debug", "info", "warn", "error"]);
-
-export function normalizePluginLogLevel(first: unknown): PluginLogLevel {
-	return typeof first === "string" && PLUGIN_LOG_LEVELS.has(first) ? (first as PluginLogLevel) : "info";
-}
-
-export function formatPluginLogText(args: unknown[]): string {
-	const parts = args.map((a) => {
-		if (typeof a === "string") return a;
-		try {
-			const s = JSON.stringify(a);
-			return typeof s === "string" ? s : String(a);
-		} catch {
-			try {
-				return String(a);
-			} catch {
-				return "[unprintable]";
-			}
-		}
-	});
-	const text = parts.join(" ");
-	return text.length > PLUGIN_LOG_TEXT_MAX ? text.slice(0, PLUGIN_LOG_TEXT_MAX) : text;
-}
-
-export const PLUGIN_LOGS_HOST_KEY = "__host";
-
-export interface PluginLogsWireUp {
-	__host: "logs";
-	op: "get" | "clear";
-}
-
-export interface PluginLogsWireDown {
-	__host: "logs";
-	logs: PluginLogEntry[];
-	cleared?: boolean;
-}
-
-export function isPluginLogsRequest(p: unknown): p is PluginLogsWireUp {
-	if (!p || typeof p !== "object") return false;
-	const o = p as Record<string, unknown>;
-	return o[PLUGIN_LOGS_HOST_KEY] === "logs" && (o.op === "get" || o.op === "clear" || o.op === undefined);
-}
-
-export interface PluginHost {
-	broadcast(payload: unknown): void;
-	notify(level: "info" | "warning" | "error", text: string, textEn?: string): void;
-	onMessage(handler: (payload: unknown, from?: string) => void): () => void;
-	onClientMessage(handler: (msg: unknown, reply: (payload: unknown) => void) => void | Promise<void>): () => void;
-	sendTo(clientId: string, payload: unknown): void;
-	onAttach(handler: (clientId: string) => void): () => void;
-	onToolEvent(handler: (ev: PluginToolEvent) => void): () => void;
-	onToolPre(handler: ToolPreHandler): () => void;
-	onToolPost(handler: ToolPostHandler): () => void;
-	onRunEvent(handler: (ev: PluginRunEvent) => void): () => void;
-	getActiveConversation(options?: PluginConversationQuery): PluginConversationSnapshot | null;
-	onClientModelChanged(handler: (snap: PluginConversationSnapshot) => void): () => void;
-	chat(req: PluginChatRequest): Promise<PluginChatResult>;
-	workItems: import("../plugin-sdk/index.js").PluginWorkItems;
-	/** 本地投递账本（至少一次 + 幂等键），跨重启去重；不依赖设备中心。 */
-	inbox: import("../plugin-sdk/index.js").PluginInboxApi;
-	/** 出站投递：与 inbox 共用同一个账本（direction=out），退避/死信/统计归宿主。 */
-	delivery: import("../plugin-sdk/index.js").PluginDeliveryApi;
-	chatWait(
-		req: PluginChatRequest,
-		opts?: { timeoutMs?: number },
-	): Promise<{ ok: boolean; conversationId?: string; error?: string }>;
-	llm: {
-		readonly supportsImages: true;
-		complete(req: import("./plugin-llm.js").PluginLlmRequest): Promise<{
-			ok: boolean;
-			text?: string;
-			model?: string;
-			usage?: { input: number; output: number };
-			error?: string;
-		}>;
-	};
-	requestPermission(req: {
-		family: "net" | "llm";
-		hosts?: string[];
-		models?: string[];
-		reason?: string;
-	}): Promise<boolean>;
-	conversations: {
-		list(): Array<PluginConversationListItem> | Promise<Array<PluginConversationListItem>>;
-		get(id: string): PluginConversationSnapshot | null;
-		search(
-			query: string,
-			limit?: number,
-		): Array<{ id: string; title: string }> | Promise<Array<{ id: string; title: string }>>;
-	};
-	prompt(
-		conversationId: string,
-		req: { text: string; attachments?: Array<{ path: string; mode?: string }> },
-	): Promise<{ ok: boolean; error?: string }>;
-	steer(conversationId: string, text: string): Promise<{ ok: boolean; error?: string }>;
-	abortRun(conversationId: string): Promise<{ ok: boolean; error?: string }>;
-	onConversationChanged(handler: () => void): () => void;
-	registerAgentTool(tool: PluginAgentTool): () => void;
-	registerTool(tool: {
-		name: string;
-		description: string;
-		label?: string;
-		promptSnippet?: string;
-		promptGuidelines?: string[];
-		parameters?: Record<string, unknown>;
-		execute(args: Record<string, unknown>): Promise<unknown>;
-	}): () => void;
-	registerMarker<State = unknown>(marker: PluginMarkerDef<State>): () => void;
-	dir: string;
-	dataDir: string;
-	get cwd(): string;
-	onCwdChange(handler: (cwd: string) => void): () => void;
-	registerCommand(cmd: PluginCommandDef): () => void;
-	execCommand?(
-		name: string,
-		args: string,
-		context?: { clientId?: string },
-	): Promise<{ ok: boolean; result?: string; error?: string }>;
-	getPluginCommands?(): PluginCommandDef[];
-	ui: {
-		register(items: unknown[] | unknown): () => void;
-		update(id: string, patch: Record<string, unknown>): void;
-		remove(id: string): void;
-		arrange(ops: unknown[] | unknown): void;
-		list(): UiPluginUi;
-		patch?(arg1: unknown, arg2?: unknown, arg3?: unknown): void;
-	};
-	storage: {
-		get<T>(key: string, fallback?: T): T | undefined;
-		set(key: string, value: unknown): Promise<void>;
-		delete(key: string): Promise<void>;
-		has(key: string): boolean;
-		keys(): string[];
-		clear(preserveSettings?: boolean): Promise<void>;
-		all(): Record<string, unknown>;
-	};
-	services: {
-		provide<T>(name: string, service: T): () => void;
-		get<T>(name: string): T | undefined;
-		has(name: string): boolean;
-		list(): Array<{ name: string; pluginId: string }>;
-		on<T>(name: string, handler: (service: T | undefined) => void): () => void;
-	};
-	provide<T>(name: string, service: T): () => void;
-	get<T>(name: string): T | undefined;
-	onService<T>(name: string, handler: (service: T | undefined) => void): () => void;
-	secrets: {
-		set(name: string, value: string): Promise<void>;
-		get(name: string): string | undefined;
-		has(name: string): boolean;
-		delete(name: string): Promise<void>;
-		list(): string[];
-		getAll(): Record<string, string>;
-	};
-	tts: TtsClient & { registerEngine(engine: TtsEngine): () => void };
-	ensureDeps(specs: string[], opts?: { onProgress?: (msg: string) => void }): Promise<boolean>;
-	route(
-		method: "GET" | "POST" | "PUT" | "DELETE" | "OPTIONS",
-		path: string,
-		handler: (req: Request, res: Response) => void,
-	): () => void;
-	registerProxy(prefix: string, target: number | { port: number; host?: string }): () => void;
-	fs: {
-		list(relDir?: string): Promise<{ name: string; type: "file" | "dir" }[]>;
-		read(relPath: string): Promise<Buffer>;
-		readText(relPath: string, maxBytes?: number): Promise<string>;
-		write(relPath: string, data: string | Uint8Array): Promise<void>;
-		remove(relPath: string): Promise<void>;
-		stat(relPath: string): Promise<{ name: string; type: "file" | "dir"; size: number; mtime: number }>;
-		mkdir(relDir: string): Promise<void>;
-		append(relPath: string, data: string | Uint8Array): Promise<void>;
-		glob(pattern: string, relDir?: string): Promise<string[]>;
-		requestAccess(dir: string, reason?: string): Promise<boolean>;
-		authorizedDirs(): string[];
-		listPath(absDir: string): Promise<{ name: string; type: "file" | "dir" }[]>;
-		readPath(absPath: string): Promise<Buffer>;
-		readTextPath(absPath: string, maxBytes?: number): Promise<string>;
-		writePath(absPath: string, data: string | Uint8Array): Promise<void>;
-		removePath(absPath: string): Promise<void>;
-		statPath(absPath: string): Promise<{ name: string; type: "file" | "dir"; size: number; mtime: number }>;
-		mkdirPath(absDir: string): Promise<void>;
-		appendPath(absPath: string, data: string | Uint8Array): Promise<void>;
-		globPath(absDir: string, pattern: string): Promise<string[]>;
-		watch(relPath: string, handler: (ev: { type: string; path: string }) => void): () => void;
-	};
-	project: {
-		create(spec: ProjectCreateSpec): Promise<ProjectCreateResult>;
-	};
-	registerBackgroundTask(task: {
-		id: string;
-		label: string;
-		stop?: () => void;
-		status?: string;
-		check?: () =>
-			boolean | { alive: boolean; status?: string } | Promise<boolean | { alive: boolean; status?: string }>;
-		intervalMs?: number;
-		maxFailures?: number;
-		onDead?: (reason?: string) => void;
-	}): {
-		update(next: Partial<{ label: string; status: string; stop: () => void }>): void;
-		unregister(): void;
-	};
-	leftPanel: {
-		setRunning(items: unknown[], opts?: { ttlMs?: number }): void;
-		clear(): void;
-	};
-	getSettings(): Record<string, unknown>;
-	onSettingsChanged(handler: (values: Record<string, unknown>) => void): () => void;
-	scm: {
-		status(): Promise<unknown>;
-		log(path?: string, limit?: number): Promise<unknown>;
-	};
-	bash(
-		cmd: string,
-		opts?: { cwd?: string; timeoutMs?: number },
-	): Promise<{
-		ok: boolean;
-		output: string;
-		exitCode?: number;
-		error?: string;
-	}>;
-	schedule(
-		cronOrMs: string | number,
-		fn: () => void,
-		opts?: { id?: string; persistent?: boolean; catchUp?: "skip" | "once"; label?: string },
-	): () => void;
-	models: {
-		list(): PluginModelInfo[] | Promise<PluginModelInfo[]>;
-	};
-	mcp: {
-		list(): Promise<UiMcpServer[]>;
-		check(query: string): Promise<McpCheckResult>;
-		install(spec: McpInstallSpec): Promise<McpInstallResult>;
-		promptInstall(
-			target: string | McpInstallSpec,
-			opts?: { conversationId?: string; scope?: "global" | "project" },
-		): Promise<{ ok: boolean; conversationId?: string; error?: string }>;
-	};
-	onStats(handler: (s: PluginStats) => void): () => void;
-	onStreaming(handler: (ev: { conversationId?: string; delta: string }) => void): () => void;
-	net: {
-		fetch(
-			url: string,
-			init?: { method?: string; body?: string; headers?: Record<string, string> },
-		): Promise<{ ok: boolean; status?: number; text?: string; error?: string }>;
-	};
-	events: {
-		emit(topic: string, payload?: unknown): void;
-		on(topic: string, handler: (ev: PluginBusEvent) => void): () => void;
-	};
-	log(level?: string, ...args: unknown[]): void;
-	effect(label: string, dispose: () => void): () => void;
-	resolveInWorkspace(relOrAbsPath: string): string;
-	fetch(
-		input: string | URL | globalThis.Request,
-		init?: RequestInit & { timeoutMs?: number },
-	): Promise<globalThis.Response>;
-	assets: {
-		ensure(
-			spec: PluginAssetSpec,
-			opts?: { onProgress?: (progress: PluginAssetProgress) => void; timeoutMs?: number },
-		): Promise<PluginAssetResult>;
-		status(spec: PluginAssetSpec): PluginAssetStatus;
-	};
-}
-
-interface UiRuntimeUi {
-	items: Map<string, UiContribution>;
-	removed: Set<string>;
-	arrange: UiArrangeOp[];
-}
 
 interface GateRecord {
 	permsDeclared?: string[];
 	permFamilies?: Set<string>;
 	strictMode?: boolean;
 	legacyWarned?: boolean;
-}
-
-export class PluginEffectStack {
-	private readonly items: PluginEffect[] = [];
-	private released = false;
-
-	constructor(
-		readonly pluginId: string,
-		private readonly diag?: (msg: string) => void,
-	) {}
-
-	add(label: string, dispose: () => void): () => void {
-		const item: PluginEffect = { label, dispose };
-		if (this.released) {
-			try {
-				dispose();
-			} catch (err) {
-				this.report(label, err);
-			}
-			return () => {};
-		}
-		this.items.push(item);
-		return () => this.remove(item);
-	}
-
-	get isReleased(): boolean {
-		return this.released;
-	}
-
-	get size(): number {
-		return this.items.length;
-	}
-
-	labels(): string[] {
-		return this.items.map((i) => i.label);
-	}
-
-	private remove(item: PluginEffect): void {
-		const i = this.items.indexOf(item);
-		if (i < 0) return;
-		this.items.splice(i, 1);
-		try {
-			item.dispose();
-		} catch (err) {
-			this.report(item.label, err);
-		}
-	}
-
-	release(): string[] {
-		if (this.released) return [];
-		this.released = true;
-		const failed: string[] = [];
-		while (this.items.length > 0) {
-			const item = this.items.pop()!;
-			try {
-				item.dispose();
-			} catch (err) {
-				failed.push(item.label);
-				this.report(item.label, err);
-			}
-		}
-		return failed;
-	}
-
-	private report(label: string, err: unknown): void {
-		console.warn(`[plugin:${this.pluginId}] effect "${label}" cleanup failed:`, err);
-		this.diag?.(`effect "${label}" cleanup failed: ${(err as Error)?.message ?? String(err)}`);
-	}
-}
-
-export interface PluginEffect {
-	label: string;
-	dispose: () => void;
 }
 
 interface LoadedPlugin {
@@ -643,28 +207,7 @@ interface LoadedPlugin {
 	settingsHandlers: Set<(values: Record<string, unknown>) => void>;
 }
 
-export const PLUGIN_API_VERSION = 2;
-
-export interface PluginCommandDef {
-	name: string;
-	description?: string;
-	descriptionEn?: string;
-	argumentHint?: string;
-	argumentHintEn?: string;
-	run(args: string, ctx: { clientId?: string }): unknown | Promise<unknown>;
-}
-
 type AgentToolTable = Map<string, PluginAgentTool>;
-
-export interface PluginBgTask {
-	id: string;
-	label: string;
-	stop?: () => void;
-	status?: string;
-	since: number;
-	/** 持久 schedule：停机收摊不能调 stop（stop=off 会删 schedules.json 声明）。 */
-	persistent?: boolean;
-}
 
 const MESSAGE_TIMEOUT_MS = 30_000;
 
@@ -678,734 +221,9 @@ NO_FS_WRITE_PROMISE.catch(() => {});
 
 const execFileAsync = promisify(execFile);
 
-function parseVer(v: string): [number, number, number] | null {
-	const m = String(v ?? "")
-		.trim()
-		.match(/^(\d+)\.(\d+)\.(\d+)$/);
-	if (!m) return null;
-	return [Number(m[1]), Number(m[2]), Number(m[3])];
-}
-
-function cmpVerTuple(a: [number, number, number], b: [number, number, number]): number {
-	for (let i = 0; i < 3; i++) {
-		if (a[i] !== b[i]) return a[i]! - b[i]!;
-	}
-	return 0;
-}
-
-export function satisfiesEnginesConstraint(constraint: string, current: string): boolean | null {
-	const c = String(constraint ?? "").trim();
-	let kind: ">=" | "^" | "=", req: string;
-	if (c.startsWith(">=")) {
-		kind = ">=";
-		req = c.slice(2).trim();
-	} else if (c.startsWith("^")) {
-		kind = "^";
-		req = c.slice(1).trim();
-	} else if (c.startsWith("=")) {
-		kind = "=";
-		req = c.slice(1).trim();
-	} else {
-		kind = "=";
-		req = c;
-	}
-	const r = parseVer(req);
-	const cur = parseVer(current);
-	if (!r || !cur) return null;
-	if (kind === ">=") return cmpVerTuple(cur, r) >= 0;
-	if (kind === "=") return cmpVerTuple(cur, r) === 0;
-	return cur[0] === r[0] && cmpVerTuple(cur, r) >= 0;
-}
-
-export function readHostVersion(): string | null {
-	const ver = getAppVersion();
-	return ver ? ver : null;
-}
-
 interface Sender {
 	cid: () => string | null;
 	send: (msg: ServerMessage) => void;
-}
-
-const SETTING_TYPES = new Set(["text", "password", "number", "boolean", "select", "secret"]);
-
-const SETTING_OPTIONS_FROM = new Set(["models", "thinkingLevels"]);
-
-export { UI_SLOTS };
-
-export const UI_SLOT_ALIASES: Readonly<Record<string, string>> = {
-	topbar: "topbar.primary",
-	"topbar.more": "topbar.overflow",
-	composer: "composer.actions",
-	message: "message.actions",
-	rightpanel: "rightpanel.tabs",
-	bottomdock: "bottomdock.tabs",
-	bottompanel: "bottomdock.tabs",
-	settings: "settings.pages",
-	modal: "modal.dialog",
-	sidebar: "sidebar.left",
-	"sidebar.left": "sidebar.left",
-	"sidebar.right": "sidebar.right",
-	leftbar: "sidebar.left",
-	rightbar: "sidebar.right",
-	"tool.footer": "tool.card.footer",
-	statusbar: "bottombar",
-	statusBar: "bottombar",
-	"status.bar": "bottombar",
-	bottom: "bottombar",
-	footer: "bottombar",
-};
-
-export const UI_STRUCTURAL_KEYS: ReadonlySet<string> = new Set(["items", "arrange", "views", "commands", "menus"]);
-
-export const UI_KINDS: ReadonlySet<string> = new Set([
-	"view",
-	"action",
-	"badge",
-	"menu",
-	"page",
-	"organizer",
-	"divider",
-	"toggle",
-	"input",
-	"progress",
-	"select",
-]);
-const UI_ALIGNS: ReadonlySet<string> = new Set(["start", "center", "end"]);
-
-export function parseUiAlign(raw: unknown): UiAlign | undefined {
-	return typeof raw === "string" && UI_ALIGNS.has(raw) ? (raw as UiAlign) : undefined;
-}
-
-function trimStr(v: unknown, max = 60): string | undefined {
-	return typeof v === "string" && v.trim() ? v.trim().slice(0, max) : undefined;
-}
-
-function wasTruncated(v: unknown, max: number): boolean {
-	return typeof v === "string" && v.trim().length > max;
-}
-
-export function parseUiItem(raw: unknown, slot: string, diagnostics?: string[]): UiContribution | null {
-	const diag = (m: string): void => {
-		diagnostics?.push(m);
-	};
-	if (!raw || typeof raw !== "object") {
-		diag(`ui item in slot "${slot}": not an object, dropped`);
-		return null;
-	}
-	const o = raw as Record<string, unknown>;
-	const rawIdHint = typeof o.id === "string" && o.id.trim() ? o.id.trim().slice(0, 32) : "?";
-	const id = trimStr(o.id, 64);
-	if (!id || !ID_RE.test(id)) {
-		diag(`ui item in slot "${slot}": invalid id "${rawIdHint}", dropped`);
-		return null;
-	}
-	if (wasTruncated(o.id, 64)) diag(`ui item "${id}": id truncated to 64 chars`);
-	const label = trimStr(o.label, 60);
-	if (!label) {
-		diag(`ui item "${id}": missing label, dropped`);
-		return null;
-	}
-	if (wasTruncated(o.label, 60)) diag(`ui item "${id}": label truncated to 60 chars`);
-	const kindRaw = trimStr(o.kind, 16);
-	let kind: UiContribution["kind"] = kindRaw && UI_KINDS.has(kindRaw) ? (kindRaw as UiContribution["kind"]) : undefined;
-
-	let actionStr: string | undefined;
-	let viewFromAction: string | undefined;
-	if (typeof o.action === "string") {
-		actionStr = trimStr(o.action, 64);
-	} else if (o.action && typeof o.action === "object" && !Array.isArray(o.action)) {
-		const actObj = o.action as Record<string, unknown>;
-		if (actObj.type === "view") {
-			if (!kindRaw && !kind) kind = "view";
-			if (typeof actObj.viewId === "string" && actObj.viewId.trim()) {
-				const vid = actObj.viewId.trim();
-				viewFromAction = vid.startsWith("plugin:") ? vid : `plugin:${vid}`;
-			}
-		}
-	}
-
-	if (kindRaw && !kind) diag(`ui item "${id}": unknown kind "${kindRaw}", fallback to default`);
-	if (!kind) kind = slot === "settings.pages" ? "page" : "action";
-	const children: UiContribution[] = [];
-	if (Array.isArray(o.children)) {
-		if (o.children.length > 16) diag(`ui item "${id}": children capped at 16 (${o.children.length - 16} dropped)`);
-		const sliced = o.children.slice(0, 16);
-		for (let i = 0; i < sliced.length; i++) {
-			const before = diagnostics?.length ?? 0;
-			const child = parseUiItem(sliced[i], slot, diagnostics);
-			if (child) {
-				if (child.children?.length)
-					diag(`ui item "${id}": child "${child.id}" nested children cleared (only one level kept)`);
-				children.push({ ...child, children: undefined });
-			} else if ((diagnostics?.length ?? 0) === before) {
-				diag(`ui item "${id}": child #${i} dropped`);
-			}
-		}
-	} else if (o.children !== undefined) {
-		diag(`ui item "${id}": children is not an array, ignored`);
-	}
-	let when: string[] | undefined;
-	if (o.when !== undefined) {
-		if (!Array.isArray(o.when)) {
-			diag(`ui item "${id}": when is not an array, ignored`);
-		} else {
-			const valid = o.when.filter((x): x is string => typeof x === "string" && x.trim().length > 0);
-			if (valid.length < o.when.length)
-				diag(`ui item "${id}": when dropped ${o.when.length - valid.length} invalid entries`);
-			if (valid.length > 8) diag(`ui item "${id}": when capped at 8 (${valid.length - 8} dropped)`);
-			const capped = valid.slice(0, 8);
-			if (capped.length) when = capped;
-		}
-	}
-	const num = Number(o.order);
-	if (o.order !== undefined && !Number.isFinite(num)) diag(`ui item "${id}": invalid order, ignored`);
-	const align = parseUiAlign(o.align);
-	if (o.align !== undefined && !align) diag(`ui item "${id}": unknown align, default used`);
-	let options: UiContribution["options"] | undefined;
-	if ((kind === "select" || !kindRaw) && Array.isArray(o.options)) {
-		if (o.options.length > 32) diag(`ui item "${id}": options capped at 32 (${o.options.length - 32} dropped)`);
-		const list: NonNullable<UiContribution["options"]> = [];
-		let droppedOpts = 0;
-		for (const r of o.options.slice(0, 32)) {
-			if (!r || typeof r !== "object") {
-				droppedOpts++;
-				continue;
-			}
-			const ro = r as Record<string, unknown>;
-			const value = typeof ro.value === "string" ? ro.value.slice(0, 64) : "";
-			if (!value || list.some((x) => x.value === value)) {
-				droppedOpts++;
-				continue;
-			}
-			list.push({
-				value,
-				...(trimStr(ro.label, 60) ? { label: trimStr(ro.label, 60) } : {}),
-				...(trimStr(ro.labelEn, 60) ? { labelEn: trimStr(ro.labelEn, 60) } : {}),
-			});
-		}
-		if (droppedOpts) diag(`ui item "${id}": options dropped ${droppedOpts} invalid/duplicate entries`);
-		if (list.length) {
-			if (!kindRaw) diag(`ui item "${id}": kind inferred as select from options`);
-			options = list;
-			kind = "select";
-		} else if (o.options.length) {
-			diag(`ui item "${id}": options all invalid, ignored`);
-		}
-	}
-	const hintRaw = o.hint ?? o.title;
-	const view = trimStr(o.view, 64) ?? viewFromAction;
-	if (wasTruncated(o.labelEn, 60)) diag(`ui item "${id}": labelEn truncated to 60 chars`);
-	if (wasTruncated(o.icon, 16)) diag(`ui item "${id}": icon truncated to 16 chars`);
-	if (wasTruncated(hintRaw, 200)) diag(`ui item "${id}": hint truncated to 200 chars`);
-	if (wasTruncated(o.hintEn, 200)) diag(`ui item "${id}": hintEn truncated to 200 chars`);
-	if (wasTruncated(o.group, 40)) diag(`ui item "${id}": group truncated to 40 chars`);
-	if (wasTruncated(actionStr, 64)) diag(`ui item "${id}": action truncated to 64 chars`);
-	if (wasTruncated(view, 64)) diag(`ui item "${id}": view truncated to 64 chars`);
-	if (wasTruncated(o.badge, 24)) diag(`ui item "${id}": badge truncated to 24 chars`);
-	if (typeof o.value === "string" && o.value.length > 500) diag(`ui item "${id}": value truncated to 500 chars`);
-	if (typeof o.progress === "number" && Number.isFinite(o.progress) && (o.progress < 0 || o.progress > 100))
-		diag(`ui item "${id}": progress out of range, clamped to 0-100`);
-	return {
-		id,
-		slot: slot as UiContribution["slot"],
-		label,
-		...(align ? { align } : {}),
-		...(trimStr(o.labelEn, 60) ? { labelEn: trimStr(o.labelEn, 60) } : {}),
-		...(trimStr(o.icon, 16) ? { icon: trimStr(o.icon, 16) } : {}),
-		...(normalizeIconSvg((o as { iconSvg?: unknown }).iconSvg)
-			? { iconSvg: normalizeIconSvg((o as { iconSvg?: unknown }).iconSvg) }
-			: {}),
-		...(trimStr(hintRaw, 200) ? { hint: trimStr(hintRaw, 200) } : {}),
-		...(trimStr(o.hintEn, 200) ? { hintEn: trimStr(o.hintEn, 200) } : {}),
-		kind,
-		...(children.length ? { children } : {}),
-		...(Number.isFinite(num) ? { order: num } : {}),
-		...(trimStr(o.group, 40) ? { group: trimStr(o.group, 40) } : {}),
-		...(o.hidden === true ? { hidden: true } : {}),
-		...(actionStr ? { action: actionStr } : {}),
-		...(view ? { view } : {}),
-		...(when?.length ? { when } : {}),
-		...(trimStr(o.badge, 24) ? { badge: trimStr(o.badge, 24) } : {}),
-		...(typeof o.checked === "boolean" ? { checked: o.checked } : {}),
-		...(typeof o.value === "string" ? { value: o.value.slice(0, 500) } : {}),
-		...(typeof o.progress === "number" && Number.isFinite(o.progress)
-			? { progress: Math.max(0, Math.min(100, o.progress)) }
-			: {}),
-		...(options ? { options } : {}),
-	};
-}
-
-export function parseUiContributions(raw: unknown, diagnostics?: string[]): UiPluginUi | undefined {
-	const diag = (m: string): void => {
-		diagnostics?.push(m);
-	};
-	if (raw === undefined || raw === null) return undefined;
-	if (typeof raw !== "object" || Array.isArray(raw)) {
-		diag("ui: expected object, ignored");
-		return undefined;
-	}
-	const o = raw as Record<string, unknown>;
-	const items: UiContribution[] = [];
-	let capNoted = false;
-	const noteCap = (): void => {
-		if (!capNoted) {
-			capNoted = true;
-			diag("ui: total items capped at 32, remaining dropped");
-		}
-	};
-	const push = (it: UiContribution | null) => {
-		if (!it) return;
-		if (items.length < 32) items.push(it);
-		else noteCap();
-	};
-	if (o.items !== undefined && !Array.isArray(o.items)) diag('ui: "items" is not an array, ignored');
-	if (Array.isArray(o.items)) {
-		if (o.items.length > 32) diag(`ui: flat items capped at 32 (${o.items.length - 32} dropped)`);
-		for (let i = 0; i < o.items.slice(0, 32).length; i++) {
-			const it = o.items[i];
-			const slotRaw = trimStr((it as Record<string, unknown>)?.slot, 32) ?? "";
-			const slot = slotRaw ? (UI_SLOT_ALIASES[slotRaw] ?? slotRaw) : "";
-			if (!slot || !UI_SLOTS.has(slot)) {
-				diag(`ui: flat items[#${i}] unknown slot "${slotRaw || "(missing)"}", dropped`);
-				continue;
-			}
-			const before = diagnostics?.length ?? 0;
-			const parsed = parseUiItem(it, slot, diagnostics);
-			if (!parsed && (diagnostics?.length ?? 0) === before) diag(`ui: flat items[#${i}] in slot "${slot}" dropped`);
-			push(parsed);
-		}
-	}
-	for (const [rawKey, val] of Object.entries(o)) {
-		if (UI_STRUCTURAL_KEYS.has(rawKey)) continue;
-		const key = UI_SLOT_ALIASES[rawKey] ?? rawKey;
-		if (!UI_SLOTS.has(key)) {
-			const n = Array.isArray(val) ? val.length : 1;
-			diag(`ui: unknown slot group "${rawKey}", dropped (${n} items)`);
-			continue;
-		}
-		if (!Array.isArray(val)) {
-			diag(`ui: slot "${key}" value is not an array, dropped`);
-			continue;
-		}
-		if (val.length > 32) diag(`ui: slot "${key}" capped at 32 (${val.length - 32} dropped)`);
-		for (let i = 0; i < val.slice(0, 32).length; i++) {
-			const before = diagnostics?.length ?? 0;
-			const parsed = parseUiItem(val[i], key, diagnostics);
-			if (!parsed && (diagnostics?.length ?? 0) === before) diag(`ui: slot "${key}"[#${i}] dropped`);
-			push(parsed);
-		}
-	}
-	const arrange = o.arrange === undefined ? [] : parseUiArrange(o.arrange, diagnostics);
-	if (!items.length && !arrange.length) {
-		diag("ui: no valid items/arrange, ignored");
-		return undefined;
-	}
-	return { items, arrange };
-}
-
-export function parseUiArrange(raw: unknown, diagnostics?: string[]): UiArrangeOp[] {
-	const diag = (m: string): void => {
-		diagnostics?.push(m);
-	};
-	if (raw === undefined) return [];
-	if (!Array.isArray(raw)) {
-		diag("ui arrange: expected array, ignored");
-		return [];
-	}
-	if (raw.length > 64) diag(`ui arrange: capped at 64 (${raw.length - 64} dropped)`);
-	const out: UiArrangeOp[] = [];
-	const sliced = raw.slice(0, 64);
-	for (let i = 0; i < sliced.length; i++) {
-		const it = sliced[i];
-		if (!it || typeof it !== "object") {
-			diag(`ui arrange[#${i}]: not an object, dropped`);
-			continue;
-		}
-		const o = it as Record<string, unknown>;
-		const id = trimStr(o.id, 96);
-		if (!id || !/^[A-Za-z0-9_-]+:[A-Za-z0-9_.:-]+$/.test(id)) {
-			const hint = typeof o.id === "string" && o.id.trim() ? o.id.trim().slice(0, 32) : "?";
-			diag(`ui arrange[#${i}]: invalid id "${hint}", dropped`);
-			continue;
-		}
-		if (typeof o.id === "string" && o.id.trim().length > 96) diag(`ui arrange "${id}": id truncated to 96 chars`);
-		const slotRaw = trimStr(o.slot, 32);
-		if (o.slot !== undefined && (!slotRaw || !UI_SLOTS.has(slotRaw)))
-			diag(`ui arrange "${id}": unknown slot "${String(o.slot).slice(0, 32)}", slot ignored`);
-		const num = Number(o.order);
-		if (o.order !== undefined && !Number.isFinite(num)) diag(`ui arrange "${id}": invalid order, ignored`);
-		const align = parseUiAlign(o.align);
-		if (o.align !== undefined && !align) diag(`ui arrange "${id}": unknown align, ignored`);
-		if (typeof o.group === "string" && o.group.trim().length > 40)
-			diag(`ui arrange "${id}": group truncated to 40 chars`);
-		if (typeof o.label === "string" && o.label.trim().length > 60)
-			diag(`ui arrange "${id}": label truncated to 60 chars`);
-		if (typeof o.hint === "string" && o.hint.trim().length > 200)
-			diag(`ui arrange "${id}": hint truncated to 200 chars`);
-		if (typeof o.icon === "string" && o.icon.trim().length > 16) diag(`ui arrange "${id}": icon truncated to 16 chars`);
-		out.push({
-			id,
-			...(slotRaw && UI_SLOTS.has(slotRaw) ? { slot: slotRaw as UiArrangeOp["slot"] } : {}),
-			...(o.hide === true ? { hide: true } : {}),
-			...(o.hide === false ? { hide: false } : {}),
-			...(trimStr(o.group, 40) ? { group: trimStr(o.group, 40) } : {}),
-			...(Number.isFinite(num) ? { order: num } : {}),
-			...(align ? { align } : {}),
-			...(trimStr(o.label, 60) ? { label: trimStr(o.label, 60) } : {}),
-			...(trimStr(o.hint, 200) ? { hint: trimStr(o.hint, 200) } : {}),
-			...(trimStr(o.icon, 16) ? { icon: trimStr(o.icon, 16) } : {}),
-			...(normalizeIconSvg((o as { iconSvg?: unknown }).iconSvg)
-				? { iconSvg: normalizeIconSvg((o as { iconSvg?: unknown }).iconSvg) }
-				: {}),
-		});
-	}
-	return out;
-}
-
-export function parseRequires(raw: unknown): PluginRequires | undefined {
-	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
-	const o = raw as Record<string, unknown>;
-	const out: PluginRequires = {};
-	if (typeof o.hostApi === "number" && Number.isInteger(o.hostApi) && o.hostApi >= 1) out.hostApi = o.hostApi;
-	if (Array.isArray(o.families)) {
-		const fams = o.families
-			.filter((x): x is string => typeof x === "string" && x.trim().length > 0)
-			.map((x) => x.trim())
-			.slice(0, 8);
-		if (fams.length) out.families = fams;
-	}
-	if (Array.isArray(o.plugins)) {
-		const deps = o.plugins
-			.filter((x): x is string => typeof x === "string" && ID_RE.test(x.trim()))
-			.map((x) => x.trim())
-			.slice(0, 16);
-		if (deps.length) out.plugins = deps;
-	}
-	return out.hostApi !== undefined || out.families !== undefined || out.plugins !== undefined ? out : undefined;
-}
-
-export function sortByRequires(ids: string[], depsOf: (id: string) => string[]): { order: string[]; cyclic: string[] } {
-	const indeg = new Map<string, number>();
-	const edges = new Map<string, string[]>();
-	const idSet = new Set(ids);
-	for (const id of ids) {
-		indeg.set(id, 0);
-		edges.set(id, []);
-	}
-	for (const id of ids) {
-		const seen = new Set<string>();
-		for (const dep of depsOf(id)) {
-			if (!idSet.has(dep) || dep === id || seen.has(dep)) continue;
-			seen.add(dep);
-			edges.get(dep)!.push(id);
-			indeg.set(id, (indeg.get(id) ?? 0) + 1);
-		}
-	}
-	const queue = ids.filter((id) => (indeg.get(id) ?? 0) === 0);
-	const order: string[] = [];
-	while (queue.length) {
-		const cur = queue.shift()!;
-		order.push(cur);
-		for (const next of edges.get(cur) ?? []) {
-			const d = (indeg.get(next) ?? 1) - 1;
-			indeg.set(next, d);
-			if (d === 0) queue.push(next);
-		}
-	}
-	const ordered = new Set(order);
-	return { order, cyclic: ids.filter((id) => !ordered.has(id)) };
-}
-
-function mergeUiPluginUi(base: UiPluginUi | undefined, rt: UiRuntimeUi | undefined): UiPluginUi | undefined {
-	const items = new Map<string, UiContribution>();
-	for (const it of base?.items ?? []) items.set(it.id, it);
-	for (const it of rt?.items.values() ?? []) items.set(it.id, it);
-	for (const id of rt?.removed ?? []) items.delete(id);
-	const arrange = [...(base?.arrange ?? []), ...(rt?.arrange ?? [])];
-	if (!items.size && !arrange.length) return undefined;
-	return { items: [...items.values()], arrange };
-}
-
-function parseSettingsSchema(raw: unknown): UiPluginSettingField[] {
-	if (!Array.isArray(raw)) return [];
-	const out: UiPluginSettingField[] = [];
-	for (const f of raw) {
-		if (!f || typeof f !== "object") continue;
-		const o = f as Record<string, unknown>;
-		const key = typeof o.key === "string" ? o.key.trim() : "";
-		const optionsFrom =
-			typeof o.optionsFrom === "string" && SETTING_OPTIONS_FROM.has(o.optionsFrom)
-				? (o.optionsFrom as UiPluginSettingField["optionsFrom"])
-				: undefined;
-		const type = (typeof o.type === "string" && o.type ? o.type : optionsFrom ? "select" : "") as string;
-		if (!key || !SETTING_TYPES.has(type) || out.some((x) => x.key === key)) continue;
-		let options: UiPluginSettingField["options"];
-		if (Array.isArray(o.options)) {
-			const parsed: (string | UiSelectOption)[] = [];
-			for (const opt of o.options) {
-				if (typeof opt === "string") {
-					parsed.push(opt);
-				} else if (opt && typeof opt === "object" && typeof (opt as Record<string, unknown>).value === "string") {
-					const val = (opt as Record<string, unknown>).value as string;
-					const item: UiSelectOption = { value: val };
-					if (typeof (opt as Record<string, unknown>).label === "string") {
-						item.label = (opt as Record<string, unknown>).label as string;
-					}
-					if (typeof (opt as Record<string, unknown>).labelEn === "string") {
-						item.labelEn = (opt as Record<string, unknown>).labelEn as string;
-					}
-					parsed.push(item);
-				}
-			}
-			if (parsed.length > 0) options = parsed;
-		}
-		const field: UiPluginSettingField = {
-			key,
-			type: type as UiPluginSettingField["type"],
-			label: typeof o.label === "string" && o.label ? o.label : key,
-			...(typeof o.labelEn === "string" && o.labelEn ? { labelEn: o.labelEn } : {}),
-			...(o.default !== undefined ? { default: o.default as string | number | boolean } : {}),
-			...(typeof o.min === "number" ? { min: o.min } : {}),
-			...(typeof o.max === "number" ? { max: o.max } : {}),
-			...(options ? { options } : {}),
-			...(type === "select" && optionsFrom ? { optionsFrom } : {}),
-			...(typeof o.hint === "string" ? { hint: o.hint } : {}),
-			...(typeof o.hintEn === "string" ? { hintEn: o.hintEn } : {}),
-		};
-		out.push(field);
-		if (out.length >= 32) break;
-	}
-	return out;
-}
-
-function secretSettingKey(key: string): string {
-	return `setting:${key}`;
-}
-function readSettingsOverlayFile(
-	dataDir: string,
-	pluginId: string,
-): { raw: Record<string, unknown>; warnings: string[] } {
-	const empty = { raw: {}, warnings: [] as string[] };
-	if (!ID_RE.test(pluginId)) return empty;
-	let parsed: unknown;
-	try {
-		parsed = JSON.parse(readFileSync(join(dataDir, "plugin-overrides", `${pluginId}.json`), "utf8"));
-	} catch {
-		return empty;
-	}
-	if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-		return { raw: {}, warnings: [`settings override ignored: ${pluginId}.json must be an object`] };
-	}
-	const o = parsed as Record<string, unknown>;
-	if (o.settings === undefined) return empty;
-	if (!o.settings || typeof o.settings !== "object" || Array.isArray(o.settings)) {
-		return { raw: {}, warnings: [`settings override ignored: ${pluginId}.json settings must be an object`] };
-	}
-	return { raw: o.settings as Record<string, unknown>, warnings: [] };
-}
-
-function cleanOverlaySettings(
-	schema: UiPluginSettingField[],
-	raw: Record<string, unknown>,
-	lang: ServerLang,
-): { values: Record<string, unknown>; warnings: string[] } {
-	const values: Record<string, unknown> = {};
-	const warnings: string[] = [];
-	const byKey = new Map(schema.map((f) => [f.key, f]));
-	for (const [k, v] of Object.entries(raw)) {
-		const f = byKey.get(k);
-		if (!f) {
-			warnings.push(`settings override ignored: unknown key "${k.slice(0, 64)}"`);
-			continue;
-		}
-		if (f.type === "secret") {
-			warnings.push(`settings override ignored: secret "${k.slice(0, 64)}" never comes from overlay`);
-			continue;
-		}
-		const r = cleanNonSecretSettingsField(f, v, lang);
-		if (r.error) {
-			warnings.push(`settings override ignored: "${k.slice(0, 64)}": ${r.error}`);
-			continue;
-		}
-		values[k] = r.value;
-	}
-	return { values, warnings };
-}
-
-function resolveSettingsValues(
-	schema: UiPluginSettingField[],
-	stored: Record<string, unknown>,
-	overlay: Record<string, unknown>,
-	secrets?: { has?: (k: string) => boolean; get?: (k: string) => string | undefined },
-): { values: Record<string, unknown>; sources: Record<string, "default" | "override" | "stored"> } {
-	const values: Record<string, unknown> = {};
-	const sources: Record<string, "default" | "override" | "stored"> = {};
-	for (const f of schema) {
-		if (f.type === "secret") {
-			if (secrets?.get) {
-				const got = secrets.get(secretSettingKey(f.key));
-				values[f.key] = got ?? f.default ?? "";
-				sources[f.key] = got !== undefined ? "stored" : "default";
-			} else if (secrets?.has) {
-				const has = secrets.has(secretSettingKey(f.key));
-				values[f.key] = has;
-				sources[f.key] = has ? "stored" : "default";
-			} else {
-				values[f.key] = false;
-				sources[f.key] = "default";
-			}
-			continue;
-		}
-		const s = stored[f.key];
-		if (s !== undefined && s !== null) {
-			values[f.key] = s;
-			sources[f.key] = "stored";
-		} else if (f.key in overlay) {
-			values[f.key] = overlay[f.key];
-			sources[f.key] = "override";
-		} else {
-			values[f.key] = f.default;
-			sources[f.key] = "default";
-		}
-	}
-	return { values, sources };
-}
-
-function readManifestVersion(manifestPath: string): string {
-	try {
-		const raw = JSON.parse(readFileSync(manifestPath, "utf8")) as { version?: unknown };
-		return typeof raw.version === "string" ? raw.version.trim() : "";
-	} catch {
-		return "";
-	}
-}
-
-function readStoredSettings(stateDir: string): Record<string, unknown> {
-	try {
-		const parsed = JSON.parse(readFileSync(join(stateDir, "storage.json"), "utf8")) as Record<string, unknown>;
-		if (parsed && typeof parsed === "object" && parsed.settings && typeof parsed.settings === "object") {
-			return parsed.settings as Record<string, unknown>;
-		}
-	} catch {}
-	return {};
-}
-
-function runtimeSettingsValues(
-	stateDir: string,
-	schema: UiPluginSettingField[],
-	secrets: Pick<PluginSecrets, "get">,
-	overlay: Record<string, unknown> = {},
-): Record<string, unknown> {
-	return resolveSettingsValues(schema, readStoredSettings(stateDir), overlay, { get: (k) => secrets.get(k) }).values;
-}
-
-function cleanNonSecretSettingsField(
-	f: UiPluginSettingField,
-	v: unknown,
-	lang: ServerLang,
-): { error?: string; value?: unknown } {
-	if (f.type === "number") {
-		const n = v === undefined ? Number(f.default ?? 0) : Number(v);
-		if (!Number.isFinite(n) || (f.min !== undefined && n < f.min) || (f.max !== undefined && n > f.max)) {
-			return {
-				error: pick(lang, `${f.label} 超出范围`, `${f.label} out of range`, "plugins.settings.out.of.range", {
-					"f.label": f.label,
-				}),
-			};
-		}
-		return { value: n };
-	}
-	if (f.type === "boolean") {
-		return { value: v === undefined ? Boolean(f.default) : Boolean(v) };
-	}
-	if (f.type === "select") {
-		const s = v === undefined ? "" : String(v);
-		if (f.optionsFrom) {
-			if (s.length > 200) {
-				return {
-					error: pick(lang, `${f.label} 过长`, `${f.label} too long`, "plugins.settings.too.long", {
-						"f.label": f.label,
-					}),
-				};
-			}
-			return { value: v === undefined ? (f.default ?? "") : s };
-		}
-		const hasOptions = Array.isArray(f.options);
-		const allowedValues = f.options?.map((opt) => (typeof opt === "string" ? opt : opt.value));
-		if (v !== undefined && (!hasOptions || !allowedValues?.includes(s)))
-			return {
-				error: pick(lang, `${f.label} 值非法`, `Invalid value for ${f.label}`, "plugins.settings.invalid.value", {
-					"f.label": f.label,
-				}),
-			};
-		return { value: v === undefined ? f.default : s };
-	}
-	return { value: v === undefined ? (f.default ?? "") : String(v) };
-}
-
-function saveSettingsValues(
-	stateDir: string,
-	schema: UiPluginSettingField[],
-	values: Record<string, unknown> | undefined,
-	lang?: () => ServerLang,
-	secrets?: PluginSecrets,
-): { error?: string; clean: Record<string, unknown>; commit?: Promise<void> } {
-	const l = lang?.() ?? "en";
-	const clean: Record<string, unknown> = {};
-	const secretUpdates: Record<string, string> = {};
-	try {
-		for (const f of schema) {
-			const v = values?.[f.key];
-			if (f.type !== "secret") {
-				const r = cleanNonSecretSettingsField(f, v, l);
-				if (r.error) return { error: r.error, clean };
-				clean[f.key] = r.value;
-			} else if (f.type === "secret") {
-				if (v === undefined || v === "") {
-					clean[f.key] = secrets?.get(secretSettingKey(f.key)) ?? f.default ?? "";
-				} else {
-					const s = String(v);
-					if (s.length > 4096) {
-						return {
-							error: pick(l, `${f.label} 过长`, `${f.label} too long`, "plugins.settings.too.long", {
-								"f.label": f.label,
-							}),
-							clean,
-						};
-					}
-					secretUpdates[secretSettingKey(f.key)] = s;
-					clean[f.key] = s;
-				}
-			} else {
-				clean[f.key] = v === undefined ? (f.default ?? "") : String(v);
-			}
-		}
-		const secretKeys = new Set(schema.filter((f) => f.type === "secret").map((f) => f.key));
-		const persist: Record<string, unknown> = {};
-		for (const [k, v] of Object.entries(clean)) if (!secretKeys.has(k)) persist[k] = v;
-		const file = join(stateDir, "storage.json");
-		let commit: Promise<void> | undefined;
-		// 同步占用检查保留旧契约（并发保存立刻报 busy，不提前通知成功）；落盘本身排队不阻塞。
-		withFileRmwLockSync(file, () => {
-			if (secrets) commit = secrets.commitSettings(persist, secretUpdates);
-			else {
-				let existing: Record<string, unknown> = {};
-				try {
-					const parsed: unknown = JSON.parse(readFileSync(file, "utf8"));
-					if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("Invalid plugin storage");
-					existing = parsed as Record<string, unknown>;
-				} catch (err) {
-					if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
-				}
-				commit = writeJsonAtomic(file, { ...existing, settings: persist }, 0);
-			}
-		});
-		return { clean, commit: commit ?? Promise.resolve() };
-	} catch (err) {
-		console.error(`[plugins] settings persist failed (${stateDir}):`, err);
-		return { error: (err as Error).message, clean };
-	}
 }
 
 export class PluginManager {
