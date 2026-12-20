@@ -189,9 +189,26 @@ export class AcpConnection {
 		this.controllers.clear();
 	}
 
-	async settleRequests(): Promise<void> {
+	/**
+	 * 等待所有服务端请求 handler 收尾，带超时保护：
+	 * 某个 handler 卡死（如阻塞的文件 I/O）时最多等待 `timeoutMs`，避免 abort()/dispose() 永久挂起。
+	 */
+	async settleRequests(timeoutMs = 2000): Promise<void> {
 		this.abortQuestions();
-		await Promise.allSettled(this.requests);
+		if (timeoutMs <= 0) {
+			await Promise.allSettled(this.requests);
+			return;
+		}
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const timeoutPromise = new Promise<void>((resolve) => {
+			timer = setTimeout(resolve, timeoutMs);
+			timer.unref?.();
+		});
+		try {
+			await Promise.race([Promise.allSettled(this.requests), timeoutPromise]);
+		} finally {
+			if (timer) clearTimeout(timer);
+		}
 	}
 
 	async cancel(sessionId: string, mode: AcpCancelMode = "request"): Promise<void> {

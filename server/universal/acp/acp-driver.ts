@@ -102,6 +102,7 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 	protected disposed = false;
 
 	private active?: ActiveAcpRun;
+	private starting = false;
 	private persistent?: {
 		connection: AcpConnection;
 		initResult: AcpInitializeResult;
@@ -281,7 +282,7 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 
 	/**
 	 * 在 `session/new` / `session/load` / `session/resume` / `session/fork` 上封装鉴权重试：
-	 * 引擎返回 -32000 且错误消息含 auth、且 initialize 声明了 authMethods[0].id 时，
+	 * 引擎返回 -32000 且错误消息匹配精确认证错误、且 initialize 声明了 authMethods[0].id 时，
 	 * 先 `authenticate` 一次再重试原请求；仍失败或未声明认证方式时原样抛出。
 	 */
 	private async requestSessionWithAuthRetry(
@@ -300,7 +301,7 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 				this.autoAuthenticateOnSessionError &&
 				error instanceof AcpRpcError &&
 				error.code === -32000 &&
-				error.message.toLowerCase().includes("auth") &&
+				/(authentication|unauthenticated|login required|not logged in|auth required)/i.test(error.message) &&
 				methodId
 			) {
 				await connection.request("authenticate", { methodId }, 15_000);
@@ -333,31 +334,34 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 		} catch {
 			return "";
 		}
-		const spawned = spawnChildPiped({
-			cmd: launch.file,
-			args: launch.args,
-			cwd,
-			...(launch.env ? { env: launch.env } : {}),
-		});
-		const connection = new AcpConnection(
-			spawned.child,
-			spawned,
-			this.acpLabel,
-			() => {},
-			async (request) => {
-				throw new AcpRpcError(`Unsupported ${this.acpLabel} request during fork: ${request.method}`, -32601);
-			},
-		);
+		let spawned: ReturnType<typeof spawnChildPiped> | undefined;
+		let connection: AcpConnection | undefined;
 		try {
-			const initResult = await connection.initialize(this.getInitializeOptions());
-			await this.beforeSessionOpen(connection, initResult);
+			spawned = spawnChildPiped({
+				cmd: launch.file,
+				args: launch.args,
+				cwd,
+				...(launch.env ? { env: launch.env } : {}),
+			});
+			const conn = new AcpConnection(
+				spawned.child,
+				spawned,
+				this.acpLabel,
+				() => {},
+				async (request) => {
+					throw new AcpRpcError(`Unsupported ${this.acpLabel} request during fork: ${request.method}`, -32601);
+				},
+			);
+			connection = conn;
+			const initResult = await conn.initialize(this.getInitializeOptions());
+			await this.beforeSessionOpen(conn, initResult);
 			const caps = initResult.agentCapabilities;
 			const sessionCaps = caps?.sessionCapabilities ?? caps?.session_capabilities;
 			if (!sessionCaps?.fork) return "";
 			const mcpServers = this.getMcpServers(cwd);
 			const sessionParams = this.getSessionParams(cwd, mcpServers);
 			const forked = await this.requestSessionWithAuthRetry(
-				connection,
+				conn,
 				initResult,
 				"session/fork",
 				{ ...sessionParams, sessionId },
@@ -367,7 +371,8 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 		} catch {
 			return "";
 		} finally {
-			await connection.stop();
+			if (connection) await connection.stop().catch(() => undefined);
+			else if (spawned) await spawned.stop().catch(() => undefined);
 		}
 	}
 
@@ -382,8 +387,27 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 
 	/** 返回空闲常驻保活连接与已加载会话 ID（供子类在空闲态即时下发配置）。 */
 	protected getPersistentAcpConnection(): { connection: AcpConnection; sessionId: string } | undefined {
-		if (!this.persistent || !this.persistent.connection.isAlive()) return undefined;
+		if (
+			!this.persistent ||
+			!this.persistent.connection.isAlive() ||
+			!this.persistent.loadedSessionId ||
+			this.persistent.loadedSessionId !== this.sessionId ||
+			this.persistent.cwd !== this.cwd
+		) {
+			return undefined;
+		}
 		return { connection: this.persistent.connection, sessionId: this.persistent.loadedSessionId };
+	}
+
+	/** 标记驱动进入销毁阶段：置 disposed 并取消活跃轮次，供子类在 dispose() 发收尾请求前提前调用。 */
+	protected markDisposing(): void {
+		this.disposed = true;
+		if (this.active) this.active.cancelled = true;
+	}
+
+	/** 当前是否存在未结束的轮次（含正在启动尚未登记的阶段），供常驻引擎池判定忙碌状态。 */
+	hasActiveTurn(): boolean {
+		return Boolean(this.active || this.starting);
 	}
 
 	/** 返回当前正在运行的 ACP 连接与事件回调（供子类实现原生中途插队等扩展能力）。 */
@@ -431,9 +455,20 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 
 	async sendPrompt(prompt: string, attachments: PromptAttachment[] | undefined, sink: AgentEventSink): Promise<void> {
 		if (this.disposed) throw new Error(`${this.name} driver disposed`);
-		if (this.active) throw new Error(`${this.name} is already running`);
+		if (this.active || this.starting) throw new Error(`${this.name} is already running`);
+		this.starting = true;
+		try {
+			await this.runPromptTurn(prompt, attachments, sink);
+		} finally {
+			this.starting = false;
+		}
+	}
 
-		this.clearPersistentIdleTimer();
+	private async runPromptTurn(
+		prompt: string,
+		attachments: PromptAttachment[] | undefined,
+		sink: AgentEventSink,
+	): Promise<void> {
 		const idleMs = this.keepAliveIdleMs;
 		const keepAlive = this.keepAlivePersistent;
 		const cwd = this.cwd;
@@ -443,10 +478,19 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 			driverLabel: this.name,
 		});
 
-		const launch = this.resolveLaunchAsync ? await this.resolveLaunchAsync(cwd) : this.resolveLaunch(cwd);
+		let launch: AcpLaunchSpec;
+		try {
+			launch = this.resolveLaunchAsync ? await this.resolveLaunchAsync(cwd) : this.resolveLaunch(cwd);
+		} catch (error) {
+			// 启动探测失败时若原常驻连接仍存活，恢复空闲保活定时器
+			this.restorePersistentIdleTimerIfAlive();
+			throw error;
+		}
 		const mcpServers = this.getMcpServers(cwd);
 		const launchKey = this.getLaunchReuseKey(launch);
 		const mcpKey = JSON.stringify(mcpServers);
+		// 前置计算完成后再暂停空闲保活定时器，避免计算阶段抛错丢失定时器
+		this.clearPersistentIdleTimer();
 
 		let reusingConnection = false;
 		if (
@@ -459,7 +503,12 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 		) {
 			reusingConnection = true;
 		} else if (this.persistent) {
-			await this.stopPersistent();
+			try {
+				await this.stopPersistent();
+			} catch (error) {
+				this.restorePersistentIdleTimerIfAlive();
+				throw error;
+			}
 		}
 
 		let finish!: () => void;
@@ -497,6 +546,9 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 			settled = true;
 			if (error) turnErrored = true;
 			if (this.active === run) this.active = undefined;
+			// 正常/异常结束都取消挂起审批，避免审批回调永久悬挂
+			for (const entry of Array.from(run.pendingApprovals.values())) entry.resolve("cancel");
+			run.pendingApprovals.clear();
 			const model = this.getCurrentModel();
 			if (run.cancelled) finish();
 			else if (error) sink.onError(error);
@@ -505,6 +557,15 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 		};
 
 		const handlePermissionRequest = async (params: AcpPermissionRequestParams): Promise<unknown> => {
+			// 跨会话权限请求直接拒绝，绝不自动批准旧会话权限
+			if (
+				typeof params?.sessionId === "string" &&
+				params.sessionId &&
+				run.sessionId &&
+				params.sessionId !== run.sessionId
+			) {
+				return { outcome: { outcome: "cancelled" } };
+			}
 			if (this.currentPermissionMode?.() === "autoPick") {
 				return formatAcpPermissionResponse(params, "approve");
 			}
@@ -539,6 +600,15 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 
 		const handleRequest = async (request: AcpServerRequest): Promise<unknown> => {
 			if (request.method === "elicitation/create") {
+				// 跨会话问卷请求直接取消
+				if (
+					typeof request.params?.sessionId === "string" &&
+					request.params.sessionId &&
+					run.sessionId &&
+					request.params.sessionId !== run.sessionId
+				) {
+					return { action: "cancel" };
+				}
 				const isAsync = request.params?._meta?.codex?.delivery === "async";
 				const controller = run.connection.createQuestionController();
 				if (!isAsync) {
@@ -588,6 +658,15 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 
 		const onUpdate = ({ method, params }: { method: string; params: Record<string, any> }) => {
 			if (run.cancelled || settled || method !== "session/update") return;
+			// 忽略旧会话/其他会话的流式通知，避免污染当前会话
+			if (
+				typeof params?.sessionId === "string" &&
+				params.sessionId &&
+				run.sessionId &&
+				params.sessionId !== run.sessionId
+			) {
+				return;
+			}
 			const update = params.update ?? {};
 			const kind = update.sessionUpdate;
 			if (replaying && kind !== "available_commands_update") {
@@ -649,46 +728,59 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 
 		let persistentState = reusingConnection ? this.persistent : undefined;
 		let connection: AcpConnection;
-		if (persistentState) {
-			persistentState.onUpdate = onUpdate;
-			persistentState.onRequest = handleRequest;
-			connection = persistentState.connection;
-		} else if (keepAlive) {
-			const spawned = spawnChildPiped({
-				cmd: launch.file,
-				args: launch.args,
-				cwd,
-				...(launch.env ? { env: launch.env } : {}),
-			});
-			const state = {
-				connection: undefined as unknown as AcpConnection,
-				initResult: undefined as unknown as AcpInitializeResult,
-				cwd,
-				launchKey,
-				mcpKey,
-				loadedSessionId: "",
-				idleTimer: null as ReturnType<typeof setTimeout> | null,
-				onUpdate,
-				onRequest: handleRequest,
-			};
-			connection = new AcpConnection(
-				spawned.child,
-				spawned,
-				this.acpLabel,
-				(msg) => state.onUpdate(msg),
-				(req) => state.onRequest(req),
-			);
-			state.connection = connection;
-			persistentState = state;
-			this.persistent = state;
-		} else {
-			const spawned = spawnChildPiped({
-				cmd: launch.file,
-				args: launch.args,
-				cwd,
-				...(launch.env ? { env: launch.env } : {}),
-			});
-			connection = new AcpConnection(spawned.child, spawned, this.acpLabel, onUpdate, handleRequest);
+		let spawned: ReturnType<typeof spawnChildPiped> | undefined;
+		try {
+			if (persistentState) {
+				persistentState.onUpdate = onUpdate;
+				persistentState.onRequest = handleRequest;
+				connection = persistentState.connection;
+			} else if (keepAlive) {
+				spawned = spawnChildPiped({
+					cmd: launch.file,
+					args: launch.args,
+					cwd,
+					...(launch.env ? { env: launch.env } : {}),
+				});
+				const state = {
+					connection: undefined as unknown as AcpConnection,
+					initResult: undefined as unknown as AcpInitializeResult,
+					cwd,
+					launchKey,
+					mcpKey,
+					loadedSessionId: "",
+					idleTimer: null as ReturnType<typeof setTimeout> | null,
+					onUpdate,
+					onRequest: handleRequest,
+				};
+				connection = new AcpConnection(
+					spawned.child,
+					spawned,
+					this.acpLabel,
+					(msg) => state.onUpdate(msg),
+					(req) => state.onRequest(req),
+				);
+				state.connection = connection;
+				persistentState = state;
+				this.persistent = state;
+			} else {
+				spawned = spawnChildPiped({
+					cmd: launch.file,
+					args: launch.args,
+					cwd,
+					...(launch.env ? { env: launch.env } : {}),
+				});
+				connection = new AcpConnection(spawned.child, spawned, this.acpLabel, onUpdate, handleRequest);
+			}
+		} catch (error) {
+			// 启动失败：停止已拉起的子进程、清理 active 并恢复原常驻连接保活定时器
+			if (spawned) await spawned.stop().catch(() => undefined);
+			if (persistentState && this.persistent === persistentState && !persistentState.connection) {
+				this.persistent = undefined;
+			}
+			if (this.active === run) this.active = undefined;
+			finish();
+			this.restorePersistentIdleTimerIfAlive();
+			throw error;
 		}
 		run.connection = connection;
 
@@ -753,6 +845,9 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 				} else {
 					sessionResult =
 						(await this.requestSessionWithAuthRetry(connection, initResult, "session/new", sessionParams)) ?? {};
+					if (typeof sessionResult.sessionId !== "string" || sessionResult.sessionId.trim().length === 0) {
+						throw new Error(`${this.acpLabel} session/new returned no sessionId`);
+					}
 				}
 				run.sessionId = String(sessionResult.sessionId ?? run.sessionId);
 				noteSession(run.sessionId);
@@ -802,8 +897,9 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 			finishTurn(error instanceof Error ? error : new Error(String(error)));
 		} finally {
 			const canKeepAlive =
-				idleMs > 0 &&
+				keepAlive &&
 				persistentState &&
+				Boolean(persistentState.loadedSessionId) &&
 				this.persistent === persistentState &&
 				!run.cancelled &&
 				!turnErrored &&
@@ -836,18 +932,27 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 		if (!this.persistent) return;
 		this.clearPersistentIdleTimer();
 		touchPersistentEngine(this, {
-			isBusy: () => Boolean(this.active),
+			isBusy: () => this.hasActiveTurn(),
 			stop: () => this.stopPersistent(),
 		});
-		if (idleMs <= 0) return;
+		// touchPersistentEngine 可能触发同步 LRU 淘汰并清空 this.persistent，需重新读取
 		const target = this.persistent;
+		if (!target) return;
+		if (idleMs <= 0) return;
 		target.idleTimer = setTimeout(() => {
 			target.idleTimer = null;
-			if (!this.active && this.persistent === target) {
+			if (!this.hasActiveTurn() && this.persistent === target) {
 				void this.stopPersistent();
 			}
 		}, idleMs);
 		target.idleTimer.unref?.();
+	}
+
+	/** 原常驻连接仍存活时恢复空闲保活定时器（用于启动失败回滚）。 */
+	private restorePersistentIdleTimerIfAlive(): void {
+		const target = this.persistent;
+		if (!target || !target.connection.isAlive()) return;
+		this.schedulePersistentIdleTimer(this.keepAliveIdleMs);
 	}
 
 	private async stopPersistent(): Promise<void> {
@@ -866,20 +971,20 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 		if (run.stopped) return run.stopped;
 		run.stopped = (async () => {
 			if (run.cancelled) {
-				for (const entry of run.pendingApprovals.values()) entry.resolve("cancel");
+				for (const entry of Array.from(run.pendingApprovals.values())) entry.resolve("cancel");
 				run.pendingApprovals.clear();
-				await run.connection.settleRequests();
-				if (run.sessionId) await run.connection.cancel(run.sessionId, this.cancelMode);
+				await run.connection?.settleRequests();
+				if (run.sessionId) await run.connection?.cancel(run.sessionId, this.cancelMode);
 			}
-			await run.connection.stop();
+			if (run.connection) await run.connection.stop();
 			await run.done;
 		})();
 		return run.stopped;
 	}
 
 	async abort(): Promise<void> {
-		this.clearPersistentIdleTimer();
 		if (!this.active) return;
+		this.clearPersistentIdleTimer();
 		this.active.cancelled = true;
 		if (this.persistent?.connection === this.active.connection) {
 			this.persistent = undefined;
@@ -893,7 +998,7 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 	}
 
 	async dispose(): Promise<void> {
-		this.disposed = true;
+		this.markDisposing();
 		await this.abort();
 		await this.stopPersistent();
 	}

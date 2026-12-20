@@ -1,5 +1,6 @@
+import { execFileSync } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
@@ -18,6 +19,8 @@ vi.mock("../../server/run-process.js", async (importOriginal) => {
 	return { ...actual, runProcess: runProcessMock };
 });
 
+import { AcpConnection } from "../../server/universal/acp/connection.js";
+import { DEFAULT_ENGINE_IDLE_TIMEOUT_MIN, setEngineIdleTimeoutMin } from "../../server/domains/engine-idle-timeout.js";
 import { QoderAcpDriver, parseQoderCliModelsOutput, probeQoderAcp } from "../../server/universal/drivers/qoder-acp.js";
 import type { AgentEventSink } from "../../server/universal/driver-base.js";
 
@@ -90,11 +93,11 @@ beforeEach(() => {
 	spawnMock.mockReset();
 	findNativeCliMock.mockReset().mockReturnValue(process.execPath);
 	runProcessMock.mockReset().mockResolvedValue({ code: 1, stdout: "", stderr: "", timedOut: false, aborted: false });
-	// 权限模式是模块级全局状态，每个用例前重置为默认 autoPick。
-	new QoderAcpDriver(workspace).setPermissionMode("autoPick");
+	setEngineIdleTimeoutMin(DEFAULT_ENGINE_IDLE_TIMEOUT_MIN);
 });
 
 afterEach(() => {
+	setEngineIdleTimeoutMin(DEFAULT_ENGINE_IDLE_TIMEOUT_MIN);
 	rmSync(workspace, { recursive: true, force: true });
 });
 
@@ -422,36 +425,48 @@ describe("Qoder ACP 问卷与流式更新", () => {
 			if (msg.method === "session/new") return { sessionId: "sess-stream" };
 			if (msg.method === "session/prompt") {
 				pendingId = msg.id;
-				c.emitUpdate({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "hello" } });
-				c.emitUpdate({
-					sessionUpdate: "tool_call",
-					toolCallId: "tool-1",
-					title: "bash",
-					rawInput: { command: "ls" },
-					status: "in_progress",
-				});
-				c.emitUpdate({
-					sessionUpdate: "plan",
-					entries: [{ content: "step 1", status: "in_progress", priority: "high" }],
-				});
-				c.emitUpdate({
-					sessionUpdate: "available_commands_update",
-					availableCommands: [{ name: "compact", description: "Compact context" }],
-				});
-				c.emitUpdate({
-					sessionUpdate: "config_option_update",
-					configOptions: [
-						{ id: "model", options: [{ value: "qoder-max", name: "Qoder Max" }] },
-						{
-							id: "mode",
-							options: [
-								{ value: "default", name: "Default" },
-								{ value: "plan", name: "Plan" },
-							],
-						},
-					],
-				});
-				c.emitUpdate({ sessionUpdate: "current_mode_update", mode: "plan" });
+				c.emitUpdate({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "hello" } }, "sess-stream");
+				c.emitUpdate(
+					{
+						sessionUpdate: "tool_call",
+						toolCallId: "tool-1",
+						title: "bash",
+						rawInput: { command: "ls" },
+						status: "in_progress",
+					},
+					"sess-stream",
+				);
+				c.emitUpdate(
+					{
+						sessionUpdate: "plan",
+						entries: [{ content: "step 1", status: "in_progress", priority: "high" }],
+					},
+					"sess-stream",
+				);
+				c.emitUpdate(
+					{
+						sessionUpdate: "available_commands_update",
+						availableCommands: [{ name: "compact", description: "Compact context" }],
+					},
+					"sess-stream",
+				);
+				c.emitUpdate(
+					{
+						sessionUpdate: "config_option_update",
+						configOptions: [
+							{ id: "model", options: [{ value: "qoder-max", name: "Qoder Max" }] },
+							{
+								id: "mode",
+								options: [
+									{ value: "default", name: "Default" },
+									{ value: "plan", name: "Plan" },
+								],
+							},
+						],
+					},
+					"sess-stream",
+				);
+				c.emitUpdate({ sessionUpdate: "current_mode_update", mode: "plan" }, "sess-stream");
 				c.emitJson({
 					id: "el-1",
 					method: "elicitation/create",
@@ -531,7 +546,7 @@ describe("Qoder ACP 思考档位与配置联动", () => {
 		const onThinkingLevelsChanged = vi.fn();
 		const sink = makeSink({ onThinkingLevelsChanged } as any);
 		const driver = new QoderAcpDriver(workspace);
-		expect(driver.getSupportedThinkingLevels()).toEqual(["low", "medium", "high", "xhigh"]);
+		expect(driver.getSupportedThinkingLevels()).toEqual(["off", "low", "medium", "high", "xhigh"]);
 
 		await driver.sendPrompt("hi", undefined, sink);
 		expect(sink.onError).not.toHaveBeenCalled();
@@ -697,7 +712,7 @@ describe("Qoder ACP 常驻保活与空闲态即时下发", () => {
 		await driver.setModel("qoder-acp/qoder-pro");
 		expect(driver.getSupportedThinkingLevels("qoder-pro")).toEqual(["off", "low", "medium", "high"]);
 		// 其他模型未学到动态档位时回退默认列表
-		expect(driver.getSupportedThinkingLevels("other-model")).toEqual(["low", "medium", "high", "xhigh"]);
+		expect(driver.getSupportedThinkingLevels("other-model")).toEqual(["off", "low", "medium", "high", "xhigh"]);
 		await driver.dispose();
 	});
 
@@ -718,9 +733,14 @@ describe("Qoder ACP 常驻保活与空闲态即时下发", () => {
 		const done = driver.sendPrompt("hi", undefined, makeSink());
 		await vi.waitFor(() => expect(resolvePrompt).toBeTypeOf("function"));
 		await driver.setModel("qoder-acp/qoder-pro");
+		driver.setThinkingLevel("high");
 		expect(child.messages.some((m) => m.method === "session/set_config_option" && m.params.configId === "model")).toBe(
 			false,
 		);
+		expect(
+			child.messages.some((m) => m.method === "session/set_config_option" && m.params.configId === "reasoning_effort"),
+		).toBe(false);
+		expect((driver as any).thinkingLevel).toBe("high");
 		resolvePrompt?.();
 		await done;
 		await driver.dispose();
@@ -760,7 +780,10 @@ describe("Qoder ACP session/resume 与 fork", () => {
 				return { __rpcError: { code: -32601, message: "Method not found" } };
 			}
 			if (msg.method === "session/load") {
-				c.emitUpdate({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "replayed" } });
+				c.emitUpdate(
+					{ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "replayed" } },
+					"sess-fallback",
+				);
 				return { sessionId: "sess-fallback" };
 			}
 			if (msg.method === "session/prompt") return { stopReason: "end_turn" };
@@ -938,5 +961,441 @@ describe("Qoder ACP 模型列表与本地 Skills", () => {
 			description: "本地技能说明",
 			filePath: join(skillDir, "SKILL.md"),
 		});
+	});
+});
+
+describe("ACP 基类与 Qoder 全量 Review 回归修复", () => {
+	it("settleRequests 在服务端请求 handler 卡死时按超时返回，不永久挂起", async () => {
+		const child = makeFakeChild();
+		const spawned = { child: child as any, stop: vi.fn(async () => true) };
+		const connection = new AcpConnection(
+			child as any,
+			spawned as any,
+			"Test ACP",
+			() => {},
+			() => new Promise(() => {}),
+		);
+		child.emitJson({ id: "stuck-1", method: "fs/read_text_file", params: { path: "x" } });
+		await vi.waitFor(() => expect((connection as any).requests.size).toBe(1));
+		const startedAt = Date.now();
+		await connection.settleRequests(50);
+		expect(Date.now() - startedAt).toBeLessThan(1000);
+		await connection.stop();
+	});
+
+	it("sendPrompt 启动阶段同步互斥，重入立即抛错", async () => {
+		let releaseLaunch: (() => void) | undefined;
+		const driver = new QoderAcpDriver(workspace);
+		const originalResolve = (driver as any).resolveLaunch.bind(driver);
+		(driver as any).resolveLaunchAsync = () =>
+			new Promise((resolve) => {
+				releaseLaunch = () => resolve(originalResolve(workspace));
+			});
+		const child = makeFakeChild((msg) => {
+			if (msg.method === "initialize") return { protocolVersion: 1 };
+			if (msg.method === "session/new") return { sessionId: "sess-mutex" };
+			if (msg.method === "session/prompt") return { stopReason: "end_turn" };
+			return {};
+		});
+		spawnMock.mockReturnValue({ child, stop: vi.fn() });
+		const first = driver.sendPrompt("hi", undefined, makeSink());
+		await vi.waitFor(() => expect(releaseLaunch).toBeTypeOf("function"));
+		expect((driver as any).hasActiveTurn()).toBe(true);
+		await expect(driver.sendPrompt("second", undefined, makeSink())).rejects.toThrow(/already running/);
+		releaseLaunch?.();
+		await first;
+		expect((driver as any).hasActiveTurn()).toBe(false);
+		await driver.dispose();
+	});
+
+	it("跨会话 sessionId 的更新通知被忽略，权限与问卷请求直接取消", async () => {
+		let promptId = "";
+		const child = makeFakeChild((msg, c) => {
+			if (msg.method === "initialize") return { protocolVersion: 1 };
+			if (msg.method === "session/new") return { sessionId: "sess-current" };
+			if (msg.method === "session/prompt") {
+				promptId = msg.id;
+				c.emitUpdate({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "stale" } }, "sess-old");
+				c.emitUpdate(
+					{ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "fresh" } },
+					"sess-current",
+				);
+				c.emitJson({
+					id: "perm-old",
+					method: "session/request_permission",
+					params: {
+						sessionId: "sess-old",
+						toolCall: { toolCallId: "t1", title: "bash" },
+						options: [{ optionId: "allow", kind: "allow_once", name: "Allow" }],
+					},
+				});
+				c.emitJson({
+					id: "el-old",
+					method: "elicitation/create",
+					params: {
+						sessionId: "sess-old",
+						message: "old",
+						requestedSchema: { type: "object", properties: {} },
+					},
+				});
+				return new Promise((resolve) => {
+					c.resolvePrompt = () => resolve({ stopReason: "end_turn" });
+				});
+			}
+			return {};
+		});
+		spawnMock.mockReturnValue({ child, stop: vi.fn() });
+		const onAskUserQuestions = vi.fn();
+		const sink = makeSink({ supportsApproval: true, onApprovalRequest: vi.fn(), onAskUserQuestions } as any);
+		const driver = new QoderAcpDriver(workspace);
+		const done = driver.sendPrompt("hi", undefined, sink);
+		await vi.waitFor(() => expect(promptId).not.toBe(""));
+		expect((await child.waitForResponse("perm-old")).result).toEqual({ outcome: { outcome: "cancelled" } });
+		expect((await child.waitForResponse("el-old")).result).toEqual({ action: "cancel" });
+		expect(sink.onTextDelta).toHaveBeenCalledWith("fresh");
+		expect(sink.onTextDelta).not.toHaveBeenCalledWith("stale");
+		expect(sink.onApprovalRequest).not.toHaveBeenCalled();
+		expect(onAskUserQuestions).not.toHaveBeenCalled();
+		child.resolvePrompt?.();
+		await done;
+		expect(sink.onError).not.toHaveBeenCalled();
+		await driver.dispose();
+	});
+
+	it("session/new 空 sessionId 报错并清理 active 状态", async () => {
+		const child = makeFakeChild((msg) => {
+			if (msg.method === "initialize") return { protocolVersion: 1 };
+			if (msg.method === "session/new") return { sessionId: "   " };
+			return {};
+		});
+		spawnMock.mockReturnValue({ child, stop: vi.fn() });
+		const sink = makeSink();
+		const driver = new QoderAcpDriver(workspace);
+		await driver.sendPrompt("hi", undefined, sink);
+		expect(sink.onError).toHaveBeenCalled();
+		expect(String((sink.onError as any).mock.calls[0][0].message)).toContain("session/new returned no sessionId");
+		expect((driver as any).active).toBeUndefined();
+		expect((driver as any).hasActiveTurn()).toBe(false);
+		await driver.dispose();
+	});
+
+	it("session/new 非认证类错误（仅含 auth 子串）不触发 authenticate", async () => {
+		const child = makeFakeChild((msg) => {
+			if (msg.method === "initialize") return { protocolVersion: 1, authMethods: [{ id: "qoder-login" }] };
+			if (msg.method === "session/new") {
+				return { __rpcError: { code: -32000, message: "authority policy rejected" } };
+			}
+			return {};
+		});
+		spawnMock.mockReturnValue({ child, stop: vi.fn() });
+		const sink = makeSink();
+		const driver = new QoderAcpDriver(workspace);
+		await driver.sendPrompt("hi", undefined, sink);
+		expect(sink.onError).toHaveBeenCalled();
+		expect(child.messages.some((m) => m.method === "authenticate")).toBe(false);
+		await driver.dispose();
+	});
+
+	it("显式切回 default 模型时 configureSession 仍下发 model=default 且不调用 session/set_model", async () => {
+		const child = makeFakeChild((msg) => {
+			if (msg.method === "initialize") return { protocolVersion: 1 };
+			if (msg.method === "session/new") return { sessionId: "sess-default" };
+			if (msg.method === "session/prompt") return { stopReason: "end_turn" };
+			return {};
+		});
+		spawnMock.mockReturnValue({ child, stop: vi.fn() });
+		const driver = new QoderAcpDriver(workspace);
+		await driver.setModel("qoder-acp/qoder-pro");
+		await driver.setModel("default");
+		await driver.sendPrompt("hi", undefined, makeSink());
+		expect(
+			child.messages.find((m) => m.method === "session/set_config_option" && m.params.configId === "model")?.params,
+		).toEqual({ sessionId: "sess-default", configId: "model", value: "default" });
+		expect(child.messages.some((m) => m.method === "session/set_model")).toBe(false);
+		await driver.dispose();
+	});
+
+	it("engineIdleTimeoutMin=0 时仍可永久保活且不设定时器", async () => {
+		setEngineIdleTimeoutMin(0);
+		const child = makeFakeChild((msg) => {
+			if (msg.method === "initialize") return { protocolVersion: 1 };
+			if (msg.method === "session/new") return { sessionId: "sess-forever" };
+			if (msg.method === "session/prompt") return { stopReason: "end_turn" };
+			return {};
+		});
+		spawnMock.mockReturnValue({ child, stop: vi.fn() });
+		const driver = new QoderAcpDriver(workspace);
+		await driver.sendPrompt("one", undefined, makeSink());
+		expect(driver.hasLiveProcess()).toBe(true);
+		expect((driver as any).persistent?.idleTimer ?? null).toBeNull();
+		expect((driver as any).persistent?.loadedSessionId).toBe("sess-forever");
+		await driver.sendPrompt("two", undefined, makeSink());
+		expect(spawnMock).toHaveBeenCalledTimes(1);
+		await driver.dispose();
+	});
+
+	it("空闲态 abort() 不误清保活定时器与常驻连接", async () => {
+		const child = makeFakeChild((msg) => {
+			if (msg.method === "initialize") return { protocolVersion: 1 };
+			if (msg.method === "session/new") return { sessionId: "sess-idle-abort" };
+			if (msg.method === "session/prompt") return { stopReason: "end_turn" };
+			return {};
+		});
+		spawnMock.mockReturnValue({ child, stop: vi.fn() });
+		const driver = new QoderAcpDriver(workspace);
+		await driver.sendPrompt("hi", undefined, makeSink());
+		const persistent = (driver as any).persistent;
+		expect(persistent?.idleTimer).toBeTruthy();
+		await driver.abort();
+		expect((driver as any).persistent).toBe(persistent);
+		expect(persistent?.idleTimer).toBeTruthy();
+		expect(driver.hasLiveProcess()).toBe(true);
+		await driver.dispose();
+	});
+
+	it("getPersistentAcpConnection 校验会话归属，不向旧会话下发配置", async () => {
+		const child = makeFakeChild((msg) => {
+			if (msg.method === "initialize") return { protocolVersion: 1 };
+			if (msg.method === "session/new") return { sessionId: "sess-owner" };
+			if (msg.method === "session/prompt") return { stopReason: "end_turn" };
+			return {};
+		});
+		spawnMock.mockReturnValue({ child, stop: vi.fn() });
+		const driver = new QoderAcpDriver(workspace);
+		await driver.sendPrompt("hi", undefined, makeSink());
+		expect((driver as any).getPersistentAcpConnection()?.sessionId).toBe("sess-owner");
+		(driver as any).sessionId = "sess-other";
+		expect((driver as any).getPersistentAcpConnection()).toBeUndefined();
+		const before = child.messages.length;
+		await driver.setModel("qoder-acp/new-model");
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(child.messages.slice(before).some((m) => m.method === "session/set_config_option")).toBe(false);
+		await driver.dispose();
+	});
+
+	it("流式进行中 dispose() 提前标记取消，不触发 sink.onError", async () => {
+		const child = makeFakeChild((msg) => {
+			if (msg.method === "initialize") return { protocolVersion: 1 };
+			if (msg.method === "session/new") return { sessionId: "sess-dispose" };
+			if (msg.method === "session/prompt") return new Promise(() => {});
+			return {};
+		});
+		spawnMock.mockReturnValue({ child, stop: vi.fn() });
+		const sink = makeSink();
+		const driver = new QoderAcpDriver(workspace);
+		const done = driver.sendPrompt("hi", undefined, sink);
+		await vi.waitFor(() => expect(child.messages.some((m) => m.method === "session/prompt")).toBe(true));
+		await driver.dispose();
+		await done;
+		expect(sink.onError).not.toHaveBeenCalled();
+		expect(child.messages.some((m) => m.method === "session/close")).toBe(true);
+	});
+
+	it("拒绝工作区根目录、目录、FIFO 与符号链接写入", async () => {
+		mkdirSync(join(workspace, "dir"));
+		symlinkSync(join(workspace, "missing.txt"), join(workspace, "dangling.txt"));
+		let hasFifo = false;
+		if (process.platform !== "win32") {
+			try {
+				execFileSync("mkfifo", [join(workspace, "pipe")]);
+				hasFifo = existsSync(join(workspace, "pipe"));
+			} catch {
+				hasFifo = false;
+			}
+		}
+		let pendingId = "";
+		const child = makeFakeChild((msg, c) => {
+			if (msg.method === "initialize") return { protocolVersion: 1 };
+			if (msg.method === "session/new") return { sessionId: "sess-reject" };
+			if (msg.method === "session/prompt") {
+				pendingId = msg.id;
+				c.emitJson({ id: "root-read", method: "fs/read_text_file", params: { path: "." } });
+				c.emitJson({ id: "root-write", method: "fs/write_text_file", params: { path: ".", content: "x" } });
+				c.emitJson({ id: "dir-read", method: "fs/read_text_file", params: { path: "dir" } });
+				c.emitJson({ id: "dir-write", method: "fs/write_text_file", params: { path: "dir", content: "x" } });
+				c.emitJson({
+					id: "symlink-write",
+					method: "fs/write_text_file",
+					params: { path: "dangling.txt", content: "x" },
+				});
+				if (hasFifo) {
+					c.emitJson({ id: "fifo-read", method: "fs/read_text_file", params: { path: "pipe" } });
+				}
+				return new Promise((resolve) => {
+					c.resolvePrompt = () => resolve({ stopReason: "end_turn" });
+				});
+			}
+			return {};
+		});
+		spawnMock.mockReturnValue({ child, stop: vi.fn() });
+		const driver = new QoderAcpDriver(workspace);
+		const done = driver.sendPrompt("hi", undefined, makeSink());
+		await vi.waitFor(() => expect(pendingId).not.toBe(""));
+		for (const id of ["root-read", "root-write", "dir-read", "dir-write", "symlink-write"]) {
+			expect((await child.waitForResponse(id)).error).toMatchObject({ code: -32602 });
+		}
+		if (hasFifo) {
+			expect((await child.waitForResponse("fifo-read")).error).toMatchObject({ code: -32602 });
+		}
+		expect(existsSync(join(workspace, "missing.txt"))).toBe(false);
+		child.resolvePrompt?.();
+		await done;
+		await driver.dispose();
+	});
+
+	it("parseQoderCliModelsOutput 清除 ANSI 并跳过表头/分隔线/错误行，括号内有空白不拆分", () => {
+		const stdout = [
+			"\u001b[1mAvailable models:\u001b[0m",
+			"MODEL ID",
+			"──────",
+			"\u001b[32mPro (qoder-pro)\u001b[0m",
+			"not logged in, run qoder login",
+			"Error: network failed",
+			"Weird (with space)",
+		].join("\n");
+		expect(parseQoderCliModelsOutput(stdout)).toEqual([
+			{ id: "qoder-pro", name: "Pro", provider: "qoder-acp" },
+			{ id: "Weird (with space)", name: "Weird (with space)", provider: "qoder-acp" },
+		]);
+	});
+
+	it("listModels 失败负缓存 30s 内不重复拉起 CLI，过期后重试，forceRefresh 等待非 force 在途刷新", async () => {
+		vi.useFakeTimers({ toFake: ["Date"] });
+		try {
+			vi.setSystemTime(new Date("2026-01-01T00:00:00Z"));
+			runProcessMock.mockResolvedValueOnce({
+				code: 1,
+				stdout: "",
+				stderr: "not logged in",
+				timedOut: false,
+				aborted: false,
+			});
+			const driver = new QoderAcpDriver(workspace);
+			expect(await driver.listModels()).toEqual([{ id: "default", name: "Qoder default", provider: "qoder-acp" }]);
+			expect(runProcessMock).toHaveBeenCalledTimes(1);
+			expect(await driver.listModels()).toEqual([{ id: "default", name: "Qoder default", provider: "qoder-acp" }]);
+			expect(runProcessMock).toHaveBeenCalledTimes(1);
+
+			vi.setSystemTime(new Date("2026-01-01T00:00:31Z"));
+			runProcessMock.mockResolvedValueOnce({
+				code: 0,
+				stdout: "Fresh (qoder-fresh)\n",
+				stderr: "",
+				timedOut: false,
+				aborted: false,
+			});
+			expect((await driver.listModels()).map((model) => model.id)).toEqual(["default", "qoder-fresh"]);
+			expect(runProcessMock).toHaveBeenCalledTimes(2);
+
+			let resolveFirst: ((value: any) => void) | undefined;
+			runProcessMock.mockImplementationOnce(
+				() =>
+					new Promise((resolve) => {
+						resolveFirst = resolve;
+					}),
+			);
+			const driver2 = new QoderAcpDriver(workspace);
+			const first = driver2.listModels();
+			await vi.waitFor(() => expect(resolveFirst).toBeTypeOf("function"));
+			runProcessMock.mockResolvedValueOnce({
+				code: 0,
+				stdout: "Second (second)\n",
+				stderr: "",
+				timedOut: false,
+				aborted: false,
+			});
+			const forced = driver2.listModels(true);
+			resolveFirst?.({ code: 0, stdout: "First (first)\n", stderr: "", timedOut: false, aborted: false });
+			const [r1, r2] = await Promise.all([first, forced]);
+			expect(runProcessMock).toHaveBeenCalledTimes(4);
+			expect(r1.map((model) => model.id)).toEqual(["default", "first"]);
+			expect(r2.map((model) => model.id)).toEqual(["default", "second"]);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("session/new 收敛覆盖模式声明，current_mode_update 仅非 autoPick 时同步", async () => {
+		const child = makeFakeChild((msg, c) => {
+			if (msg.method === "initialize") return { protocolVersion: 1 };
+			if (msg.method === "session/new") {
+				return { sessionId: "sess-modes", modes: { availableModes: ["default", "plan"] } };
+			}
+			if (msg.method === "session/prompt") {
+				c.emitUpdate({ sessionUpdate: "current_mode_update", mode: "plan" }, "sess-modes");
+				return new Promise((resolve) => {
+					c.resolvePrompt = () => resolve({ stopReason: "end_turn" });
+				});
+			}
+			return {};
+		});
+		spawnMock.mockReturnValue({ child, stop: vi.fn() });
+		const driver = new QoderAcpDriver(workspace);
+		driver.setPermissionMode("bypassPermissions");
+		const done = driver.sendPrompt("hi", undefined, makeSink());
+		await vi.waitFor(() => expect(child.messages.some((m) => m.method === "session/prompt")).toBe(true));
+		expect(driver.currentPermissionMode()).toBe("autoPick");
+		child.resolvePrompt?.();
+		await done;
+		expect(driver.permissionModeOptions()).toEqual(["autoPick", "default", "plan"]);
+		await driver.dispose();
+	});
+
+	it("非 autoPick 时 current_mode_update 同步 permissionMode", async () => {
+		const child = makeFakeChild((msg, c) => {
+			if (msg.method === "initialize") return { protocolVersion: 1 };
+			if (msg.method === "session/new") {
+				return { sessionId: "sess-mode-sync", modes: { availableModes: ["default", "plan"] } };
+			}
+			if (msg.method === "session/prompt") {
+				c.emitUpdate({ sessionUpdate: "current_mode_update", mode: "plan" }, "sess-mode-sync");
+				return new Promise((resolve) => {
+					c.resolvePrompt = () => resolve({ stopReason: "end_turn" });
+				});
+			}
+			return {};
+		});
+		spawnMock.mockReturnValue({ child, stop: vi.fn() });
+		const driver = new QoderAcpDriver(workspace);
+		driver.setPermissionMode("default");
+		const done = driver.sendPrompt("hi", undefined, makeSink());
+		await vi.waitFor(() => expect(child.messages.some((m) => m.method === "session/prompt")).toBe(true));
+		expect(driver.currentPermissionMode()).toBe("plan");
+		child.resolvePrompt?.();
+		await done;
+		await driver.dispose();
+	});
+
+	it("session/new 声明的思考档位按 model.currentValue 缓存，配置结束统一通知一次", async () => {
+		const child = makeFakeChild((msg) => {
+			if (msg.method === "initialize") return { protocolVersion: 1 };
+			if (msg.method === "session/new") {
+				return {
+					sessionId: "sess-owner-model",
+					configOptions: [
+						{ id: "model", currentValue: "qoder-a", options: ["qoder-a", "qoder-b"] },
+						{
+							id: "reasoning_effort",
+							category: "thought_level",
+							options: [{ value: "none" }, { value: "low" }, { value: "high" }],
+						},
+					],
+				};
+			}
+			if (msg.method === "session/prompt") return { stopReason: "end_turn" };
+			return {};
+		});
+		spawnMock.mockReturnValue({ child, stop: vi.fn() });
+		const onThinkingLevelsChanged = vi.fn();
+		const sink = makeSink({ onThinkingLevelsChanged } as any);
+		const driver = new QoderAcpDriver(workspace);
+		await driver.setModel("qoder-acp/qoder-b");
+		await driver.sendPrompt("hi", undefined, sink);
+		expect(sink.onError).not.toHaveBeenCalled();
+		expect(driver.getSupportedThinkingLevels("qoder-a")).toEqual(["off", "low", "high"]);
+		expect(driver.getSupportedThinkingLevels("qoder-b")).toEqual(["off", "low", "medium", "high", "xhigh"]);
+		expect(onThinkingLevelsChanged).toHaveBeenCalledTimes(1);
+		expect(onThinkingLevelsChanged).toHaveBeenCalledWith(["off", "low", "medium", "high", "xhigh"]);
+		await driver.dispose();
 	});
 });

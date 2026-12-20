@@ -1,4 +1,4 @@
-import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, sep } from "node:path";
 import { getEngineIdleTimeoutMs } from "../../domains/engine-idle-timeout.js";
 import { probeEngineCliVersion, resolveEngineCliLaunch } from "../../engine-cli.js";
@@ -21,9 +21,11 @@ import {
 
 const AUTOPICK_MODE = "autoPick";
 const QODER_DEFAULT_PERMISSION_MODES = ["default", "bypassPermissions"] as const;
-const QODER_THINKING_LEVELS = ["low", "medium", "high", "xhigh"] as const;
+const QODER_THINKING_LEVELS = ["off", "low", "medium", "high", "xhigh"] as const;
 const QODER_DEFAULT_THINKING_LEVEL = "medium";
 const MAX_CLIENT_FS_BYTES = 10 * 1024 * 1024;
+/** listModels 失败负缓存 TTL：期间非强制刷新直接返回已缓存列表。 */
+const MODEL_REFRESH_FAIL_TTL_MS = 30_000;
 
 /** UI 虚拟模式 autoPick 下发给引擎时映射为 default，权限请求由基类安全策略自动选择 allow_once。 */
 function engineModeFor(uiMode: string): string {
@@ -45,18 +47,23 @@ export interface QoderAcpDriverOptions {
 	dataDir?: string;
 }
 
-/** 解析 `qodercli --list-models` 的纯文本输出：支持 `Name (id)` 与裸 id 两种行格式，跳过空行与 MODEL 表头。 */
+/** 解析 `qodercli --list-models` 的纯文本输出：支持 `Name (id)` 与裸 id 两种行格式，跳过空行、表头、分隔线与错误提示。 */
 export function parseQoderCliModelsOutput(stdout: string): DriverModelInfo[] {
 	const models: DriverModelInfo[] = [];
 	const seen = new Set<string>();
-	for (const rawLine of stdout.split(/\r?\n/)) {
+	// 先去除 ANSI 转义序列，避免终端着色污染模型 ID
+	const cleaned = stdout.replace(/\u001b\[[0-9;]*[a-zA-Z]/g, "");
+	for (const rawLine of cleaned.split(/\r?\n/)) {
 		const line = rawLine.trim();
 		if (!line) continue;
-		// 跳过表头行（大小写不敏感）
-		if (/^model$/i.test(line)) continue;
+		// 跳过表头行、分隔线与明显错误提示行
+		if (/^(model|model id|available models:)$/i.test(line)) continue;
+		if (/^[─═\-_]+$/.test(line)) continue;
+		if (/not logged in/i.test(line) || /^error\s*:/i.test(line)) continue;
 		let name = line;
 		let id = line;
-		const matched = /^(.+?)\s+\(([^()]+)\)$/.exec(line);
+		// 括号内无空白字符时才按 `Name (id)` 拆分，避免误拆带括号的模型名称
+		const matched = /^(.+?)\s+\(([^()\s]+)\)$/.exec(line);
 		if (matched) {
 			name = matched[1].trim();
 			id = matched[2].trim();
@@ -110,14 +117,25 @@ export class QoderAcpDriver extends AcpAgentDriver {
 	private readonly executablePath?: string;
 	private readonly extraArgs: ReadonlyArray<string>;
 	private model = "default";
+	private modelExplicit = false;
 	private thinkingLevel = QODER_DEFAULT_THINKING_LEVEL;
 	private thinkingLevelExplicit = false;
 	/** 实例级权限模式，避免并发会话互相串号。 */
 	private permissionMode: string = AUTOPICK_MODE;
 	/** 引擎声明的真实模式；null 表示尚未收到声明，使用默认兜底列表。 */
 	private declaredModes: string[] | null = null;
-	private cachedModels: DriverModelInfo[] = [];
+	/** CLI 预探测得到的全量模型列表。 */
+	private cliModels: DriverModelInfo[] = [];
+	/** 会话返回的模型列表（不覆盖 CLI 全量，合并去重展示）。 */
+	private sessionModels: DriverModelInfo[] = [];
 	private listModelsInFlight: Promise<DriverModelInfo[]> | null = null;
+	private listModelsInFlightForce = false;
+	/** 最近一次模型列表刷新失败的时间（0 表示无失败），用于负缓存。 */
+	private lastRefreshFailedAt = 0;
+	/** 正在执行 onSessionInitialized/configureSession 期间抑制思考档位广播，结束后统一通知。 */
+	private configuringSession = false;
+	/** 配置/回放期间思考档位发生变化，待配置结束后统一广播。 */
+	private thinkingNotifyPending = false;
 	/** 按归一化模型 ID 缓存的动态思考档位（UI 档位列表）。 */
 	private thinkingLevelsByModel = new Map<string, string[]>();
 	/** 按归一化模型 ID 缓存 UI 档位 -> 引擎原值映射（如 "off" -> "none"）。 */
@@ -180,26 +198,31 @@ export class QoderAcpDriver extends AcpAgentDriver {
 		const models: DriverModelInfo[] = [];
 		const seen = new Set<string>();
 		for (const item of raw) {
-			if (!item || typeof item !== "object") continue;
-			const obj = item as Record<string, any>;
-			const id =
-				typeof obj.modelId === "string"
-					? obj.modelId
-					: typeof obj.id === "string"
-						? obj.id
-						: typeof obj.value === "string"
-							? obj.value
-							: "";
+			let id = "";
+			let name = "";
+			if (typeof item === "string") {
+				id = item.trim();
+			} else if (item && typeof item === "object") {
+				const obj = item as Record<string, any>;
+				id =
+					typeof obj.modelId === "string"
+						? obj.modelId
+						: typeof obj.id === "string"
+							? obj.id
+							: typeof obj.value === "string"
+								? obj.value
+								: "";
+				name = typeof obj.name === "string" && obj.name.trim() ? obj.name : "";
+			}
 			if (!id || seen.has(id)) continue;
 			seen.add(id);
-			const name = typeof obj.name === "string" && obj.name.trim() ? obj.name : id;
-			models.push({ id, name, provider: "qoder-acp" });
+			models.push({ id, name: name || id, provider: "qoder-acp" });
 		}
-		if (models.length > 0) this.cachedModels = models;
+		if (models.length > 0) this.sessionModels = models;
 	}
 
 	/** 动态合并引擎声明的真实模式（兼容字符串、{ id } 及 configOptions 的 { value }），保留 autoPick 为虚拟首项。 */
-	private mergeDeclaredModes(raw: unknown): void {
+	private mergeDeclaredModes(raw: unknown, replace = false): void {
 		if (!Array.isArray(raw)) return;
 		const ids: string[] = [];
 		for (const item of raw) {
@@ -215,11 +238,19 @@ export class QoderAcpDriver extends AcpAgentDriver {
 			ids.push(id);
 		}
 		if (ids.length === 0) return;
-		const merged = [...(this.declaredModes ?? [])];
-		for (const id of ids) {
-			if (!merged.includes(id)) merged.push(id);
+		if (replace) {
+			this.declaredModes = ids;
+			// 收敛覆盖旧会话声明后，若当前模式不在合法列表则回退 autoPick
+			if (this.permissionMode !== AUTOPICK_MODE && !ids.includes(this.permissionMode)) {
+				this.permissionMode = AUTOPICK_MODE;
+			}
+		} else {
+			const merged = [...(this.declaredModes ?? [])];
+			for (const id of ids) {
+				if (!merged.includes(id)) merged.push(id);
+			}
+			this.declaredModes = merged;
 		}
-		this.declaredModes = merged;
 	}
 
 	/** 归一化模型 ID（去掉 qoder-acp/ 前缀）作为动态思考档位缓存键。 */
@@ -236,7 +267,12 @@ export class QoderAcpDriver extends AcpAgentDriver {
 	}
 
 	/** 解析 `reasoning_effort` / `category=thought_level` 选项：none 归一化为 off，按标准顺序缓存并广播变化。 */
-	private applyThinkingOptions(raw: unknown, sink?: AgentEventSink): void {
+	private applyThinkingOptions(
+		raw: unknown,
+		sink?: AgentEventSink,
+		modelKeyOverride?: string,
+		suppressNotify = false,
+	): void {
 		if (!Array.isArray(raw)) return;
 		const engineValues = new Map<string, string>();
 		for (const entry of raw) {
@@ -257,7 +293,7 @@ export class QoderAcpDriver extends AcpAgentDriver {
 		}
 		if (engineValues.size === 0) return;
 		const levels: string[] = THINKING_LEVELS.filter((level) => engineValues.has(level));
-		const modelKey = this.normalizeModelKey(this.model);
+		const modelKey = this.normalizeModelKey(modelKeyOverride ?? this.model);
 		const prev = this.thinkingLevelsByModel.get(modelKey);
 		const levelsChanged = !prev || prev.length !== levels.length || prev.some((lvl, i) => lvl !== levels[i]);
 		const prevMap = this.thinkingEngineValueByModel.get(modelKey);
@@ -277,12 +313,31 @@ export class QoderAcpDriver extends AcpAgentDriver {
 			// 当前档位不在新列表中时对齐：优先 medium，其次首个非 off 项，再其次首项
 			this.thinkingLevel = levels.includes("medium") ? "medium" : (levels.find((lvl) => lvl !== "off") ?? levels[0]);
 		}
-		if (levelsChanged) sink?.onThinkingLevelsChanged?.(levels);
+		if (levelsChanged) {
+			if (suppressNotify || this.configuringSession) this.thinkingNotifyPending = true;
+			else sink?.onThinkingLevelsChanged?.(levels);
+		}
 	}
 
 	/** 从 configOptions 数组提取 model / mode / 思考档位选项并同步本地缓存。 */
-	private applyConfigOptions(configOptions: unknown, sink?: AgentEventSink): void {
+	private applyConfigOptions(
+		configOptions: unknown,
+		sink?: AgentEventSink,
+		modelKeyHint?: string,
+		suppressNotify = false,
+	): void {
 		if (!Array.isArray(configOptions)) return;
+		// 优先从 model 项的 currentValue 读取思考档位缓存键，避免 onSessionInitialized 用尚未切换的目标模型键污染缓存
+		let modelKey = modelKeyHint;
+		for (const entry of configOptions) {
+			if (!entry || typeof entry !== "object") continue;
+			const opt = entry as Record<string, any>;
+			const key = String(opt.id ?? opt.category ?? "");
+			if (key === "model") {
+				const currentValue = typeof opt.currentValue === "string" ? opt.currentValue.trim() : "";
+				if (currentValue) modelKey = currentValue;
+			}
+		}
 		for (const entry of configOptions) {
 			if (!entry || typeof entry !== "object") continue;
 			const opt = entry as Record<string, any>;
@@ -293,28 +348,34 @@ export class QoderAcpDriver extends AcpAgentDriver {
 				this.mergeDeclaredModes(opt.options);
 			}
 			if (opt.id === "reasoning_effort" || opt.category === "thought_level") {
-				this.applyThinkingOptions(opt.options, sink);
+				this.applyThinkingOptions(opt.options, sink, modelKey, suppressNotify);
 			}
 		}
 	}
 
 	protected override onSessionInitialized(_initResult: AcpInitializeResult, sessionResult: Record<string, any>): void {
 		const sink = this.getActiveAcpRun()?.sink;
+		this.configuringSession = true;
 		if (Array.isArray(sessionResult?.configOptions)) {
 			this.applyConfigOptions(sessionResult.configOptions, sink);
 		}
 		this.applyAvailableModels(sessionResult?.models?.availableModels);
-		this.mergeDeclaredModes(sessionResult?.modes?.availableModes);
+		if (Array.isArray(sessionResult?.modes?.availableModes) && sessionResult.modes.availableModes.length > 0) {
+			this.mergeDeclaredModes(sessionResult.modes.availableModes, true);
+		}
 	}
 
 	protected override onCustomUpdate(update: Record<string, any>, ctx: AcpUpdateContext): void {
 		// 元数据更新在回放阶段同样同步，避免 session/load 丢失引擎声明的模型与模式
 		if (update.sessionUpdate === "config_option_update") {
-			this.applyConfigOptions(update.configOptions, ctx.sink);
+			this.applyConfigOptions(update.configOptions, ctx.sink, undefined, ctx.replaying);
 			if (Array.isArray(update.modes)) this.mergeDeclaredModes(update.modes);
 		} else if (update.sessionUpdate === "current_mode_update") {
 			const mode = update.mode ?? update.currentModeId ?? update.modeId;
-			if (typeof mode === "string" && mode) this.mergeDeclaredModes([mode]);
+			if (typeof mode === "string" && mode) {
+				this.mergeDeclaredModes([mode]);
+				if (this.permissionMode !== AUTOPICK_MODE) this.permissionMode = mode;
+			}
 		}
 	}
 
@@ -325,32 +386,43 @@ export class QoderAcpDriver extends AcpAgentDriver {
 		sessionResult: Record<string, any>,
 	): Promise<void> {
 		const sink = this.getActiveAcpRun()?.sink;
-		if (Array.isArray(sessionResult?.configOptions)) {
-			this.applyConfigOptions(sessionResult.configOptions, sink);
-		}
-		const model = this.normalizeModelKey(this.model);
-		if (model && model !== "default") {
-			const configModelRes = await this.trySetConfigOption(connection, sessionId, "model", model);
-			if (Array.isArray(configModelRes?.configOptions)) {
-				this.applyConfigOptions(configModelRes.configOptions, sink);
+		this.configuringSession = true;
+		try {
+			if (Array.isArray(sessionResult?.configOptions)) {
+				this.applyConfigOptions(sessionResult.configOptions, sink);
 			}
-			const setModelRes = await this.trySetSessionModel(connection, sessionId, model);
-			if (Array.isArray(setModelRes?.configOptions)) {
-				this.applyConfigOptions(setModelRes.configOptions, sink);
+			const model = this.normalizeModelKey(this.model);
+			if (model && (model !== "default" || this.modelExplicit)) {
+				const configModelRes = await this.trySetConfigOption(connection, sessionId, "model", model);
+				if (Array.isArray(configModelRes?.configOptions)) {
+					this.applyConfigOptions(configModelRes.configOptions, sink, model);
+				}
+				if (model !== "default") {
+					const setModelRes = await this.trySetSessionModel(connection, sessionId, model);
+					if (Array.isArray(setModelRes?.configOptions)) {
+						this.applyConfigOptions(setModelRes.configOptions, sink, model);
+					}
+				}
 			}
-		}
 
-		const engineMode = engineModeFor(this.currentPermissionMode());
-		if (engineMode) {
-			await this.trySetSessionMode(connection, sessionId, engineMode);
-		}
+			const engineMode = engineModeFor(this.currentPermissionMode());
+			if (engineMode) {
+				await this.trySetSessionMode(connection, sessionId, engineMode);
+			}
 
-		// 仅在显式设置过思考档位时下发，避免覆盖引擎默认策略
-		if (this.thinkingLevelExplicit && this.thinkingLevel) {
-			const effortValue = this.engineThinkingValueFor(this.thinkingLevel);
-			const effortRes = await this.trySetConfigOption(connection, sessionId, "reasoning_effort", effortValue);
-			if (Array.isArray(effortRes?.configOptions)) {
-				this.applyConfigOptions(effortRes.configOptions, sink);
+			// 仅在显式设置过思考档位时下发，避免覆盖引擎默认策略
+			if (this.thinkingLevelExplicit && this.thinkingLevel) {
+				const effortValue = this.engineThinkingValueFor(this.thinkingLevel);
+				const effortRes = await this.trySetConfigOption(connection, sessionId, "reasoning_effort", effortValue);
+				if (Array.isArray(effortRes?.configOptions)) {
+					this.applyConfigOptions(effortRes.configOptions, sink, model);
+				}
+			}
+		} finally {
+			this.configuringSession = false;
+			if (this.thinkingNotifyPending) {
+				this.thinkingNotifyPending = false;
+				sink?.onThinkingLevelsChanged?.(this.getSupportedThinkingLevels());
 			}
 		}
 	}
@@ -392,45 +464,86 @@ export class QoderAcpDriver extends AcpAgentDriver {
 			});
 			if (result.code === 0 && !result.timedOut && !result.spawnError) {
 				const parsed = parseQoderCliModelsOutput(result.stdout);
-				if (parsed.length > 0) this.cachedModels = parsed;
+				if (parsed.length > 0) {
+					this.cliModels = parsed;
+					this.lastRefreshFailedAt = 0;
+					return this.cliModels;
+				}
 			}
+			this.lastRefreshFailedAt = Date.now();
 		} catch {
 			// 未登录、CLI 缺失或进程异常时静默降级为已缓存模型
+			this.lastRefreshFailedAt = Date.now();
 		}
-		return this.cachedModels;
+		return this.cliModels;
 	}
 
 	private buildModelList(): DriverModelInfo[] {
-		return [
-			{ id: "default", name: "Qoder default", provider: "qoder-acp" },
-			...this.cachedModels.filter((model) => model.id !== "default"),
-		];
+		const models: DriverModelInfo[] = [{ id: "default", name: "Qoder default", provider: "qoder-acp" }];
+		const seen = new Set<string>(["default"]);
+		// CLI 全量列表与会话返回列表合并去重，会话列表不覆盖 CLI 全量
+		for (const model of [...this.cliModels, ...this.sessionModels]) {
+			if (!model.id || seen.has(model.id)) continue;
+			seen.add(model.id);
+			models.push(model);
+		}
+		return models;
 	}
 
 	override async listModels(forceRefresh?: boolean): Promise<DriverModelInfo[]> {
-		if (this.cachedModels.length === 0 || forceRefresh) {
-			if (!this.listModelsInFlight) {
-				this.listModelsInFlight = this.refreshModels().finally(() => {
-					this.listModelsInFlight = null;
-				});
-			}
-			await this.listModelsInFlight;
+		// 失败负缓存：TTL 内非强制刷新直接返回当前列表，避免频繁拉起 CLI
+		if (
+			!forceRefresh &&
+			this.lastRefreshFailedAt > 0 &&
+			Date.now() - this.lastRefreshFailedAt < MODEL_REFRESH_FAIL_TTL_MS
+		) {
+			return this.buildModelList();
 		}
+		if (!forceRefresh && this.cliModels.length > 0) return this.buildModelList();
+		// 强制刷新时若已有非 force 的在途刷新，等待其完成后再强制刷新一次
+		if (forceRefresh && this.listModelsInFlight) {
+			const inFlight = this.listModelsInFlight;
+			const wasForce = this.listModelsInFlightForce;
+			await inFlight.catch(() => undefined);
+			if (wasForce) return this.buildModelList();
+		}
+		if (!this.listModelsInFlight) {
+			this.listModelsInFlightForce = Boolean(forceRefresh);
+			this.listModelsInFlight = this.refreshModels().finally(() => {
+				this.listModelsInFlight = null;
+				this.listModelsInFlightForce = false;
+			});
+		}
+		await this.listModelsInFlight;
 		return this.buildModelList();
 	}
 
 	override async setModel(modelId: string): Promise<void> {
 		const next = (modelId || "default").replace(/^qoder-acp\//, "");
 		this.model = next || "default";
+		this.modelExplicit = true;
 		// 仅在空闲保活态即时下发，避免流式生成中强切模型
 		if (this.getActiveAcpRun()) return;
 		const persistent = this.getPersistentAcpConnection();
-		if (!persistent || !persistent.sessionId) return;
-		const res = await this.trySetConfigOption(persistent.connection, persistent.sessionId, "model", this.model).catch(
+		if (!persistent || !persistent.sessionId || !persistent.connection.isAlive()) return;
+		let res: Record<string, any> | undefined;
+		try {
+			res = await this.trySetConfigOption(persistent.connection, persistent.sessionId, "model", this.model);
+		} catch {
+			res = undefined;
+		}
+		if (res) {
+			if (Array.isArray(res.configOptions)) {
+				this.applyConfigOptions(res.configOptions, undefined, this.model);
+			}
+			return;
+		}
+		// trySetConfigOption 未返回时兜底尝试 session/set_model
+		const fallback = await this.trySetSessionModel(persistent.connection, persistent.sessionId, this.model).catch(
 			() => undefined,
 		);
-		if (Array.isArray(res?.configOptions)) {
-			this.applyConfigOptions(res.configOptions);
+		if (Array.isArray(fallback?.configOptions)) {
+			this.applyConfigOptions(fallback.configOptions, undefined, this.model);
 		}
 	}
 
@@ -441,15 +554,16 @@ export class QoderAcpDriver extends AcpAgentDriver {
 		if (!allowed.includes(level)) return;
 		this.thinkingLevel = level;
 		this.thinkingLevelExplicit = true;
-		const target = this.getActiveAcpRun() ?? this.getPersistentAcpConnection();
-		if (target && target.sessionId) {
-			void this.trySetConfigOption(
-				target.connection,
-				target.sessionId,
-				"reasoning_effort",
-				this.engineThinkingValueFor(level),
-			).catch(() => undefined);
-		}
+		// 流式中仅记录待下轮生效；仅空闲保活且连接存活时即时下发
+		if (this.getActiveAcpRun()) return;
+		const persistent = this.getPersistentAcpConnection();
+		if (!persistent || !persistent.sessionId || !persistent.connection.isAlive()) return;
+		void this.trySetConfigOption(
+			persistent.connection,
+			persistent.sessionId,
+			"reasoning_effort",
+			this.engineThinkingValueFor(level),
+		).catch(() => undefined);
 	}
 
 	getDefaultThinkingLevel(): string {
@@ -478,6 +592,11 @@ export class QoderAcpDriver extends AcpAgentDriver {
 		if (!isInsideRoots(realTarget, [root], root)) {
 			throw new AcpRpcError(`Resolved path is outside the session workspace: ${rawPath}`, -32602);
 		}
+		// 拒绝目标路径等于工作区根目录本身
+		const realRoot = realPathOrNearest(root);
+		if (realTarget === realRoot) {
+			throw new AcpRpcError(`Path must not be the session workspace root: ${rawPath}`, -32602);
+		}
 		return realTarget;
 	}
 
@@ -487,6 +606,9 @@ export class QoderAcpDriver extends AcpAgentDriver {
 		}
 		const target = this.resolveInsideWorkspace(params.path);
 		const info = await stat(target);
+		if (!info.isFile()) {
+			throw new AcpRpcError(`Path is not a regular file: ${params.path}`, -32602);
+		}
 		if (info.size > MAX_CLIENT_FS_BYTES) {
 			throw new AcpRpcError(`File exceeds ${MAX_CLIENT_FS_BYTES} byte read limit`, -32602);
 		}
@@ -525,10 +647,24 @@ export class QoderAcpDriver extends AcpAgentDriver {
 			throw new AcpRpcError(`Content exceeds ${MAX_CLIENT_FS_BYTES} byte write limit`, -32602);
 		}
 		const parentDir = dirname(target);
+		// 先校验父目录仍在工作区内，禁止校验前在区外创建目录
+		if (!isInsideRoots(parentDir, [this.cwd], this.cwd)) {
+			throw new AcpRpcError(`Target path escaped session workspace: ${params.path}`, -32602);
+		}
 		await mkdir(parentDir, { recursive: true });
 		// 写入前再次校验真实父目录与目标，收窄 TOCTOU 窗口
 		if (!isInsideRoots(parentDir, [this.cwd], this.cwd) || !isInsideRoots(target, [this.cwd], this.cwd)) {
 			throw new AcpRpcError(`Target path escaped session workspace: ${params.path}`, -32602);
+		}
+		// 已存在的目标文件拒绝符号链接与非普通文件
+		try {
+			const st = await lstat(target);
+			if (st.isSymbolicLink() || !st.isFile()) {
+				throw new AcpRpcError(`Refusing to write non-regular file: ${params.path}`, -32602);
+			}
+		} catch (error) {
+			if (error instanceof AcpRpcError) throw error;
+			if ((error as NodeJS.ErrnoException)?.code !== "ENOENT") throw error;
 		}
 		await writeFile(target, params.content, "utf8");
 		return {};
@@ -557,6 +693,8 @@ export class QoderAcpDriver extends AcpAgentDriver {
 	}
 
 	override async dispose(): Promise<void> {
+		// 先标记销毁并取消活跃轮次，防止后续流式通知/收尾触发 onError
+		this.markDisposing();
 		// best-effort 通知引擎关闭会话（短超时等待发出，避免立刻杀进程导致报文丢失）
 		const target = this.getActiveAcpRun() ?? this.getPersistentAcpConnection();
 		if (target && target.sessionId && !target.connection.isClosed) {
