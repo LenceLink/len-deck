@@ -11,6 +11,16 @@ import { isEditableTarget, type SessionMenuTarget } from "./left-panel-utils";
 
 export type { SessionMenuTarget };
 
+/** 按 owner + convId 匹配对应的 elsewhere 行，用于读取已下发的 sessionFile 并提取持久化 sessionId。 */
+function findElsewhereRow(
+	elsewhere: ElsewhereRunning[],
+	owner: string | undefined,
+	takeId: string | undefined,
+): ElsewhereRunning | undefined {
+	if (!takeId) return undefined;
+	return elsewhere.find((w) => w.owner === owner && w.convId === takeId);
+}
+
 /** 左栏面板向下游发出的动作消息集合（与 LeftPanelProps.panelSend 的相关子集保持一致） */
 export type LeftPanelSessionMenuSend = (
 	msg:
@@ -100,6 +110,9 @@ export function useLeftPanelSessionMenu(options: UseLeftPanelSessionMenuOptions)
 			const scopeId = target.kind === "running" ? target.id : undefined;
 			const isElsewhere = target.kind === "elsewhere";
 			const takeId = scopeId ?? (isElsewhere ? target.id || undefined : undefined);
+			const elsewhereRow = isElsewhere ? findElsewhereRow(elsewhere, target.owner, takeId) : undefined;
+			const elsewhereSessionFile = elsewhereRow?.sessionFile || undefined;
+			const elsewhereSessionId = extractSessionIdFromPath(elsewhereSessionFile);
 			const reference: QuickAskReferenceSource | undefined = scopeId
 				? { kind: "conversation", conversationId: scopeId }
 				: target.kind === "history" && target.id
@@ -164,10 +177,13 @@ export function useLeftPanelSessionMenu(options: UseLeftPanelSessionMenuOptions)
 						const sid = sess?.sessionId || extractSessionIdFromPath(target.id);
 						return sid ? entry : { ...entry, hidden: true };
 					}
-					return takeId ? entry : { ...entry, hidden: true };
+					return takeId || elsewhereSessionId ? entry : { ...entry, hidden: true };
 				}
 				if (entry.id === "host:conv-copy-path") {
 					if (target.kind === "history") return entry;
+					if (isElsewhere) {
+						return elsewhereSessionFile ? entry : { ...entry, when: [...(entry.when ?? []), "disabled"] };
+					}
 					if (!scopeId) return { ...entry, hidden: true };
 					const hasFile = conversations.some((c) => c.id === scopeId && c.sessionFile);
 					return hasFile ? entry : { ...entry, when: [...(entry.when ?? []), "disabled"] };
@@ -177,6 +193,9 @@ export function useLeftPanelSessionMenu(options: UseLeftPanelSessionMenuOptions)
 						const sess = sessions.find((s) => s.path === target.id);
 						const sid = sess?.sessionId || extractSessionIdFromPath(target.id);
 						return sid ? entry : { ...entry, hidden: true };
+					}
+					if (isElsewhere) {
+						return elsewhereSessionId ? entry : { ...entry, when: [...(entry.when ?? []), "disabled"] };
 					}
 					if (!scopeId) return { ...entry, hidden: true };
 					const conv = conversations.find((c) => c.id === scopeId);
@@ -329,31 +348,40 @@ export function useLeftPanelSessionMenu(options: UseLeftPanelSessionMenuOptions)
 				return;
 			}
 			if (entry.id === "host:conv-copy-id") {
+				const runningConv = scopeId ? conversations.find((c) => c.id === scopeId) : undefined;
+				const elsewhereRow =
+					target.kind === "elsewhere" ? findElsewhereRow(elsewhere, target.owner, takeId) : undefined;
 				const copyId =
 					target.kind === "history"
 						? sessions.find((s) => s.path === target.id)?.sessionId || extractSessionIdFromPath(target.id)
 						: scopeId
-							? conversations.find((c) => c.id === scopeId)?.sessionId || takeId
-							: takeId;
+							? runningConv?.sessionId || extractSessionIdFromPath(runningConv?.sessionFile) || takeId
+							: extractSessionIdFromPath(elsewhereRow?.sessionFile) || takeId;
 				if (copyId) void navigator.clipboard?.writeText(copyId).catch(() => {});
 				return;
 			}
 			if (entry.id === "host:conv-copy-path") {
+				const elsewhereRow =
+					target.kind === "elsewhere" ? findElsewhereRow(elsewhere, target.owner, takeId) : undefined;
 				const text =
 					target.kind === "history"
 						? target.id
-						: (scopeId && conversations.find((c) => c.id === scopeId)?.sessionFile) || undefined;
+						: scopeId
+							? conversations.find((c) => c.id === scopeId)?.sessionFile || undefined
+							: elsewhereRow?.sessionFile || undefined;
 				if (text) void navigator.clipboard?.writeText(text).catch(() => {});
 				return;
 			}
 			if (entry.id === "host:conv-copy-link") {
+				const runningConv = scopeId ? conversations.find((c) => c.id === scopeId) : undefined;
+				const elsewhereRow =
+					target.kind === "elsewhere" ? findElsewhereRow(elsewhere, target.owner, takeId) : undefined;
 				const sid =
 					target.kind === "history"
 						? sessions.find((s) => s.path === target.id)?.sessionId || extractSessionIdFromPath(target.id)
 						: scopeId
-							? conversations.find((c) => c.id === scopeId)?.sessionId ||
-								extractSessionIdFromPath(conversations.find((c) => c.id === scopeId)?.sessionFile)
-							: null;
+							? runningConv?.sessionId || extractSessionIdFromPath(runningConv?.sessionFile)
+							: extractSessionIdFromPath(elsewhereRow?.sessionFile);
 				if (sid) {
 					const url = buildSessionDeepLink(window.location.href, { sessionId: sid });
 					void navigator.clipboard?.writeText(url).catch(() => {});
@@ -448,6 +476,7 @@ export function useLeftPanelSessionMenu(options: UseLeftPanelSessionMenuOptions)
 			conversations,
 			sessions,
 			projectSessions,
+			elsewhere,
 			toggleArch,
 			t,
 			currentCwd,
