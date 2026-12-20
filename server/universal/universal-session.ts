@@ -1254,6 +1254,14 @@ export class UniversalSession implements DispatchSession {
 			this.send({ ...msg, seq: ++this.deltaSeq });
 			return;
 		}
+		// 同步落观察端本地 convPlans，避免后续快照用空的 plan: null 覆盖刚收到的计划卡片
+		if (msg.type === "plan_updated" && msg.conversationId) {
+			if (msg.plan) {
+				this.convPlans.set(msg.conversationId, msg.plan);
+			} else {
+				this.convPlans.delete(msg.conversationId);
+			}
+		}
 		this.send(msg);
 	}
 
@@ -1265,6 +1273,10 @@ export class UniversalSession implements DispatchSession {
 		turnDiffs: UniversalConversation["turnDiffs"];
 		queue: UiState["queue"];
 		pendingQuestion: UiPendingQuestion | null;
+		pendingApproval: UiState["pendingApproval"];
+		pendingApprovals: UiState["pendingApprovals"];
+		actionSuggestions: UiState["actionSuggestions"];
+		plan: PlanState | null;
 		model: string;
 	} | null {
 		const activeTurn =
@@ -1278,6 +1290,10 @@ export class UniversalSession implements DispatchSession {
 			turnTiming: conv.turnTiming ?? null,
 			turnDiffs: conv.turnDiffs ?? [],
 			pendingQuestion: this.getPendingQuestionForConv(convId),
+			pendingApproval: this.getPendingApprovalForConv(convId),
+			pendingApprovals: this.getPendingApprovalsForConv(convId),
+			actionSuggestions: this.markerSvc.getActionSuggestions(convId) ?? null,
+			plan: this.convPlans.get(convId) ?? null,
 			model: activeTurn.model,
 			queue: {
 				steering: activeTurn.steeringQueue.map((q) => formatQueuedPromptDisplay(q.text, q.attachments)),
@@ -1453,8 +1469,8 @@ export class UniversalSession implements DispatchSession {
 			turnDiffs: peerLive ? (peerLive.turnDiffs ?? []) : (conv.turnDiffs ?? []),
 			pendingQuestion: peerLive ? (peerLive.pendingQuestion ?? null) : this.getPendingQuestionForConv(conv.id),
 			// 与原生 pi 引擎一致：把挂起审批写进快照，前端 snapshot 分支才能在其后重新收到弹窗
-			pendingApproval: this.getPendingApprovalForConv(conv.id),
-			pendingApprovals: this.getPendingApprovalsForConv(conv.id),
+			pendingApproval: peerLive ? (peerLive.pendingApproval ?? null) : this.getPendingApprovalForConv(conv.id),
+			pendingApprovals: peerLive ? (peerLive.pendingApprovals ?? []) : this.getPendingApprovalsForConv(conv.id),
 			isEphemeral: Boolean(conv.isEphemeral),
 			draft: this.sessionDrafts.get(conv.id) ?? null,
 			model: { id: curModel.id, name: curModel.name, provider: curModel.provider, vision: curModel.vision },
@@ -1482,8 +1498,10 @@ export class UniversalSession implements DispatchSession {
 			sandbox: this.sandboxes.getByCwd(this.cwd) ?? null,
 			worktree: this.worktreeInfo,
 			workspaceRoots: this.stateStore?.getWorkspaceRoots(this.clientId, this.cwd) ?? [],
-			actionSuggestions: this.markerSvc.getActionSuggestions(conv.id) ?? null,
-			plan: this.convPlans.get(conv.id) ?? null,
+			actionSuggestions: peerLive
+				? (peerLive.actionSuggestions ?? null)
+				: (this.markerSvc.getActionSuggestions(conv.id) ?? null),
+			plan: peerLive ? (peerLive.plan ?? null) : (this.convPlans.get(conv.id) ?? null),
 			subagentHandoffs: this.subagentHandoffs.length > 0 ? [...this.subagentHandoffs] : undefined,
 			piConfigured: true,
 			piAgentInstalled: true,
@@ -2694,7 +2712,9 @@ export class UniversalSession implements DispatchSession {
 						const onAbort = () => {
 							const id = `uq-${reqId}`;
 							if (this.pendingQuestions.delete(id)) {
-								this.send({ type: "question_retracted", id });
+								const retractedMsg: ServerMessage = { type: "question_retracted", id };
+								this.send(retractedMsg);
+								this.broadcastPeerDelta?.(this.cwd, conv.id, retractedMsg);
 								this.emitQuestionQueue();
 								void this.pushSessionsForCwd(this.cwd).catch(() => {});
 								this.notifyPeerViewers?.(this.cwd, conv.id);
@@ -4626,7 +4646,11 @@ export class UniversalSession implements DispatchSession {
 		}
 		this.pendingQuestions.delete(id);
 		void (entry.driver ?? this.driver).respondQuestion(entry.requestId, answers, cancelled, cancelReason);
-		this.send({ type: "question_retracted", id });
+		const retractedMsg: ServerMessage = { type: "question_retracted", id };
+		this.send(retractedMsg);
+		if (entry.pending.conversationId) {
+			this.broadcastPeerDelta?.(this.cwd, entry.pending.conversationId, retractedMsg);
+		}
 		this.emitQuestionQueue();
 		void this.pushSessionsForCwd(this.cwd).catch(() => {});
 		if (entry.pending.conversationId) {
@@ -4645,8 +4669,12 @@ export class UniversalSession implements DispatchSession {
 			this.pendingQuestions.delete(id);
 			removed = true;
 			void (entry.driver ?? this.driver).respondQuestion(entry.requestId, [], true, reason);
-			this.send({ type: "question_retracted", id });
-			if (entry.pending.conversationId) notifiedConvs.add(entry.pending.conversationId);
+			const retractedMsg: ServerMessage = { type: "question_retracted", id };
+			this.send(retractedMsg);
+			if (entry.pending.conversationId) {
+				this.broadcastPeerDelta?.(this.cwd, entry.pending.conversationId, retractedMsg);
+				notifiedConvs.add(entry.pending.conversationId);
+			}
 		}
 		if (removed) {
 			this.emitQuestionQueue();
@@ -8768,7 +8796,9 @@ export class UniversalSession implements DispatchSession {
 		}
 		const id = `uq-${requestId}`;
 		if (this.pendingQuestions.delete(id)) {
-			this.send({ type: "question_retracted", id });
+			const retractedMsg: ServerMessage = { type: "question_retracted", id };
+			this.send(retractedMsg);
+			this.broadcastPeerDelta?.(this.cwd, convId, retractedMsg);
 			this.emitQuestionQueue();
 			void this.pushSessionsForCwd(this.cwd).catch(() => {});
 			this.notifyPeerViewers?.(this.cwd, convId);

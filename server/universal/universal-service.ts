@@ -152,7 +152,11 @@ export class UniversalAgentService implements EngineService {
 						broadcastPeerDelta: (cwd, convId, msg) => this.broadcastPeerDelta(clientId, cwd, convId, msg),
 						listPeerBgTasks: () => this.listPeerBgTasks(clientId),
 						listSiblingEngineBgTasks: () => this.siblingBgTasksProvider?.() ?? [],
-						onBgTasksChanged: () => this.onBgTasksChanged?.(),
+						onBgTasksChanged: () => {
+							// 通知本引擎实例内其他客户端实时刷新后台任务列表（refreshBgTasks 只推本地，不反向触发此回调）
+							this.refreshBgTasks(clientId);
+							this.onBgTasksChanged?.();
+						},
 						onLocalConversations: (conversations) => this.onEngineConversations?.(clientId, conversations),
 						onDisposed: () => {
 							this.roomHubStore?.detachViewer(clientId);
@@ -765,10 +769,10 @@ export class UniversalAgentService implements EngineService {
 		return [...combined.values()];
 	}
 
-	/** 主动向本实例所有已连接客户端重推后台任务列表（由同族引擎任务变化触发） */
-	refreshBgTasks(): void {
-		for (const session of this.sessions.values()) {
-			if (session.isDisposed) continue;
+	/** 主动向本实例所有已连接客户端重推后台任务列表（可选排除已推送过的发起端） */
+	refreshBgTasks(excludeClientId?: string): void {
+		for (const [cid, session] of this.sessions.entries()) {
+			if ((excludeClientId && cid === excludeClientId) || session.isDisposed) continue;
 			session.refreshBgTasks();
 		}
 	}
