@@ -18,3 +18,11 @@ export {
 	type SettingsPresetNoticeLevel,
 	type SettingsPresetNoticeProfile,
 } from "./settings-preset-host.js";
+export {
+	WORKSPACE_FILES_SESSION_METHOD_NAMES,
+	WorkspaceFilesHost,
+	installWorkspaceFilesMethods,
+	type WorkspaceFilesHostOptions,
+	type WorkspaceFilesSessionApi,
+	type WorkspaceFilesSessionMethodName,
+} from "./workspace-files-host.js";

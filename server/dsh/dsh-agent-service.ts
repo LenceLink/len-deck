@@ -6,7 +6,13 @@ import { conversationRowKind } from "../conversation-rows.js";
 import type { AgentEngineCapabilities } from "../protocol.js";
 import { resolveQuickAskConversation } from "../domains/quick-ask.js";
 import { isDefaultTitle, SNAPSHOT_INTERVAL_MS } from "../domains/session-common.js";
-import { SettingsPresetHost, SnapshotSchedulerHost } from "../domains/session-core/index.js";
+import {
+	SettingsPresetHost,
+	SnapshotSchedulerHost,
+	WorkspaceFilesHost,
+	installWorkspaceFilesMethods,
+	type WorkspaceFilesSessionApi,
+} from "../domains/session-core/index.js";
 import {
 	dshSessionRoot,
 	resumeDshSdkSession,
@@ -53,7 +59,7 @@ import {
 	normalizeStoredEngineId,
 	RECENT_PROJECTS_MAX,
 } from "../client-state.js";
-import { FilesService, desktopDirWire } from "../files-service.js";
+import { desktopDirWire } from "../files-service.js";
 import { SandboxManager, isSameOrSubpath, evaluateSandboxJail } from "../sandbox-service.js";
 import { assertEngineWorkspaceSupported } from "../sandbox-engines.js";
 import { QuiesceRejectedError } from "../contracts/agent-contracts.js";
@@ -224,6 +230,8 @@ const PERMISSION_OFFERED = ["read-only", "workspace-write-never", "danger-full-a
 const DEFAULT_CONV_TITLE = "新对话";
 const DEFAULT_CONV_TITLE_EN = "New chat";
 
+/** 13 个文件/SCM 方法由 session-core 的 WorkspaceFilesHost 在原型上统一安装（见文件末尾）。 */
+export interface DshClientSession extends WorkspaceFilesSessionApi {}
 export class DshClientSession implements DispatchSession {
 	readonly clientId: string;
 	cwd: string;
@@ -311,7 +319,7 @@ export class DshClientSession implements DispatchSession {
 	cachedPromptSections: { name: string; text: string; chars: number }[] = [];
 	cachedPromptSourceDefaults: Record<string, string> = {};
 
-	private readonly files: FilesService;
+	private readonly files: WorkspaceFilesHost;
 	private readonly bg: BgTaskCoordinator;
 	readonly sandboxes: SandboxManager;
 	private bridgeCancellation = new AbortController();
@@ -369,7 +377,7 @@ export class DshClientSession implements DispatchSession {
 		try {
 			mkdirSync(this.sessionRoot, { recursive: true });
 		} catch {}
-		this.files = new FilesService({
+		this.files = new WorkspaceFilesHost({
 			emit: (msg) => this.emit(msg),
 			isDisposed: () => this.disposed,
 			getCwd: () => this.cwd,
@@ -3373,14 +3381,6 @@ export class DshClientSession implements DispatchSession {
 		await destroyWorkspaceSandbox(this.workspaceSandboxHost, path);
 	}
 
-	async listFiles(relPath?: string): Promise<void> {
-		await this.files.listFiles(relPath);
-	}
-
-	async searchFiles(query: string, reqId: number, scope?: string): Promise<void> {
-		await this.files.searchFiles(query, reqId, scope);
-	}
-
 	async searchSessions(query: string, reqId: number): Promise<void> {
 		const q = query.trim().toLowerCase();
 		if (!q) {
@@ -3461,54 +3461,6 @@ export class DshClientSession implements DispatchSession {
 		} catch {
 			this.emit({ type: "session_search_results", reqId, query, ok: false, results: [] });
 		}
-	}
-
-	async scmQuery(
-		kind: "status" | "history" | "filediff" | "commit",
-		reqId: number,
-		opts?: { path?: string; hash?: string },
-	): Promise<void> {
-		await this.files.scmQuery(kind, reqId, opts);
-	}
-
-	async openPath(rawPath: string): Promise<void> {
-		await this.files.openPath(rawPath);
-	}
-
-	async readFile(relPath: string): Promise<void> {
-		await this.files.readFile(relPath);
-	}
-
-	async writeFile(relPath: string, text: string): Promise<void> {
-		await this.files.writeFile(relPath, text);
-	}
-
-	async uploadFile(dirRel: string, name: string, data: string, uploadId?: string): Promise<void> {
-		await this.files.uploadFile(dirRel, name, data, uploadId);
-	}
-
-	async createEntry(dir: string, name: string, kind: "file" | "dir"): Promise<void> {
-		await this.files.createEntry(dir, name, kind);
-	}
-
-	async renameEntry(path: string, newName: string): Promise<void> {
-		await this.files.renameEntry(path, newName);
-	}
-
-	async deleteEntry(path: string): Promise<void> {
-		await this.files.deleteEntry(path);
-	}
-
-	async copyEntry(src: string, destDir: string, move?: boolean): Promise<void> {
-		await this.files.copyEntry(src, destDir, move);
-	}
-
-	async revealEntry(path: string): Promise<void> {
-		await this.files.revealEntry(path);
-	}
-
-	async openDefaultEntry(path: string): Promise<void> {
-		await this.files.openDefaultEntry(path);
 	}
 
 	async completePath(input: string): Promise<void> {
@@ -4964,6 +4916,9 @@ export class DshClientSession implements DispatchSession {
 		return [{ id: `${this.modelProvider}/${this.model}`, provider: this.modelProvider, vision: this.modelVision }];
 	}
 }
+
+// 13 个文件/SCM 方法统一由 session-core 的 WorkspaceFilesHost 安装到原型上。
+installWorkspaceFilesMethods(DshClientSession.prototype);
 
 export class DshAgentService implements EngineService {
 	private clients = new Map<string, DshClientSession>();

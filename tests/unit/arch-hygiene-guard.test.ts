@@ -28,6 +28,7 @@ const STRICT_NO_EMPTY_CATCH_FILES = [
 	"server/domains/session-core/index.ts",
 	"server/domains/session-core/snapshot-scheduler-host.ts",
 	"server/domains/session-core/settings-preset-host.ts",
+	"server/domains/session-core/workspace-files-host.ts",
 ];
 
 function walkTsFiles(dir: string, out: string[]): void {

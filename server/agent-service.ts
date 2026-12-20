@@ -78,7 +78,12 @@ import {
 	MAX_TURN_DIFF_CACHE,
 	SNAPSHOT_INTERVAL_MS,
 } from "./domains/session-common.js";
-import { SnapshotSchedulerHost } from "./domains/session-core/index.js";
+import {
+	SnapshotSchedulerHost,
+	WorkspaceFilesHost,
+	installWorkspaceFilesMethods,
+	type WorkspaceFilesSessionApi,
+} from "./domains/session-core/index.js";
 import type {
 	ElsewhereClientRow,
 	PreviewIdSeed,
@@ -710,6 +715,8 @@ import { resolveCwdTarget } from "./process-utils.js";
 export { processTreeKillPlan, resolveCwdTarget } from "./process-utils.js";
 
 import type { DispatchSession } from "./engine-service.js";
+/** 13 个文件/SCM 方法由 session-core 的 WorkspaceFilesHost 在原型上统一安装（见文件末尾）。 */
+export interface ClientSession extends WorkspaceFilesSessionApi {}
 export class ClientSession implements DispatchSession {
 	static mcpProjects: McpProjectRuntimeRegistry | null = null;
 	clientId: string;
@@ -871,7 +878,7 @@ export class ClientSession implements DispatchSession {
 		return (conv.bashKills ??= new Set<AbortController>());
 	}
 	private userTerminals!: TerminalManager;
-	private readonly files = new FilesService({
+	private readonly files = new WorkspaceFilesHost({
 		emit: (msg) => this.emit(msg),
 		isDisposed: () => this.disposed,
 		getCwd: () => this.cwd,
@@ -16450,14 +16457,6 @@ export class ClientSession implements DispatchSession {
 		});
 	}
 
-	async listFiles(relPath?: string): Promise<void> {
-		return this.files.listFiles(relPath);
-	}
-
-	async searchFiles(query: string, reqId: number, scope?: string): Promise<void> {
-		return this.files.searchFiles(query, reqId, scope);
-	}
-
 	private sessionSearchController?: AbortController;
 	async searchSessions(query: string, reqId: number): Promise<void> {
 		this.sessionSearchController?.abort();
@@ -16503,14 +16502,6 @@ export class ClientSession implements DispatchSession {
 		} finally {
 			if (this.sessionSearchController === controller) this.sessionSearchController = undefined;
 		}
-	}
-
-	async scmQuery(
-		kind: "status" | "history" | "filediff" | "commit",
-		reqId: number,
-		arg?: { path?: string; hash?: string },
-	): Promise<void> {
-		return this.files.scmQuery(kind, reqId, arg);
 	}
 
 	async scmGenCommitMessage(reqId: number, conv = this.conv, send = this.emit.bind(this)): Promise<void> {
@@ -16563,46 +16554,6 @@ export class ClientSession implements DispatchSession {
 			getActiveCwd: () => cwd,
 			getLang: () => this.getLang(),
 		});
-	}
-
-	async openPath(rawPath: string): Promise<void> {
-		return this.files.openPath(rawPath);
-	}
-
-	async readFile(relPath: string): Promise<void> {
-		return this.files.readFile(relPath);
-	}
-
-	async writeFile(relPath: string, text: string): Promise<void> {
-		return this.files.writeFile(relPath, text);
-	}
-
-	async uploadFile(relDir: string, name: string, data: string, uploadId?: string): Promise<void> {
-		return this.files.uploadFile(relDir, name, data, uploadId);
-	}
-
-	async createEntry(dir: string, name: string, kind: "file" | "dir"): Promise<void> {
-		return this.files.createEntry(dir, name, kind);
-	}
-
-	async renameEntry(path: string, newName: string): Promise<void> {
-		return this.files.renameEntry(path, newName);
-	}
-
-	async deleteEntry(path: string): Promise<void> {
-		return this.files.deleteEntry(path);
-	}
-
-	async copyEntry(src: string, destDir: string, move?: boolean): Promise<void> {
-		return this.files.copyEntry(src, destDir, move);
-	}
-
-	async revealEntry(path: string): Promise<void> {
-		return this.files.revealEntry(path);
-	}
-
-	async openDefaultEntry(path: string): Promise<void> {
-		return this.files.openDefaultEntry(path);
 	}
 
 	async makeDir(relPath: string, setAsCwd = false): Promise<void> {
@@ -17352,6 +17303,9 @@ export class ClientSession implements DispatchSession {
 		this.turnDiffsBySession.clear();
 	}
 }
+
+// 13 个文件/SCM 方法统一由 session-core 的 WorkspaceFilesHost 安装到原型上。
+installWorkspaceFilesMethods(ClientSession.prototype);
 
 import { checkPluginCwd, isPseudoClientId, isUnattendedClientId } from "./client-id-utils.js";
 export { checkPluginCwd, isPseudoClientId };

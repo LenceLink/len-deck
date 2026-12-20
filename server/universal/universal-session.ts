@@ -2,7 +2,13 @@ import { finishTurnTiming } from "../turn-timing.js";
 import { defaultHiddenEngines } from "../../shared/hidden-engines.js";
 import { isUniversalMessagesLastTurnCompleted } from "../domains/restart-resume.js";
 import { capEntries, MAX_MARKER_ORIGINS } from "../domains/session-common.js";
-import { SettingsPresetHost, SnapshotSchedulerHost } from "../domains/session-core/index.js";
+import {
+	SettingsPresetHost,
+	SnapshotSchedulerHost,
+	WorkspaceFilesHost,
+	installWorkspaceFilesMethods,
+	type WorkspaceFilesSessionApi,
+} from "../domains/session-core/index.js";
 import { getQuickAskAcpDriver } from "./drivers/agy-acp.js";
 import { buildIdleDriverPoolKey, checkoutIdleDriver, parkIdleDriver } from "./driver-pool.js";
 import { getEngineKeepCount } from "../domains/engine-idle-timeout.js";
@@ -53,7 +59,6 @@ import type {
 	WorktreeInfo,
 	SlashCommandInfo,
 } from "../protocol.js";
-import { FilesService } from "../files-service.js";
 import { uploadLimitBytes } from "../payload-limits.js";
 import { TerminalManager, loadCommands, makePersistentTerminalTools, saveCommandsFile } from "../terminals.js";
 import { createClientTerminalManager, pushTerminalHostSnapshot } from "../domains/terminal-host.js";
@@ -285,6 +290,8 @@ export { readTranscriptTailCached } from "./agy-bg-tasks.js";
  */
 const UNIVERSAL_SNAPSHOT_INTERVAL_MS = 350;
 
+/** 13 个文件/SCM 方法由 session-core 的 WorkspaceFilesHost 在原型上统一安装（见文件末尾）。 */
+export interface UniversalSession extends WorkspaceFilesSessionApi {}
 export class UniversalSession implements DispatchSession, UniversalPromptRunnerHost {
 	public cwd: string;
 	readonly clientId: string;
@@ -298,7 +305,7 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 	private worktreeInfo: WorktreeInfo | null = null;
 	readonly dataDir: string;
 
-	private readonly files: FilesService;
+	private readonly files: WorkspaceFilesHost;
 	private readonly terminals: TerminalManager;
 	private readonly bg: BgTaskCoordinator;
 	private readonly modelAdmin: ModelAdminService;
@@ -948,7 +955,7 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 			pushModels: async () => this.listModels(),
 		});
 
-		this.files = new FilesService({
+		this.files = new WorkspaceFilesHost({
 			emit: (msg) => this.send(msg),
 			isDisposed: () => this.disposed,
 			getCwd: () => this.cwd,
@@ -4856,62 +4863,6 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 		}
 	}
 
-	async listFiles(path?: string): Promise<void> {
-		await this.files.listFiles(path);
-	}
-
-	async searchFiles(query: string, reqId: number, scope?: string): Promise<void> {
-		await this.files.searchFiles(query, reqId, scope);
-	}
-
-	async readFile(path: string): Promise<void> {
-		await this.files.readFile(path);
-	}
-
-	async writeFile(path: string, text: string): Promise<void> {
-		await this.files.writeFile(path, text);
-	}
-
-	async uploadFile(dirPath: string, name: string, data: string, uploadId?: string): Promise<void> {
-		await this.files.uploadFile(dirPath, name, data, uploadId);
-	}
-
-	async createEntry(dir: string, name: string, kind: "file" | "dir"): Promise<void> {
-		await this.files.createEntry(dir, name, kind);
-	}
-
-	async renameEntry(path: string, newName: string): Promise<void> {
-		await this.files.renameEntry(path, newName);
-	}
-
-	async deleteEntry(path: string): Promise<void> {
-		await this.files.deleteEntry(path);
-	}
-
-	async copyEntry(src: string, destDir: string, move?: boolean): Promise<void> {
-		await this.files.copyEntry(src, destDir, move);
-	}
-
-	async revealEntry(path: string): Promise<void> {
-		await this.files.revealEntry(path);
-	}
-
-	async openDefaultEntry(path: string): Promise<void> {
-		await this.files.openDefaultEntry(path);
-	}
-
-	async openPath(path: string): Promise<void> {
-		await this.files.openPath(path);
-	}
-
-	async scmQuery(
-		kind: "status" | "history" | "filediff" | "commit",
-		reqId: number,
-		opts?: { path?: string; hash?: string },
-	): Promise<void> {
-		await this.files.scmQuery(kind, reqId, opts);
-	}
-
 	getTerminalManager(): TerminalManagerLike {
 		return this.terminals;
 	}
@@ -7239,3 +7190,6 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 		}
 	}
 }
+
+// 13 个文件/SCM 方法统一由 session-core 的 WorkspaceFilesHost 安装到原型上。
+installWorkspaceFilesMethods(UniversalSession.prototype);
