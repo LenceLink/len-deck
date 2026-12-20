@@ -91,8 +91,8 @@ const LEGACY_SERVER_LINE_BASELINE: Record<string, number> = {
 	"server/dsh/dsh-agent-service.ts": 5200,
 	"server/index.ts": 1180,
 	"server/agent-service-daemon.ts": 1487,
-	"server/plugins.ts": 5171,
-	"server/device-center/hub.ts": 4311,
+	"server/plugins.ts": 4100,
+	"server/device-center/hub.ts": 3400,
 };
 
 /** 存量超标 domain 文件行数基线（其余 domain 仍受 600 行上限约束） */

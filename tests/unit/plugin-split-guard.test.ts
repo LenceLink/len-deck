@@ -129,7 +129,7 @@ describe("plugin split guard", () => {
 			title: "t",
 			at: 1,
 			isStreaming: false,
-			messages: [{ role: "user", content: "hi" } as never],
+			messages: [{ id: "m1", role: "user", content: [{ type: "text", text: "hi" }] }],
 			streamingMessage: null,
 			stats: { totalMessages: 1, tokens: { input: 1, output: 2, total: 3 }, cost: 0 },
 		};
