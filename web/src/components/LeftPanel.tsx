@@ -3,16 +3,7 @@ import { memo, useEffect, useState, useCallback, useRef, useMemo, useLayoutEffec
 import { useFloatingPanel } from "../use-floating-panel";
 import { DEFAULT_HIDDEN_ENGINES } from "../../../shared/hidden-engines";
 import { useCollapsed } from "../use-collapsed";
-import { useSessionListRequests } from "../use-session-list-requests";
 import { loadProjectClickSwitch } from "../project-click-settings";
-import {
-	loadProjectOrder,
-	loadProjectOrderManual,
-	projectFirstSeen,
-	saveProjectOrder,
-	saveProjectOrderManual,
-	useProjectOrderManual,
-} from "../project-order-settings";
 import { DeviceGroupSection } from "./DeviceGroupSection";
 import { AgentBotsSection } from "./AgentBotsSection";
 
@@ -37,31 +28,22 @@ import {
 import { useT } from "../i18n";
 import { useAppField, useEngineCapabilities } from "../app-globals";
 import { useUnreadConversationKeys } from "../unread-conversations";
-import { applySashDrag } from "../panel-sash";
-import { type LpSectionKey, planLeftSections, sashPairs, withDeviceGroupSection } from "../left-sections";
-import { buildConversationRows, groupConversations, selectRowConvs, type ConvRowItem } from "../conv-groups";
-import {
-	compareConversationOrderKeys,
-	conversationOrder,
-	conversationOrderScope,
-	type ConversationOrderSortKey,
-	type ConversationOrderTarget,
-	useConversationOrderVersion,
-} from "../conversation-order";
+import { type LpSectionKey } from "../left-sections";
+import { buildConversationRows, selectRowConvs } from "../conv-groups";
+import { useConversationOrderVersion } from "../conversation-order";
 import { ProjectPicker } from "./ProjectPicker.js";
-import { createHostSlotEntry, type UiSlotEntry } from "../ui-slots";
+import { type UiSlotEntry } from "../ui-slots";
 import { LeftPanelInlineFileTree } from "./left-panel/LeftPanelInlineFileTree";
 import { LeftPanelHistoryRow } from "./left-panel/LeftPanelHistorySessions";
 
-import { LeftPanelRunningRow, type LeftPanelRunningRowProps } from "./left-panel/LeftPanelRunningRow";
+import type { LeftPanelRunningRowProps } from "./left-panel/LeftPanelRunningRow";
+import { LeftPanelProjectChildren } from "./left-panel/LeftPanelProjectChildren";
 import { LeftPanelSearchView, computeProjectViews } from "./left-panel/LeftPanelSearchView";
 import { buildProjectTreeModel } from "./left-panel/project-tree-model";
 import { LeftPanelPluginRunning, LeftPanelSectionHeader } from "./left-panel/LeftPanelPluginSections";
 import { makeDelButton } from "./left-panel/del-button";
 import type { HistoryRunningInfo, RowConv } from "./left-panel/left-panel-types";
-import { contextMenuItems, openContextMenu } from "../context-menu-state";
 import { HalfRingSpinner } from "./HalfRingSpinner";
-import { nativeCliRowState } from "../native-cli";
 import { focusComposer } from "../composer-bridge";
 import { SessionIdentityIndex, sessionLookupKeys } from "../session-identity";
 import {
@@ -162,15 +144,11 @@ import { useShowSubagents } from "../subagent-visibility";
 import {
 	formatModified,
 	isPinnedRowVisible,
-	isEditableTarget,
 	LS_COLLAPSE_PROJECTS,
 	LS_COLLAPSE_CONVS,
 	LS_COLLAPSE_SESSIONS,
 	useCollapsedSubagents,
 	usePluginSectionCollapse,
-	SESSION_ROWS_DEFAULT,
-	SESSION_ROWS_STEP,
-	SESSION_LIST_FIRST_PAGE,
 	LS_LP_SIZES,
 	type LpWeights,
 	DEFAULT_LP_WEIGHTS,
@@ -183,10 +161,16 @@ import {
 	makeSectionFlex,
 	buildSashMap,
 } from "./left-panel/left-panel-utils";
-import { focusTreeItem, projectNameOf } from "./left-panel/tree-nav";
+import { projectNameOf } from "./left-panel/tree-nav";
 import { handleLeftTreeKeyDown } from "./left-panel/tree-keydown";
-import { handleProjectMenuTrigger } from "./left-panel/tree-nav";
 import { useLeftPanelSessionMenu } from "./left-panel/useLeftPanelSessionMenu";
+import { runLeftPanelLayoutAnimation } from "./left-panel/layout-animation";
+import { useLeftPanelProjectExpand } from "./left-panel/useLeftPanelProjectExpand";
+import { useLeftPanelProjectList } from "./left-panel/useLeftPanelProjectList";
+import { useLeftPanelProjectMenu } from "./left-panel/useLeftPanelProjectMenu";
+import { useLeftPanelRename } from "./left-panel/useLeftPanelRename";
+import { useLeftPanelScrollSpacer } from "./left-panel/useLeftPanelScrollSpacer";
+import { useLeftPanelSectionLayout } from "./left-panel/useLeftPanelSectionLayout";
 export { isPinnedRowVisible };
 
 /**
@@ -369,70 +353,17 @@ export const LeftPanel = memo(function LeftPanel({
 	const [projectPickerInitialTab, setProjectPickerInitialTab] = useState<"local" | "remote" | undefined>(undefined);
 	const [confirmDel, setConfirmDel] = useState<string | null>(null);
 	const [confirmTakeover, setConfirmTakeover] = useState<string | null>(null);
-	const [renaming, setRenaming] = useState<string | null>(null);
-	const [renameDraft, setRenameDraft] = useState("");
-	const [renameOverrides, setRenameOverrides] = useState<Record<string, string>>({});
 	const [filterText, setFilterText] = useState("");
-	const renameActiveRef = useRef<string | null>(null);
-	renameActiveRef.current = renaming;
-	const cancelRename = () => {
-		renameActiveRef.current = null;
-		setRenaming(null);
-	};
-	/** 重命名输入框聚焦时默认全选当前名称，便于直接覆盖输入 */
-	const selectRenameInput = (e: React.FocusEvent<HTMLInputElement>) => {
-		const el = e.currentTarget;
-		el.select();
-		requestAnimationFrame(() => {
-			if (document.activeElement === el) el.select();
-		});
-	};
-	const commitRename = (
-		rowKey: string,
-		msg: { type: "rename_session"; path: string } | { type: "rename_conversation"; id: string },
-		overrideKey: string,
-		currentTitle: string,
-	) => {
-		if (renameActiveRef.current !== rowKey) return;
-		renameActiveRef.current = null;
-		setRenaming(null);
-		const name = renameDraft.trim();
-		if (!name || name === currentTitle) return;
-		panelSend({ ...msg, name });
-		setRenameOverrides((prev) => ({ ...prev, [overrideKey]: name }));
-		setTimeout(() => {
-			setRenameOverrides((prev) => {
-				if (prev[overrideKey] !== name) return prev;
-				const next = { ...prev };
-				delete next[overrideKey];
-				return next;
-			});
-		}, 10_000);
-	};
-	useEffect(() => {
-		setRenameOverrides((prev) => {
-			const keys = Object.keys(prev);
-			if (keys.length === 0) return prev;
-			const next = { ...prev };
-			let changed = false;
-			const sessionName = (path: string): string | undefined => {
-				const hit =
-					sessions.find((s) => s.path === path) ??
-					Object.values(projectSessions ?? {})
-						.flat()
-						.find((s) => s.path === path);
-				return hit?.name;
-			};
-			for (const k of keys) {
-				const conv = conversations.find((c) => c.id === k);
-				if ((conv && conv.title === prev[k]) || sessionName(k) === prev[k]) {
-					delete next[k];
-					changed = true;
-				}
-			}
-			return changed ? next : prev;
-		});
-	}, [sessions, projectSessions, conversations]);
+	const {
+		renaming,
+		setRenaming,
+		renameDraft,
+		setRenameDraft,
+		renameOverrides,
+		cancelRename,
+		selectRenameInput,
+		commitRename,
+	} = useLeftPanelRename({ sessions, projectSessions, conversations, panelSend });
 	const [collapseProjects, toggleProjects] = useCollapsed(LS_COLLAPSE_PROJECTS, false);
 	const [collapseConvs] = useCollapsed(LS_COLLAPSE_CONVS, false);
 	const [collapseSessions] = useCollapsed(LS_COLLAPSE_SESSIONS, false);
@@ -458,360 +389,47 @@ export const LeftPanel = memo(function LeftPanel({
 		align: "right",
 	});
 	const sessionPositionsRef = useRef<Map<string, { top: number; isRunning: boolean }>>(new Map());
-	const projectScrollRef = useRef<HTMLDivElement | null>(null);
-	const projectScrollSpacerRef = useRef<HTMLDivElement | null>(null);
-	const projectScrollSettleTimerRef = useRef<number | null>(null);
-	const filterTextRef = useRef(filterText);
-	filterTextRef.current = filterText;
 	const everExpandedRef = useRef<Set<string>>(new Set());
+	const {
+		projectScrollRef,
+		projectScrollSpacerRef,
+		settleProjectScrollSpacer,
+		holdProjectScrollTopOnShrink,
+		measureProjectChildrenHeight,
+		handleProjectScroll,
+	} = useLeftPanelScrollSpacer({ filterText });
 
-	/** 项目列表底部垫片收敛：按当前视口顶部位置把垫片收窄到恰好够用，避免收起动画后残留多余空白 */
-	const settleProjectScrollSpacer = useCallback(() => {
-		if (projectScrollSettleTimerRef.current !== null) {
-			window.clearTimeout(projectScrollSettleTimerRef.current);
-		}
-		projectScrollSettleTimerRef.current = window.setTimeout(() => {
-			projectScrollSettleTimerRef.current = null;
-			const c = projectScrollRef.current;
-			const sp = projectScrollSpacerRef.current;
-			if (!c || !sp) return;
-			// 过滤态下不垫高，避免列表变短时残留大段空白
-			if (filterTextRef.current.trim()) {
-				sp.style.height = "";
-				return;
-			}
-			const natural = c.scrollHeight - sp.offsetHeight;
-			const needed = Math.max(0, c.scrollTop + c.clientHeight - natural);
-			sp.style.height = needed > 0 ? `${Math.ceil(needed)}px` : "";
-		}, 300);
-	}, []);
-
-	/**
-	 * 收起内容会缩短列表高度，若当前接近底部，浏览器会逐帧把 scrollTop 钳位到新的 maxScroll，
-	 * 导致视口顶部突然跳回上方。收起前先按即将隐藏的高度在底部补出等量垫片，
-	 * 让折叠动画全程 maxScroll 不低于当前 scrollTop，视口顶部保持不动；动画结束后由 settle 收敛垫片。
-	 */
-	const holdProjectScrollTopOnShrink = useCallback((delta: number) => {
-		const c = projectScrollRef.current;
-		const sp = projectScrollSpacerRef.current;
-		if (!c || !sp || delta <= 0) return;
-		const natural = c.scrollHeight - sp.offsetHeight;
-		const needed = Math.max(0, c.scrollTop + c.clientHeight - (natural - delta));
-		if (needed > sp.offsetHeight) {
-			sp.style.height = `${Math.ceil(needed)}px`;
-		}
-	}, []);
-
-	/** 测量指定项目即将隐藏的子列表高度（含上下外边距），用于收起前垫高 */
-	const measureProjectChildrenHeight = useCallback((projectPath: string): number => {
-		const c = projectScrollRef.current;
-		if (!c) return 0;
-		const target = normalizeSessionPathKey(projectPath);
-		const heads = c.querySelectorAll<HTMLElement>(".lp-project-header-item[data-project-path]");
-		for (const head of heads) {
-			if (normalizeSessionPathKey(head.getAttribute("data-project-path") ?? "") !== target) continue;
-			const children = head.closest(".lp-project-node")?.querySelector<HTMLElement>(".lp-project-tree-children");
-			if (!children) return 0;
-			const style = getComputedStyle(children);
-			return (
-				children.getBoundingClientRect().height +
-				(parseFloat(style.marginTop) || 0) +
-				(parseFloat(style.marginBottom) || 0)
-			);
-		}
-		return 0;
-	}, []);
-
-	useEffect(
-		() => () => {
-			if (projectScrollSettleTimerRef.current !== null) {
-				window.clearTimeout(projectScrollSettleTimerRef.current);
-				projectScrollSettleTimerRef.current = null;
-			}
-		},
-		[],
-	);
-
-	/** 滚动时同步收敛底部垫片：用户向上滚时及时去掉多余可滚空白，且始终不钳位当前 scrollTop */
-	const handleProjectScroll = useCallback(() => {
-		const c = projectScrollRef.current;
-		const sp = projectScrollSpacerRef.current;
-		if (!c || !sp || !sp.offsetHeight) return;
-		const natural = c.scrollHeight - sp.offsetHeight;
-		const needed = Math.max(0, c.scrollTop + c.clientHeight - natural);
-		const next = needed > 0 ? Math.ceil(needed) : 0;
-		if (next !== sp.offsetHeight) {
-			sp.style.height = next > 0 ? `${next}px` : "";
-		}
-	}, []);
-
-	// 记录本会话中用户显式移出的项目归一化键，防止 conversations/elsewhere 在后端未清理完前将其回填回项目列表
-	const [dismissedProjectKeys, setDismissedProjectKeys] = useState<Set<string>>(() => new Set());
-	const prevServerProjectKeysRef = useRef<Set<string>>(new Set());
-	const markProjectDismissed = useCallback((projectPath: string) => {
-		const norm = normalizeSessionPathKey(projectPath);
-		if (!norm) return;
-		setDismissedProjectKeys((prev) => {
-			if (prev.has(norm)) return prev;
-			const next = new Set(prev);
-			next.add(norm);
-			return next;
-		});
-	}, []);
-	useEffect(() => {
-		const serverKeys = new Set(projects.map((p) => normalizeSessionPathKey(p.path)));
-		const prevKeys = prevServerProjectKeysRef.current;
-		prevServerProjectKeysRef.current = serverKeys;
-		// 仅当服务端新推回的列表里「重新出现」了之前已不在列表中的项目，才解除本地移出标记；
-		// 避免点击移出瞬间旧 projects 尚未刷新就把刚加上的 dismissedProjectKeys 立即清掉。
-		setDismissedProjectKeys((prev) => {
-			if (prev.size === 0) return prev;
-			let changed = false;
-			const next = new Set<string>();
-			for (const k of prev) {
-				const reopened = serverKeys.has(k) && !prevKeys.has(k);
-				if (reopened) {
-					changed = true;
-				} else {
-					next.add(k);
-				}
-			}
-			return changed ? next : prev;
-		});
-	}, [projects]);
-
-	const deduplicatedProjects = useMemo(() => {
-		const seen = new Set<string>();
-		const list: ProjectSummary[] = [];
-		for (const p of projects) {
-			const normP = normalizeSessionPathKey(p.path);
-			if (seen.has(normP) || dismissedProjectKeys.has(normP)) continue;
-			seen.add(normP);
-			list.push(p);
-		}
-		// 不再把「当前 cwd」无条件当项目显示：项目列表只认服务端 remember 登记过的项目。
-		// 仍保留有真实对话（conversations / elsewhere）的目录补位，避免历史会话行找不到归属而凭空消失。
-		for (const group of groupConversations(conversations, currentCwd, activeConversationId)) {
-			if (!group.cwd) continue;
-			const normC = normalizeSessionPathKey(group.cwd);
-			if (!seen.has(normC) && !dismissedProjectKeys.has(normC)) {
-				seen.add(normC);
-				list.push({ path: group.cwd, lastUsed: 0 });
-			}
-		}
-		for (const e of elsewhere) {
-			if (!e.cwd) continue;
-			const normC = normalizeSessionPathKey(e.cwd);
-			if (!seen.has(normC) && !dismissedProjectKeys.has(normC)) {
-				seen.add(normC);
-				list.push({ path: e.cwd, lastUsed: 0 });
-			}
-		}
-		return list;
-	}, [projects, currentCwd, conversations, elsewhere, activeConversationId, dismissedProjectKeys]);
-
-	const projectOrderManual = useProjectOrderManual();
-	const [projectOrderVersion, setProjectOrderVersion] = useState(0);
-
-	/**
-	 * 项目排序两条路径：
-	 * - 手动模式：只认持久化的拖拽/添加顺序，新出现的项目置顶。
-	 * - 自动模式：按最近真实对话时间（`lastUsed`）降序；从没对话过的项目用「本浏览器首次出现时间」，
-	 *   所以新添加的项目同样在最上方，而查看/切换项目不会改变它们的时间（服务端不再在切项目时刷 lastUsed）。
-	 */
-	const stableProjects = useMemo(() => {
-		const keyOf = (p: ProjectSummary) => normalizeSessionPathKey(p.path);
-		const firstSeen = projectFirstSeen(deduplicatedProjects.map(keyOf));
-		const sortKey = (p: ProjectSummary) => {
-			return p.lastUsed > 0 ? p.lastUsed : (firstSeen.get(keyOf(p)) ?? 0);
-		};
-		let ordered: ProjectSummary[];
-		if (projectOrderManual) {
-			const byKey = new Map(deduplicatedProjects.map((p) => [keyOf(p), p]));
-			const known: ProjectSummary[] = [];
-			for (const key of loadProjectOrder()) {
-				const project = byKey.get(key);
-				if (!project) continue;
-				known.push(project);
-				byKey.delete(key);
-			}
-			// 新出现的项目置顶，其余保持用户排列
-			ordered = [...byKey.values(), ...known];
-		} else {
-			ordered = [...deduplicatedProjects].sort((a, b) => sortKey(b) - sortKey(a) || keyOf(a).localeCompare(keyOf(b)));
-		}
-		// 镜像当前顺序：切到手动模式时沿用眼前看到的排列，不会突然重排
-		saveProjectOrder(ordered.map(keyOf));
-		return ordered;
-		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [deduplicatedProjects, projectOrderManual, projectOrderVersion]);
-
-	const moveProject = useCallback(
-		(fromPath: string, toPath: string, after: boolean) => {
-			const from = normalizeSessionPathKey(fromPath);
-			const to = normalizeSessionPathKey(toPath);
-			if (from === to) return;
-			const keys = stableProjects.map((p) => normalizeSessionPathKey(p.path)).filter((k) => k !== from);
-			const idx = keys.indexOf(to);
-			if (idx < 0) return;
-			keys.splice(after ? idx + 1 : idx, 0, from);
-			saveProjectOrder(keys);
-			// 手动拖过就算要自己排：切到手动模式，别让下一次对话把顺序抢回去
-			if (!loadProjectOrderManual()) saveProjectOrderManual(true);
-			setProjectOrderVersion((v) => v + 1);
-		},
-		[stableProjects],
-	);
-	const [dragProject, setDragProject] = useState<string | null>(null);
-	const [dropHint, setDropHint] = useState<{ path: string; after: boolean } | null>(null);
-
+	const { stableProjects, moveProject, dragProject, setDragProject, dropHint, setDropHint, markProjectDismissed } =
+		useLeftPanelProjectList({ projects, conversations, elsewhere, currentCwd, activeConversationId });
 	const effectiveProjects = stableProjects;
 
-	// 本地有没有「上次的展开/收起记录」：有就按记录恢复（刷新不该自己弹开），
-	// 没有就是首次使用（当前项目要展开）。这个判断必须在挂载时定下来 ——
-	// `cwd` 来自 websocket 快照，挂载那一刻通常还没到，不能拿它当判据。
-	const persistedExpandedRef = useRef<Set<string> | null>(null);
-	const [expandedProjects, setExpandedProjects] = useState<Set<string>>(() => {
-		try {
-			const raw = localStorage.getItem("pi-web-ui:lp-expanded-projects");
-			if (raw) {
-				const arr = JSON.parse(raw);
-				if (Array.isArray(arr)) {
-					persistedExpandedRef.current = new Set<string>(arr);
-					return persistedExpandedRef.current;
-				}
-			}
-		} catch {}
-		return new Set<string>();
-	});
-
-	useEffect(() => {
-		try {
-			localStorage.setItem("pi-web-ui:lp-expanded-projects", JSON.stringify([...expandedProjects]));
-		} catch {}
-	}, [expandedProjects]);
-
-	// 只记在内存里：刷新页面回到 SESSION_ROWS_DEFAULT，不会把上次展开到的大条数带回来。
-	const [projectVisibleCounts, setProjectVisibleCounts] = useState<Record<string, number>>({});
-	const serverListLimit = useCallback(
-		(projectPath: string): number => {
-			const visible = projectVisibleCounts[normalizeSessionPathKey(projectPath)] ?? SESSION_ROWS_DEFAULT;
-			// 已经展开到很多条的项目重挂载时一次要够，别让列表缩回去。
-			return Math.max(SESSION_LIST_FIRST_PAGE, visible + SESSION_ROWS_STEP);
-		},
-		[projectVisibleCounts],
-	);
 	const {
-		request: requestSessions,
-		pending: loadingProjects,
-		failed: failedProjects,
-	} = useSessionListRequests({
-		send: panelSend,
+		expandedProjects,
+		setExpandedProjects,
+		projectVisibleCounts,
+		setProjectVisibleCounts,
+		serverListLimit,
+		requestSessions,
+		loadingProjects,
+		failedProjects,
+		loadingMore,
+		setLoadingMoreProjects,
+		toggleProjectExpand,
+		initialRequestedRef,
+	} = useLeftPanelProjectExpand({
+		panelSend,
 		ready,
 		status,
 		engine,
 		connectionEpoch,
-		cwd: currentCwd,
+		currentCwd,
 		sessions,
 		projectSessions,
+		effectiveProjects,
+		holdProjectScrollTopOnShrink,
+		measureProjectChildrenHeight,
+		settleProjectScrollSpacer,
 	});
-	// 仅记录用户主动点击“显示更多”触发的分页请求，避免打开侧栏后台静默刷新时把按钮闪成“正在读取会话…”
-	const [loadingMoreProjects, setLoadingMoreProjects] = useState<Set<string>>(() => new Set());
-	useEffect(() => {
-		setLoadingMoreProjects((prev) => {
-			if (prev.size === 0) return prev;
-			let changed = false;
-			const next = new Set<string>();
-			for (const key of prev) {
-				if (loadingProjects.has(key)) next.add(key);
-				else changed = true;
-			}
-			return changed ? next : prev;
-		});
-	}, [loadingProjects]);
-	const loadingMore = loadingMoreProjects;
-
-	const expandedSeededRef = useRef(false);
-	useEffect(() => {
-		const normCur = normalizeSessionPathKey(currentCwd);
-		if (normCur) {
-			// 首个拿到的 cwd：刷新场景保留用户收起的状态（有记录就不动），
-			// 首次使用（没有记录）要展开当前项目；之后再切项目一律自动展开。
-			if (!expandedSeededRef.current) {
-				expandedSeededRef.current = true;
-				if (persistedExpandedRef.current) return;
-			}
-			setExpandedProjects((prev) => {
-				if (prev.has(normCur)) return prev;
-				const next = new Set(prev);
-				next.add(normCur);
-				return next;
-			});
-		}
-	}, [currentCwd]);
-
-	const initialRequestedRef = useRef<Set<string>>(new Set());
-	const requestedEngine = useRef(engine);
-	const requestedEpoch = useRef(connectionEpoch ?? 0);
-	useEffect(() => {
-		if (requestedEngine.current !== engine) initialRequestedRef.current.clear();
-		requestedEngine.current = engine;
-		// 重连（服务重启 / 掉线）后清空已请求记忆，展开中的项目自动重发 list_sessions（#1041）。
-		if (requestedEpoch.current !== (connectionEpoch ?? 0)) {
-			requestedEpoch.current = connectionEpoch ?? 0;
-			initialRequestedRef.current.clear();
-		}
-	}, [engine, connectionEpoch]);
-	const toggleProjectExpand = useCallback(
-		(projectPath: string) => {
-			const normP = normalizeSessionPathKey(projectPath);
-			const willExpand = !expandedProjects.has(normP);
-			if (!willExpand) {
-				holdProjectScrollTopOnShrink(measureProjectChildrenHeight(projectPath));
-			}
-			setExpandedProjects((prev) => {
-				const next = new Set(prev);
-				if (willExpand) next.add(normP);
-				else next.delete(normP);
-				return next;
-			});
-			if (willExpand) {
-				const limit = serverListLimit(projectPath);
-				if (requestSessions({ type: "list_sessions", path: projectPath, limit })) {
-					initialRequestedRef.current.add(normP);
-				}
-			}
-			settleProjectScrollSpacer();
-		},
-		[
-			requestSessions,
-			expandedProjects,
-			serverListLimit,
-			holdProjectScrollTopOnShrink,
-			measureProjectChildrenHeight,
-			settleProjectScrollSpacer,
-		],
-	);
-
-	useEffect(() => {
-		if (!ready || status !== "open") {
-			initialRequestedRef.current.clear();
-			return;
-		}
-		if (effectiveProjects.length === 0) return;
-		const curNorm = normalizeSessionPathKey(currentCwd);
-		for (const p of effectiveProjects) {
-			const pNorm = normalizeSessionPathKey(p.path);
-			if (pNorm === curNorm) continue;
-			if (expandedProjects.has(pNorm) && !initialRequestedRef.current.has(pNorm)) {
-				const limit = serverListLimit(p.path);
-				const sent = requestSessions({ type: "list_sessions", path: p.path, limit });
-				if (sent) {
-					initialRequestedRef.current.add(pNorm);
-				}
-			}
-		}
-	}, [effectiveProjects, expandedProjects, currentCwd, requestSessions, serverListLimit, ready, status, engine]);
 
 	const finishedSubagentCount = useCallback(
 		(list: ConversationSummary[], scopeId?: string): number =>
@@ -1082,147 +700,42 @@ export const LeftPanel = memo(function LeftPanel({
 	);
 
 	useLayoutEffect(() => {
-		const container = projectScrollRef.current;
-		if (!container) return;
-
-		const rows = container.querySelectorAll<HTMLElement>(".lp-row[data-session-key]");
-		const currentPositions = new Map<string, { top: number; isRunning: boolean; el: HTMLElement }>();
-		const prevPositions = sessionPositionsRef.current;
-
-		rows.forEach((row) => {
-			const key = row.getAttribute("data-session-key");
-			if (!key) return;
-			const isRunning = !row.closest(".lp-history-collapsible");
-			const rect = row.getBoundingClientRect();
-			currentPositions.set(key, { top: rect.top, isRunning, el: row });
-		});
-
-		let promotedKey: string | null = null;
-		let promotedDeltaY = 0;
-
-		for (const [key, curr] of currentPositions.entries()) {
-			const prev = prevPositions.get(key);
-			if (prev && !prev.isRunning && curr.isRunning) {
-				const deltaY = prev.top - curr.top;
-				if (deltaY > 4) {
-					promotedKey = key;
-					promotedDeltaY = deltaY;
-					break;
-				}
-			}
-		}
-
-		if (promotedKey) {
-			const target = currentPositions.get(promotedKey);
-			if (target) {
-				const el = target.el;
-				el.style.transform = `translateY(${promotedDeltaY}px)`;
-				el.style.transition = "none";
-				el.style.zIndex = "10";
-				el.style.willChange = "transform";
-				el.classList.add("session-row-promoting");
-
-				void el.offsetHeight;
-
-				requestAnimationFrame(() => {
-					el.style.transition = "transform 0.38s cubic-bezier(0.16, 1, 0.3, 1)";
-					el.style.transform = "translateY(0)";
-
-					const onEnd = () => {
-						el.style.transform = "";
-						el.style.transition = "";
-						el.style.zIndex = "";
-						el.style.willChange = "";
-						el.classList.remove("session-row-promoting");
-						el.removeEventListener("transitionend", onEnd);
-					};
-					el.addEventListener("transitionend", onEnd, { once: true });
-					setTimeout(onEnd, 420);
-				});
-			}
-
-			for (const [key, curr] of currentPositions.entries()) {
-				if (key === promotedKey) continue;
-				const prev = prevPositions.get(key);
-				if (prev && !prev.isRunning && !curr.isRunning) {
-					const deltaY = prev.top - curr.top;
-					if (deltaY > 4 && deltaY < 80) {
-						const el = curr.el;
-						el.style.transform = `translateY(${deltaY}px)`;
-						el.style.transition = "none";
-						void el.offsetHeight;
-						requestAnimationFrame(() => {
-							el.style.transition = "transform 0.32s cubic-bezier(0.16, 1, 0.3, 1)";
-							el.style.transform = "translateY(0)";
-							const onEnd = () => {
-								el.style.transform = "";
-								el.style.transition = "";
-							};
-							el.addEventListener("transitionend", onEnd, { once: true });
-							setTimeout(onEnd, 360);
-						});
-					}
-				} else if (prev && prev.isRunning && curr.isRunning) {
-					const deltaY = prev.top - curr.top;
-					if (Math.abs(deltaY) > 4 && Math.abs(deltaY) < 120) {
-						const el = curr.el;
-						el.style.transform = `translateY(${deltaY}px)`;
-						el.style.transition = "none";
-						void el.offsetHeight;
-						requestAnimationFrame(() => {
-							el.style.transition = "transform 0.32s cubic-bezier(0.16, 1, 0.3, 1)";
-							el.style.transform = "translateY(0)";
-							const onEnd = () => {
-								el.style.transform = "";
-								el.style.transition = "";
-							};
-							el.addEventListener("transitionend", onEnd, { once: true });
-							setTimeout(onEnd, 360);
-						});
-					}
-				}
-			}
-		}
-
-		const nextMap = new Map<string, { top: number; isRunning: boolean }>();
-		for (const [key, val] of currentPositions.entries()) {
-			nextMap.set(key, { top: val.top, isRunning: val.isRunning });
-		}
-		sessionPositionsRef.current = nextMap;
+		sessionPositionsRef.current = runLeftPanelLayoutAnimation(projectScrollRef.current, sessionPositionsRef.current);
 		// 列表布局变化（显示更多/展开等）后收敛底部垫片，避免残留空白
 		settleProjectScrollSpacer();
 		// 只由行序签名驱动：快照高频推送但行没动时不再重复测量
 	}, [leftLayoutSignature, settleProjectScrollSpacer]);
 
-	const sectionPlan = withDeviceGroupSection(planLeftSections(uiSections));
-	const shownPlan = sectionPlan.filter((p) => p.shown);
-	const hasGroupsSection = shownPlan.some((p) => p.key === "groups");
-
-	// 智能体 / 群组块住在「项目」分区里（三者都是可点开的对象），只有项目分区被 uiSections
-	// 隐藏时，群组才退回成一个可拖动分区自己站住。
-	const effectivePlan = useMemo(
-		() =>
-			shownPlan.filter((p) => {
-				if (p.key === "convs" || p.key === "sessions") return false;
-				if (p.key === "groups" && shownPlan.some((x) => x.key === "projects")) return false;
-				return true;
-			}),
-		[shownPlan],
-	);
-
-	const collapsedOf = useCallback(
-		(k: LpSectionKey): boolean =>
-			k === "projects"
-				? collapseProjects
-				: k === "convs"
-					? collapseConvs
-					: k === "sessions"
-						? collapseSessions
-						: k === "groups"
-							? collapseGroups
-							: pluginCollapsed.has(k),
-		[collapseProjects, collapseConvs, collapseSessions, collapseGroups, pluginCollapsed],
-	);
+	const {
+		shownPlan,
+		hasGroupsSection,
+		effectivePlan,
+		collapsedOf,
+		flexKeys,
+		createSashHandler,
+		refreshExpandedProjects,
+	} = useLeftPanelSectionLayout({
+		uiSections,
+		collapseProjects,
+		collapseConvs,
+		collapseSessions,
+		collapseGroups,
+		pluginCollapsed,
+		weights,
+		setWeights,
+		panelRef,
+		ready,
+		status,
+		active,
+		cwd,
+		currentCwd,
+		panelSend,
+		serverListLimit,
+		effectiveProjects,
+		expandedProjects,
+		initialRequestedRef,
+		requestSessions,
+	});
 
 	const pluginItemCount = (uiPluginRunning ?? []).reduce((n, g) => n + g.items.length, 0);
 	const runningCount = runningAll.length + pluginItemCount;
@@ -1233,10 +746,6 @@ export const LeftPanel = memo(function LeftPanel({
 		}
 	}, [runningCount, convTab]);
 
-	const flexKeys = useMemo(
-		() => effectivePlan.filter((p) => p.key !== "convs" && p.key !== "sessions").map((p) => p.key),
-		[effectivePlan],
-	);
 	const runningRowEntries = useMemo(
 		() => [...(uiLeftSessions ?? []), ...(uiLeftRunning ?? [])],
 		[uiLeftSessions, uiLeftRunning],
@@ -1245,106 +754,6 @@ export const LeftPanel = memo(function LeftPanel({
 		() => [...(uiLeftSessions ?? []), ...(uiLeftHistory ?? [])],
 		[uiLeftSessions, uiLeftHistory],
 	);
-
-	const createSashHandler = useCallback(
-		(aboveKey: LpSectionKey, belowKey: LpSectionKey) => (e: React.PointerEvent<HTMLDivElement>) => {
-			e.preventDefault();
-			const target = e.currentTarget;
-			const startY = e.clientY;
-			const start = { ...weights };
-			const panel = panelRef.current;
-			if (!panel) return;
-			const collapsedCount = flexKeys.filter((k) => collapsedOf(k)).length;
-			const expandedKeys = flexKeys.filter((k) => !collapsedOf(k));
-			const totalWeight = expandedKeys.reduce((sum, k) => sum + (start[k] ?? 1), 0) || 1;
-			const available = Math.max(120, panel.clientHeight - collapsedCount * LP_COLLAPSED_HEADER_PX);
-			target.classList.add("dragging");
-			document.body.classList.add("lp-resizing");
-			const onMove = (ev: PointerEvent) => {
-				const { above, below } = applySashDrag({
-					start: { above: start[aboveKey] ?? 1, below: start[belowKey] ?? 1 },
-					deltaPx: ev.clientY - startY,
-					availablePx: available,
-					totalWeight,
-					minAbovePx: LP_MIN_SECTION_PX,
-					minBelowPx: LP_MIN_SECTION_PX,
-				});
-				setWeights((prev) => ({ ...prev, [aboveKey]: above, [belowKey]: below }));
-			};
-			const onUp = () => {
-				window.removeEventListener("pointermove", onMove);
-				window.removeEventListener("pointerup", onUp);
-				window.removeEventListener("pointercancel", onUp);
-				target.classList.remove("dragging");
-				document.body.classList.remove("lp-resizing");
-			};
-			window.addEventListener("pointermove", onMove);
-			window.addEventListener("pointerup", onUp);
-			window.addEventListener("pointercancel", onUp);
-		},
-		[weights, flexKeys, collapsedOf],
-	);
-
-	// 刷新项目列表及所有已展开项目的会话列表
-	const refreshExpandedProjects = useCallback(
-		(opts?: { force?: boolean }) => {
-			if (!ready || status !== "open") return;
-			panelSend({ type: "list_projects" });
-			const curNorm = normalizeSessionPathKey(currentCwd);
-			if (cwd) {
-				if (opts?.force) conversationOrder.refreshScope(conversationOrderScope("all", cwd));
-				panelSend({
-					type: "list_sessions",
-					path: cwd,
-					limit: serverListLimit(cwd),
-					...(opts?.force ? { force: true } : {}),
-				});
-			}
-			for (const p of effectiveProjects) {
-				const pNorm = normalizeSessionPathKey(p.path);
-				if (pNorm === curNorm) continue;
-				if (expandedProjects.has(pNorm) && (opts?.force || initialRequestedRef.current.has(pNorm))) {
-					if (opts?.force) conversationOrder.refreshScope(conversationOrderScope("all", p.path));
-					const limit = serverListLimit(p.path);
-					if (
-						requestSessions({ type: "list_sessions", path: p.path, limit, ...(opts?.force ? { force: true } : {}) })
-					) {
-						initialRequestedRef.current.add(pNorm);
-					}
-				}
-			}
-		},
-		[ready, status, panelSend, currentCwd, cwd, serverListLimit, effectiveProjects, expandedProjects, requestSessions],
-	);
-
-	// 自动刷新冷却：避免移动端反复左滑打开抽屉时每次都全量重拉 list_sessions
-	const lastAutoRefreshRef = useRef<{ cwd: string; send: unknown; at: number } | null>(null);
-	const AUTO_REFRESH_COOLDOWN_MS = 15_000;
-
-	const refreshExpandedProjectsRef = useRef(refreshExpandedProjects);
-	refreshExpandedProjectsRef.current = refreshExpandedProjects;
-
-	useEffect(() => {
-		if (!active || !ready || status !== "open") return;
-		if (!cwd) return;
-		const runAutoRefresh = () => {
-			const now = Date.now();
-			const prev = lastAutoRefreshRef.current;
-			if (prev && prev.cwd === cwd && prev.send === panelSend && now - prev.at < AUTO_REFRESH_COOLDOWN_MS) {
-				return;
-			}
-			lastAutoRefreshRef.current = { cwd, send: panelSend, at: now };
-			refreshExpandedProjectsRef.current();
-		};
-		runAutoRefresh();
-		if (typeof document === "undefined") return;
-		const onVisible = () => {
-			if (document.visibilityState === "visible") runAutoRefresh();
-		};
-		document.addEventListener("visibilitychange", onVisible);
-		return () => document.removeEventListener("visibilitychange", onVisible);
-		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [active, ready, status, cwd, panelSend]);
 
 	const displayName = (s: SessionSummary): string => {
 		const title = s.displayName || s.name || s.firstMessage?.trim();
@@ -1355,17 +764,25 @@ export const LeftPanel = memo(function LeftPanel({
 	const projectName = projectNameOf;
 	const handleTreeKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) =>
 		handleLeftTreeKeyDown(e, { stableProjects, expandedProjects, moveProject, toggleProjectExpand });
-	const projectLongPressTimerRef = useRef<number | null>(null);
-	const projectLongPressStartRef = useRef<{ x: number; y: number } | null>(null);
-	const projectLongPressOpenedAtRef = useRef(0);
-	const clearProjectLongPress = useCallback(() => {
-		if (projectLongPressTimerRef.current !== null) {
-			window.clearTimeout(projectLongPressTimerRef.current);
-			projectLongPressTimerRef.current = null;
-		}
-		projectLongPressStartRef.current = null;
-	}, []);
-	useEffect(() => clearProjectLongPress, [clearProjectLongPress]);
+	const {
+		projectLongPressTimerRef,
+		projectLongPressStartRef,
+		projectLongPressOpenedAtRef,
+		clearProjectLongPress,
+		openProjectMenuAt,
+		openProjectMenu,
+	} = useLeftPanelProjectMenu({
+		cwd,
+		expandedProjects,
+		setExpandedProjects,
+		stableProjects,
+		moveProject,
+		toggleProjectExpand,
+		markProjectDismissed,
+		panelSend,
+		t,
+		uiContextProject,
+	});
 
 	// 手机端快速轻点会被浏览器跳过 :active（与设置页同一现象）：点按项目行时短暂点亮浅底，定时清除避免残留
 	const [pressedProject, setPressedProject] = useState<string | null>(null);
@@ -1383,135 +800,6 @@ export const LeftPanel = memo(function LeftPanel({
 			setPressedProject(null);
 		}, 180);
 	}, []);
-
-	const openProjectMenuAt = useCallback(
-		(x: number, y: number, project: ProjectSummary) => {
-			const pNorm = normalizeSessionPathKey(project.path);
-			const isActive = normalizeSessionPathKey(cwd) === pNorm;
-			const isExpanded = expandedProjects.has(pNorm);
-			const sbx = project.sandbox;
-			const projIdx = stableProjects.findIndex((item) => normalizeSessionPathKey(item.path) === pNorm);
-			const canMoveUp = projIdx > 0;
-			const canMoveDown = projIdx >= 0 && projIdx < stableProjects.length - 1;
-			const hostEntries: UiSlotEntry[] = [
-				createHostSlotEntry({
-					id: "host:project-new-chat",
-					slot: "contextmenu.project",
-					label: t("newChat"),
-					order: 10,
-				}),
-				...(!isActive
-					? [
-							createHostSlotEntry({
-								id: "host:project-switch",
-								slot: "contextmenu.project",
-								label: t("openProject"),
-								order: 15,
-							}),
-						]
-					: []),
-				createHostSlotEntry({
-					id: "host:project-toggle",
-					slot: "contextmenu.project",
-					label: isExpanded ? t("collapseSection") : t("expandSection"),
-					order: 20,
-				}),
-				...(canMoveUp
-					? [
-							createHostSlotEntry({
-								id: "host:project-move-up",
-								slot: "contextmenu.project",
-								label: t("promptMoveUp"),
-								order: 23,
-							}),
-						]
-					: []),
-				...(canMoveDown
-					? [
-							createHostSlotEntry({
-								id: "host:project-move-down",
-								slot: "contextmenu.project",
-								label: t("promptMoveDown"),
-								order: 24,
-							}),
-						]
-					: []),
-				createHostSlotEntry({
-					id: "host:project-copy-path",
-					slot: "contextmenu.project",
-					label: t("copyPath"),
-					order: 25,
-				}),
-				createHostSlotEntry({
-					id: "host:project-remove",
-					slot: "contextmenu.project",
-					label: sbx ? t("sandboxActionDestroy") : t("deleteProject"),
-					order: 30,
-				}),
-			];
-			const entries = [...hostEntries, ...(uiContextProject ?? [])];
-			if (contextMenuItems(entries).length === 0) return;
-			openContextMenu({
-				x,
-				y,
-				slot: "contextmenu.project",
-				target: { id: project.path, kind: "project", label: sbx ? sbx.name : projectName(project.path) },
-				entries,
-				onHostAction: (entry) => {
-					if (entry.id === "host:project-new-chat") {
-						panelSend({ type: "new_chat", cwd: project.path });
-						focusComposer();
-						return;
-					}
-					if (entry.id === "host:project-switch") {
-						panelSend({ type: "set_cwd", path: project.path });
-						setExpandedProjects((prev) => {
-							if (prev.has(pNorm)) return prev;
-							const next = new Set(prev);
-							next.add(pNorm);
-							return next;
-						});
-						return;
-					}
-					if (entry.id === "host:project-toggle") {
-						toggleProjectExpand(project.path);
-						return;
-					}
-					if (entry.id === "host:project-move-up" && projIdx > 0) {
-						moveProject(project.path, stableProjects[projIdx - 1].path, false);
-						return;
-					}
-					if (entry.id === "host:project-move-down" && projIdx >= 0 && projIdx < stableProjects.length - 1) {
-						moveProject(project.path, stableProjects[projIdx + 1].path, true);
-						return;
-					}
-					if (entry.id === "host:project-copy-path") {
-						navigator.clipboard?.writeText(project.path).catch(() => {});
-						return;
-					}
-					if (entry.id === "host:project-remove") {
-						clearLastCwdIfMatches(project.path);
-						clearCachedProject(project.path);
-						if (!sbx) markProjectDismissed(project.path);
-						panelSend(
-							sbx ? { type: "destroy_sandbox", path: project.path } : { type: "remove_project", path: project.path },
-						);
-					}
-				},
-			});
-		},
-		[cwd, expandedProjects, moveProject, panelSend, stableProjects, t, toggleProjectExpand, uiContextProject],
-	);
-
-	const openProjectMenu = useCallback(
-		(e: React.MouseEvent, project: ProjectSummary) =>
-			handleProjectMenuTrigger(e, project, {
-				isEditableTarget,
-				isRecentLongPress: () => Date.now() - projectLongPressOpenedAtRef.current < 600,
-				openAt: openProjectMenuAt,
-			}),
-		[openProjectMenuAt],
-	);
 
 	const delButton = makeDelButton(confirmDel, setConfirmDel);
 
@@ -1669,23 +957,8 @@ export const LeftPanel = memo(function LeftPanel({
 						}
 						return views.map((m) => {
 							if (!m) return null;
-							const {
-								p,
-								pNorm,
-								active,
-								isCollapsed,
-								isLoadingSessions,
-								pRunningRows,
-								idleSessions,
-								activeIdleCount,
-								totalHistory,
-								orderedBlocks,
-								maxVisible,
-								hasMore,
-								actuallyRunningCount,
-								unreadCount,
-								serverHasMore,
-							} = m;
+							const { p, pNorm, active, isCollapsed, pRunningRows, idleSessions, actuallyRunningCount, unreadCount } =
+								m;
 							const switching = transitionCwdNorm !== null && transitionCwdNorm === pNorm;
 							const sbx = p.sandbox;
 							const dispName = sbx ? sbx.name : projectName(p.path);
@@ -1940,244 +1213,31 @@ export const LeftPanel = memo(function LeftPanel({
 									</div>
 
 									{}
-									{shouldMountChildren &&
-										(() => {
-											const activeBlocks = orderedBlocks.filter((block) =>
-												block.kind === "conversation" ? !isConvArch(block.target) : !isHistArch(block.target),
-											);
-											const archivedBlocks = orderedBlocks.filter((block) =>
-												block.kind === "conversation" ? isConvArch(block.target) : isHistArch(block.target),
-											);
-											const isArchExpanded = Boolean(archOpen[pNorm]);
-											const isConvRowVisibleWhenCollapsed = (row: ConvRowItem): boolean => {
-												const c = row.c as RowConv;
-												if (c.pinned) return true;
-												if (c.elsewhere) {
-													const elseOwner = c.owner;
-													const elseConvId = c.convId;
-													if (effectiveSharedOwner === elseOwner && activeConversationId === elseConvId) return true;
-												} else if (
-													!effectiveSharedOwner &&
-													activeConversationId === c.id &&
-													(!c.engine || !engine || c.engine === engine)
-												) {
-													return true;
-												}
-												const cliState = c.nativeCli ? nativeCliRowState(c.nativeCli, c.error) : undefined;
-												return Boolean(
-													c.isStreaming ||
-													row.hasStreaming ||
-													c.completionPending ||
-													c.hasQuestion ||
-													row.hasQuestion ||
-													cliState === "busy" ||
-													cliState === "waiting",
-												);
-											};
-											const isConvBlockVisibleWhenCollapsed = (
-												block: Extract<(typeof activeBlocks)[number], { kind: "conversation" }>,
-											): boolean => block.rows.some(isConvRowVisibleWhenCollapsed);
-											const visibleCollapsedConvCount = activeBlocks.filter(
-												(block) => block.kind === "conversation" && isConvBlockVisibleWhenCollapsed(block),
-											).length;
-											const hiddenCollapsedConvCount = activeBlocks.filter(
-												(block) => block.kind === "conversation" && !isConvBlockVisibleWhenCollapsed(block),
-											).length;
-											const collapsedHistoryCount = idleSessions.length + hiddenCollapsedConvCount;
-											return (
-												<div
-													className={`lp-project-tree-children${isCollapsed ? " is-collapsed" : " is-expanded"}${visibleCollapsedConvCount > 0 ? " has-running-rows" : ""}`}
-												>
-													{}
-													{activeBlocks.map((block) => {
-														// 钉住的历史行在项目收起时仍然显示 —— 钉住就是让它常驻，
-														// 否则一收起项目它就从左栏消失了，跟没钉一样。
-														const pinnedVisible = isPinnedRowVisible(isCollapsed, block);
-														const convVisible = block.kind === "conversation" && isConvBlockVisibleWhenCollapsed(block);
-														return (
-															<Fragment key={block.key}>
-																{block.kind === "conversation" ? (
-																	convVisible ? (
-																		block.rows.map((row) => (
-																			<LeftPanelRunningRow
-																				key={row.c.id}
-																				row={row}
-																				projectPath={p.path}
-																				{...runningRowProps}
-																			/>
-																		))
-																	) : (
-																		<div
-																			className={`lp-history-collapsible${isCollapsed ? " collapsed" : " expanded"}`}
-																		>
-																			<div className="lp-history-collapsible-inner">
-																				{block.rows.map((row) => (
-																					<LeftPanelRunningRow
-																						key={row.c.id}
-																						row={row}
-																						projectPath={p.path}
-																						{...runningRowProps}
-																					/>
-																				))}
-																			</div>
-																		</div>
-																	)
-																) : (
-																	<div
-																		className={`lp-history-collapsible${isCollapsed && !pinnedVisible ? " collapsed" : " expanded"}${pinnedVisible ? " is-pinned-visible" : ""}`}
-																	>
-																		<div className="lp-history-collapsible-inner">
-																			{renderHistorySessionRow(block.target, p.path)}
-																		</div>
-																	</div>
-																)}
-															</Fragment>
-														);
-													})}
-
-													{}
-													<div className={`lp-history-collapsible${isCollapsed ? " collapsed" : " expanded"}`}>
-														<div className="lp-history-collapsible-inner">
-															{}
-															{pRunningRows.length === 0 && idleSessions.length === 0 && !failedProjects.has(pNorm) && (
-																<div className="lp-project-empty-tip">
-																	{isLoadingSessions ? (
-																		<span>{t("loadingSessions")}</span>
-																	) : (
-																		<span>{t("noSessionsYet")}</span>
-																	)}
-																</div>
-															)}
-
-															{}
-															{failedProjects.has(pNorm) && (
-																<button
-																	type="button"
-																	className="lp-show-more-row"
-																	disabled={!ready || status !== "open"}
-																	onClick={() =>
-																		requestSessions({
-																			type: "list_sessions",
-																			path: p.path,
-																			limit: serverListLimit(p.path),
-																		})
-																	}
-																>
-																	{t("sessionsLoadFailed")}
-																</button>
-															)}
-															{hasMore && (
-																<button
-																	type="button"
-																	className="lp-show-more-row"
-																	data-lp-nav=""
-																	disabled={loadingMore.has(pNorm)}
-																	onClick={(e) => {
-																		e.stopPropagation();
-																		const nextVisible = maxVisible + SESSION_ROWS_STEP;
-																		setProjectVisibleCounts((prev) => ({
-																			...prev,
-																			[pNorm]: nextVisible,
-																		}));
-																		if (serverHasMore && nextVisible >= (totalHistory ?? activeIdleCount)) {
-																			// 多要一页当本地余量；服务端按这个数决定解析多少个文件
-																			const limit = Math.max(
-																				SESSION_LIST_FIRST_PAGE,
-																				nextVisible + SESSION_ROWS_STEP + archivedBlocks.length,
-																			);
-																			setLoadingMoreProjects((prev) => {
-																				if (prev.has(pNorm)) return prev;
-																				const next = new Set(prev);
-																				next.add(pNorm);
-																				return next;
-																			});
-																			requestSessions({ type: "list_sessions", path: p.path, limit });
-																		}
-																	}}
-																>
-																	<span>{loadingMore.has(pNorm) ? t("loadingSessions") : t("lpShowMore")}</span>
-																</button>
-															)}
-															{maxVisible > SESSION_ROWS_DEFAULT && (
-																<button
-																	type="button"
-																	className="lp-show-more-row"
-																	data-lp-nav=""
-																	onClick={(e) => {
-																		e.stopPropagation();
-																		setProjectVisibleCounts((prev) => {
-																			const next = { ...prev };
-																			delete next[pNorm];
-																			return next;
-																		});
-																	}}
-																>
-																	<span>{t("lpShowLess")}</span>
-																</button>
-															)}
-															{archivedBlocks.length > 0 && (
-																<div className="lp-archived-group">
-																	<button
-																		type="button"
-																		className="lp-archived-toggle"
-																		onClick={(e) => {
-																			e.stopPropagation();
-																			if (isArchExpanded) {
-																				const list =
-																					e.currentTarget.parentElement?.querySelector<HTMLElement>(
-																						".lp-archived-list",
-																					);
-																				holdProjectScrollTopOnShrink(list?.getBoundingClientRect().height ?? 0);
-																			}
-																			setArchOpen((prev) => ({ ...prev, [pNorm]: !prev[pNorm] }));
-																			settleProjectScrollSpacer();
-																		}}
-																	>
-																		<span>{isArchExpanded ? "▾" : "▸"}</span>
-																		<span>{t("lpArchivedGroupCount", { count: archivedBlocks.length })}</span>
-																	</button>
-																	{isArchExpanded && (
-																		<div className="lp-archived-list">
-																			{archivedBlocks.map((block) => (
-																				<Fragment key={block.key}>
-																					{block.kind === "conversation"
-																						? block.rows.map((row) => (
-																								<LeftPanelRunningRow
-																									key={row.c.id}
-																									row={row}
-																									projectPath={p.path}
-																									{...runningRowProps}
-																								/>
-																							))
-																						: renderHistorySessionRow(block.target, p.path)}
-																				</Fragment>
-																			))}
-																		</div>
-																	)}
-																</div>
-															)}
-														</div>
-													</div>
-
-													{}
-													{isCollapsed && collapsedHistoryCount > 0 && (visibleCollapsedConvCount > 0 || hasUnread) && (
-														<button
-															type="button"
-															className="lp-collapsed-history-tip"
-															data-lp-nav=""
-															onClick={(e) => {
-																e.stopPropagation();
-																toggleProjectExpand(p.path);
-															}}
-															title={t("expandSection")}
-														>
-															<span>{t("lpCollapsedHistory", { n: collapsedHistoryCount })}</span>
-															<span aria-hidden="true">›</span>
-														</button>
-													)}
-												</div>
-											);
-										})()}
+									<LeftPanelProjectChildren
+										m={m}
+										shouldMountChildren={shouldMountChildren}
+										effectiveSharedOwner={effectiveSharedOwner}
+										activeConversationId={activeConversationId}
+										engine={engine}
+										failedProjects={failedProjects}
+										ready={ready}
+										status={status}
+										loadingMore={loadingMore}
+										requestSessions={requestSessions}
+										serverListLimit={serverListLimit}
+										setProjectVisibleCounts={setProjectVisibleCounts}
+										setLoadingMoreProjects={setLoadingMoreProjects}
+										archOpen={archOpen}
+										setArchOpen={setArchOpen}
+										holdProjectScrollTopOnShrink={holdProjectScrollTopOnShrink}
+										settleProjectScrollSpacer={settleProjectScrollSpacer}
+										toggleProjectExpand={toggleProjectExpand}
+										isHistArch={isHistArch}
+										isConvArch={isConvArch}
+										runningRowProps={runningRowProps}
+										renderHistorySessionRow={renderHistorySessionRow}
+										t={t}
+									/>
 								</div>
 							);
 						});
