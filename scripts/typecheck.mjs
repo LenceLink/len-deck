@@ -12,6 +12,16 @@ import { mkdir, rm } from "node:fs/promises";
 import { availableParallelism, cpus, setPriority } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { runUnderHeavyLock, shouldUseHeavyLock } from "./with-heavy-lock.mjs";
+
+// 低核 Linux 主机上通过宿主机级 flock 与其他 worktree 的 typecheck/build/test 串行排队，避免并发过载
+if (shouldUseHeavyLock()) {
+	const code = await runUnderHeavyLock({
+		command: process.execPath,
+		args: process.argv.slice(1),
+	});
+	process.exit(code);
+}
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const tscBin = join(root, "node_modules/typescript/bin/tsc");
