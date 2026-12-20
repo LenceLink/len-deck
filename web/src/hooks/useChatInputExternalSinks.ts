@@ -20,6 +20,8 @@ type MenuState = null;
 export interface ChatInputExternalSinksParams {
 	groupDevices?: readonly GroupDevice[];
 	recallDrafts?: { text: string; seq: number }[];
+	/** 消费回填草稿后通知父级移除已消费项，避免组件卸载重挂载后 lastRecallSeqRef 归零导致重复回填 */
+	onRecallDraftsConsumed?: (maxSeq: number) => void;
 	/** 输入框文本唯一写入口：同步 text state 与全部镜像 ref，persist=true 时排草稿落盘 */
 	applyComposerText: (next: string, opts?: { persist?: boolean }) => void;
 	setMenu: (value: MenuState) => void;
@@ -51,6 +53,7 @@ export function useChatInputExternalSinks(params: ChatInputExternalSinksParams):
 	const {
 		groupDevices,
 		recallDrafts,
+		onRecallDraftsConsumed,
 		applyComposerText,
 		setMenu,
 		setPendingFill,
@@ -69,15 +72,19 @@ export function useChatInputExternalSinks(params: ChatInputExternalSinksParams):
 	// 写入口每次 render 重建，副作用里通过 ref 取最新闭包，避免把 hook 依赖改成每次重注册
 	const applyComposerTextRef = useRef(applyComposerText);
 	applyComposerTextRef.current = applyComposerText;
+	const onRecallDraftsConsumedRef = useRef(onRecallDraftsConsumed);
+	onRecallDraftsConsumedRef.current = onRecallDraftsConsumed;
 
 	useEffect(() => {
 		if (!recallDrafts || recallDrafts.length === 0) return;
 		const pending = recallDrafts.filter((d) => d.text && d.seq > lastRecallSeqRef.current);
 		if (pending.length === 0) return;
-		lastRecallSeqRef.current = pending[pending.length - 1].seq;
+		const maxSeq = pending[pending.length - 1].seq;
+		lastRecallSeqRef.current = maxSeq;
 		setMenu(null);
 		const next = pending.reduce((acc, d) => mergeRecalledDraft(acc, d.text), textRef.current);
 		applyComposerTextRef.current(next, { persist: true });
+		onRecallDraftsConsumedRef.current?.(maxSeq);
 		historyIndexRef.current = -1;
 		draftRef.current = "";
 		requestAnimationFrame(() => {

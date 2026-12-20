@@ -560,6 +560,10 @@ export function App() {
 
 	const [recallDrafts, setRecallDrafts] = useState<{ text: string; seq: number }[]>([]);
 	const recallSeqRef = useRef(0);
+	// 消费后立即从队列移除，避免切进只读观战模式卸载 ChatInput 后再切回时重复回填已删内容
+	const onRecallDraftsConsumed = useCallback((maxSeq: number) => {
+		setRecallDrafts((prev) => prev.filter((d) => d.seq > maxSeq));
+	}, []);
 	const onRecallQueued = useCallback(
 		(kind: "steer" | "followUp", text: string, index: number, id?: string, queuedAttachments?: PromptAttachment[]) => {
 			// 等待服务端确认真正拦截/移除了该排队消息后，再回填文本与附件到输入框，避免「已发出却误以为撤回」
@@ -1777,6 +1781,7 @@ export function App() {
 																	(!chat.settings?.minimalNewChat || hasMessages)
 														}
 														recallDrafts={recallDrafts}
+														onRecallDraftsConsumed={onRecallDraftsConsumed}
 														dshPermCurrent={chat.state?.permission ?? null}
 														claudePermCurrent={chat.claudePermission?.current ?? null}
 														claudePermModes={chat.claudePermission?.modes}

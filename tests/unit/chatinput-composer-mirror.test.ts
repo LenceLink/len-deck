@@ -165,6 +165,36 @@ describe("ChatInput 外部/非键盘写入走统一镜像与草稿落盘", () =>
 		expect(textarea(container).value).toBe("recalled draft !");
 	});
 
+	it("recallDrafts 消费后回调父级移除，卸载重挂载不会重复回填已删内容", () => {
+		const globalDraftText = () => {
+			const raw = localStorage.getItem("pi-web-ui:composer-draft:__global__");
+			return raw ? (JSON.parse(raw) as { text: string }).text : null;
+		};
+		let queue: { text: string; seq: number }[] = [{ text: "recalled once", seq: 7 }];
+		const onRecallDraftsConsumed = vi.fn((maxSeq: number) => {
+			queue = queue.filter((d) => d.seq > maxSeq);
+		});
+		const first = mount({ recallDrafts: queue, onRecallDraftsConsumed });
+		expect(textarea(first.container).value).toBe("recalled once");
+		expect(globalDraftText()).toBe("recalled once");
+		expect(onRecallDraftsConsumed).toHaveBeenCalledWith(7);
+		expect(queue).toEqual([]);
+
+		// 模拟用户手动清空输入框并切入只读观战模式卸载 ChatInput
+		typeText(first.container, "");
+		expect(globalDraftText()).toBeNull();
+		act(() => {
+			root?.unmount();
+		});
+		root = null;
+
+		// 模拟切回可写会话重新挂载 ChatInput
+		const second = mount({ recallDrafts: queue, onRecallDraftsConsumed });
+		expect(textarea(second.container).value).toBe("");
+		expect(globalDraftText()).toBeNull();
+		expect(onRecallDraftsConsumed).toHaveBeenCalledTimes(1);
+	});
+
 	it("registerRemoveMentionSink 同步镜像 ref 与本地草稿", () => {
 		const { container } = mount();
 		typeText(container, "hello @foo world");

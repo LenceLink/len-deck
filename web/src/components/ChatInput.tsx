@@ -103,6 +103,7 @@ export const ChatInput = memo(function ChatInput({
 	quickPhrases,
 	quickPhrasesEnabled,
 	recallDrafts,
+	onRecallDraftsConsumed,
 	composerLeading,
 	composerActions,
 	onUiAction,
@@ -286,6 +287,7 @@ export const ChatInput = memo(function ChatInput({
 	useChatInputExternalSinks({
 		groupDevices,
 		recallDrafts,
+		onRecallDraftsConsumed,
 		applyComposerText,
 		setMenu,
 		setPendingFill,

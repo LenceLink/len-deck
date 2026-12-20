@@ -81,6 +81,8 @@ export interface ChatInputProps {
 	onSent: () => void;
 	onManageModels: () => void;
 	recallDrafts?: { text: string; seq: number }[];
+	/** 消费回填草稿后通知父级移除 `seq <= maxSeq` 的已消费项，防止 ChatInput 卸载重挂载时重复回填 */
+	onRecallDraftsConsumed?: (maxSeq: number) => void;
 	providerKeys: Record<string, ProviderKeyInfo[]>;
 	providers?: ProviderStatus[];
 	defaultModel?: string | null;
