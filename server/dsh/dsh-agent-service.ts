@@ -113,6 +113,7 @@ import type {
 	GoalStatus,
 	ProjectSummary,
 	PromptAttachment,
+	RoomAttachMode,
 	ServerMessage,
 	SessionSearchResult,
 	SessionSummary,
@@ -212,6 +213,9 @@ import {
 } from "./dsh-restart-resume.js";
 import type { PluginChatRequest, PluginConversationQuery, PluginConversationSnapshot } from "../plugins.js";
 import type { DshConversation } from "./dsh-conversation.js";
+import { isRoomWriteBlocked } from "../domains/command-routing.js";
+import { resolveRoomAttachMode, type ConversationRoomRecord } from "../conversation-registry.js";
+import { DshRoomHub, type DshRoomPayload, type DshRoomSessionLike, type DshRoomTarget } from "./dsh-room-hub.js";
 
 const HOME_WIRE = homedir().replace(/\\/g, "/");
 const DESKTOP_WIRE = desktopDirWire(HOME_WIRE);
@@ -342,6 +346,14 @@ export class DshClientSession implements DispatchSession {
 		| undefined = undefined;
 	onRunningChanged: (() => void) | undefined = undefined;
 	onLocalConversations: ((conversations: ConversationSummary[]) => void) | undefined = undefined;
+	/** Room 宿主回调：房主产生会话级帧时由服务层镜像广播给同屏订阅端。 */
+	onRoomFrame: ((convId: string, msg: ServerMessage) => void) | undefined = undefined;
+	/** 激活会话切换时通知 Room 中枢退订旧 Room。 */
+	onConversationSwitched: ((convId: string) => void) | undefined = undefined;
+	/** 会话销毁时通知服务层清理 Room viewer。 */
+	onDisposed: (() => void) | undefined = undefined;
+	/** 当前客户端是否处于只读观战（由服务层按 Room 附着模式判定）。 */
+	isRoomReadOnly: (() => boolean) | undefined = undefined;
 	private lastRunningSig = "";
 
 	private constructor(clientId: string, cwd: string, stateStore: ClientStateStore, dataDir: string, agentDir: string) {
@@ -840,6 +852,7 @@ export class DshClientSession implements DispatchSession {
 		answers: { id: string; selected: string[]; custom?: string }[],
 		cancelled?: boolean,
 	): Promise<void> {
+		if (this.rejectIfRoomReadOnly("answer_question")) return;
 		const convId = this.pendingQuestion?.conversationId;
 		if (this.pendingQuestion?.id === id) this.pendingQuestion = null;
 		this.flushSnapshot();
@@ -1491,8 +1504,10 @@ export class DshClientSession implements DispatchSession {
 	private emitSnapshotNow(forceFull = false): void {
 		if (this.disposed) return;
 		const conv = this.conv;
+		// 测试假体（Object.create）不执行构造器，惰性调度器可能缺少完整依赖；未初始化时跳过快照，避免定时器回调抛异常
+		if (!this.sandboxes || !this.markerSvc || !this.turnDiffsBySession || !this.sessionDrafts || !conv.queue) return;
 		const cur = [...conv.messages];
-		const prev = this.emittedMessages;
+		const prev = this.emittedMessages ?? null;
 		const rev = ++this.snapRev;
 		const incremental =
 			!forceFull &&
@@ -1527,6 +1542,24 @@ export class DshClientSession implements DispatchSession {
 		}
 	}
 
+	/** 为指定会话构造一份全量快照（供 Room 附着 / 权限切换时推送给观战端）。 */
+	buildRoomSnapshot(convId?: string): ServerMessage | null {
+		const conv = convId ? this.convs.get(convId) : this.conv;
+		if (!conv) return null;
+		const { settings, agentPresetsAvailable, agentPresets, agentPresetDefault, permissionOptions } = this;
+		return {
+			type: "snapshot",
+			state: { ...this.buildLightState(this.snapRev, conv), messages: [...conv.messages] },
+			engineChrome: buildDshEngineChrome({
+				settings,
+				agentPresetsAvailable,
+				agentPresets,
+				agentPresetDefault,
+				permissionOptions,
+			}),
+		};
+	}
+
 	private guessSessionFile(conv: DshConversation): string | undefined {
 		if (conv.sessionFile && existsSync(conv.sessionFile)) return conv.sessionFile;
 		try {
@@ -1541,9 +1574,11 @@ export class DshClientSession implements DispatchSession {
 		return undefined;
 	}
 
-	private buildLightState(rev: number): Omit<UiState, "messages" | "rev"> & { rev: number } {
-		const conv = this.conv;
-		const tokens = conv.tokens;
+	private buildLightState(
+		rev: number,
+		conv: DshConversation = this.conv,
+	): Omit<UiState, "messages" | "rev"> & { rev: number } {
+		const tokens = conv.tokens ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 		// 统一按 API 价格表计算费用，不再使用 DSH 内置价或上游返回的费用
 		const pricingMessages: Array<{
 			role: "assistant";
@@ -1609,7 +1644,7 @@ export class DshClientSession implements DispatchSession {
 			desktopDir: DESKTOP_WIRE,
 			sessionId: conv.sessionId,
 			sessionFile: this.guessSessionFile(conv),
-			conversationId: this.activeId,
+			conversationId: conv.id,
 			sandbox: this.sandboxes.getByCwd(this.cwd) ?? null,
 			rev,
 			streamingMessage: conv.streaming ? conv.streaming.toUiMessage(conv.lastEventAt, this.model, "deepseek") : null,
@@ -1630,7 +1665,7 @@ export class DshClientSession implements DispatchSession {
 			permission: conv.permissionPreset ?? null,
 			queue: { steering: conv.queue.steering, followUp: conv.queue.followUp },
 			pendingQuestion: this.pendingQuestionForSnapshot(),
-			actionSuggestions: this.markerSvc.getActionSuggestions(this.activeId) ?? null,
+			actionSuggestions: this.markerSvc.getActionSuggestions(conv.id) ?? null,
 			tools: [],
 			version: ++this.version,
 			piConfigured: this.isDshConfigured(),
@@ -1729,6 +1764,74 @@ export class DshClientSession implements DispatchSession {
 		}
 	}
 
+	/** Room 中枢读取的宿主身份（与 clientId 一致）。 */
+	get ownerClientId(): string {
+		return this.clientId;
+	}
+
+	/** Room 中枢读取的当前工作目录。 */
+	get currentCwd(): string {
+		return this.cwd;
+	}
+
+	/** Room 中枢判断宿主是否已销毁。 */
+	get isDisposed(): boolean {
+		return this.disposed;
+	}
+
+	/** 列出当前内存中的全部会话，供 Room 中枢登记。 */
+	listRoomConversations(): DshConversation[] {
+		return [...this.convs.values()];
+	}
+
+	/** 按 id 读取内存会话（兼容 sessionId / sessionFile 兜底匹配）。 */
+	findRoomConversation(id: string): DshConversation | undefined {
+		if (!id) return undefined;
+		const direct = this.convs.get(id);
+		if (direct) return direct;
+		for (const conv of this.convs.values()) {
+			if (conv.sessionId === id || conv.sessionFile === id) return conv;
+		}
+		return undefined;
+	}
+
+	/** 判断指定会话是否正在本端流式生成。 */
+	isConvStreamingLocal(convId: string): boolean {
+		const conv = this.convs.get(convId);
+		return Boolean(conv && conv.isStreaming);
+	}
+
+	/** 只读观战端统一写门禁：命中时回执错误 notice 并返回 true 表示已拒绝。 */
+	private rejectIfRoomReadOnly(action: string): boolean {
+		if (!this.isRoomReadOnly?.()) return false;
+		this.emit({
+			type: "notice",
+			level: "error",
+			text: `当前会话为只读模式，无法执行「${action}」；请先解锁读写权限后再操作。`,
+			textEn: `This conversation is read-only; "${action}" is blocked. Unlock read-write mode first.`,
+		});
+		return true;
+	}
+
+	/** 提取会话级帧所属的对话 ID（仅镜像会话相关消息给同屏订阅端）。 */
+	private roomConvIdForFrame(msg: ServerMessage): string | undefined {
+		switch (msg.type) {
+			case "snapshot":
+				return msg.state.conversationId || this.activeId;
+			case "snapshot_delta":
+				return msg.conversationId || msg.state.conversationId;
+			case "message_delta":
+			case "tool_delta":
+				return msg.conversationId;
+			case "tool_status":
+				return msg.conversationId;
+			case "question_pending":
+				return msg.conversationId ?? this.activeId;
+			default:
+				return undefined;
+		}
+	}
+
 	attachSink(send: (msg: ServerMessage) => void): void {
 		this.sinks.add(send);
 		for (const msg of this.pendingNotices) send(msg);
@@ -1754,6 +1857,9 @@ export class DshClientSession implements DispatchSession {
 		if (this.disposed) return;
 		// eslint-disable-next-line unicorn/no-useless-spread -- snapshot: handlers may unsubscribe mid-emit
 		for (const sink of [...this.sinks]) sink(msg);
+		// 房主会话产生会话级帧时镜像广播给同屏订阅端（订阅端由服务层注入回调）
+		const convId = this.roomConvIdForFrame(msg);
+		if (convId) this.onRoomFrame?.(convId, msg);
 	}
 
 	emitNotice(level: "info" | "warning" | "error", text: string, textEn?: string): void {
@@ -1959,6 +2065,7 @@ export class DshClientSession implements DispatchSession {
 		active.listed = this.shouldRetainDshConversation(active);
 		const conv = this.addConversation(`chat-${randomUUID().slice(0, 12)}`, this.cwd, false, preset);
 		this.activeId = conv.id;
+		this.onConversationSwitched?.(conv.id);
 		this.model = prevModel;
 		if (rememberedNewChatId) {
 			const meta = this.resolveModelMeta(rememberedNewChatId);
@@ -1989,6 +2096,7 @@ export class DshClientSession implements DispatchSession {
 		const prev = this.conv;
 		prev.listed = this.shouldRetainDshConversation(prev);
 		this.activeId = id;
+		this.onConversationSwitched?.(id);
 		this.emitConversations();
 		this.emitGoalStatus();
 		this.pushTerminals();
@@ -2013,6 +2121,7 @@ export class DshClientSession implements DispatchSession {
 	async prompt(text: string, attachments?: PromptAttachment[], queue = false, clientTurnId?: string): Promise<void> {
 		const conv = this.conv;
 		if (!conv) return;
+		if (this.rejectIfRoomReadOnly("prompt")) return;
 		const trimmedText = (text ?? "").trim();
 		const hasAttachments = Boolean(attachments && attachments.length > 0);
 		if (!trimmedText && !hasAttachments) {
@@ -2488,6 +2597,7 @@ export class DshClientSession implements DispatchSession {
 	}
 
 	async abort(): Promise<void> {
+		if (this.rejectIfRoomReadOnly("abort")) return;
 		this.cancelBridgedTools();
 		const conv = this.conv;
 		if (!conv) return;
@@ -3662,6 +3772,7 @@ export class DshClientSession implements DispatchSession {
 	}
 
 	async setPermissionPreset(preset: string): Promise<void> {
+		if (this.rejectIfRoomReadOnly("set_permission")) return;
 		const conv = this.conv;
 		const target = this.resolvePermissionPreset(preset);
 		if (preset !== target) {
@@ -4660,6 +4771,7 @@ export class DshClientSession implements DispatchSession {
 		}
 		retireTarget(this.runtime);
 		this.disposed = true;
+		this.onDisposed?.();
 		this.cancelBridgedTools();
 		this.snapshotScheduler.dispose();
 		if (this.sessionsTimer) clearTimeout(this.sessionsTimer);
@@ -4855,6 +4967,12 @@ export class DshClientSession implements DispatchSession {
 
 export class DshAgentService implements EngineService {
 	private clients = new Map<string, DshClientSession>();
+	private roomHubStore?: DshRoomHub;
+	/** 原始 sink → (clientId → 已包装 Room 帧装饰的 sink)，避免重复 attach 叠加包装 */
+	private readonly sinkWrappers = new WeakMap<
+		(msg: ServerMessage) => void,
+		Map<string, (msg: ServerMessage) => void>
+	>();
 	private quiesced = false;
 	private quiescedAt = 0;
 	private socketCount = 0;
@@ -4888,6 +5006,255 @@ export class DshAgentService implements EngineService {
 	) {
 		this.stateStore = typeof stateFile === "string" ? new ClientStateStore(stateFile) : stateFile;
 		this.dataDir = dataDir;
+	}
+
+	/** 全局 Room 中枢（惰性创建，单引擎实例内唯一）。 */
+	private get roomHub(): DshRoomHub {
+		return (this.roomHubStore ??= new DshRoomHub(() => this.roomSessions(), "dsh"));
+	}
+
+	/** 构造 Room 中枢可见的会话映射（不暴露内部 Map 的可变引用）。 */
+	private roomSessions(): ReadonlyMap<string, DshRoomSessionLike> {
+		const out = new Map<string, DshRoomSessionLike>();
+		for (const [clientId, cs] of this.clients) out.set(clientId, cs);
+		return out;
+	}
+
+	/** 把发往指定客户端的 sink 包一层 Room 帧装饰（同一 raw send 只包装一次，不叠加）。 */
+	private wrapSink(clientId: string, send: (msg: ServerMessage) => void): (msg: ServerMessage) => void {
+		let byClient = this.sinkWrappers.get(send);
+		if (!byClient) {
+			byClient = new Map();
+			this.sinkWrappers.set(send, byClient);
+		}
+		let wrapped = byClient.get(clientId);
+		if (!wrapped) {
+			wrapped = (msg: ServerMessage) => {
+				send(this.decorateRoomFrame(clientId, msg));
+			};
+			byClient.set(clientId, wrapped);
+		}
+		return wrapped;
+	}
+
+	/** 当前客户端是否处于只读观战（ro 附着）。 */
+	private isViewerReadOnly(clientId: string): boolean {
+		return this.roomHubStore?.viewerOf(clientId)?.mode === "ro";
+	}
+
+	/** 房主会话产生会话级帧时，镜像广播给该 Room 的所有订阅端。 */
+	private mirrorRoomFrame(ownerClientId: string, convId: string, msg: ServerMessage): void {
+		const hub = this.roomHubStore;
+		if (!hub || !convId) return;
+		const room = hub.registry.getRoom(convId) ?? hub.findRoom({ conversationId: convId });
+		if (!room) return;
+		if (room.payload?.ownerClientId && room.payload.ownerClientId !== ownerClientId) return;
+		hub.broadcastFrame(room.meta.roomId, msg, ownerClientId);
+	}
+
+	/** 记录客户端最近一次携带的 viewSeq（单调取大）。 */
+	recordViewSeq(viewerClientId: string, viewSeq: number | undefined): void {
+		this.roomHub.recordViewSeq(viewerClientId, viewSeq);
+	}
+
+	/** EngineService 可选 Room 方法别名：记录视图附着序号。 */
+	recordRoomViewSeq(viewerClientId: string, viewSeq: number | undefined): void {
+		this.roomHub.recordViewSeq(viewerClientId, viewSeq);
+	}
+
+	/** 为快照/增量帧注入 viewSeq / origin / readOnly / subscriberCount。 */
+	decorateRoomFrame(viewerClientId: string, msg: ServerMessage): ServerMessage {
+		return this.roomHub.decorateFrame(viewerClientId, msg);
+	}
+
+	/** 查询本引擎当前是否存在匹配目标的活跃 Room（跨引擎 attach_conversation 路由探测用）。 */
+	hasRoom(target: DshRoomTarget): boolean {
+		const hub = this.roomHub;
+		hub.syncFromSessions();
+		return Boolean(hub.findRoom(target));
+	}
+
+	/** 列出本引擎当前活跃的 Room（按需先同步各会话宿主）。 */
+	listRooms(): ConversationRoomRecord<DshRoomPayload>[] {
+		const hub = this.roomHub;
+		hub.syncFromSessions();
+		return hub.listRooms();
+	}
+
+	/** 解除客户端在当前引擎上的 Room 附着（切换引擎/断连时由门面统一调用）。 */
+	closeSharedConversation(viewerClientId: string): void {
+		this.roomHubStore?.detachViewer(viewerClientId);
+	}
+
+	/** EngineService 可选 Room 方法别名：解除客户端 Room 附着。 */
+	detachRoom(viewerClientId: string): void {
+		this.roomHubStore?.detachViewer(viewerClientId);
+	}
+
+	/** EngineService 可选 Room 方法：按 roomId / conversationId / sessionFile / sessionId / cwd 附着会话。 */
+	async attachConversation(
+		viewerClientId: string,
+		target: DshRoomTarget,
+		send: (msg: ServerMessage) => void,
+	): Promise<boolean> {
+		return this.attachRoom(viewerClientId, target, send);
+	}
+
+	/** 附着目标 Room：登记订阅者、按来源推导默认只读/可写，并立即推送首帧快照。 */
+	async attachRoom(
+		viewerClientId: string,
+		target: DshRoomTarget,
+		send: (msg: ServerMessage) => void,
+	): Promise<boolean> {
+		if (!viewerClientId) return false;
+		const hub = this.roomHub;
+		// viewSeq 延后到真正 attachViewer 时写入，避免旧会话在途帧被提前打上新序号
+		let conversationId = String(target.conversationId ?? target.roomId ?? "").trim();
+		let sessionFile = String(target.sessionFile ?? "").trim();
+		let sessionId = String(target.sessionId ?? "").trim();
+		let peerOwner = String(target.owner ?? "").trim();
+		const targetCwd = String(target.cwd ?? "").trim();
+		// 兼容旧 peer 临时标识：peer:<owner>:<convId> / peerfile:<path>
+		if (conversationId.startsWith("peer:")) {
+			const rest = conversationId.slice("peer:".length);
+			const sep = rest.lastIndexOf(":");
+			if (sep > 0) {
+				peerOwner = rest.slice(0, sep);
+				conversationId = rest.slice(sep + 1);
+			}
+		} else if (!sessionFile && sessionId.startsWith("peerfile:")) {
+			sessionFile = sessionId.slice("peerfile:".length);
+			sessionId = "";
+		}
+		const fail = (text: string, textEn: string): false => {
+			try {
+				send({ type: "notice", level: "error", text, textEn });
+			} catch (err) {
+				console.warn(`[dsh] attachRoom 失败通知发送异常: ${(err as Error).message}`);
+			}
+			return false;
+		};
+		hub.syncFromSessions();
+		let room = hub.findRoom({ conversationId, sessionFile, sessionId, cwd: targetCwd });
+		if (conversationId && peerOwner) {
+			const ownerCs = this.clients.get(peerOwner);
+			const ownerConv = ownerCs?.findRoomConversation(conversationId);
+			if (ownerConv && ownerCs) room = hub.registerConversation(peerOwner, ownerConv, ownerCs.cwd) ?? room;
+		}
+		if (!room && (sessionFile || sessionId)) {
+			// 无活跃 Room：按会话标识降级打开历史会话
+			const viewerCs = this.clients.get(viewerClientId);
+			if (viewerCs && !viewerCs.isDisposed) {
+				try {
+					await viewerCs.switchSession(sessionFile, sessionId || undefined);
+					return true;
+				} catch (err) {
+					return fail(`打开会话失败：${(err as Error).message}`, `Failed to open session: ${(err as Error).message}`);
+				}
+			}
+		}
+		if (!room) return fail("目标会话不存在或已结束", "The target conversation no longer exists or has ended.");
+		const ownerId = room.payload?.ownerClientId ?? "";
+		const ownerSession = ownerId ? this.clients.get(ownerId) : undefined;
+		const convId = room.payload?.convId ?? room.meta.roomId;
+		const ownerConv = ownerSession && !ownerSession.isDisposed ? ownerSession.findRoomConversation(convId) : undefined;
+		if (!ownerSession || ownerSession.isDisposed || !ownerConv) {
+			hub.registry.evictRoom(room.meta.roomId);
+			return fail("目标会话不存在或已结束", "The target conversation no longer exists or has ended.");
+		}
+		const peerLive = Boolean(ownerId !== viewerClientId && ownerSession.isConvStreamingLocal(convId));
+		const prevView = hub.viewerOf(viewerClientId);
+		const { mode, modeSource } = resolveRoomAttachMode({
+			targetMode: target.mode,
+			prevRoomId: prevView?.roomId,
+			prevMode: prevView?.mode,
+			prevModeSource: prevView?.modeSource,
+			roomId: room.meta.roomId,
+			defaultAttachMode: room.meta.defaultAttachMode,
+			peerLive,
+			isOwner: ownerId === viewerClientId,
+		});
+		const decoratedSend = (msg: ServerMessage) => {
+			send(hub.decorateFrame(viewerClientId, msg));
+		};
+		const attached = hub.attachViewer(
+			room.meta.roomId,
+			viewerClientId,
+			mode,
+			decoratedSend,
+			target.viewSeq,
+			modeSource,
+		);
+		if (!attached) return fail("附着会话失败", "Failed to attach the conversation.");
+		const viewerCs = this.clients.get(viewerClientId);
+		if (ownerId === viewerClientId && viewerCs && !viewerCs.isDisposed) {
+			if (viewerCs.activeConversationId() !== convId) {
+				try {
+					await viewerCs.switchConversation(convId);
+				} catch (err) {
+					hub.detachViewer(viewerClientId);
+					return fail(
+						`切换对话失败：${(err as Error).message}`,
+						`Failed to switch conversation: ${(err as Error).message}`,
+					);
+				}
+			}
+			viewerCs.flushSnapshot(true);
+			return true;
+		}
+		// 附着他人会话：立即向观战端推送一帧房主会话快照（带 viewSeq / origin / readOnly / subscriberCount）
+		const snapshot = ownerSession.buildRoomSnapshot(convId);
+		if (snapshot) decoratedSend(snapshot);
+		return true;
+	}
+
+	/** 切换客户端在指定 Room 上的附着权限（rw ↔ ro），并立即推送最新快照。 */
+	setRoomMode(viewerClientId: string, roomId: string, mode: RoomAttachMode): boolean {
+		if (!viewerClientId || (mode !== "rw" && mode !== "ro")) return false;
+		const hub = this.roomHub;
+		hub.syncFromSessions();
+		const targetRoom = hub.registry.getRoom(roomId) ?? hub.findRoom({ conversationId: roomId, roomId });
+		// 未命中该 Room / 未订阅该 Room：直接返回 false，避免跨引擎路由被「恒 true」短路
+		if (!targetRoom) return false;
+		if (!hub.setMode(targetRoom.meta.roomId, viewerClientId, mode, "manual")) return false;
+		const ownerId = targetRoom.payload?.ownerClientId ?? "";
+		const ownerSession = ownerId ? this.clients.get(ownerId) : undefined;
+		const convId = targetRoom.payload?.convId ?? targetRoom.meta.roomId;
+		const snapshot = ownerSession && !ownerSession.isDisposed ? ownerSession.buildRoomSnapshot(convId) : null;
+		if (snapshot && ownerId !== viewerClientId) {
+			hub.unicast(targetRoom.meta.roomId, viewerClientId, snapshot);
+		}
+		const session = this.clients.get(viewerClientId);
+		if (session && !session.isDisposed) {
+			const active = session.activeConversationId();
+			if (!active || active === targetRoom.meta.roomId) {
+				session.flushSnapshot(true);
+			}
+		}
+		return true;
+	}
+
+	/**
+	 * 只读门禁：客户端当前在 DSH Room 处于 ro 时，拦截 CLIENT_ROOM_ACCESS 标记为 write 的操作并回执明确 notice；
+	 * read / attach / global 类消息返回 false 交回正常分发。
+	 */
+	dispatchSharedConversationMessage(viewerClientId: string, message: ClientMessage): boolean {
+		const hub = this.roomHubStore;
+		const view = hub?.viewerOf(viewerClientId);
+		if (!view || view.mode !== "ro") return false;
+		if (!isRoomWriteBlocked(message, "ro")) return false;
+		// 终端挂载与尺寸同步由前端组件自动触发，只读观战下静默忽略，避免弹出无意义的错误红条
+		if (message.type === "terminal_attach" || message.type === "terminal_resize") return true;
+		const text = `当前会话为只读模式，无法执行「${message.type}」；请先解锁读写权限后再操作。`;
+		const textEn = `This conversation is read-only; "${message.type}" is blocked. Unlock read-write mode first.`;
+		let delivered = false;
+		if (hub && view.roomId) {
+			delivered = hub.unicast(view.roomId, viewerClientId, { type: "notice", level: "error", text, textEn });
+		}
+		if (!delivered) {
+			this.clients.get(viewerClientId)?.emitNotice("error", text, textEn);
+		}
+		return true;
 	}
 
 	/** 异步预热状态缓存（由启动方在首个同步读取前 await）。 */
@@ -4997,6 +5364,7 @@ export class DshAgentService implements EngineService {
 	}
 
 	async attach(clientId: string, send: (msg: ServerMessage) => void): Promise<DshClientSession> {
+		const wrappedSend = this.wrapSink(clientId, send);
 		let cs = this.clients.get(clientId);
 		if (!cs) {
 			if (this.quiesced) {
@@ -5016,7 +5384,7 @@ export class DshAgentService implements EngineService {
 			// 只有真的从历史恢复到别的目录才算「打开过这个项目」；启动默认目录不登记。
 			if (cwd !== this.cwd) this.stateStore.remember(clientId, cwd, { promote: false });
 			if (cwd !== this.cwd) {
-				send({
+				wrappedSend({
 					type: "notice",
 					level: "info",
 					text: `已恢复上次的工作目录：${cwd}`,
@@ -5024,7 +5392,7 @@ export class DshAgentService implements EngineService {
 				});
 			}
 		}
-		cs.attachSink(send);
+		cs.attachSink(wrappedSend);
 		cs.onQuit = this.onQuit;
 		cs.onToolEvent = this.onToolEvent;
 		cs.pluginToolsProvider = this.pluginToolsProvider;
@@ -5039,6 +5407,14 @@ export class DshAgentService implements EngineService {
 		cs.onRunningChanged = () => this.pokeExternalRunning(clientId);
 		cs.onLocalConversations = (conversations) => this.onEngineConversations?.(clientId, conversations);
 		cs.onCwdChanged = (abs) => this.onClientCwdChanged?.(abs);
+		cs.onRoomFrame = (convId, msg) => this.mirrorRoomFrame(clientId, convId, msg);
+		cs.onConversationSwitched = (convId) => this.roomHubStore?.onConversationSwitched(clientId, convId);
+		cs.onDisposed = () => {
+			this.roomHubStore?.onOwnerDisposed(clientId);
+			this.roomHubStore?.detachViewer(clientId);
+			this.onEngineClientDisposed?.(clientId);
+		};
+		cs.isRoomReadOnly = () => this.isViewerReadOnly(clientId);
 		this.onClientCwdChanged?.(cs.cwd);
 		void resumeDshInterruptedRuns({
 			clientId,
@@ -5075,7 +5451,14 @@ export class DshAgentService implements EngineService {
 	}
 
 	detach(clientId: string, send: (msg: ServerMessage) => void): void {
-		this.clients.get(clientId)?.detachSink(send);
+		const cs = this.clients.get(clientId);
+		if (!cs) {
+			this.roomHubStore?.detachViewer(clientId);
+			return;
+		}
+		cs.detachSink(this.wrapSink(clientId, send));
+		// 全部 sink 移除后同步退订，避免幽灵 subscriberCount
+		if (cs.sinkCount() === 0) this.roomHubStore?.detachViewer(clientId);
 	}
 
 	get(clientId: string): DshClientSession | undefined {
@@ -5090,6 +5473,8 @@ export class DshAgentService implements EngineService {
 			} catch {}
 		}
 		this.clients.clear();
+		this.roomHubStore?.dispose();
+		this.roomHubStore = undefined;
 	}
 	getCapabilities(): AgentEngineCapabilities {
 		return DEFAULT_DSH_CAPABILITIES;
