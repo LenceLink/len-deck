@@ -59,6 +59,7 @@ import type { UnifiedSessionIndex } from "../unified-sessions.js";
 import { validateClientId } from "../ws-client-id.js";
 import type { PendingCommandQueue } from "../ws-pending-queue.js";
 import { refuse } from "../ws-refusal.js";
+import { clampAbortOnDisconnectMs, type DisconnectAbortRegistry } from "./ws-disconnect-abort.js";
 
 const ATTACH_SLOW_NOTICE_MS = 8_000;
 const UNBIND_SHARED_MSG_TYPES = new Set(
@@ -87,6 +88,8 @@ export interface WsHelloContext {
 	send: (msg: ServerMessage) => void;
 	sendShared: (msg: ServerMessage) => void;
 	applyDomConsent: (pluginId: string, granted: boolean) => void;
+	/** 若客户端在 hello 中声明了断连宽限自动中止，记录钳制后的毫秒数；普通浏览器为 null */
+	abortOnDisconnectMs: number | null;
 }
 
 export interface WsHelloDeps {
@@ -115,6 +118,7 @@ export interface WsHelloDeps {
 	buildId: () => string;
 	appVersion: () => string;
 	serviceInfo: UiServiceInfo | null;
+	disconnectAbort?: DisconnectAbortRegistry;
 }
 
 export interface WsHelloDispatch {
@@ -427,6 +431,9 @@ export function createWsHelloDispatch(
 				}
 			}
 			ctx.clientId = cid;
+			// 同 clientId 重新握手接管时，立即取消此前断连挂起的延时 abort
+			deps.disconnectAbort?.cancel(cid);
+			ctx.abortOnDisconnectMs = clampAbortOnDisconnectMs(msg.abortOnDisconnectMs);
 			if (msg.locale) {
 				const code = msg.locale.trim().slice(0, 16);
 				if (code) sharedStateStore.saveLocale(cid, code);

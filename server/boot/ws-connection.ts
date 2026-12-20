@@ -22,6 +22,7 @@ import {
 	type WsHelloDeps,
 	type WsHelloDispatch,
 } from "./ws-hello-dispatch.js";
+import { createDisconnectAbortRegistry } from "./ws-disconnect-abort.js";
 
 export type WsConnectionDeps = WsHelloDeps;
 
@@ -41,6 +42,8 @@ function serializeShared(msg: ServerMessage): string {
 }
 
 export function createWsConnectionHandler(deps: WsHelloDeps): (ws: WebSocket) => void {
+	const disconnectAbort = deps.disconnectAbort ?? createDisconnectAbortRegistry();
+	const helloDeps: WsHelloDeps = deps.disconnectAbort ? deps : { ...deps, disconnectAbort };
 	return (ws) => {
 		const tracked = ws as TrackedWebSocket;
 		tracked.isAlive = true;
@@ -76,6 +79,7 @@ export function createWsConnectionHandler(deps: WsHelloDeps): (ws: WebSocket) =>
 			send: (msg) => send(msg),
 			sendShared: (msg) => sendShared(msg),
 			applyDomConsent: () => {},
+			abortOnDisconnectMs: null,
 		};
 		ctx.helloTimer = setTimeout(() => {
 			if (!ctx.clientId) ws.close(1008, "Handshake timed out");
@@ -208,7 +212,7 @@ export function createWsConnectionHandler(deps: WsHelloDeps): (ws: WebSocket) =>
 				}
 			},
 		});
-		helloDispatch = createWsHelloDispatch(ctx, deps, engineRoutes);
+		helloDispatch = createWsHelloDispatch(ctx, helloDeps, engineRoutes);
 
 		ws.on("message", (data) => {
 			tracked.isAlive = true;
@@ -243,6 +247,12 @@ export function createWsConnectionHandler(deps: WsHelloDeps): (ws: WebSocket) =>
 				clearTimeout(snapshotRetryTimer);
 				snapshotRetryTimer = null;
 			}
+			const disconnectedClientId = ctx.clientId;
+			const disconnectAbortMs = ctx.abortOnDisconnectMs;
+			const disconnectedEngine =
+				disconnectedClientId && disconnectAbortMs !== null
+					? deps.runtime.resolveClientEngine(disconnectedClientId)
+					: null;
 			if (ctx.broker) {
 				ctx.broker.dispose();
 				ctx.broker = null;
@@ -251,6 +261,34 @@ export function createWsConnectionHandler(deps: WsHelloDeps): (ws: WebSocket) =>
 			}
 			if (ctx.clientId) {
 				deps.runtime.forgetClientEngine(ctx.clientId);
+			}
+			if (disconnectedClientId && disconnectAbortMs !== null) {
+				disconnectAbort.schedule(disconnectedClientId, disconnectAbortMs, async () => {
+					const tryAbortIfDetached = async (
+						cs: (ReturnType<typeof deps.service.get> & { disposed?: boolean; sinkCount?: () => number }) | undefined,
+					): Promise<boolean> => {
+						if (!cs || cs.disposed) return false;
+						// 仅当确实无活跃客户端附着时才中止，避免误杀已重连或被接管的会话
+						if (typeof cs.sinkCount === "function" && cs.sinkCount() > 0) return true;
+						console.log(
+							`[ws-disconnect-abort] clientId=${disconnectedClientId} 未在 ${disconnectAbortMs}ms 内重连，自动中止会话`,
+						);
+						await cs.abort();
+						return true;
+					};
+					// 优先查断连前绑定引擎，再兜底扫描已实例化引擎（不额外触发懒加载）
+					const entries = deps.runtime.activeEngineEntries();
+					const ordered = disconnectedEngine
+						? [
+								...entries.filter((e) => e.engine === disconnectedEngine),
+								...entries.filter((e) => e.engine !== disconnectedEngine),
+							]
+						: entries;
+					for (const { service: svc } of ordered) {
+						if (await tryAbortIfDetached(svc.get(disconnectedClientId))) return;
+					}
+					await tryAbortIfDetached(deps.service.get(disconnectedClientId));
+				});
 			}
 		});
 	};

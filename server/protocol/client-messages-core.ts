@@ -4,7 +4,15 @@ import type { CanvasGraph, SamplingOverrides } from "./canvas.js";
 import type { UiModelConfigEntry, UiProviderConfig } from "./settings.js";
 
 export type ClientCoreMessage =
-	| { type: "hello"; clientId: string; protocolVersion?: number; locale?: string; viewportWidth?: number }
+	| {
+			type: "hello";
+			clientId: string;
+			protocolVersion?: number;
+			locale?: string;
+			viewportWidth?: number;
+			/** 仅非交互委托客户端声明：WS 异常断连后超过该宽限（ms）仍未重连时自动 abort 服务端会话 */
+			abortOnDisconnectMs?: number;
+	  }
 	| { type: "canvas_list" }
 	| { type: "canvas_load"; id: string; requestId?: string }
 	| { type: "canvas_save"; graph: CanvasGraph; baseRev?: number; requestId?: string }
