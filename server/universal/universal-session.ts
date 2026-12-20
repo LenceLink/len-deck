@@ -1604,23 +1604,19 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 
 	/** 供 prompt 执行流调用：对齐本轮底层模型（失败不静默吞掉，E-01）。 */
 	async applyTurnModel(turn: UniversalTurn, turnDriver: BaseAgentDriver, isForeground: () => boolean): Promise<void> {
-		{
-			{
-				// 失败不能静默吞掉：驱动会继续用旧模型跑完本轮，用户必须知道模型没切过去（E-01）
-				if (turn.model && turnDriver.setModel) {
-					try {
-						await turnDriver.setModel(turn.model);
-					} catch (err: unknown) {
-						const msg = err instanceof Error ? err.message : String(err);
-						console.warn(`[universal-session] setModel(${turn.model}) 失败，本轮沿用驱动当前模型：${msg}`);
-						if (isForeground()) {
-							this.emitNotice(
-								"warning",
-								`模型切换失败（${turn.model}），本轮沿用当前模型：${msg}`,
-								`Failed to switch model (${turn.model}); this turn keeps the current model: ${msg}`,
-							);
-						}
-					}
+		// 失败不能静默吞掉：驱动会继续用旧模型跑完本轮，用户必须知道模型没切过去（E-01）
+		if (turn.model && turnDriver.setModel) {
+			try {
+				await turnDriver.setModel(turn.model);
+			} catch (err: unknown) {
+				const msg = err instanceof Error ? err.message : String(err);
+				console.warn(`[universal-session] setModel(${turn.model}) 失败，本轮沿用驱动当前模型：${msg}`);
+				if (isForeground()) {
+					this.emitNotice(
+						"warning",
+						`模型切换失败（${turn.model}），本轮沿用当前模型：${msg}`,
+						`Failed to switch model (${turn.model}); this turn keeps the current model: ${msg}`,
+					);
 				}
 			}
 		}

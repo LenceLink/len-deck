@@ -4,7 +4,7 @@
  * 只依赖 `UniversalPromptRunnerHost` 强类型宿主接口与纯工具函数，不反向 import universal-session.ts。
  */
 import { randomUUID } from "node:crypto";
-import { appendStreamingThinkingDelta, isAgyEngineId } from "./agy-session-helpers.js";
+import { appendStreamingThinkingDelta, isAgyCodingEngineId } from "./agy-session-helpers.js";
 import { parseUpdateStepsArgs } from "./agy-session-adapter.js";
 import { insertHookEventIntoStream } from "./hook-stream-anchor.js";
 import { upsertStreamingToolCall } from "../domains/turn-normalizer.js";
@@ -164,7 +164,7 @@ export function buildPromptEventSink(host: UniversalPromptRunnerHost, ctx: Promp
 			host.markFirstToken(turn, conv, Date.now(), false);
 			host.pauseStreamGenTiming(turn, conv);
 			const usageUpdated = host.refreshLiveRequestUsage(turn, conv, false);
-			if (!usageUpdated && isAgyEngineId(turnDriver.id)) {
+			if (!usageUpdated && isAgyCodingEngineId(turnDriver.id)) {
 				// agy 可能在发出 tool_call 事件后才异步落盘 PLANNER_RESPONSE，延迟补查两次以免首轮缓存率与 t/s 滞后
 				for (const delayMs of [150, 450]) {
 					const timer = setTimeout(() => {

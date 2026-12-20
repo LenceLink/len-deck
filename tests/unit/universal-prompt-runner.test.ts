@@ -144,4 +144,73 @@ describe("universal-prompt-runner 核心执行流", () => {
 			local.dispose();
 		}
 	});
+
+	it("applyTurnModel 切模型抛错时记录告警并向当前前台会话发 warning notice", async () => {
+		const drv = makeDriver(root);
+		drv.setModel = async () => {
+			throw new Error("model switch denied");
+		};
+		const localMsgs: ServerMessage[] = [];
+		const local = new UniversalSession({
+			clientId: "prompt-runner-model-err",
+			cwd: root,
+			dataDir: root,
+			agentDir: root,
+			store,
+			driver: drv,
+			driverFactory: makeDriver,
+			send: (msg: ServerMessage) => localMsgs.push(msg),
+		});
+		try {
+			await local.applyTurnModel({ model: "broken-model" } as any, drv, () => true);
+			expect(
+				localMsgs.some(
+					(m) => m.type === "notice" && m.level === "warning" && m.text.includes("模型切换失败（broken-model）"),
+				),
+			).toBe(true);
+		} finally {
+			local.dispose();
+		}
+	});
+
+	it("sink.onToolStart 仅在 agy 编码模式驱动下注册延迟 usage 补查，非编码模式不触发", async () => {
+		const runCase = async (driverId: "agy-acp" | "agy-quick") => {
+			let delayedCalls = 0;
+			let callsBeforeComplete = 0;
+			const drv = makeDriver(root);
+			(drv as { id: string }).id = driverId;
+			let capturedSink: AgentEventSink | null = null;
+			drv.sendPrompt = async (_sid, _text, sink) => {
+				capturedSink = sink;
+				sink.onToolStart("call-1", "bash", { command: "echo hi" });
+				await new Promise((r) => setTimeout(r, 220));
+				callsBeforeComplete = delayedCalls;
+				sink.onTurnComplete({});
+			};
+			const local = new UniversalSession({
+				clientId: `prompt-runner-usage-${driverId}`,
+				cwd: root,
+				dataDir: root,
+				agentDir: root,
+				store,
+				driver: drv,
+				driverFactory: () => drv,
+				send: () => {},
+			});
+			local.refreshLiveRequestUsage = (_turn, _conv, allowFileFallback) => {
+				if (allowFileFallback) delayedCalls++;
+				return false;
+			};
+			try {
+				await local.prompt("check usage");
+				expect(capturedSink).not.toBeNull();
+				return callsBeforeComplete;
+			} finally {
+				local.dispose();
+			}
+		};
+
+		expect(await runCase("agy-acp")).toBeGreaterThanOrEqual(1);
+		expect(await runCase("agy-quick")).toBe(0);
+	});
 });

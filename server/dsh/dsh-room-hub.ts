@@ -118,6 +118,10 @@ function normalizeCwdKey(cwd: string | undefined | null): string {
 }
 
 export class DshRoomHub {
+	/** 已包装 Room 帧装饰的订阅端 send（避免 broadcastFrame 重复装饰）。 */
+	private readonly decoratedSends = new WeakSet<(msg: ServerMessage) => void>();
+	/** 无活跃 Room 的 viewer 记录上限（有界清理，防止长期运行泄漏）。 */
+	private static readonly MAX_VIEWERS = 512;
 	/** 全局会话注册表（唯一 ID 映射 / driverSessionId 索引 / 订阅者表 / 宽限期回收）。 */
 	readonly registry: ConversationRegistry<DshRoomPayload>;
 	/** 每个客户端最近一次附着的 Room / 权限模式 / viewSeq。 */
@@ -159,6 +163,34 @@ export class DshRoomHub {
 			if (room.payload?.ownerClientId !== ownerClientId) continue;
 			this.registry.evictRoom(room.meta.roomId);
 		}
+		this.pruneViewers(true);
+	}
+
+	/** 清理无活跃 Room 的 viewer 条目：roomId 已失效的剥离，超上限时淘汰无 Room 记录。 */
+	private pruneViewers(dropDetached = false): void {
+		for (const [clientId, view] of this.viewers) {
+			if (!view.roomId || this.registry.getRoom(view.roomId)) continue;
+			if (dropDetached) {
+				this.viewers.delete(clientId);
+			} else {
+				const next: DshRoomViewerState = {};
+				if (view.viewSeq !== undefined) next.viewSeq = view.viewSeq;
+				this.viewers.set(clientId, next);
+			}
+		}
+		if (this.viewers.size <= DshRoomHub.MAX_VIEWERS) return;
+		for (const [clientId, view] of this.viewers) {
+			if (this.viewers.size <= DshRoomHub.MAX_VIEWERS) break;
+			if (!view.roomId) this.viewers.delete(clientId);
+		}
+	}
+
+	/** 彻底移除某客户端的 viewer 记录（会话销毁时调用，不再保留 viewSeq 残留）。 */
+	removeViewer(clientId: string): void {
+		if (!clientId) return;
+		this.viewers.delete(clientId);
+		this.registry.detach(clientId);
+		this.pruneViewers();
 	}
 
 	/** 记录客户端最近一次携带的 viewSeq（单调取大，避免旧视图序号回退）。 */
@@ -167,6 +199,7 @@ export class DshRoomHub {
 		const prev = this.viewers.get(clientId) ?? {};
 		const next = prev.viewSeq === undefined ? viewSeq : Math.max(prev.viewSeq, viewSeq);
 		this.viewers.set(clientId, { ...prev, viewSeq: next });
+		this.pruneViewers();
 	}
 
 	/** 查询客户端最近一次携带的 viewSeq。 */
@@ -388,7 +421,17 @@ export class DshRoomHub {
 			...(modeSource ? { modeSource } : { modeSource: prev.roomId === roomId ? prev.modeSource : "default" }),
 			viewSeq: nextSeq,
 		});
+		this.pruneViewers();
 		return true;
+	}
+
+	/** 包装订阅端 send：统一注入 Room 帧装饰并登记，避免 broadcastFrame 二次装饰。 */
+	wrapSend(clientId: string, send: (msg: ServerMessage) => void): (msg: ServerMessage) => void {
+		const wrapped = (msg: ServerMessage) => {
+			send(this.decorateFrame(clientId, msg));
+		};
+		this.decoratedSends.add(wrapped);
+		return wrapped;
 	}
 
 	/** 解除客户端在 Room 注册表中的附着（保留最近 viewSeq，供后续帧淘汰使用）。 */
@@ -401,6 +444,7 @@ export class DshRoomHub {
 			this.viewers.set(clientId, next);
 		}
 		this.registry.detach(clientId);
+		this.pruneViewers();
 	}
 
 	/** 切换客户端在指定 Room 上的附着权限（同步订阅记录与本地 viewer 状态）。 */
@@ -459,7 +503,8 @@ export class DshRoomHub {
 		for (const subscriber of room.subscribers.values()) {
 			if (excludeClientId && subscriber.clientId === excludeClientId) continue;
 			try {
-				const decorated = this.decorateFrame(subscriber.clientId, msg);
+				// 已包装的 decoratedSend 自带装饰，避免重复 decorateFrame
+				const decorated = this.decoratedSends.has(subscriber.send) ? msg : this.decorateFrame(subscriber.clientId, msg);
 				subscriber.send(decorated);
 				delivered++;
 			} catch (err) {
@@ -510,8 +555,18 @@ export class DshRoomHub {
 				}
 			}
 			patch.origin = room.meta.origin;
-			patch.readOnly = view?.roomId === room.meta.roomId ? view.mode === "ro" : false;
+			const attachedViewer = view?.roomId === room.meta.roomId;
+			patch.readOnly = attachedViewer ? view.mode === "ro" : false;
 			patch.subscriberCount = this.subscriberCount(room, clientId);
+			const ownerId = room.payload?.ownerClientId;
+			// 非房主观战帧统一注入 sharedConversation，保证增量帧也维持共享视图身份
+			if (ownerId && ownerId !== clientId && attachedViewer && !isSharedFrame) {
+				patch.sharedConversation = {
+					owner: ownerId,
+					conversationId: room.payload?.convId ?? room.meta.roomId,
+					readOnly: view?.mode === "ro",
+				};
+			}
 		}
 		// state.conversations 存在时逐项补齐 Room 元数据（保留原字段，不覆盖已有值）
 		let nextConversations: unknown = state.conversations;
