@@ -860,24 +860,28 @@ export const RightPanel = memo(function RightPanel({
 		}
 	}, [files, currentPath]);
 
+	// 切换工作目录的那一轮 render 中 currentPath 仍指向旧项目，用它作为守卫避免拿旧相对路径请求新 cwd
+	const cwdChanged = lastCwd.current !== undefined && lastCwd.current !== cwd;
+
 	// 面板由关变开时主动刷新当前目录，避免移动端抽屉打开后出现旧列表或空白
 	useEffect(() => {
 		const prev = prevPanelOpenRef.current;
 		prevPanelOpenRef.current = isPanelOpen;
 		if (!prev && isPanelOpen) {
+			if (cwdChanged) return;
 			request(currentPath, { silent: Boolean(files && files.path === currentPath) });
 		}
-	}, [isPanelOpen, currentPath, files, request]);
+	}, [isPanelOpen, cwdChanged, currentPath, files, request]);
 
 	// 面板打开且非 loading 时，若返回目录与当前路径不匹配（或为空），自动补发一次刷新（防重复循环）
 	useEffect(() => {
-		if (!isPanelOpen || loading || (files && files.path === currentPath)) return;
+		if (cwdChanged || !isPanelOpen || loading || (files && files.path === currentPath)) return;
 		const key = `${cwd}|${currentPath}|${files?.path ?? "null"}`;
 		if (mismatchKeyRef.current !== key) {
 			mismatchKeyRef.current = key;
 			request(currentPath, { silent: false });
 		}
-	}, [isPanelOpen, loading, files, cwd, currentPath, request]);
+	}, [cwdChanged, isPanelOpen, loading, files, cwd, currentPath, request]);
 
 	// 工作目录变了：立即拉一次新目录的文件列表（避免只清空 currentPath 导致空白列表）。
 	// 只依赖 `cwd`：以前这个分支和 10s 轮询挤在同一个 effect 里，任何 `currentPath` 变化都会重置定时器，
@@ -885,6 +889,7 @@ export const RightPanel = memo(function RightPanel({
 	useEffect(() => {
 		const isInitialMount = lastCwd.current === undefined;
 		lastCwd.current = cwd;
+		mismatchKeyRef.current = null;
 		request("", { silent: isInitialMount });
 	}, [cwd, request]);
 
@@ -981,7 +986,7 @@ export const RightPanel = memo(function RightPanel({
 	// 自动轮询：定时器只装一次，最新的 `request` / `currentPath` 从 ref 读，
 	// 无关状态（流式快照、搜索、选中行…）变化不再重置 10s 周期、也不再顺带多打一次请求。
 	const pollRef = useRef({ request, path: currentPath });
-	pollRef.current = { request, path: currentPath };
+	pollRef.current = { request, path: cwdChanged ? "" : currentPath };
 	useEffect(() => {
 		const timer = setInterval(() => {
 			if (document.visibilityState === "hidden") return;
@@ -991,8 +996,9 @@ export const RightPanel = memo(function RightPanel({
 		return () => clearInterval(timer);
 	}, []);
 	useEffect(() => {
+		if (cwdChanged) return;
 		if (fileChanged && fileChanged.path === currentPath) request(currentPath, { silent: true });
-	}, [fileChanged, currentPath, request]);
+	}, [cwdChanged, fileChanged, currentPath, request]);
 
 	const openDir = (path: string) => request(path);
 	useEffect(() => {
