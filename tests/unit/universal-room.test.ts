@@ -105,7 +105,7 @@ describe("Universal 全局会话 Room（阶段 3）", () => {
 			const snapB = lastSnapshot(sentB);
 			expect(snapB.state.viewSeq).toBe(2);
 			expect(snapB.state.origin).toBe("user");
-			expect(snapB.state.readOnly).toBe(false);
+			expect(snapB.state.readOnly).toBe(true);
 			expect(snapB.state.subscriberCount).toBe(2);
 
 			// A 侧刷新快照时同样看到同屏 2 端
@@ -229,14 +229,17 @@ describe("Universal 全局会话 Room（阶段 3）", () => {
 			const snap = lastSnapshot(sent);
 			expect(snap.state.viewSeq).toBe(9);
 			expect(snap.state.origin).toBe("user");
-			expect(snap.state.readOnly).toBe(false);
+			expect(snap.state.readOnly).toBe(true);
 
 			const routeMode = await broker.routeMessage({
 				type: "set_room_mode",
 				roomId: convId,
-				mode: "ro",
+				mode: "rw",
 			} as ClientMessage);
 			expect(routeMode.targetService).toBe(universal);
+			sent.length = 0;
+			expect(routeMode.targetService!.setRoomMode!("c1", convId, "rw")).toBe(true);
+			expect(lastSnapshot(sent).state.readOnly).toBe(false);
 			sent.length = 0;
 			expect(routeMode.targetService!.setRoomMode!("c1", convId, "ro")).toBe(true);
 			expect(lastSnapshot(sent).state.readOnly).toBe(true);

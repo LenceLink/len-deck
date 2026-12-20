@@ -344,6 +344,7 @@ export class AgentService implements EngineService {
 					roomId: room.meta.roomId,
 					defaultAttachMode: room.meta.defaultAttachMode,
 					peerLive,
+					isOwner: ownerId === viewerClientId,
 				});
 				if (ownerId === viewerClientId) {
 					// 自己的会话：解除共享绑定后直接切过去，快照回传 readOnly: false

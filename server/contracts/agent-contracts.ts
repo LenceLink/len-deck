@@ -118,6 +118,8 @@ export interface Conversation {
 	wakeReason?: "subagent_completion" | "user" | "other";
 	wakeTurnHadAction?: boolean;
 	recentWakeSubagentIds?: string[];
+	/** 最近一轮发起请求的真实 Web 客户端 ID（纯内存态；伪客户端/外部触发留空）。 */
+	lastTurnClientId?: string;
 	transferring?: boolean;
 	/** 非流式 prompt() 前置异步准备阶段的并发门禁，防止两条 prompt 同时越过检查覆盖 runGeneration */
 	promptStartGate?: Promise<void>;

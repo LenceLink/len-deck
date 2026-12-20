@@ -134,7 +134,7 @@ describe("attach_conversation / set_room_mode 与 viewSeq 透传", () => {
 		expect(delta?.state.readOnly).toBe(true);
 	});
 
-	it("普通跨端活跃会话默认 rw；set_room_mode 可在 ro ↔ rw 间切换并立即推送最新快照", async () => {
+	it("普通跨端活跃会话默认 ro；set_room_mode 可在 ro ↔ rw 间切换并立即推送最新快照", async () => {
 		const conv = makeConv({ id: "conv-u1", sessionFile: "/tmp/room/user-1.jsonl" });
 		const owner = makeOwnerSession(conv, { streaming: false });
 		const viewer = makeViewerSession();
@@ -151,20 +151,20 @@ describe("attach_conversation / set_room_mode 与 viewSeq 透传", () => {
 		expect(ok).toBe(true);
 		let lastSnapshot = () => sent.filter((m) => m.type === "snapshot").pop() as any;
 		expect(lastSnapshot().state.origin).toBe("user");
-		expect(lastSnapshot().state.readOnly).toBe(false);
+		expect(lastSnapshot().state.readOnly).toBe(true);
 		expect(lastSnapshot().state.viewSeq).toBe(3);
 
-		// 切为只读
-		expect(service.setRoomMode("viewer-phone", "conv-u1", "ro")).toBe(true);
-		expect(service.sharedConversationTarget("viewer-phone")?.readOnly).toBe(true);
-		expect(lastSnapshot().state.readOnly).toBe(true);
-		expect(service.roomHub.registry.getRoom("conv-u1")?.subscribers.get("viewer-phone")?.mode).toBe("ro");
-
-		// 再切回可写
+		// 切为可写
 		expect(service.setRoomMode("viewer-phone", "conv-u1", "rw")).toBe(true);
 		expect(service.sharedConversationTarget("viewer-phone")?.readOnly).toBe(false);
 		expect(lastSnapshot().state.readOnly).toBe(false);
 		expect(service.roomHub.registry.getRoom("conv-u1")?.subscribers.get("viewer-phone")?.mode).toBe("rw");
+
+		// 再切回只读
+		expect(service.setRoomMode("viewer-phone", "conv-u1", "ro")).toBe(true);
+		expect(service.sharedConversationTarget("viewer-phone")?.readOnly).toBe(true);
+		expect(lastSnapshot().state.readOnly).toBe(true);
+		expect(service.roomHub.registry.getRoom("conv-u1")?.subscribers.get("viewer-phone")?.mode).toBe("ro");
 	});
 
 	it("ro 拦截写操作但放行 set_room_mode 与 ownerKind=client 终端", async () => {

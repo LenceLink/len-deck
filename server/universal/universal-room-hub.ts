@@ -65,9 +65,9 @@ export interface UniversalRoomSessionLike {
 	isConvStreamingLocal(convId: string): boolean;
 }
 
-/** 按会话来源推导默认附着权限：子代理默认只读，其余默认可写。 */
-export function defaultAttachModeForUniversalOrigin(origin: ConversationOrigin): RoomAttachMode {
-	return origin === "subagent" ? "ro" : "rw";
+/** 按会话来源推导默认附着权限：附着他人会话默认只读观战，房主及手动切换可写入。 */
+export function defaultAttachModeForUniversalOrigin(_origin: ConversationOrigin): RoomAttachMode {
+	return "ro";
 }
 
 /** 推导 Universal 会话来源：有 `subagentParentId`（或标记为子代理）→ `subagent`，否则 `user`。 */

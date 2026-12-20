@@ -200,6 +200,8 @@ export interface ConversationSummary {
 	defaultAttachMode?: RoomAttachMode;
 	/** 当前同屏订阅该会话的客户端数量（缺省或 0 表示无人在线附着）。 */
 	subscriberCount?: number;
+	/** 最近一轮发起请求的真实 Web 客户端 ID；缺省表示无归属来源（定时任务 / CLI 原生等）。 */
+	lastTurnClientId?: string;
 	/** 私聊会话绑定的 Bot（普通对话 + Bot 身份）；普通对话/群任务无此字段。 */
 	botId?: string;
 	botName?: string;

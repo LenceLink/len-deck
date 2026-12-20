@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { getClientId } from "../chat/chat-storage";
 import { dismissBanner, dismissBannersWhere, showBanner } from "../banner-notice";
 import {
 	createEngineModelNoticeTracker,
@@ -150,7 +151,16 @@ export function useAppNotificationEffects({
 			}
 		}
 
-		if (cues.startCue) {
+		// 必须取浏览器本地的 clientId（共享视图下 state.clientId 可能仍是宿主 owner 的 ID）
+		const myClientId = getClientId();
+		const isLocalOrigin = (originClientId?: string): boolean =>
+			Boolean(myClientId && originClientId && originClientId === myClientId);
+		const originClientIdOf = (convId: string, isActive: boolean): string | undefined => {
+			const conv = conversations.find((c) => c.id === convId);
+			return conv?.lastTurnClientId ?? (isActive ? state?.lastTurnClientId : undefined);
+		};
+
+		if (cues.startCue && isLocalOrigin(state?.lastTurnClientId)) {
 			playSound("start", sound);
 			void notify(t("notifyStartTitle"), t("notifyStartBody"), "start", activeSessionId);
 		}
@@ -172,43 +182,48 @@ export function useAppNotificationEffects({
 				markConversationsUnread(toMarkUnread);
 			}
 
-			if (cues.finishedConvs.some((c) => !c.isSubagent && sound.done)) {
-				playSound("done", sound);
-			} else if (cues.finishedConvs.some((c) => c.isSubagent)) {
-				playSound("subagentDone", sound);
-			}
+			// 仅在发起该轮的客户端触发提示音、系统通知与 TTS；无归属来源（定时任务/CLI 原生等）一律不提醒
+			const localFinished = cues.finishedConvs.filter((c) => isLocalOrigin(originClientIdOf(c.id, c.isActive)));
+			if (localFinished.length > 0) {
+				if (localFinished.some((c) => !c.isSubagent && sound.done)) {
+					playSound("done", sound);
+				} else if (localFinished.some((c) => c.isSubagent)) {
+					playSound("subagentDone", sound);
+				}
 
-			const activeFinished = cues.finishedConvs.find((c) => c.isActive);
-			if (activeFinished) {
-				void notify(
-					t("notifyDoneTitle"),
-					t("notifyDoneBody"),
-					activeFinished.isSubagent ? "subagentDone" : "done",
-					activeSessionId,
-				);
-				if (tts.enabled) {
-					if (tts.readReplies) {
-						if (!tts.streamReplies) {
-							const body = assistantPlainText(getLiveMessagesSnapshot().messages);
-							if (body) speak(body, tts);
-							else if (tts.announce && !shouldSuppressNotify(currentPresence())) speak(t("ttsAnnounceDone"), tts);
+				const activeFinished = localFinished.find((c) => c.isActive);
+				if (activeFinished) {
+					void notify(
+						t("notifyDoneTitle"),
+						t("notifyDoneBody"),
+						activeFinished.isSubagent ? "subagentDone" : "done",
+						activeSessionId,
+					);
+					if (tts.enabled) {
+						if (tts.readReplies) {
+							if (!tts.streamReplies) {
+								const body = assistantPlainText(getLiveMessagesSnapshot().messages);
+								if (body) speak(body, tts);
+								else if (tts.announce && !shouldSuppressNotify(currentPresence())) speak(t("ttsAnnounceDone"), tts);
+							}
+						} else if (tts.announce && !shouldSuppressNotify(currentPresence())) {
+							speak(t("ttsAnnounceDone"), tts);
 						}
-					} else if (tts.announce && !shouldSuppressNotify(currentPresence())) {
-						speak(t("ttsAnnounceDone"), tts);
 					}
 				}
-			}
-			for (const bg of cues.finishedConvs.filter((c) => !c.isActive)) {
-				const body = bg.title ? `${bg.title}：${t("notifyDoneBody")}` : t("notifyDoneBody");
-				const sessionId = conversations.find((c) => c.id === bg.id)?.sessionId;
-				void notify(t("notifyDoneTitle"), body, bg.isSubagent ? "subagentDone" : "done", sessionId);
-			}
-			if (!activeFinished && tts.enabled && tts.announce && !shouldSuppressNotify(currentPresence())) {
-				speak(t("ttsAnnounceDone"), tts);
+				for (const bg of localFinished.filter((c) => !c.isActive)) {
+					const body = bg.title ? `${bg.title}：${t("notifyDoneBody")}` : t("notifyDoneBody");
+					const sessionId = conversations.find((c) => c.id === bg.id)?.sessionId;
+					void notify(t("notifyDoneTitle"), body, bg.isSubagent ? "subagentDone" : "done", sessionId);
+				}
+				if (!activeFinished && tts.enabled && tts.announce && !shouldSuppressNotify(currentPresence())) {
+					speak(t("ttsAnnounceDone"), tts);
+				}
 			}
 		}
 	}, [
 		engine,
+		state?.lastTurnClientId,
 		state?.conversationId,
 		activeSessionId,
 		state?.isStreaming,

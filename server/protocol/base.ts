@@ -248,6 +248,8 @@ export interface UiState {
 	viewSeq?: number;
 	/** 当前同屏订阅该会话的客户端数量（用于顶栏提示“当前有 N 个设备同屏”）。 */
 	subscriberCount?: number;
+	/** 最近一轮发起请求的真实 Web 客户端 ID；缺省表示无归属来源（定时任务 / CLI 原生等）。 */
+	lastTurnClientId?: string;
 	clientId: string;
 	cwd: string;
 	sessionId: string;

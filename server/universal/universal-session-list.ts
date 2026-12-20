@@ -196,6 +196,7 @@ export async function refreshSessions(host: UniversalSessionListHost, _opts?: { 
 				...(resolvedParentId ? { parentId: resolvedParentId } : {}),
 				...(c.subagentType ? { agentPreset: c.subagentType } : {}),
 				...(c.subagentError ? { error: c.subagentError } : {}),
+				...(c.lastTurnClientId ? { lastTurnClientId: c.lastTurnClientId } : {}),
 			};
 		});
 
@@ -274,6 +275,7 @@ export async function refreshSessions(host: UniversalSessionListHost, _opts?: { 
 			...(conv.isEphemeral ? { isEphemeral: true as const } : {}),
 			...(conv.subagentType ? { agentPreset: conv.subagentType } : {}),
 			...(conv.subagentError ? { error: conv.subagentError } : {}),
+			...(conv.lastTurnClientId ? { lastTurnClientId: conv.lastTurnClientId } : {}),
 		});
 	};
 	const pushExternalRunning = (items: Array<{ cwd: string; conv: UniversalConversation }>): void => {
@@ -313,6 +315,7 @@ export async function refreshSessions(host: UniversalSessionListHost, _opts?: { 
 				...(pendingQuestion ? { hasQuestion: true as const, questionId: pendingQuestion.id } : {}),
 				...(parentId ? { parentId } : {}),
 				...(item.conv.isEphemeral ? { isEphemeral: true as const } : {}),
+				...(item.conv.lastTurnClientId ? { lastTurnClientId: item.conv.lastTurnClientId } : {}),
 				...(item.conv.subagentType ? { agentPreset: item.conv.subagentType } : {}),
 				...(item.conv.subagentError ? { error: item.conv.subagentError } : {}),
 			});

@@ -63,9 +63,9 @@ export interface RoomAttachTarget {
 	viewSeq?: number;
 }
 
-/** 按会话来源推导默认附着权限：delegate / scheduler 默认只读，其余默认可写。 */
-export function defaultAttachModeForOrigin(origin: ConversationOrigin): RoomAttachMode {
-	return origin === "delegate" || origin === "scheduler" ? "ro" : "rw";
+/** 按会话来源推导默认附着权限：附着他人会话默认只读观战，房主及手动切换可写入。 */
+export function defaultAttachModeForOrigin(_origin: ConversationOrigin): RoomAttachMode {
+	return "ro";
 }
 
 /**

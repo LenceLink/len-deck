@@ -7238,6 +7238,7 @@ export class ClientSession implements DispatchSession {
 		}
 		return {
 			clientId: this.clientId,
+			...(conv.lastTurnClientId ? { lastTurnClientId: conv.lastTurnClientId } : {}),
 			cwd: this.cwd,
 			workspaceRoots: this.roots,
 			homeDir: HOME_WIRE,
@@ -11469,6 +11470,8 @@ export class ClientSession implements DispatchSession {
 		// 私聊会话的能力挂在会话上（`conv.bot`）；无头设备任务才有客户端级能力。
 		(this.botOf(targetConversation?.id) ?? this.botExecution)?.assertActive();
 		const conv = targetConversation ?? this.conv;
+		// 记录本轮真正发起请求的 Web 客户端 ID；伪客户端（定时任务/代理）留空，确保无归属来源不触发提醒
+		conv.lastTurnClientId = isPseudoClientId(this.clientId ?? "") ? undefined : this.clientId;
 		if (samplingOverrides) setConversationSamplingOverrides(conv.id, samplingOverrides);
 		// 私聊会话的能力挂在会话上（`conv.bot`），无头设备任务挂在客户端上：两处都要认。
 		const botCapability = this.botOf(conv.id);
@@ -14383,6 +14386,7 @@ export class ClientSession implements DispatchSession {
 				messageCount,
 				isStreaming,
 				completionPending,
+				...(conv.lastTurnClientId ? { lastTurnClientId: conv.lastTurnClientId } : {}),
 				isSubagent: !!conv.isSubagent,
 				...(conv.isEphemeral ? { isEphemeral: true as const } : {}),
 				...(sessionId ? { sessionId } : {}),

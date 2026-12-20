@@ -41,11 +41,11 @@ describe("conversation-registry", () => {
 		expect(() => reg.updateRoomMeta("conv_custom", { roomId: "conv_other" } as never)).toThrow(/不可变/);
 		expect(reg.getRoom("conv_custom")?.meta.roomId).toBe("conv_custom");
 
-		// 默认附着权限按来源推导：delegate / scheduler 只读，其余可写
+		// 默认附着权限：附着他人会话统一默认只读观战（房主与手动切换除外）
 		expect(reg.createRoom(roomInput({ origin: "delegate" })).meta.defaultAttachMode).toBe("ro");
 		expect(reg.createRoom(roomInput({ origin: "scheduler" })).meta.defaultAttachMode).toBe("ro");
-		expect(reg.createRoom(roomInput({ origin: "subagent" })).meta.defaultAttachMode).toBe("rw");
-		expect(a.meta.defaultAttachMode).toBe("rw");
+		expect(reg.createRoom(roomInput({ origin: "subagent" })).meta.defaultAttachMode).toBe("ro");
+		expect(a.meta.defaultAttachMode).toBe("ro");
 		expect(DEFAULT_ROOM_GRACE_PERIOD_MS).toBe(180_000);
 		expect(DEFAULT_MAX_IDLE_ROOMS).toBe(64);
 	});

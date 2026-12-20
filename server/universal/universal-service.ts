@@ -364,6 +364,7 @@ export class UniversalAgentService implements EngineService {
 			roomId: room.meta.roomId,
 			defaultAttachMode: room.meta.defaultAttachMode,
 			peerLive,
+			isOwner: ownerId === viewerClientId,
 		});
 		const roomCwd = room.meta.cwd || ownerConv?.cwd || targetCwd;
 		// 目标在不同目录且目录存在：先切 cwd 再切会话，避免文件树/SCM 停留在旧项目
@@ -537,7 +538,8 @@ export class UniversalAgentService implements EngineService {
 		hub.syncFromSessions();
 		const room = hub.registry.getRoom(convId) ?? hub.findRoom({ conversationId: convId });
 		if (!room) return;
-		if (hub.viewerOf(viewerClientId)?.roomId === room.meta.roomId) return;
+		const prevView = hub.viewerOf(viewerClientId);
+		if (prevView?.roomId === room.meta.roomId && (prevView.mode === "ro" || prevView.modeSource === "manual")) return;
 		const ownerId = room.payload?.ownerClientId ?? "";
 		if (!ownerId || ownerId === viewerClientId) return;
 		hub.attachViewer(

@@ -1,3 +1,4 @@
+import { isPseudoClientId } from "../client-id-utils.js";
 import { startTurnTiming, finishTurnTiming } from "../turn-timing.js";
 import { defaultHiddenEngines } from "../../shared/hidden-engines.js";
 import { isUniversalMessagesLastTurnCompleted } from "../domains/restart-resume.js";
@@ -1430,8 +1431,11 @@ export class UniversalSession implements DispatchSession {
 				}
 			: conv;
 		const costInfo = computeConversationCostBreakdown(pricingConv, this.currentModel, this.driver?.id);
+		const lastTurnClientId =
+			(peerLive ? peerOwner?.findRoomConversation(conv.id)?.lastTurnClientId : undefined) ?? conv.lastTurnClientId;
 		const lightState: Omit<UiState, "messages" | "rev"> & { rev: number } = {
 			clientId: this.clientId,
+			...(lastTurnClientId ? { lastTurnClientId } : {}),
 			sharedConversation: peerOwner && peerLive ? { owner: peerOwner.clientId, conversationId: conv.id } : null,
 			cwd: this.cwd,
 			sessionId: conv.id,
@@ -1576,6 +1580,8 @@ export class UniversalSession implements DispatchSession {
 	): Promise<void> {
 		const clientTurnId = typeof targetConvOrTurnId === "string" ? targetConvOrTurnId : opts?.clientTurnId;
 		const targetConv = typeof targetConvOrTurnId === "string" ? this.activeConv : targetConvOrTurnId;
+		// 记录本轮真正发起请求的 Web 客户端 ID；伪客户端（定时任务/代理）留空，确保无归属来源不触发提醒
+		targetConv.lastTurnClientId = isPseudoClientId(this.clientId ?? "") ? undefined : this.clientId;
 		const effectiveCwd = opts?.cwd || this.cwd;
 		const isBgStart = Boolean(opts?.background && this.driverFactory);
 		const gateOpts = { ...opts, clientTurnId, queue: _queue };

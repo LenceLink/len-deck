@@ -51,6 +51,8 @@ export function resolveRoomAttachMode(input: {
 	roomId: string;
 	defaultAttachMode: RoomAttachMode;
 	peerLive: boolean;
+	/** 房主本人访问自己持有的会话时默认可写；仅附着他人会话才默认只读观战。 */
+	isOwner?: boolean;
 }): { mode: RoomAttachMode; modeSource: RoomAttachModeSource } {
 	if (input.targetMode) return { mode: input.targetMode, modeSource: "manual" };
 	// 同一 Room 且为用户手动选择的模式时始终沿用；对端流式结束后的 auto-live 临时只读允许回落默认权限。
@@ -61,6 +63,7 @@ export function resolveRoomAttachMode(input: {
 	) {
 		return { mode: input.prevMode, modeSource: "manual" };
 	}
+	if (input.isOwner) return { mode: "rw", modeSource: "default" };
 	if (input.peerLive) return { mode: "ro", modeSource: "auto-live" };
 	return { mode: input.defaultAttachMode, modeSource: "default" };
 }
@@ -153,9 +156,9 @@ function normalizeDriverSessionIdKey(driverSessionId: string | undefined | null)
 	return String(driverSessionId ?? "").trim();
 }
 
-/** 按来源推导默认附着权限：delegate / scheduler 默认只读，其余默认可写。 */
-function defaultAttachModeForOrigin(origin: ConversationOrigin): RoomAttachMode {
-	return origin === "delegate" || origin === "scheduler" ? "ro" : "rw";
+/** 按来源推导默认附着权限：附着他人会话默认只读观战，房主及手动切换可写入。 */
+function defaultAttachModeForOrigin(_origin: ConversationOrigin): RoomAttachMode {
+	return "ro";
 }
 
 /** 全局会话注册表：Room 的唯一 ID 映射、订阅者表、租约与宽限期回收调度。 */

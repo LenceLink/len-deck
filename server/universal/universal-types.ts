@@ -102,6 +102,8 @@ export interface UniversalConversation {
 	deliveryClosed?: boolean;
 	/** 从开始发送 prompt 到收到首事件或失败的 starting 窗口（纯内存态） */
 	promptInFlight?: boolean;
+	/** 最近一轮发起请求的真实 Web 客户端 ID（纯内存态；伪客户端/外部触发留空）。 */
+	lastTurnClientId?: string;
 
 	isSubagent?: boolean;
 	subagentType?: string;
