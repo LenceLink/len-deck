@@ -1330,12 +1330,12 @@ export class UniversalSession implements DispatchSession {
 			this.send({ ...msg, seq: ++this.deltaSeq });
 			return;
 		}
-		// 同步落观察端本地 convPlans，避免后续快照用空的 plan: null 覆盖刚收到的计划卡片
-		if (msg.type === "plan_updated" && msg.conversationId) {
+		// 仅独立 fallback 仓库模式下才同步落本端 convPlans；共享仓库模式下发起端已通过 setPlan/deletePlan 写入
+		if (this.ownsConvStateStore && msg.type === "plan_updated" && msg.conversationId) {
 			if (msg.plan) {
-				this.convPlans.set(msg.conversationId, msg.plan);
+				this.convStateStore.setPlan(msg.conversationId, msg.plan);
 			} else {
-				this.convPlans.delete(msg.conversationId);
+				this.convStateStore.deletePlan(msg.conversationId);
 			}
 		}
 		this.send(msg);
@@ -2792,10 +2792,11 @@ export class UniversalSession implements DispatchSession {
 							const id = `uq-${reqId}`;
 							if (this.pendingQuestions.delete(id)) {
 								const retractedMsg: ServerMessage = { type: "question_retracted", id };
-								this.emitConvEvent(this.cwd, conv.id, retractedMsg, { local: true });
+								const targetCwd = this.convCwdFor(conv.id);
+								this.emitConvEvent(targetCwd, conv.id, retractedMsg, { local: true });
 								this.emitQuestionQueue();
 								void this.pushSessionsForCwd(this.cwd).catch(() => {});
-								this.notifyPeerViewers?.(this.convCwdFor(conv.id), conv.id);
+								this.notifyPeerViewers?.(targetCwd, conv.id);
 							}
 							finish(null);
 						};
@@ -6657,9 +6658,10 @@ export class UniversalSession implements DispatchSession {
 		const targetConvId = conversationId || this.activeConvId;
 		if (!targetConvId) return;
 		this.clearPlanClearTimer(targetConvId);
+		const targetCwd = this.convCwdFor(targetConvId);
 		if (!Array.isArray(steps) || steps.length === 0) {
 			this.convStateStore.deletePlan(targetConvId);
-			this.emitPlanUpdated(targetConvId, null);
+			this.emitPlanUpdated(targetConvId, null, targetCwd);
 			return;
 		}
 		// 仅保留仍处于 in_progress 的 activeStepId，避免步骤已完成后仍高亮边框
@@ -6673,9 +6675,9 @@ export class UniversalSession implements DispatchSession {
 			updatedAt: Date.now(),
 		};
 		this.convStateStore.setPlan(targetConvId, plan);
-		this.emitPlanUpdated(targetConvId, plan);
+		this.emitPlanUpdated(targetConvId, plan, targetCwd);
 		if (steps.every((s) => s.status === "done")) {
-			this.scheduleAutoClearPlan(targetConvId);
+			this.scheduleAutoClearPlan(targetConvId, targetCwd);
 		}
 	}
 
@@ -8907,10 +8909,11 @@ export class UniversalSession implements DispatchSession {
 		const id = `uq-${requestId}`;
 		if (this.pendingQuestions.delete(id)) {
 			const retractedMsg: ServerMessage = { type: "question_retracted", id };
-			this.emitConvEvent(this.cwd, convId, retractedMsg, { local: true });
+			const targetCwd = this.convCwdFor(convId);
+			this.emitConvEvent(targetCwd, convId, retractedMsg, { local: true });
 			this.emitQuestionQueue();
 			void this.pushSessionsForCwd(this.cwd).catch(() => {});
-			this.notifyPeerViewers?.(this.convCwdFor(convId), convId);
+			this.notifyPeerViewers?.(targetCwd, convId);
 		}
 	}
 

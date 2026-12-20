@@ -202,7 +202,7 @@ export class MarkerService {
 	clearConversation(conversationId: string): void {
 		this.epochs.set(conversationId, (this.epochs.get(conversationId) ?? 0) + 1);
 		this.chains.delete(conversationId);
-		this.overlayCache.delete(conversationId);
+		this.overlayCache.delete(`markers:${conversationId}`);
 	}
 
 	private async processAssistantText(conversationId: string, text: string, epochAtEnqueue: number): Promise<void> {

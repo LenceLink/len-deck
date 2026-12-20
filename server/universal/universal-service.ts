@@ -585,8 +585,17 @@ export class UniversalAgentService implements EngineService {
 	/** 判断发起端在目标会话的 Room 中是否处于只读观战模式（ro 下禁止跨端批准工具或作答问卷） */
 	private isViewerReadOnlyForConv(sourceClientId: string, convId: string): boolean {
 		const view = this.roomHubStore?.viewerOf(sourceClientId);
-		if (!view || view.mode !== "ro") return false;
-		return !view.roomId || !convId || view.roomId === convId;
+		if (view && (!view.roomId || !convId || view.roomId === convId)) {
+			return view.mode === "ro";
+		}
+		// 竞态兜底：若目标会话正由其他端流式运行且本端尚未通过 Room 解锁 rw（如首帧防抖尚未完成），默认按只读拦截
+		if (convId) {
+			for (const [otherClientId, session] of this.sessions.entries()) {
+				if (otherClientId === sourceClientId || !session || session.isDisposed) continue;
+				if (session.isConvStreamingLocal(convId)) return true;
+			}
+		}
+		return false;
 	}
 
 	/** 跨端审批转发：校验非只读且仅命中归属目标 convId 的挂起审批，防止多会话同前缀 ID 错会话执行 */

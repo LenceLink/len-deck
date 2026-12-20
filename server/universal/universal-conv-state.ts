@@ -113,8 +113,19 @@ export class UniversalConversationStateStore {
 		this.clearPlanClearTimer(convId);
 		this.convPlans.delete(convId);
 		this.planVersions.delete(convId);
-		// 递增纪元使在途异步标记解析放弃写回，彻底防止删除后复活
-		this.markerEpochs.set(convId, (this.markerEpochs.get(convId) ?? 0) + 1);
+		// 有在途异步标记解析时递增纪元使其放弃写回，并在链结束后自动清理纪元条目避免长跑泄漏
+		const inflight = this.markerChains.get(convId);
+		if (inflight) {
+			const nextEpoch = (this.markerEpochs.get(convId) ?? 0) + 1;
+			this.markerEpochs.set(convId, nextEpoch);
+			void inflight.finally(() => {
+				if (this.markerEpochs.get(convId) === nextEpoch && !this.markerChains.has(convId)) {
+					this.markerEpochs.delete(convId);
+				}
+			});
+		} else {
+			this.markerEpochs.delete(convId);
+		}
 		this.markerStates.delete(convId);
 		this.markerChains.delete(convId);
 	}
