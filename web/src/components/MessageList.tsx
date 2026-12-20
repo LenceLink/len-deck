@@ -60,6 +60,7 @@ import { isEchoTailMessage } from "../optimistic-queue";
 import { TurnDiffSummaryCard } from "./TurnDiffSummaryCard";
 import { EMPTY_LIVE, EMPTY_TOOL_STATUSES, messageHasAnyToolId } from "./message-card-utils";
 import { useMessageCardRenderers } from "../hooks/useMessageCardRenderers";
+import { useChatActions } from "../chat-actions-context";
 
 // 消息聚类 / 流式 key 同步 / 回合拆分纯逻辑已拆到 ./message-cluster，此处仅 re-export 保持既有导入路径
 export {
@@ -166,8 +167,10 @@ export function MessageList({
 	uiContextToolCall,
 	uiToolCardFooter,
 	uiChatEmpty,
-	onUiAction,
+	onUiAction: onUiActionProp,
 }: MessageListProps) {
+	const actions = useChatActions();
+	const onUiAction = onUiActionProp ?? actions?.onUiAction;
 	const storeLiveOutputs = useLiveOutputs(liveOutputsProp === undefined);
 	const storeToolStatuses = useToolStatuses(toolStatusesProp === undefined);
 	const liveOutputs = liveOutputsProp ?? storeLiveOutputs;

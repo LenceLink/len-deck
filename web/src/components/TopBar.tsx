@@ -63,6 +63,9 @@ import { EnginePicker } from "./EnginePicker";
 import { WindowControls } from "./WindowControls";
 import { useTopbarUpdate } from "./topbar/use-topbar-update";
 import { useTopbarDrag } from "./topbar/use-topbar-drag";
+import { useChatActions } from "../chat-actions-context";
+
+const NOOP = () => {};
 
 interface TopBarProps {
 	chat: ChatState;
@@ -104,12 +107,12 @@ interface TopBarProps {
 	uiTopbarRank?: ReadonlyMap<string, number>;
 	onUiAction?: (item: UiSlotEntry, value?: string) => void;
 	uiContextTopbar?: UiSlotEntry[];
-	onOpenPanel: (side: "left" | "right") => void;
-	onOpenSettings: () => void;
-	onManagePlugins: () => void;
-	onOpenBgTasks: () => void;
+	onOpenPanel?: (side: "left" | "right") => void;
+	onOpenSettings?: () => void;
+	onManagePlugins?: () => void;
+	onOpenBgTasks?: () => void;
 	/** Open the global search panel (sessions / projects / workspace files). */
-	onOpenGlobalSearch: () => void;
+	onOpenGlobalSearch?: () => void;
 	themes: {
 		id: string;
 		name: string;
@@ -121,14 +124,14 @@ interface TopBarProps {
 	theme: string | null;
 	onThemeChange: (id: string | null) => void;
 	reloadThemes: () => void;
-	onOpenIconEdit: () => void;
+	onOpenIconEdit?: () => void;
 	zenMode?: boolean;
 	onToggleZenMode?: () => void;
 	onOpenSandboxModal?: () => void;
 	/** 打开「新建 CLI 对话」弹窗（cwd 可选，默认当前工作目录）。 */
 	onCreateCli?: (cwd?: string) => void;
 	/** 打开项目选择器：由 App 持有单实例，顶栏 / 停靠栏 / cwd chip 共用。 */
-	onOpenProjectPicker: () => void;
+	onOpenProjectPicker?: () => void;
 	isProjectPickerOpen?: boolean;
 }
 
@@ -143,25 +146,37 @@ export function TopBar({
 	uiOverflow,
 	uiTopbarRank,
 	uiContextTopbar,
-	onUiAction,
+	onUiAction: onUiActionProp,
 	onViewChange,
-	onOpenPanel,
-	onOpenSettings,
-	onManagePlugins,
-	onOpenBgTasks,
-	onOpenGlobalSearch,
+	onOpenPanel: onOpenPanelProp,
+	onOpenSettings: onOpenSettingsProp,
+	onManagePlugins: onManagePluginsProp,
+	onOpenBgTasks: onOpenBgTasksProp,
+	onOpenGlobalSearch: onOpenGlobalSearchProp,
 	themes,
 	theme,
 	onThemeChange,
 	reloadThemes,
-	onOpenIconEdit,
+	onOpenIconEdit: onOpenIconEditProp,
 	zenMode,
-	onToggleZenMode,
-	onOpenSandboxModal,
-	onCreateCli,
-	onOpenProjectPicker,
+	onToggleZenMode: onToggleZenModeProp,
+	onOpenSandboxModal: onOpenSandboxModalProp,
+	onCreateCli: onCreateCliProp,
+	onOpenProjectPicker: onOpenProjectPickerProp,
 	isProjectPickerOpen = false,
 }: TopBarProps) {
+	const actions = useChatActions();
+	const onUiAction = onUiActionProp ?? actions?.onUiAction;
+	const onOpenPanel = onOpenPanelProp ?? actions?.onOpenPanel;
+	const onOpenSettings = onOpenSettingsProp ?? actions?.onOpenSettings;
+	const onManagePlugins = onManagePluginsProp ?? actions?.onManagePlugins;
+	const onOpenBgTasks = onOpenBgTasksProp ?? actions?.onOpenBgTasks;
+	const onOpenGlobalSearch = onOpenGlobalSearchProp ?? actions?.onOpenGlobalSearch;
+	const onOpenIconEdit = onOpenIconEditProp ?? actions?.onOpenIconEdit;
+	const onToggleZenMode = onToggleZenModeProp ?? actions?.onToggleZenMode;
+	const onOpenSandboxModal = onOpenSandboxModalProp ?? actions?.onOpenSandboxModal;
+	const onCreateCli = onCreateCliProp ?? actions?.onCreateCli;
+	const onOpenProjectPicker = onOpenProjectPickerProp ?? actions?.onOpenProjectPicker;
 	const { locale, setLocale, t, packs } = useI18n();
 	const [topbarMenuOpen, setTopbarMenuOpen] = useState(false);
 	const [browserPanelOpen, setBrowserPanelOpen] = useState(false);
@@ -257,10 +272,10 @@ export function TopBar({
 		if (entry.source !== "host") return false;
 		switch (entry.id) {
 			case "host:history":
-				onOpenPanel("left");
+				onOpenPanel?.("left");
 				return true;
 			case "host:files":
-				onOpenPanel("right");
+				onOpenPanel?.("right");
 				return true;
 			case "host:new-chat":
 				onViewChange("chat");
@@ -279,13 +294,13 @@ export function TopBar({
 				onCreateCli?.();
 				return true;
 			case "host:open-project":
-				onOpenProjectPicker();
+				onOpenProjectPicker?.();
 				return true;
 			case "host:search":
-				onOpenGlobalSearch();
+				onOpenGlobalSearch?.();
 				return true;
 			case "host:tasks":
-				onOpenBgTasks();
+				onOpenBgTasks?.();
 				return true;
 			case "host:zen-mode":
 				onToggleZenMode?.();
@@ -297,7 +312,7 @@ export function TopBar({
 				onViewChange("devices");
 				return true;
 			case "host:settings":
-				onOpenSettings();
+				onOpenSettings?.();
 				return true;
 			case "host:reload":
 				window.location.reload();
@@ -465,7 +480,7 @@ export function TopBar({
 					className="panel-toggle"
 					data-tip={t("openHistory")}
 					aria-label={t("openHistory")}
-					onClick={() => onOpenPanel("left")}
+					onClick={() => onOpenPanel?.("left")}
 				>
 					<FiMenu />
 				</button>
@@ -477,7 +492,7 @@ export function TopBar({
 					className="panel-toggle has-label"
 					data-tip={t("openFiles")}
 					aria-label={t("openFiles")}
-					onClick={() => onOpenPanel("right")}
+					onClick={() => onOpenPanel?.("right")}
 				>
 					<LuFolderTree />
 					<span>{t("openFiles")}</span>
@@ -663,7 +678,7 @@ export function TopBar({
 			</button>
 		),
 		"host:settings": (
-			<button type="button" className="chip" data-tip={t("settingsTitle")} onClick={onOpenSettings}>
+			<button type="button" className="chip" data-tip={t("settingsTitle")} onClick={() => onOpenSettings?.()}>
 				<FiSettings />
 				<span className="chip-sub">{t("settings")}</span>
 			</button>
@@ -865,7 +880,7 @@ export function TopBar({
 						cwdClickTimerRef.current = null;
 					}
 					cwdClickTimerRef.current = window.setTimeout(() => {
-						onOpenProjectPicker();
+						onOpenProjectPicker?.();
 						cwdClickTimerRef.current = null;
 					}, 220);
 				}}
@@ -1269,7 +1284,7 @@ export function TopBar({
 							className="tb-row"
 							onClick={() => {
 								setTopbarMenuOpen(false);
-								onOpenIconEdit();
+								onOpenIconEdit?.();
 							}}
 						>
 							<FiEdit2 />
@@ -1305,7 +1320,7 @@ export function TopBar({
 						setPluginMenuAnchor(null);
 						onViewChange(`plugin:${id}`);
 					}}
-					onManagePlugins={onManagePlugins}
+					onManagePlugins={onManagePlugins ?? NOOP}
 					onClose={() => setPluginMenuAnchor(null)}
 				/>
 			)}

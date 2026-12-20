@@ -10,6 +10,8 @@ import type { SoundSettings } from "../sounds";
 import type { TtsSettings } from "../tts";
 import type { ClientMessage } from "../types";
 import type { UiSlotEntry } from "../ui-slots";
+import type { UiSlotActionTarget } from "../hooks/useAppUiSlots";
+import { useChatActions, type ChatActions } from "../chat-actions-context";
 import type { ChatState } from "../chat/chat-types";
 import { AppDialogHost } from "./AppDialog";
 import { BannerContainer } from "./BannerContainer";
@@ -40,9 +42,14 @@ const DeviceGroupCreateDialog = lazy(() =>
 );
 const QuickAskPopover = lazy(() => import("./QuickAskPopover").then((m) => ({ default: m.QuickAskPopover })));
 
+const NOOP_SEND: ChatActions["send"] = () => {};
+const NOOP_UI_ACTION: ChatActions["onUiAction"] = () => {};
+const NOOP_OPEN_FILE: ChatActions["openFile"] = () => {};
+const NOOP_SET_DRAWER: ChatActions["onOpenPanel"] = () => {};
+
 export interface AppModalsProps {
 	chat: ChatState;
-	send: (msg: ClientMessage, context?: any) => boolean | void | Promise<void>;
+	send?: (msg: ClientMessage, context?: any) => boolean | void | Promise<void>;
 	terminal: SettingsTerminalBridge;
 	sharedReadOnly: boolean;
 	isNativeCliConversation: boolean;
@@ -51,12 +58,12 @@ export interface AppModalsProps {
 	onSoundChange: (s: SoundSettings) => void;
 	tts: TtsSettings;
 	onTtsChange: (s: TtsSettings) => void;
-	openTerminalDrawer: () => void;
-	onUiAction: (item: any, value?: any) => void;
-	openFile: (path: string, name: string) => void;
+	openTerminalDrawer?: () => void;
+	onUiAction?: (item: UiSlotEntry, value?: string, target?: UiSlotActionTarget) => void;
+	openFile?: (path: string, name: string, startLine?: number, endLine?: number) => void;
 	setSearchJump: (jump: { path: string; role: string; timestamp: number } | null) => void;
 	setRightCollapsed: (updater: (prev: boolean) => boolean) => void;
-	setDrawer: (drawer: "left" | "right" | null) => void;
+	setDrawer?: (drawer: "left" | "right" | null) => void;
 	openModalEntry: any;
 	openModalPluginId: string | null;
 	pluginViews: any[];
@@ -83,7 +90,7 @@ export interface AppModalsProps {
 
 export function AppModals({
 	chat,
-	send,
+	send: sendProp,
 	terminal,
 	sharedReadOnly,
 	isNativeCliConversation,
@@ -92,12 +99,12 @@ export function AppModals({
 	onSoundChange,
 	tts,
 	onTtsChange,
-	openTerminalDrawer,
-	onUiAction,
-	openFile,
+	openTerminalDrawer: openTerminalDrawerProp,
+	onUiAction: onUiActionProp,
+	openFile: openFileProp,
 	setSearchJump,
 	setRightCollapsed,
-	setDrawer,
+	setDrawer: setDrawerProp,
 	openModalEntry,
 	openModalPluginId,
 	pluginViews,
@@ -115,6 +122,12 @@ export function AppModals({
 	answerPermRequest,
 	answerPathRequest,
 }: AppModalsProps) {
+	const actions = useChatActions();
+	const send = sendProp ?? actions?.send ?? NOOP_SEND;
+	const openTerminalDrawer = openTerminalDrawerProp ?? actions?.openTerminalDrawer;
+	const onUiAction = onUiActionProp ?? actions?.onUiAction ?? NOOP_UI_ACTION;
+	const openFile = openFileProp ?? actions?.openFile ?? NOOP_OPEN_FILE;
+	const setDrawer = setDrawerProp ?? actions?.onOpenPanel ?? NOOP_SET_DRAWER;
 	const t = useT();
 	const modals = useAppModalState();
 	const visibleModalItems = resolveVisibleModalItems({
@@ -172,7 +185,7 @@ export function AppModals({
 						initialSection={modals.settingsInitialSection}
 						onSwitchToTerminal={() => {
 							appModalActions.closeSettings();
-							openTerminalDrawer();
+							openTerminalDrawer?.();
 						}}
 						onClose={appModalActions.closeSettings}
 						onOpenIconEdit={() => appModalActions.setIconEditOpen(true)}

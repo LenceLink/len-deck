@@ -21,6 +21,7 @@ import {
 	type ReactNode,
 } from "react";
 import { TopBar } from "./components/TopBar";
+import { ChatActionsProvider, type ChatActions } from "./chat-actions-context";
 const RemoteDesktopWindow = lazy(() =>
 	import("./components/RemoteDesktopWindow").then((m) => ({ default: m.RemoteDesktopWindow })),
 );
@@ -387,8 +388,6 @@ export function App() {
 		return () => controller.abort();
 	}, []);
 	const modals = useAppModalState();
-	const openSandboxCreateModal = useCallback(() => appModalActions.setSandboxModalMode("create"), []);
-	const openProjectPicker = useCallback(() => appModalActions.setProjectPickerOpen(true), []);
 	const transitionKind = chat.transition?.kind;
 	const transitionTarget = chat.transition?.target;
 	const transitionProgress = chat.transition?.progress;
@@ -709,6 +708,26 @@ export function App() {
 		},
 		[cwd, sharedReadOnly],
 	);
+	// 稳定动作回调：TopBar / MessageList / AppModals 统一从 Context 消费，避免 App 逐层手抄内联箭头。
+	const chatActions = useMemo<ChatActions>(
+		() => ({
+			send,
+			onUiAction,
+			onOpenSettings: (section?: string) => appModalActions.openSettings(section === "plugins" ? "plugins" : undefined),
+			onManagePlugins: () => appModalActions.openSettings("plugins"),
+			onOpenBgTasks: () => appModalActions.setBgTasksOpen(true),
+			onOpenGlobalSearch: () => appModalActions.setGlobalSearchOpen(true),
+			onOpenProjectPicker: () => appModalActions.setProjectPickerOpen(true),
+			onOpenIconEdit: () => appModalActions.setIconEditOpen(true),
+			onOpenPanel: setDrawer,
+			onToggleZenMode: toggleZenMode,
+			onOpenSandboxModal: () => appModalActions.setSandboxModalMode("create"),
+			onCreateCli: openNativeCliCreate,
+			openFile,
+			openTerminalDrawer,
+		}),
+		[onUiAction, toggleZenMode, openNativeCliCreate, openTerminalDrawer, send, setDrawer, openFile],
+	);
 	/**
 	 * 底部面板的标签：宿主项（终端）+ 插件用 `bottomdock.tabs` 注册的标签。
 	 * 顺序、显隐都走 uiSlots（用户可在设置里调），和右栏标签同一套规则。
@@ -766,28 +785,23 @@ export function App() {
 
 	// 停靠栏与顶栏共用同一份宿主回调（`BarHostProps`）：少传一个就会变成点不动的按钮。
 	const sidebarBarProps: BarHostProps = {
+		...chatActions,
 		chat,
 		view,
 		termOpen: termDrawerOpen,
 		gitOpen: gitDrawerOpen,
 		plugins: enabledPlugins,
 		onViewChange: handleViewChange,
-		onOpenPanel: setDrawer,
-		onOpenSettings: (sec) => appModalActions.openSettings(sec as any),
-		onOpenGlobalSearch: () => appModalActions.setGlobalSearchOpen(true),
-		onOpenBgTasks: () => appModalActions.setBgTasksOpen(true),
-		onOpenSandboxModal: openSandboxCreateModal,
-		onOpenProjectPicker: openProjectPicker,
+		onOpenSandboxModal: chatActions.onOpenSandboxModal,
+		onOpenProjectPicker: chatActions.onOpenProjectPicker,
+		onOpenSettings: chatActions.onOpenSettings,
 		isProjectPickerOpen: modals.projectPickerOpen,
-		onCreateCli: openNativeCliCreate,
-		onUiAction,
 		uiContextEntries: uiSlots["contextmenu.topbar"],
 		zenMode,
-		onToggleZenMode: toggleZenMode,
 		dropdownProps: { theme, themes, onThemeChange: switchTheme, reloadThemes },
 	};
 
-	return (
+	const body = (
 		<div className={`app${zenMode ? " zen-mode" : ""}`} data-pi-anchor="app" {...appDragProps}>
 			<Suspense fallback={null}>
 				<RemoteDesktopWindow />
@@ -820,24 +834,13 @@ export function App() {
 				uiOverflow={uiOverflow}
 				uiTopbarRank={uiTopbarRank}
 				uiContextTopbar={uiSlots["contextmenu.topbar"]}
-				onUiAction={onUiAction}
 				zenMode={zenMode}
-				onToggleZenMode={toggleZenMode}
 				onViewChange={handleViewChange}
-				onOpenPanel={setDrawer}
-				onOpenSettings={() => appModalActions.openSettings(undefined)}
-				onManagePlugins={() => appModalActions.openSettings("plugins")}
-				onOpenBgTasks={() => appModalActions.setBgTasksOpen(true)}
-				onOpenGlobalSearch={() => appModalActions.setGlobalSearchOpen(true)}
-				onOpenIconEdit={() => appModalActions.setIconEditOpen(true)}
-				onOpenSandboxModal={() => appModalActions.setSandboxModalMode("create")}
-				onOpenProjectPicker={openProjectPicker}
 				isProjectPickerOpen={modals.projectPickerOpen}
 				themes={themes}
 				theme={theme}
 				onThemeChange={switchTheme}
 				reloadThemes={reloadThemes}
-				onCreateCli={openNativeCliCreate}
 			/>
 			<Suspense fallback={null}>
 				{nativeCliCreateCwd !== null && (
@@ -1002,7 +1005,7 @@ export function App() {
 								onUiAction={onUiAction}
 								presetNames={presetNames}
 								transition={leftPanelTransition}
-								onOpenSandboxModal={openSandboxCreateModal}
+								onOpenSandboxModal={chatActions.onOpenSandboxModal}
 							/>
 						</div>
 						{!isMobile && !leftCollapsed && <ResizeHandle side="left" width={leftWidth} onResize={resizeLeft} />}
@@ -1018,7 +1021,7 @@ export function App() {
 									<Suspense key={id} fallback={null}>
 										<div className={`native-cli-main ${isCurrent ? "" : "hidden"}`}>
 											{/* 只挂当前实例：访问过的 CLI 会话会一直留在 cachedNativeClis 里，
-											    若每个都常驻，每次快照推送都要重渲一遍所有已开过的终端面板（cwd/nativeCli 已缓存，切回即重建）。 */}
+										    若每个都常驻，每次快照推送都要重渲一遍所有已开过的终端面板（cwd/nativeCli 已缓存，切回即重建）。 */}
 											{isCurrent && (
 												<NativeCliPanel
 													chat={chat}
@@ -1226,7 +1229,6 @@ export function App() {
 														uiContextToolCall={uiSlots["contextmenu.toolcall"]}
 														uiToolCardFooter={uiSlots["tool.card.footer"]}
 														uiChatEmpty={uiChatEmpty}
-														onUiAction={onUiAction}
 														key={chat.state.conversationId ?? "boot"}
 														preview={false}
 														state={chat.state}
@@ -1983,7 +1985,6 @@ export function App() {
 			</Suspense>
 			<AppModals
 				chat={chat}
-				send={send}
 				terminal={terminal}
 				sharedReadOnly={sharedReadOnly}
 				isNativeCliConversation={isNativeCliConversation}
@@ -1992,12 +1993,8 @@ export function App() {
 				onSoundChange={setSound}
 				tts={tts}
 				onTtsChange={setTts}
-				openTerminalDrawer={openTerminalDrawer}
-				onUiAction={onUiAction}
-				openFile={openFile}
 				setSearchJump={setSearchJump}
 				setRightCollapsed={setRightCollapsed}
-				setDrawer={setDrawer}
 				openModalEntry={openModalEntry}
 				openModalPluginId={openModalPluginId}
 				pluginViews={pluginViews}
@@ -2017,4 +2014,5 @@ export function App() {
 			/>
 		</div>
 	);
+	return <ChatActionsProvider actions={chatActions}>{body}</ChatActionsProvider>;
 }
