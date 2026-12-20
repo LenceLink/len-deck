@@ -524,4 +524,131 @@ describe("宿主命令总线上下文选项透传", () => {
 		expect(handleFileCommand({ type: "set_cwd", path: "/work" }, wrapped)).toBe(true);
 		await vi.waitFor(() => expect(session.setCwd).toHaveBeenCalledWith("/work"));
 	});
+
+	it("set_settings 透传上传/提示词/队列/piElsewhereEnabled 10 项字段且捕获同步抛错", () => {
+		const received: Record<string, unknown>[] = [];
+		const sent: unknown[] = [];
+		const session = {
+			emitNotice: vi.fn(),
+			setSettings: vi.fn((patch: Record<string, unknown>) => {
+				received.push(patch);
+			}),
+		};
+		const { ctx } = makeCtx(session, { send: (m) => sent.push(m) });
+		expect(
+			handleSettingsCommand(
+				{
+					type: "set_settings",
+					chatUploadMaxMb: 20,
+					workspaceUploadMaxMb: 50,
+					folderUploadMaxMb: 100,
+					scmCommitMsgPromptMode: "replace",
+					scmCommitMsgPrompt: "custom scm",
+					planModePromptMode: "append",
+					planModePrompt: "custom plan",
+					steeringMode: "all",
+					followUpMode: "one-at-a-time",
+					piElsewhereEnabled: true,
+				} as ClientMessage,
+				ctx,
+			),
+		).toBe(true);
+		expect(received[0]).toMatchObject({
+			chatUploadMaxMb: 20,
+			workspaceUploadMaxMb: 50,
+			folderUploadMaxMb: 100,
+			scmCommitMsgPromptMode: "replace",
+			scmCommitMsgPrompt: "custom scm",
+			planModePromptMode: "append",
+			planModePrompt: "custom plan",
+			steeringMode: "all",
+			followUpMode: "one-at-a-time",
+			piElsewhereEnabled: true,
+		});
+
+		// 同步抛错也必须被本地 catch 回告前端而非直接抛出
+		session.setSettings = vi.fn(() => {
+			throw new Error("sync disk full");
+		});
+		expect(handleSettingsCommand({ type: "set_settings", chatUploadMaxMb: 5 } as ClientMessage, ctx)).toBe(true);
+		expect(sent).toContainEqual(
+			expect.objectContaining({
+				type: "notice",
+				level: "error",
+				text: expect.stringContaining("sync disk full"),
+			}),
+		);
+	});
+
+	it("make_dir(setAsCwd=false) 失败同样通过 emitNotice 回告双语错误", async () => {
+		const session = {
+			emitNotice: vi.fn(),
+			makeDir: vi.fn(async () => {
+				throw new Error("EACCES");
+			}),
+		};
+		const { ctx } = makeCtx(session);
+		expect(handleFileCommand({ type: "make_dir", path: "/denied", setAsCwd: false }, ctx)).toBe(true);
+		await vi.waitFor(() =>
+			expect(session.emitNotice).toHaveBeenCalledWith(
+				"error",
+				"创建目录失败：EACCES",
+				"Failed to create directory: EACCES",
+			),
+		);
+	});
+
+	it("terminal_input 降级分支按 ownerKind=client 优先路由到 getUserTerminalManager 且 paste 安全处理 null 拒绝", async () => {
+		const userTm = { input: vi.fn() };
+		const convTm = { input: vi.fn() };
+		const sent: unknown[] = [];
+		const session = {
+			emitNotice: vi.fn(),
+			getUserTerminalManager: vi.fn(() => userTm),
+			getTerminalManager: vi.fn(() => convTm),
+		};
+		const { ctx } = makeCtx(session, {
+			send: (m) => sent.push(m),
+			nativeCliPaste: {
+				clientId: "c1",
+				dataDir: "/tmp",
+				settings: {} as any,
+				send: (m) => sent.push(m),
+				materializeAttachments: vi.fn(() => Promise.reject(null)),
+			},
+		});
+		expect(
+			handleTerminalCommand(
+				{ type: "terminal_input", terminalId: "t1", ownerKind: "client", data: "ls\n" } as ClientMessage,
+				ctx,
+			),
+		).toBe(true);
+		expect(userTm.input).toHaveBeenCalledWith("t1", "ls\n");
+		expect(convTm.input).not.toHaveBeenCalled();
+
+		// terminal_cli_paste 遇非 Error/null 拒绝不发生二次异常，正常回执 ok: false
+		(session as any).getTerminalManager = vi.fn(() => ({
+			captureNativeCliPasteTarget: vi.fn(() => ({
+				cwd: "/work",
+				signal: new AbortController().signal,
+				paste: vi.fn(),
+			})),
+		}));
+		expect(
+			handleTerminalCommand(
+				{ type: "terminal_cli_paste", requestId: "req-null", terminalId: "t2", data: "hi" } as ClientMessage,
+				ctx,
+			),
+		).toBe(true);
+		await vi.waitFor(() =>
+			expect(sent).toContainEqual(
+				expect.objectContaining({
+					type: "terminal_cli_paste_result",
+					requestId: "req-null",
+					ok: false,
+					error: "unknown error",
+				}),
+			),
+		);
+	});
 });

@@ -8176,32 +8176,25 @@ export class UniversalSession implements DispatchSession {
 		onAgyExternalModelChanged(this as unknown as AgySessionAdapterHost, conv);
 	}
 
-	/**
-	 * 根据会话消息明细全量重算 agy 会话累计 token 统计，修复重启或唤醒同步导致的 stats.tokens 增量漏计
-	 */
+	/** 根据会话消息明细全量重算 agy 会话累计 token 统计，修复重启或唤醒同步导致的增量漏计 */
 	private reconcileAgyStatsFromMessages(conv: UniversalConversation | null | undefined): boolean {
 		return reconcileAgyStatsFromMessages(this as unknown as AgyWakeupHost, conv);
 	}
-
-	/**
-	 * 监听 Antigravity 对话对应的 transcript.jsonl，在后台唤醒产出新步骤时自动推入前端聊天区
-	 */
-	private watchAgyTranscript(conv: UniversalConversation | null | undefined, cwd: string): void {
-		watchAgyTranscript(this as unknown as AgyWakeupHost, conv, cwd);
+	/** 应用原生 agy 外部旁观/后台唤醒推送的投影快照 */
+	private applyAgyNativeExternalSnapshot(cascadeId: string, snapshot: AgyProjectedSnapshot): void {
+		applyAgyNativeExternalSnapshot(this as unknown as AgyWakeupHost, cascadeId, snapshot);
+	}
+	/** 监听 Antigravity 对话对应的 transcript.jsonl，在后台唤醒产出新步骤时自动推入聊天区 */
+	private watchAgyTranscript(
+		conv: UniversalConversation | null | undefined,
+		cwd: string,
+		opts?: { forceTranscriptFallback?: boolean },
+	): void {
+		watchAgyTranscript(this as unknown as AgyWakeupHost, conv, cwd, opts);
 	}
 
 	/** 同步原生引擎与外部旁观流推送的后台任务快照 */
-	private syncAgyBackgroundTasks(
-		convId: string,
-		tasks: Array<{
-			taskId: string;
-			name: string;
-			command?: string;
-			logPath?: string;
-			since?: number;
-			isDaemon?: boolean;
-		}>,
-	): void {
+	private syncAgyBackgroundTasks(convId: string, tasks: Parameters<typeof syncAgyBackgroundTasks>[2]): void {
 		syncAgyBackgroundTasks(this as unknown as AgySessionAdapterHost, convId, tasks);
 	}
 

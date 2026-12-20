@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
+import { UniversalSession } from "../../server/universal/universal-session.js";
 import {
+	bindAgyNativeDriverListeners,
 	onAgyExternalInteractionResolved,
 	onAgyExternalModelChanged,
 	parseUpdateStepsArgs,
@@ -304,6 +306,54 @@ describe("agy-session-adapter 纯等价抽离", () => {
 			host.pendingQuestions.set("uq-req-3", { requestId: "req-3" });
 			expect(() => onAgyExternalInteractionResolved(host, "conv-1", "req-3", "question")).not.toThrow();
 			await Promise.resolve();
+		});
+	});
+
+	describe("UniversalSession 宿主接线回归守卫", () => {
+		it("UniversalSession 原型具备 AgySessionAdapterHost 所需的关键宿主方法", () => {
+			const proto = UniversalSession.prototype as unknown as Record<string, unknown>;
+			for (const method of [
+				"applyAgyNativeExternalSnapshot",
+				"watchAgyTranscript",
+				"syncAgyPlanSteps",
+				"syncAgyBackgroundTasks",
+				"onAgyExternalModelChanged",
+				"onAgyExternalInteractionResolved",
+				"retireSupersededAgyDriverSession",
+			]) {
+				expect(typeof proto[method], `UniversalSession.${method} 必须存在`).toBe("function");
+			}
+		});
+
+		it("bindAgyNativeDriverListeners 外部快照回调与断流兜底正确透传 forceTranscriptFallback", () => {
+			let snapshotCb: ((cascadeId: string, snap: unknown) => void) | undefined;
+			let sideEffects: { onStreamFallback?: (cascadeId: string) => void } | undefined;
+			const driver = {
+				id: "agy",
+				setExternalStateListener: (cb: (cascadeId: string, snap: unknown) => void) => {
+					snapshotCb = cb;
+				},
+				setExternalSideEffectsListener: (listener: { onStreamFallback?: (cascadeId: string) => void }) => {
+					sideEffects = listener;
+				},
+			};
+			const conv = {
+				id: "conv-native",
+				cwd: "/ws/native",
+				driverSessionId: "cascade-1",
+				messages: [],
+			};
+			const host = makeHost({
+				conversations: new Map([["conv-native", conv]]) as any,
+				findConversationByDriverSessionId: vi.fn(() => conv) as any,
+			});
+			bindAgyNativeDriverListeners(host, driver as any);
+			const snap = { messages: [] };
+			snapshotCb?.("cascade-1", snap);
+			expect(host.applyAgyNativeExternalSnapshot).toHaveBeenCalledWith("cascade-1", snap);
+
+			sideEffects?.onStreamFallback?.("cascade-1");
+			expect(host.watchAgyTranscript).toHaveBeenCalledWith(conv, "/ws/native", { forceTranscriptFallback: true });
 		});
 	});
 });

@@ -41,12 +41,7 @@ export function handleFileCommand(msg: ClientMessage, ctx: FileCommandContext): 
 			void cs.readFile(msg.path);
 			return true;
 		case "open_path":
-			void (
-				cs as unknown as {
-					openPath?: (p: string) => Promise<void>;
-					files?: { openPath?: (p: string) => Promise<void> };
-				}
-			).openPath?.(msg.path);
+			void (cs as unknown as { openPath?: (p: string) => Promise<void> }).openPath?.(msg.path);
 			return true;
 		case "write_file":
 			void cs.writeFile(msg.path, msg.text);
@@ -92,7 +87,12 @@ export function handleFileCommand(msg: ClientMessage, ctx: FileCommandContext): 
 							`Failed to create directory: ${(err as Error).message}`,
 						);
 					});
-			} else void cs.makeDir(msg.path, false);
+			} else {
+				void Promise.resolve(cs.makeDir(msg.path, false)).catch((err) => {
+					const message = err instanceof Error ? err.message : String(err ?? "unknown error");
+					ctx.emitNotice("error", `创建目录失败：${message}`, `Failed to create directory: ${message}`);
+				});
+			}
 			return true;
 		case "set_cwd":
 			// 入队（见 workspace-queue）：后续工作区命令（建会话 / 切会话）会等它落定，不会拿旧 cwd 开工。

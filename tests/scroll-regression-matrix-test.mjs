@@ -565,14 +565,24 @@ async function runDesktop(browser) {
 		codeBox ? `x=${Math.round(codeBox.x)}` : await scrollProbeDebug(page),
 	);
 	if (codeBox) {
+		const scrollQuery = ".messages pre, .messages .codemode-code, .messages .md-table-wrap, .messages table";
+		const beforeScroll = await page.evaluate(
+			(sel) => Array.from(document.querySelectorAll(sel)).map((el) => el.scrollLeft),
+			scrollQuery,
+		);
 		await page.mouse.move(codeBox.x, codeBox.y);
 		await page.mouse.wheel(300, 0);
 		await sleep(300);
+		const afterScroll = await page.evaluate(
+			(sel) => Array.from(document.querySelectorAll(sel)).map((el) => el.scrollLeft),
+			scrollQuery,
+		);
+		const maxDelta = Math.max(0, ...afterScroll.map((v, i) => Math.abs(v - (beforeScroll[i] ?? 0))));
 		const mAfterCodeWheel = await metrics(page);
 		check(
 			"代码块上横向滚动不误显示回底浮标",
-			Boolean(mAfterCodeWheel && mAfterCodeWheel.gap < 40 && !(await chipVisible(page))),
-			mAfterCodeWheel ? `gap=${Math.round(mAfterCodeWheel.gap)}` : "no metrics",
+			Boolean(mAfterCodeWheel && maxDelta > 0 && mAfterCodeWheel.gap < 40 && !(await chipVisible(page))),
+			mAfterCodeWheel ? `gap=${Math.round(mAfterCodeWheel.gap)} scrollLeftΔ=${Math.round(maxDelta)}` : "no metrics",
 		);
 	}
 
@@ -792,7 +802,13 @@ async function runMobile(browser) {
 		const mAfterCode = await metrics(page);
 		check(
 			"移动端代码块横向滑动不误显示回底浮标、不破坏吸底态",
-			Boolean(mAfterCode && mAfterCode.gap < 40 && !(await chipVisible(page)) && !(await drawerLeft(page)).open),
+			Boolean(
+				mAfterCode &&
+				maxDelta > 0 &&
+				mAfterCode.gap < 40 &&
+				!(await chipVisible(page)) &&
+				!(await drawerLeft(page)).open,
+			),
 			mAfterCode
 				? `gap=${Math.round(mAfterCode.gap)} scrollLeftΔ=${Math.round(maxDelta)} chip=${await chipVisible(page)}`
 				: "no metrics",
@@ -827,6 +843,12 @@ async function runMobile(browser) {
 	await sleep(300);
 	const outerBeforeWork = await metrics(page);
 	const workBox = await workScroll.boundingBox();
+	const workScrollable = await workScroll.evaluate((el) => el.scrollHeight - el.clientHeight);
+	check(
+		"移动端工作小窗已展开且可滚动",
+		Boolean(workBox && workBox.height > 80 && workScrollable > 20),
+		workBox ? `box=${Math.round(workBox.width)}x${Math.round(workBox.height)} overflow=${workScrollable}` : "no box",
+	);
 	if (workBox) {
 		// 小窗在视口上方，直接在其节点上派发带 touches 的合成触摸事件，真实执行 React/原生监听器
 		await workScroll.evaluate((el) => {

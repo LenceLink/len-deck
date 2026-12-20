@@ -17,16 +17,29 @@ export type TerminalCommandSession = TerminalSession & HostCommandSession;
 /** 终端域宿主命令上下文。 */
 export type TerminalCommandContext = HostCommandContext<TerminalCommandSession>;
 
+/** 安全归一化任意抛错值，避免非 Error / null / undefined 引发二次异常。 */
+function formatTerminalError(err: unknown): string {
+	return err instanceof Error ? err.message : String(err ?? "unknown error");
+}
+
+/** 统一解析终端管理器：优先走 findTerminalManager，缺失时按 ownerKind 区分客户端与对话终端。 */
+function resolveTerminalManager(
+	cs: TerminalCommandContext["session"],
+	msg: { terminalId: string; conversationId?: string; ownerKind?: "client" | "conversation" },
+) {
+	return cs.findTerminalManager
+		? cs.findTerminalManager(msg.terminalId, msg.conversationId, msg.ownerKind)
+		: msg.ownerKind === "client"
+			? cs.getUserTerminalManager?.()
+			: cs.getTerminalManager(msg.conversationId);
+}
+
 /** 处理终端 / 原生 CLI 域命令：认领返回 `true`，与本域无关返回 `false`。 */
 export function handleTerminalCommand(msg: ClientMessage, ctx: TerminalCommandContext): boolean {
 	const cs = ctx.session;
 	switch (msg.type) {
 		case "terminal_attach": {
-			const tm = cs.findTerminalManager
-				? cs.findTerminalManager(msg.terminalId, msg.conversationId, msg.ownerKind)
-				: msg.ownerKind === "client"
-					? cs.getUserTerminalManager?.()
-					: cs.getTerminalManager(msg.conversationId);
+			const tm = resolveTerminalManager(cs, msg);
 			tm?.attach?.(msg.terminalId, msg.cols, msg.rows);
 			return true;
 		}
@@ -39,8 +52,8 @@ export function handleTerminalCommand(msg: ClientMessage, ctx: TerminalCommandCo
 				!isAgentBash &&
 				(!msg.conversationId || cli?.terminalId !== msg.terminalId)
 			) {
-				// 与原实现一致：只有接线了粘贴上下文（即带 send）时才提示，未接线不伪造回包。
-				ctx.nativeCliPaste?.send({
+				// 优先使用 HostCommandContext.send，兼容仅注入 nativeCliPaste.send 的调用方。
+				(ctx.send ?? ctx.nativeCliPaste?.send)?.({
 					type: "notice",
 					level: "error",
 					text: "CLI 终端不属于该对话",
@@ -110,7 +123,7 @@ export function handleTerminalCommand(msg: ClientMessage, ctx: TerminalCommandCo
 						terminalId: msg.terminalId,
 						conversationId: msg.conversationId,
 						ok: false,
-						error: (error as Error).message,
+						error: formatTerminalError(error),
 					});
 				}
 			})();
@@ -133,11 +146,7 @@ export function handleTerminalCommand(msg: ClientMessage, ctx: TerminalCommandCo
 						/[\x00-\x1f\x7f-\x9f]/.test(msg.requestId)
 					)
 						throw new Error("Invalid native CLI paste request ID");
-					const tm = cs.findTerminalManager
-						? cs.findTerminalManager(msg.terminalId, msg.conversationId, msg.ownerKind)
-						: msg.ownerKind === "client"
-							? cs.getUserTerminalManager?.()
-							: cs.getTerminalManager(msg.conversationId);
+					const tm = resolveTerminalManager(cs, msg);
 					const captured = tm?.captureNativeCliPasteTarget?.(msg.terminalId);
 					const target = captured ?? tm?.getNativeCliTerminal?.(msg.terminalId);
 					if (!target) throw new Error("Native CLI terminal not found or its process has exited");
@@ -195,7 +204,7 @@ export function handleTerminalCommand(msg: ClientMessage, ctx: TerminalCommandCo
 						ok: true,
 					});
 				} catch (err) {
-					const paths = (err as { paths?: unknown }).paths;
+					const paths = err && typeof err === "object" ? (err as { paths?: unknown }).paths : undefined;
 					if (remoteService && remoteCwd && Array.isArray(paths) && paths.every((path) => typeof path === "string"))
 						remoteNativeCliCleanupQueue.enqueue(remoteService, remoteCwd, paths);
 					pasteCtx.send({
@@ -203,7 +212,7 @@ export function handleTerminalCommand(msg: ClientMessage, ctx: TerminalCommandCo
 						requestId: msg.requestId,
 						terminalId: msg.terminalId,
 						ok: false,
-						error: (err as Error).message,
+						error: formatTerminalError(err),
 					});
 				} finally {
 					if (cleanup && !cleanupRetained) await cleanup();
@@ -212,30 +221,22 @@ export function handleTerminalCommand(msg: ClientMessage, ctx: TerminalCommandCo
 			return true;
 		}
 		case "terminal_input": {
-			const tm = cs.findTerminalManager
-				? cs.findTerminalManager(msg.terminalId, msg.conversationId, msg.ownerKind)
-				: cs.getTerminalManager(msg.conversationId);
+			const tm = resolveTerminalManager(cs, msg);
 			tm?.input(msg.terminalId, msg.data);
 			return true;
 		}
 		case "terminal_resize": {
-			const tm = cs.findTerminalManager
-				? cs.findTerminalManager(msg.terminalId, msg.conversationId, msg.ownerKind)
-				: cs.getTerminalManager(msg.conversationId);
+			const tm = resolveTerminalManager(cs, msg);
 			tm?.resize(msg.terminalId, msg.cols, msg.rows);
 			return true;
 		}
 		case "terminal_kill": {
-			const tm = cs.findTerminalManager
-				? cs.findTerminalManager(msg.terminalId, msg.conversationId, msg.ownerKind)
-				: cs.getTerminalManager(msg.conversationId);
+			const tm = resolveTerminalManager(cs, msg);
 			tm?.kill(msg.terminalId);
 			return true;
 		}
 		case "rename_terminal": {
-			const tm = cs.findTerminalManager
-				? cs.findTerminalManager(msg.terminalId, msg.conversationId, msg.ownerKind)
-				: cs.getTerminalManager(msg.conversationId);
+			const tm = resolveTerminalManager(cs, msg);
 			tm?.rename(msg.terminalId, msg.title);
 			return true;
 		}

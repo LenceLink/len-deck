@@ -741,7 +741,16 @@ describe("MessageList 集成回归矩阵 — 工作小窗内层滚动", () => {
 				disconnect() {}
 			},
 		);
-		Element.prototype.scrollIntoView = vi.fn();
+		const origScrollIntoView = Object.getOwnPropertyDescriptor(Element.prototype, "scrollIntoView");
+		Object.defineProperty(Element.prototype, "scrollIntoView", {
+			configurable: true,
+			writable: true,
+			value: vi.fn(),
+		});
+		(globalThis as { __restoreScrollIntoView?: () => void }).__restoreScrollIntoView = () => {
+			if (origScrollIntoView) Object.defineProperty(Element.prototype, "scrollIntoView", origScrollIntoView);
+			else delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+		};
 		vi.stubGlobal(
 			"matchMedia",
 			vi.fn().mockImplementation((query: string) => ({
@@ -761,6 +770,8 @@ describe("MessageList 集成回归矩阵 — 工作小窗内层滚动", () => {
 	afterEach(() => {
 		disposeAll();
 		root = null;
+		(globalThis as { __restoreScrollIntoView?: () => void }).__restoreScrollIntoView?.();
+		delete (globalThis as { __restoreScrollIntoView?: () => void }).__restoreScrollIntoView;
 		vi.unstubAllGlobals();
 		vi.restoreAllMocks();
 	});
@@ -905,7 +916,16 @@ describe.each(SCROLL_ENVS)("MessageList 集成回归矩阵 [$label] — 首屏�
 				disconnect() {}
 			},
 		);
-		Element.prototype.scrollIntoView = vi.fn();
+		const origScrollIntoView = Object.getOwnPropertyDescriptor(Element.prototype, "scrollIntoView");
+		Object.defineProperty(Element.prototype, "scrollIntoView", {
+			configurable: true,
+			writable: true,
+			value: vi.fn(),
+		});
+		(globalThis as { __restoreScrollIntoView?: () => void }).__restoreScrollIntoView = () => {
+			if (origScrollIntoView) Object.defineProperty(Element.prototype, "scrollIntoView", origScrollIntoView);
+			else delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+		};
 		vi.stubGlobal(
 			"matchMedia",
 			vi.fn().mockImplementation((query: string) => ({
@@ -923,6 +943,8 @@ describe.each(SCROLL_ENVS)("MessageList 集成回归矩阵 [$label] — 首屏�
 
 	afterEach(() => {
 		disposeAll();
+		(globalThis as { __restoreScrollIntoView?: () => void }).__restoreScrollIntoView?.();
+		delete (globalThis as { __restoreScrollIntoView?: () => void }).__restoreScrollIntoView;
 		vi.unstubAllGlobals();
 		vi.restoreAllMocks();
 	});
