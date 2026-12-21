@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -112,6 +112,36 @@ describe("shared engine CLI discovery", () => {
 		vi.mocked(findNativeCliExecutable).mockReturnValue(process.execPath);
 		const result = await probeEngineCliVersion("pi");
 		expect(result).toEqual({ available: true, version: process.version });
+	});
+	it("reads version directly from matching package.json without spawning the CLI script", async () => {
+		const bundleDir = join(root, "bundle");
+		const entry = join(bundleDir, "qodercli.js");
+		mkdirSync(bundleDir, { recursive: true });
+		// 如果被真正执行，脚本会抛错退出；能返回版本即证明零子进程直读 package.json
+		writeFileSync(entry, "process.exit(99);");
+		writeFileSync(
+			join(root, "package.json"),
+			JSON.stringify({ name: "@qoder-ai/qodercli", version: "1.2.1", bin: { qodercli: "bundle/qodercli.js" } }),
+		);
+		vi.mocked(findNativeCliExecutable).mockReturnValue(entry);
+		const result = await probeEngineCliVersion("qoder-acp");
+		expect(result).toEqual({ available: true, version: "1.2.1" });
+	});
+	it("caches --version output by executable mtimeMs when no matching package.json exists", async () => {
+		const countFile = join(root, "runs.txt");
+		const script = join(root, "custom-cli.cjs");
+		writeFileSync(
+			script,
+			`const fs = require("node:fs"); fs.appendFileSync(${JSON.stringify(countFile)}, "1\\n"); console.log("9.9.9");`,
+		);
+		vi.mocked(findNativeCliExecutable).mockImplementation((cmd) => (cmd === "agy" ? script : undefined));
+		expect(await probeEngineCliVersion("agy")).toEqual({ available: true, version: "9.9.9" });
+		expect(await probeEngineCliVersion("agy")).toEqual({ available: true, version: "9.9.9" });
+		// 未传 refresh 且文件 mtime 未变，只执行一次子进程
+		expect(readFileSync(countFile, "utf8").trim().split("\n")).toHaveLength(1);
+		// refresh=true 强制重新探测
+		expect(await probeEngineCliVersion("agy", undefined, true)).toEqual({ available: true, version: "9.9.9" });
+		expect(readFileSync(countFile, "utf8").trim().split("\n")).toHaveLength(2);
 	});
 	it("uses own catalog keys rather than prototype properties", () => {
 		for (const value of ["toString", "__proto__", "unknown", null]) expect(isBuiltinEngineId(value)).toBe(false);

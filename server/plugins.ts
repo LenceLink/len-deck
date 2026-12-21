@@ -247,6 +247,8 @@ export class PluginManager {
 	private panelSweepTimer: ReturnType<typeof setInterval> | null = null;
 	private epochCounter = 0;
 	private lifecycleGeneration = 0;
+	// 记录最近一次完成 syncBuiltinPlugins 的代数，避免同代内每次 WS 握手重复执行同步 cpSync(plugin-sdk)
+	private syncedBuiltinGeneration = -1;
 	private loadingByScope = new Map<PluginLoadScope, Promise<UiPluginInfo[]>>();
 	private reloading: Promise<UiPluginInfo[]> | undefined;
 
@@ -1702,9 +1704,11 @@ export class PluginManager {
 	}
 
 	private async syncBuiltinPlugins(): Promise<void> {
+		if (this.syncedBuiltinGeneration === this.lifecycleGeneration) return;
 		if (!this.builtinCatalogPath || !existsSync(this.builtinCatalogPath)) return;
 		const builtinDir = dirname(this.builtinCatalogPath);
 		if (!existsSync(builtinDir)) return;
+		const generation = this.lifecycleGeneration;
 
 		const builtinSdkDir = join(dirname(builtinDir), "plugin-sdk");
 		const targetSdkDir = join(this.dataDir, "plugin-sdk");
@@ -1793,6 +1797,9 @@ export class PluginManager {
 			} catch (err) {
 				console.warn(`[plugins] 自动同步内置插件 ${name} 失败:`, err);
 			}
+		}
+		if (generation === this.lifecycleGeneration) {
+			this.syncedBuiltinGeneration = generation;
 		}
 	}
 

@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { posix, resolve, win32 } from "node:path";
+import { dirname, posix, resolve, win32 } from "node:path";
 import { ENGINE_CATALOG, type NativeCliEngineId } from "./engine-catalog.js";
 import { probeGlobalPackage } from "./global-loader.js";
 import { findNativeCliExecutable, type NativeCliDiscoveryOptions } from "./native-cli-discovery.js";
@@ -118,6 +118,48 @@ export function resolveEngineCliLaunch(id: NativeCliEngineId, options: EngineCli
 }
 
 const inFlightCliVersionProbes = new Map<string, Promise<{ available: boolean; version?: string; error?: string }>>();
+const cliVersionProbeCache = new Map<string, { mtimeMs: number; version?: string }>();
+
+/** 解析启动命令指向的实际入口文件，便于零子进程读取 package.json 或按 mtimeMs 缓存。 */
+function resolveLaunchTargetFile(launch: CliLaunch): string {
+	// Node 包装命令形如 `node <entry.js> --version`，入口文件在 args[0]
+	if (launch.args.length >= 2 && launch.args[0] && !launch.args[0].startsWith("-")) {
+		const base = launch.file.split(/[\\/]/).pop()?.toLowerCase() ?? "";
+		if (launch.file === process.execPath || base === "node" || base === "node.exe") {
+			return launch.args[0];
+		}
+	}
+	return launch.file;
+}
+
+/**
+ * 若引擎对应 npm 包，沿真实入口路径向上最多 4 层查找匹配的 package.json 直接读取版本号，
+ * 避免对 qodercli/codex/claude 等重型 Node bundle 反复拉起 `--version` 子进程。
+ */
+function tryReadPackageVersionFromLaunch(id: NativeCliEngineId, realTarget: string): string | undefined {
+	const meta = ENGINE_CATALOG[id];
+	const expectedPkg = (meta as { cliPackageName?: string | null }).cliPackageName ?? meta.packageName;
+	if (!expectedPkg) return undefined;
+	let dir = dirname(realTarget);
+	for (let depth = 0; depth < 4; depth++) {
+		const pkgPath = resolve(dir, "package.json");
+		if (existsSync(pkgPath)) {
+			try {
+				const pkg = JSON.parse(readFileSync(pkgPath, "utf8")) as { name?: unknown; version?: unknown };
+				if (pkg.name === expectedPkg && typeof pkg.version === "string" && pkg.version.trim()) {
+					return pkg.version.trim();
+				}
+			} catch {
+				// 忽略损坏的 package.json，回退到 --version 探测
+			}
+			break;
+		}
+		const parent = dirname(dir);
+		if (parent === dir) break;
+		dir = parent;
+	}
+	return undefined;
+}
 
 export async function probeEngineCliVersion(
 	id: NativeCliEngineId,
@@ -130,11 +172,40 @@ export async function probeEngineCliVersion(
 	const task = (async () => {
 		try {
 			const launch = resolveEngineCliLaunch(id, { executablePath, args: ["--version"], refresh });
+			const targetFile = resolveLaunchTargetFile(launch);
+			let realTarget = targetFile;
+			let mtimeMs: number | undefined;
+			try {
+				realTarget = realpathSync(targetFile);
+				mtimeMs = statSync(realTarget).mtimeMs;
+			} catch {
+				// 无法解析真实路径时继续走标准 --version 探测
+			}
+
+			// 1. npm 包安装的 CLI 直接读紧邻 package.json，零子进程开销
+			const pkgVersion = tryReadPackageVersionFromLaunch(id, realTarget);
+			if (pkgVersion) {
+				return { available: true, version: pkgVersion };
+			}
+
+			// 2. 独立原生二进制/包装脚本按 (id, realTarget, mtimeMs) 缓存，文件未变更不重复拉起子进程
+			const cacheKey = `${id}\0${realTarget}`;
+			if (!refresh && mtimeMs !== undefined) {
+				const cached = cliVersionProbeCache.get(cacheKey);
+				if (cached && cached.mtimeMs === mtimeMs) {
+					return { available: true, version: cached.version };
+				}
+			}
+
 			const result = await runProcess({ cmd: launch.file, args: launch.args, timeoutMs: 15000, maxBytes: 8192 });
 			if (result.spawnError) return { available: false, error: result.spawnError };
 			if (result.timedOut) return { available: false, error: "engine CLI --version timed out" };
 			if (result.code !== 0) return { available: false, error: firstLine(result.stderr) || `exit ${result.code}` };
-			return { available: true, version: result.stdout.trim() || undefined };
+			const version = result.stdout.trim() || undefined;
+			if (mtimeMs !== undefined) {
+				cliVersionProbeCache.set(cacheKey, { mtimeMs, version });
+			}
+			return { available: true, version };
 		} catch (error) {
 			return { available: false, error: error instanceof Error ? error.message : String(error) };
 		}
