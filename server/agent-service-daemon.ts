@@ -450,6 +450,9 @@ export class AgentService implements EngineService {
 			const viewerCs = this.clients.get(viewerClientId);
 			if (viewerCs) {
 				try {
+					// 切换至本地历史转录前先解绑旧共享对话与旧 Room 附着，避免旧共享帧干扰且确保首帧正确注入新 viewSeq
+					this.closeSharedConversation(viewerClientId);
+					hub.detachViewer(viewerClientId);
 					if (typeof target.viewSeq === "number") hub.recordViewSeq(viewerClientId, target.viewSeq);
 					await viewerCs.switchSession(sessionFile, sessionId || undefined);
 					// 仅登记本端刚打开的新会话，不整表 syncFromClients，避免把刚驱逐的他端陈旧 Room 复活回来

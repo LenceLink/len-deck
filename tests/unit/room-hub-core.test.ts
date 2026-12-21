@@ -447,4 +447,66 @@ describe("Pi attachConversation：命中磁盘陈旧离线他端 Room 时驱逐�
 		expect(service.roomHub.registry.getRoom("conv-busy-stale")).toBeDefined();
 		expect(switchSession).not.toHaveBeenCalled();
 	});
+
+	it("直接降级打开全进程无活跃 Room 的历史转录前，先解绑旧共享对话与旧 Room 附着并让首帧携带新 viewSeq", async () => {
+		const oldConv = {
+			id: "conv-old-shared",
+			cwd: "/tmp/room",
+			independent: true,
+			isSubagent: false,
+			session: { sessionFile: "/tmp/room/old.jsonl", sessionId: "sid-old", isStreaming: false },
+		};
+		const ownerSession = {
+			convs: new Map([[oldConv.id, oldConv]]),
+			getConversation: (id: string) => (id === oldConv.id ? oldConv : undefined),
+			allConversations: () => [oldConv],
+			conversationStreaming: () => false,
+			sinkCount: () => 1,
+		};
+		const closeOld = vi.fn();
+		const service = fakeAgentService();
+		service.clients.set("owner-pc", ownerSession);
+		service.roomHub.registerConversation("owner-pc", oldConv);
+		service.roomHub.attachViewer("conv-old-shared", "viewer-phone", "ro", () => {}, 2, "manual");
+		service.sharedViewers.set("viewer-phone", {
+			owner: ownerSession,
+			conversation: oldConv,
+			ownerClientId: "owner-pc",
+			conversationId: "conv-old-shared",
+			readOnly: true,
+			send: vi.fn(),
+			close: closeOld,
+		});
+
+		let decoratedDuringSwitch: Record<string, unknown> | undefined;
+		const viewerSession = {
+			convs: new Map(),
+			getConversation: () => undefined,
+			allConversations: () => [],
+			conversationStreaming: () => false,
+			sinkCount: () => 1,
+			activeConversationId: () => "",
+			switchSession: vi.fn().mockImplementation(async () => {
+				// 模拟 switchSession 期间向前端推送新会话首帧，经 decorateFrame 装饰
+				const frame = service.roomHub.decorateFrame("viewer-phone", {
+					type: "snapshot",
+					state: { conversationId: "conv-history-new", messages: [] },
+				} as any);
+				decoratedDuringSwitch = (frame as any).state;
+			}),
+			switchConversation: vi.fn().mockResolvedValue(undefined),
+			flushSnapshot: vi.fn(),
+		};
+		service.clients.set("viewer-phone", viewerSession);
+
+		const ok = await service.attachConversation(
+			"viewer-phone",
+			{ sessionFile: "/tmp/room/history.jsonl", sessionId: "sid-history", viewSeq: 9 },
+			() => {},
+		);
+		expect(ok).toBe(true);
+		expect(closeOld).toHaveBeenCalledTimes(1);
+		expect(service.sharedViewers.has("viewer-phone")).toBe(false);
+		expect(decoratedDuringSwitch?.viewSeq).toBe(9);
+	});
 });
