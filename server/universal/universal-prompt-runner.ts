@@ -26,6 +26,9 @@ import { buildPromptEventSink } from "./universal-prompt-sink.js";
 import { restoreConversationPermissionMode } from "./permission-mode-state.js";
 import type { PromptAttachment, UiMessage } from "../protocol.js";
 import type { UniversalConversation } from "./universal-types.js";
+import { createLogger } from "../logger.js";
+
+const runnerLog = createLogger("universal-session");
 import type {
 	SteeringQueueItem,
 	UniversalPromptCallOpts,
@@ -364,6 +367,15 @@ export async function runUniversalPrompt(
 	const isAlive = () => !host.disposed && (host.turn === turn || host.bgTurns.get(conv.id) === turn);
 	const isCurrent = isAlive;
 	const now = Date.now();
+	runnerLog.info("turn_start", {
+		convId: conv.id,
+		sid: conv.driverSessionId || undefined,
+		engine: conv.engine || turn.driver.id,
+		cwd: turn.cwd,
+		model: turn.model,
+		isFg: !isBgStart,
+		isFirstTurn: Boolean(turn.isFirstTurn),
+	});
 
 	try {
 		const availableSkills = await host.collectUniversalSkills();

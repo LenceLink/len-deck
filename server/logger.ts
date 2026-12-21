@@ -306,7 +306,11 @@ function captureConsoleArgs(level: "info" | "warn" | "error", args: unknown[]): 
 
 	const prefixMatch = trimmed.match(/^\[([a-zA-Z0-9._:/-]+)\]\s*/);
 	const scope = prefixMatch?.[1] ?? "console";
-	const body = prefixMatch ? trimmed.slice(prefixMatch[0].length) : trimmed;
+	let body = prefixMatch ? trimmed.slice(prefixMatch[0].length) : trimmed;
+	// 去除重复的同前缀方括号（如 "[mcp] [mcp:ast-grep] ready" → scope="mcp", msg="[mcp:ast-grep] ready"）
+	if (prefixMatch && body.startsWith(`[${scope}] `)) {
+		body = body.slice(scope.length + 3);
+	}
 	const msg = body.length > MAX_CONSOLE_MSG_LEN ? `${body.slice(0, MAX_CONSOLE_MSG_LEN)}...` : body;
 
 	const record = {

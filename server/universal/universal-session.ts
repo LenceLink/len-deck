@@ -1934,6 +1934,12 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 		if (typeof nextDriver.setThinkingLevel === "function") {
 			nextDriver.setThinkingLevel(this.thinkingLevel);
 		}
+		sessionLog.info("driver_create", {
+			convId: this.activeConvId || undefined,
+			engine: this.engine,
+			driverId: nextDriver.id,
+			cwd,
+		});
 		return nextDriver;
 	}
 
@@ -1998,6 +2004,14 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 						pooled.setThinkingLevel(this.thinkingLevel);
 					}
 					this.driverSlots.set(nextKey, pooled);
+					sessionLog.info("driver_reuse", {
+						convId: conv?.id,
+						sid: conv?.driverSessionId || undefined,
+						engine: this.engine,
+						driverId: pooled.id,
+						source: "pool",
+						slot: nextKey,
+					});
 				}
 			}
 			return;
@@ -2051,6 +2065,15 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 			if (canReuseCached && conv?.driverSessionId) {
 				reused.invalidateSession?.(conv.driverSessionId);
 			}
+			sessionLog.info("driver_reuse", {
+				convId: conv?.id,
+				sid: conv?.driverSessionId || undefined,
+				engine: this.engine,
+				driverId: reused.id,
+				source: canReuseCached ? "slot_cache" : "pool",
+				fromSlot: prevKey,
+				toSlot: nextKey,
+			});
 		} else if (!prevAlive && !prevInUse && normalizePathKey(prevDriver.getCwd()) === normalizePathKey(targetCwd)) {
 			// 当前 driver 尚未拉起子进程且目录一致，直接就地绑定到目标槽位，避免无谓重建
 			this.driver = prevDriver;
@@ -2063,6 +2086,14 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 
 		this.activeDriverSlotKey = nextKey;
 		this.driverSlots.set(nextKey, this.driver);
+		sessionLog.info("slot_switch", {
+			convId: (targetConv ?? this.activeConv)?.id,
+			engine: this.engine,
+			driverId: this.driver.id,
+			fromSlot: prevKey,
+			toSlot: nextKey,
+			action: reused ? "reuse" : this.driver === prevDriver ? "bind_current" : "create",
+		});
 	}
 
 	/** 将当前前台流式轮次挂入后台继续运行，按需为新工作区准备独立 driver */
@@ -2441,6 +2472,9 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 			);
 		}
 		const turnEvent = opts?.aborted ? "turn_aborted" : opts?.errorMessage ? "turn_error" : "turn_complete";
+		const startedUserMsg = turn.userMessageId ? conv.messages.find((m) => m.id === turn.userMessageId) : null;
+		const turnDurMs =
+			typeof startedUserMsg?.timestamp === "number" ? Math.max(0, Date.now() - startedUserMsg.timestamp) : undefined;
 		const turnLogFields = {
 			convId: conv.id,
 			sid: turnSid || conv.driverSessionId || undefined,
@@ -2449,6 +2483,7 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 			model: turnModel,
 			isFg,
 			isFirstTurn: Boolean(turn.isFirstTurn),
+			...(turnDurMs !== undefined ? { durMs: turnDurMs } : {}),
 			...(opts?.stopReason ? { stopReason: opts.stopReason } : {}),
 			...(opts?.errorMessage ? { err: opts.errorMessage } : {}),
 		};
@@ -2642,7 +2677,8 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 			sessionLog.info("bg_driver_dispose", {
 				convId: conv.id,
 				sid: turnSid || conv.driverSessionId || undefined,
-				engine: turnDriver.id,
+				engine: convEngine,
+				driverId: turnDriver.id,
 				reason: "bg_turn_complete",
 			});
 			try {
