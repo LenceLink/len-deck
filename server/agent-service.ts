@@ -86,7 +86,6 @@ import {
 	SnapshotSchedulerHost,
 	WorkspaceFilesHost,
 	installWorkspaceFilesMethods,
-	isAppendOnlyMessages,
 	type WorkspaceFilesSessionApi,
 } from "./domains/session-core/index.js";
 import type {
@@ -5265,26 +5264,25 @@ export class ClientSession implements DispatchSession {
 		if (!viewers) this.conversationViewers.set(conv, (viewers = new Set()));
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		let closed = false;
-		let previous: UiState | undefined;
+		const emitter = new SnapshotEmitter();
+		let lastSessionId: string | undefined;
 		const pushNow = () => {
 			timer = undefined;
 			if (closed || this.convs.get(conv.id) !== conv) return;
 			const state = this.snapshotForConversation(conv);
-			const prior = previous;
-			previous = state;
-			const appendOnly =
-				prior && state.sessionId === prior.sessionId && isAppendOnlyMessages(prior.messages, state.messages);
-			if (appendOnly) {
-				const { messages, ...light } = state;
-				send({
-					type: "snapshot_delta",
+			const { messages, ...light } = state;
+			// 同会话切换底层 sessionId 时强制走全量快照，避免增量拼接到旧会话历史
+			const sessionChanged = lastSessionId !== undefined && state.sessionId !== lastSessionId;
+			lastSessionId = state.sessionId;
+			send(
+				emitter.buildFrame({
 					conversationId: conv.id,
 					rev: state.rev,
-					baseRev: prior.rev,
-					appended: messages.slice(prior.messages.length),
-					state: light,
-				});
-			} else send({ type: "snapshot", state });
+					messages,
+					forceFull: sessionChanged,
+					buildLightState: () => light,
+				}),
+			);
 		};
 		const push = () => {
 			if (!timer && !closed) timer = setTimeout(pushNow, 60);

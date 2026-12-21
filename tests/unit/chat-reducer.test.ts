@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { reducer, writeLocalUiLayout } from "../../web/src/chat/chat-reducer.js";
+import { sessionWsHandlers } from "../../web/src/chat/ws-handlers-session.js";
 import { createOptimisticQueueTracker, recordOptimisticQueueAdd } from "../../web/src/optimistic-queue.js";
 
 function baseState(): any {
@@ -253,5 +254,107 @@ describe("chat-reducer", () => {
 			deltaAction(makeUi({ rev: 2, sharedConversation: { owner: "owner-b", conversationId: "conv-1" } })),
 		);
 		expect(wrongOwner).toBe(afterSnap);
+	});
+
+	it("snapshot_delta 省略 pendingApproval / pendingApprovals 时清空顶层审批态（与 snapshot 对齐）", () => {
+		const approvalItem = {
+			id: "apr-1",
+			conversationId: "conv-1",
+			toolName: "bash",
+			params: { command: "ls" },
+		};
+		const initial = makeUi({
+			pendingApproval: approvalItem,
+			pendingApprovals: [approvalItem],
+		});
+		const afterSnap = reducer(makeChatState(initial), snapshotAction(initial));
+		expect(afterSnap.approval).toEqual(approvalItem);
+		expect(afterSnap.approvals).toEqual([approvalItem]);
+
+		// 服务端审批已完成并在 delta 中省略两个字段时，前端顶层审批态必须清零
+		const afterDelta = reducer(afterSnap, deltaAction(makeUi({ rev: 2 })));
+		expect(afterDelta.approval).toBeNull();
+		expect(afterDelta.approvals).toEqual([]);
+	});
+});
+
+describe("sessionWsHandlers.snapshot_delta · 失配零副作用", () => {
+	function makeWsCtx(curUi: any) {
+		const dispatch = vi.fn();
+		const scheduleResync = vi.fn();
+		const syncPendingQuestion = vi.fn();
+		const wsSend = vi.fn();
+		const ctx: any = {
+			dispatch,
+			scheduleResync,
+			syncPendingQuestion,
+			wsRef: { current: { readyState: 1, send: wsSend } },
+			chatApi: {
+				current: {
+					chat: {
+						state: curUi,
+						activeConversationId: curUi?.conversationId ?? null,
+					},
+				},
+			},
+		};
+		return { ctx, dispatch, scheduleResync, syncPendingQuestion, wsSend };
+	}
+
+	it("无基线快照（!cur）时仅请求 get_state 并立即返回，不触发 dispatch 或 syncPendingQuestion", () => {
+		const { ctx, dispatch, scheduleResync, syncPendingQuestion, wsSend } = makeWsCtx(null);
+		sessionWsHandlers.snapshot_delta(
+			{
+				type: "snapshot_delta",
+				conversationId: "conv-1",
+				rev: 2,
+				baseRev: 1,
+				appended: [],
+				state: makeUi({ rev: 2, pendingQuestion: { id: "q1" } }),
+			} as any,
+			ctx,
+		);
+		expect(wsSend).toHaveBeenCalledWith(JSON.stringify({ type: "get_state" }));
+		expect(scheduleResync).not.toHaveBeenCalled();
+		expect(dispatch).not.toHaveBeenCalled();
+		expect(syncPendingQuestion).not.toHaveBeenCalled();
+	});
+
+	it("baseRev 或 conversationId 失配时仅触发 scheduleResync 并立即返回，零旁路副作用", () => {
+		const cur = makeUi({ conversationId: "conv-1", rev: 5 });
+
+		// baseRev 失配
+		const r1 = makeWsCtx(cur);
+		sessionWsHandlers.snapshot_delta(
+			{
+				type: "snapshot_delta",
+				conversationId: "conv-1",
+				rev: 7,
+				baseRev: 6,
+				appended: [{ id: "m-new", role: "toolResult", toolCallId: "tc-1", content: [] }],
+				state: makeUi({ conversationId: "conv-1", rev: 7, pendingQuestion: null }),
+			} as any,
+			r1.ctx,
+		);
+		expect(r1.scheduleResync).toHaveBeenCalledTimes(1);
+		expect(r1.dispatch).not.toHaveBeenCalled();
+		expect(r1.syncPendingQuestion).not.toHaveBeenCalled();
+
+		// conversationId 失配
+		const r2 = makeWsCtx(cur);
+		sessionWsHandlers.snapshot_delta(
+			{
+				type: "snapshot_delta",
+				conversationId: "conv-other",
+				rev: 6,
+				baseRev: 5,
+				appended: [],
+				state: makeUi({ conversationId: "conv-other", rev: 6, pendingQuestion: null }),
+			} as any,
+			r2.ctx,
+		);
+		expect(r2.scheduleResync).toHaveBeenCalledTimes(1);
+		expect(r2.dispatch).not.toHaveBeenCalled();
+		expect(r2.syncPendingQuestion).not.toHaveBeenCalled();
 	});
 });

@@ -539,9 +539,9 @@ describe("SnapshotEmitter · 三引擎接入与域隔离守卫", () => {
 		}
 	});
 
-	it("Pi 引擎：subscribeConversation 复用 isAppendOnlyMessages，rollback 走 snapshotEmitter.reset()", () => {
-		const src = source("server/agent-service.ts");
-		expect(src).toContain("isAppendOnlyMessages(prior.messages, state.messages)");
+	it("Pi 引擎：subscribeConversation 复用 SnapshotEmitter 且不手写 snapshot_delta，rollback 走 snapshotEmitter.reset()", () => {
+		const src = stripComments(source("server/agent-service.ts"));
+		expect(src).not.toContain('type: "snapshot_delta"');
 		expect(src).toContain("this.snapshotEmitter.reset()");
 	});
 

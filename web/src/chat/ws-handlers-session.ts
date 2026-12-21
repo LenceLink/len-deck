@@ -123,14 +123,13 @@ export const sessionWsHandlers: Record<string, WsMessageHandler> = {
 			if (isWsOpen(activeWs)) {
 				activeWs.send(JSON.stringify({ type: "get_state" } satisfies ClientMessage));
 			}
-		} else if (
-			cur.conversationId !== msg.conversationId ||
-			cur.rev !== msg.baseRev ||
-			curSharedOwner !== nextSharedOwner
-		) {
+			// 尚无基线快照时严禁执行后续 pruneLiveTools / syncPendingQuestion 副作用
+			return;
+		}
+		if (cur.conversationId !== msg.conversationId || cur.rev !== msg.baseRev || curSharedOwner !== nextSharedOwner) {
 			ctx.scheduleResync();
-			// 不同共享所有者（或本地/共享身份不同）的旧增量直接丢弃，等重同步拿到目标快照
-			if (curSharedOwner !== nextSharedOwner) return;
+			// 任意失配帧都等待 resync 拿到全量快照，立即返回避免提前裁剪 liveTools 或覆盖 pendingQuestion
+			return;
 		}
 		const activeId = ctx.chatApi.current.chat.activeConversationId || cur?.conversationId;
 		if (activeId && msg.conversationId !== activeId) {
