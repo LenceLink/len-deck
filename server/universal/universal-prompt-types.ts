@@ -73,8 +73,12 @@ export type UniversalTurn = {
 	userMessageId?: string;
 	turnDiffAnchorUserMessageId?: string;
 	userPreview?: string;
-	/** 本轮是否为新建会话的首轮对话（用于在首轮收尾后异步拉取原生自动标题） */
+	/** 本轮是否为新建会话的首轮对话（用于在首轮拿到 sessionId 或收尾后异步同步原生自动标题） */
 	isFirstTurn?: boolean;
+	/** 本轮是否已发起过首轮自动标题订阅/拉取（避免 onSessionStarted 与 finalizeTurn 重复注册） */
+	titleSyncStarted?: boolean;
+	/** 取消本轮提前注册的摘要流订阅（首轮中止或出错时清理） */
+	cancelTitleWatch?: () => void;
 	/** 本轮是否调用过 update_steps（用于回合结束时清理跨轮僵尸任务看板） */
 	planTouched?: boolean;
 	planVersionAtStart?: number;

@@ -10,7 +10,8 @@ import {
 	UniversalSession,
 	UniversalSessionStore,
 } from "../../server/universal/index.js";
-import type { UniversalTurn } from "../../server/universal/universal-prompt-types.js";
+import { buildPromptEventSink } from "../../server/universal/universal-prompt-sink.js";
+import type { UniversalPromptRunnerHost, UniversalTurn } from "../../server/universal/universal-prompt-types.js";
 import type { UniversalConversation } from "../../server/universal/universal-types.js";
 
 describe("ACP session_info_update 异步标题回写", () => {
@@ -618,5 +619,118 @@ describe("ACP session_info_update 异步标题回写", () => {
 			expect(received).toEqual(["Chinese Greeting"]);
 		});
 		expect(abortSeen).toBe(true);
+	});
+
+	it("首轮 onSessionStarted 拿到 sessionId 即实时订阅标题（运行中途即可出标题），不重复注册，中止时自动退订", async () => {
+		const dataDir = mkdtempSync(join(tmpdir(), "len-title-early-watch-"));
+		tempDirs.push(dataDir);
+		const cwd = "/tmp/proj-early-watch";
+		const store = new UniversalSessionStore(dataDir, "agy");
+		const stateStore = new ClientStateStore(join(dataDir, "client-state.json"));
+
+		const pushMap = new Map<string, (title: string) => void>();
+		const unsubMap = new Map<string, ReturnType<typeof vi.fn>>();
+		const watchSessionTitle = vi.fn((sid: string, cb: (title: string) => void) => {
+			pushMap.set(sid, cb);
+			const unsub = vi.fn();
+			unsubMap.set(sid, unsub);
+			return unsub;
+		});
+		const driver = new MockAgentDriver(cwd);
+		(driver as unknown as { watchSessionTitle: typeof watchSessionTitle }).watchSessionTitle = watchSessionTitle;
+
+		const session = new UniversalSession({
+			clientId: "c-early",
+			cwd,
+			dataDir,
+			send: () => {},
+			store,
+			stateStore,
+			driver,
+			driverFactory: (nextCwd) => new MockAgentDriver(nextCwd),
+			engine: "agy",
+		});
+
+		const makeConv = (id: string): UniversalConversation => ({
+			id,
+			title: "首句截断",
+			createdAt: 1000,
+			updatedAt: 1000,
+			messages: [],
+			isEphemeral: false,
+		});
+		const makeTurn = (conv: UniversalConversation, isFirstTurn: boolean): UniversalTurn => ({
+			conv,
+			cwd,
+			model: "agy-model",
+			thinking: "off",
+			driver,
+			driverSessionId: null,
+			isFirstTurn,
+			contextWindow: 128000,
+			firstTokenAt: null,
+			segStartAt: null,
+			segLastAt: null,
+			activeGenMs: 0,
+			streamChunkCount: 0,
+			inToolWait: false,
+			streamingMessage: null,
+			streamingThinking: "",
+			streamingText: "",
+			pendingToolResults: [],
+			steeringQueue: [],
+			invocationAnchors: [],
+			awaitingInvocationAnchor: false,
+			pendingThinkingBlock: null,
+			activeThinkingBlock: null,
+		});
+
+		// 1) 非首轮历史会话 onSessionStarted 不注册
+		const histConv = makeConv("uconv-early-hist");
+		const histTurn = makeTurn(histConv, false);
+		const histSink = buildPromptEventSink(session as unknown as UniversalPromptRunnerHost, {
+			turn: histTurn,
+			conv: histConv,
+			turnDriver: driver,
+			isForeground: () => true,
+		});
+		histSink.onSessionStarted?.("cas-early-hist");
+		expect(watchSessionTitle).not.toHaveBeenCalled();
+
+		// 2) 新会话首轮 onSessionStarted 立即注册，未结束前就能实时回写标题，finalizeTurn 不重复注册
+		const liveConv = makeConv("uconv-early-live");
+		const liveTurn = makeTurn(liveConv, true);
+		const liveSink = buildPromptEventSink(session as unknown as UniversalPromptRunnerHost, {
+			turn: liveTurn,
+			conv: liveConv,
+			turnDriver: driver,
+			isForeground: () => true,
+		});
+		liveSink.onSessionStarted?.("cas-early-live");
+		expect(watchSessionTitle).toHaveBeenCalledTimes(1);
+		expect(watchSessionTitle).toHaveBeenCalledWith("cas-early-live", expect.any(Function));
+
+		pushMap.get("cas-early-live")!("运行中途实时标题");
+		expect(liveConv.title).toBe("运行中途实时标题");
+		expect(unsubMap.get("cas-early-live")).toHaveBeenCalledTimes(1);
+
+		session.finalizeTurn({ sessionId: "cas-early-live" }, liveTurn);
+		expect(watchSessionTitle).toHaveBeenCalledTimes(1);
+
+		// 3) 新会话首轮未出标题前被用户中止，finalizeTurn 自动退订清理
+		const abortConv = makeConv("uconv-early-abort");
+		const abortTurn = makeTurn(abortConv, true);
+		const abortSink = buildPromptEventSink(session as unknown as UniversalPromptRunnerHost, {
+			turn: abortTurn,
+			conv: abortConv,
+			turnDriver: driver,
+			isForeground: () => true,
+		});
+		abortSink.onSessionStarted?.("cas-early-abort");
+		expect(watchSessionTitle).toHaveBeenCalledTimes(2);
+		session.finalizeTurn({ sessionId: "cas-early-abort" }, abortTurn, { aborted: true, stopReason: "aborted" });
+		expect(unsubMap.get("cas-early-abort")).toHaveBeenCalledTimes(1);
+
+		await session.dispose();
 	});
 });

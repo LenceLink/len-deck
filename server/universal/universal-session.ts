@@ -2492,14 +2492,21 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 		} else {
 			sessionLog.info(turnEvent, turnLogFields);
 		}
-		// 新建会话首轮正常结束后异步同步底层自动标题（优先订阅摘要推送流，无订阅能力时回退轮询补查）
+		// 首轮中止或出错时清理提前注册的摘要推送订阅，避免无意义等待
+		if (opts?.aborted || opts?.errorMessage) {
+			turn.cancelTitleWatch?.();
+			turn.cancelTitleWatch = undefined;
+		}
+		// 新建会话首轮正常结束后若尚未发起标题同步（如未走 onSessionStarted 或仅支持轮询），兜底同步底层自动标题
 		if (
 			turn.isFirstTurn &&
+			!turn.titleSyncStarted &&
 			!opts?.aborted &&
 			!opts?.errorMessage &&
 			turnSid &&
 			(typeof turnDriver.watchSessionTitle === "function" || typeof turnDriver.fetchSessionTitle === "function")
 		) {
+			turn.titleSyncStarted = true;
 			const watchTitle =
 				typeof turnDriver.watchSessionTitle === "function" ? turnDriver.watchSessionTitle.bind(turnDriver) : undefined;
 			const fetchTitle =
@@ -2966,6 +2973,13 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 			if (turn.pendingToolResults && turn.pendingToolResults.length > 0) {
 				conv.messages.push(...turn.pendingToolResults);
 				turn.pendingToolResults = [];
+			}
+			// 插队分段封口时同步读取的 bili 样本缓存可能尚未包含刚结束的最后一步（如收尾 compress 内部循环），
+			// 锁定本段 lastStepIndex 后挂载短退避补刷，安全回写该历史分段消息自身
+			if (isAgyEngineId(convEngine) && sid && preSteerLive && preSteerLive.lastStepIndex >= 0) {
+				scheduleAgyTurnFinalizeRefresh(this as unknown as AgySessionAdapterHost, conv, streamMsg, turn.cwd, sid, {
+					value: preSteerLive.lastStepIndex,
+				});
 			}
 		} else if (!matchedSteer) {
 			// 若未匹配到新 steer 且上一条刚插入过 user 消息（多 chunk 拆分回流），避免重复插入空助手气泡与重复 user 消息

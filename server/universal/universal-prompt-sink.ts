@@ -5,7 +5,11 @@
  */
 import { randomUUID } from "node:crypto";
 import { appendStreamingThinkingDelta, isAgyCodingEngineId } from "./agy-session-helpers.js";
-import { parseUpdateStepsArgs } from "./agy-session-adapter.js";
+import {
+	parseUpdateStepsArgs,
+	scheduleAgySessionTitleSync,
+	type AgySessionAdapterHost,
+} from "./agy-session-adapter.js";
 import { insertHookEventIntoStream } from "./hook-stream-anchor.js";
 import { upsertStreamingToolCall } from "../domains/turn-normalizer.js";
 import { recordToolPreEdit, isPotentialFileMutatingTool, scheduleLiveTurnDiff } from "../domains/turn-diff.js";
@@ -51,6 +55,21 @@ export function buildPromptEventSink(host: UniversalPromptRunnerHost, ctx: Promp
 			if (sessionId) turn.driverSessionId = sessionId;
 			host.setDriverSessionId(conv, sessionId);
 			if (!conv.isEphemeral) host.store.queueWrite(turn.cwd, conv);
+			// 新建会话首轮拿到 sessionId 后立即按需订阅自动标题推送，长对话运行中途即可实时出标题（绝不影响历史会话）
+			if (
+				turn.isFirstTurn &&
+				sessionId &&
+				!turn.titleSyncStarted &&
+				typeof turnDriver.watchSessionTitle === "function"
+			) {
+				turn.titleSyncStarted = true;
+				turn.cancelTitleWatch = scheduleAgySessionTitleSync(host as unknown as AgySessionAdapterHost, {
+					conv,
+					turnCwd: turn.cwd,
+					sessionId,
+					watchTitle: turnDriver.watchSessionTitle.bind(turnDriver),
+				});
+			}
 		},
 		onTurnStatus: (level, text) => {
 			host.emitNotice(level, text, text);

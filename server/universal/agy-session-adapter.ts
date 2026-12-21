@@ -317,21 +317,30 @@ export function scheduleAgyTurnFinalizeRefresh(
 	const scheduleRefresh = (attempt: number) => {
 		setTimeout(() => {
 			void (async () => {
-				if (host.disposed || host.isConvStreaming(conv.id)) return;
-				const liveOpts = turnMaxStepRef.value >= 0 ? { maxStepIndex: turnMaxStepRef.value } : undefined;
+				if (host.disposed) return;
+				const hasExplicitBound = turnMaxStepRef.value >= 0;
+				// 未锁定 transcript 上界时，流式期跳过以防把新一轮 step 误并入旧消息；
+				// 已锁定上界（如 steer 分段封口或水位线已推进）则可安全回写该历史消息自身。
+				if (!hasExplicitBound && host.isConvStreaming(conv.id)) return;
+				const liveOpts = hasExplicitBound ? { maxStepIndex: turnMaxStepRef.value } : undefined;
 				// 带本轮 transcript 探针预取 bili 样本：agy-quick 经 magpie 转发时可按样本签名反查真实 bili 会话
 				await prefetchAgyBiliSamples(sid, true, liveOpts);
-				if (host.disposed || host.isConvStreaming(conv.id)) return;
+				if (host.disposed) return;
+				if (!hasExplicitBound && host.isConvStreaming(conv.id)) return;
 				if (!matchesTurnReceipt({ sessionId: sid }, { sessionId: conv.driverSessionId })) return;
 				const targetIdx = conv.messages.findIndex((m) => m.id === finalizedMsgId);
 				if (targetIdx < 0) return;
-				// 等待期间若已出现新 user 或独立 agy-wakeup-* 消息，跳过回写防止串台
+				// 检查等待期间是否已出现新 user 或独立 agy-wakeup-* 消息
+				let hasLaterTurn = false;
 				for (let i = targetIdx + 1; i < conv.messages.length; i++) {
 					const after = conv.messages[i];
 					if (after?.role === "user" || (after?.role === "assistant" && after.id.startsWith("agy-wakeup-"))) {
-						return;
+						hasLaterTurn = true;
+						break;
 					}
 				}
+				// 未锁定 transcript 上界且已有后续轮次时跳过，防止串台；已锁定上界则继续仅回写 targetMsg
+				if (hasLaterTurn && !hasExplicitBound) return;
 				const live = findAgyTurnLiveUsage(sid, liveOpts);
 				const labelsChanged =
 					Boolean(live) &&
@@ -358,7 +367,8 @@ export function scheduleAgyTurnFinalizeRefresh(
 				}
 				applyBiliStatsDelta(sumBiliStepTokens(live.stepUsages));
 				host.reconcileAgyStatsFromMessages(conv);
-				if (conv.turnTiming && !host.isConvStreaming(conv.id)) {
+				// 仅当本消息仍是最新轮且未在流式时才同步刷新 turnTiming，避免污染新一轮实时指标
+				if (!hasLaterTurn && conv.turnTiming && !host.isConvStreaming(conv.id)) {
 					conv.turnTiming.stepUsages = live.stepUsages;
 					conv.turnTiming.lastRequestUsage = {
 						inputTokens: live.latest.inputTokens ?? 0,
@@ -398,7 +408,7 @@ export function scheduleAgySessionTitleSync(
 		fetchTitle?: (sessionId: string) => Promise<string | null>;
 		watchTitle?: (sessionId: string, onTitle: (title: string) => void) => () => void;
 	},
-): void {
+): (() => void) | undefined {
 	const { conv, turnCwd, fetchTitle, watchTitle } = params;
 	const sessionId = params.sessionId.trim();
 	if (!sessionId || host.disposed || conv.titleManual || conv.isSubagent || !conv.id.startsWith("uconv-")) {
@@ -415,7 +425,7 @@ export function scheduleAgySessionTitleSync(
 							? "subagent"
 							: "non_uconv",
 		});
-		return;
+		return undefined;
 	}
 
 	const applyTitle = (rawTitle: string | null, source: "summary_stream" | "summary"): boolean => {
@@ -474,10 +484,10 @@ export function scheduleAgySessionTitleSync(
 			applyTitle(title, "summary_stream");
 		});
 		agyAdapterLog.info("title_sync_watch", { convId: conv.id, sid: sessionId, cwd: turnCwd });
-		return;
+		return cleanup;
 	}
 
-	if (typeof fetchTitle !== "function") return;
+	if (typeof fetchTitle !== "function") return undefined;
 	const retryDelays = [3000, 8000];
 
 	const attempt = async (retryIndex: number): Promise<void> => {
