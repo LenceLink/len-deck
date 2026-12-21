@@ -30,6 +30,9 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { resolveDataDir } from "../data-dir.js";
+import { createLogger } from "../logger.js";
+
+const sessionLog = createLogger("universal-session");
 import type { DispatchSession, TerminalManagerLike } from "../engine-service.js";
 import type {
 	BgServer,
@@ -1904,6 +1907,13 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 		if (this.stateStore) {
 			this.stateStore.saveSessionTitle(saveCwd, target.id, title);
 		}
+		sessionLog.info("title_updated", {
+			convId: target.id,
+			sid,
+			cwd: saveCwd,
+			title,
+			source: "driver_push",
+		});
 		if (target.id === this.activeConvId) {
 			this.flushSnapshot();
 		}
@@ -2060,6 +2070,14 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 		if (!this.isStreaming || !this.turn || !this.driverFactory) return false;
 		this.clearSnapshotTimer();
 		this.bgTurns.set(this.turn.conv.id, this.turn);
+		sessionLog.info("detach_to_bg", {
+			convId: this.turn.conv.id,
+			sid: this.turn.conv.driverSessionId || undefined,
+			engine: this.turn.driver.id,
+			fromCwd: this.turn.cwd,
+			nextCwd,
+			createNextDriver,
+		});
 		this.turn = null;
 		this.turnConvId = null;
 		this.isStreaming = false;
@@ -2080,6 +2098,12 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 		const bgTurn = this.bgTurns.get(convId) ?? null;
 		if (!bgTurn) return null;
 		this.bgTurns.delete(convId);
+		sessionLog.info("attach_to_fg", {
+			convId,
+			sid: bgTurn.conv.driverSessionId || undefined,
+			engine: bgTurn.driver.id,
+			cwd: bgTurn.cwd,
+		});
 		const hadNoTurnUsingDriver = !this.turn && !Array.from(this.bgTurns.values()).some((t) => t.driver === this.driver);
 		if (disposeCurrentDriver && hadNoTurnUsingDriver && this.driver !== bgTurn.driver) {
 			try {
@@ -2163,7 +2187,12 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 		const turnDriver = turn.driver;
 		const turnModel = meta?.model ?? turn.model ?? this.currentModel;
 		if (meta?.model && turn.model && meta.model !== turn.model) {
-			console.warn(`[universal-session] 模型执行偏移 conv=${conv.id} expected=${turn.model} actual=${meta.model}`);
+			sessionLog.warn("model_drift", {
+				convId: conv.id,
+				sid: conv.driverSessionId || undefined,
+				expected: turn.model,
+				actual: meta.model,
+			});
 		}
 		const turnWin =
 			meta?.contextWindow ??
@@ -2411,6 +2440,23 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 				turnMaxStepRef,
 			);
 		}
+		const turnEvent = opts?.aborted ? "turn_aborted" : opts?.errorMessage ? "turn_error" : "turn_complete";
+		const turnLogFields = {
+			convId: conv.id,
+			sid: turnSid || conv.driverSessionId || undefined,
+			engine: convEngine,
+			cwd: turn.cwd,
+			model: turnModel,
+			isFg,
+			isFirstTurn: Boolean(turn.isFirstTurn),
+			...(opts?.stopReason ? { stopReason: opts.stopReason } : {}),
+			...(opts?.errorMessage ? { err: opts.errorMessage } : {}),
+		};
+		if (turnEvent === "turn_error") {
+			sessionLog.warn(turnEvent, turnLogFields);
+		} else {
+			sessionLog.info(turnEvent, turnLogFields);
+		}
 		// 新建会话首轮正常结束后异步拉取底层自动标题（挂在会话层，不受后台 turnDriver.dispose() 或跨工作区切换影响）
 		if (
 			turn.isFirstTurn &&
@@ -2589,6 +2635,12 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 			}
 			this.notifyPeerViewers?.(turn.cwd, conv.id, { conv, refreshSessions: true });
 			// 后台轮次已落盘完成，释放不再使用的后台 driver 进程
+			sessionLog.info("bg_driver_dispose", {
+				convId: conv.id,
+				sid: turnSid || conv.driverSessionId || undefined,
+				engine: turnDriver.id,
+				reason: "bg_turn_complete",
+			});
 			try {
 				void turnDriver.dispose();
 			} catch {}
@@ -5238,6 +5290,14 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 			if (this.isStreaming && this.turn && this.driverFactory && prevCwdKey !== nextCwdKey) {
 				this.clearSnapshotTimer();
 				this.bgTurns.set(this.turn.conv.id, this.turn);
+				sessionLog.info("detach_to_bg", {
+					convId: this.turn.conv.id,
+					sid: this.turn.conv.driverSessionId || undefined,
+					engine: this.turn.driver.id,
+					fromCwd: this.turn.cwd,
+					nextCwd: path,
+					reason: "set_cwd",
+				});
 				this.turn = null;
 				this.turnConvId = null;
 				this.isStreaming = false;

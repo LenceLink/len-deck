@@ -22,6 +22,9 @@ import {
 	type AgyToolCallMeta,
 } from "./agy-session-helpers.js";
 import type { UniversalConversation } from "./universal-types.js";
+import { createLogger } from "../logger.js";
+
+const agyAdapterLog = createLogger("agy-adapter");
 
 export type { AgyModelEntry, AgyToolCallMeta } from "./agy-session-helpers.js";
 export {
@@ -395,20 +398,65 @@ export function scheduleAgySessionTitleSync(
 ): void {
 	const { conv, turnCwd, fetchTitle } = params;
 	const sessionId = params.sessionId.trim();
-	if (!sessionId || host.disposed || conv.titleManual || conv.isSubagent || !conv.id.startsWith("uconv-")) return;
+	if (!sessionId || host.disposed || conv.titleManual || conv.isSubagent || !conv.id.startsWith("uconv-")) {
+		agyAdapterLog.info("title_sync_skip", {
+			convId: conv.id,
+			sid: sessionId || undefined,
+			reason: !sessionId
+				? "empty_sid"
+				: host.disposed
+					? "host_disposed"
+					: conv.titleManual
+						? "title_manual"
+						: conv.isSubagent
+							? "subagent"
+							: "non_uconv",
+		});
+		return;
+	}
 
 	const attempt = async (allowRetry: boolean): Promise<void> => {
-		if (host.disposed || conv.titleManual) return;
-		if (conv.driverSessionId && conv.driverSessionId !== sessionId) return;
+		if (host.disposed || conv.titleManual) {
+			agyAdapterLog.info("title_sync_skip", {
+				convId: conv.id,
+				sid: sessionId,
+				reason: host.disposed ? "host_disposed" : "title_manual",
+			});
+			return;
+		}
+		if (conv.driverSessionId && conv.driverSessionId !== sessionId) {
+			agyAdapterLog.info("title_sync_skip", {
+				convId: conv.id,
+				sid: sessionId,
+				reason: "sid_changed",
+				currentSid: conv.driverSessionId,
+			});
+			return;
+		}
 		let rawTitle: string | null = null;
 		try {
 			rawTitle = await fetchTitle(sessionId);
 		} catch (err) {
-			console.warn(`[universal] 拉取会话自动标题失败（conv=${conv.id}, sid=${sessionId}）:`, err);
+			agyAdapterLog.warn("title_fetch_failed", { convId: conv.id, sid: sessionId, err });
 			return;
 		}
-		if (host.disposed || conv.titleManual) return;
-		if (conv.driverSessionId && conv.driverSessionId !== sessionId) return;
+		if (host.disposed || conv.titleManual) {
+			agyAdapterLog.info("title_sync_skip", {
+				convId: conv.id,
+				sid: sessionId,
+				reason: host.disposed ? "host_disposed" : "title_manual",
+			});
+			return;
+		}
+		if (conv.driverSessionId && conv.driverSessionId !== sessionId) {
+			agyAdapterLog.info("title_sync_skip", {
+				convId: conv.id,
+				sid: sessionId,
+				reason: "sid_changed",
+				currentSid: conv.driverSessionId,
+			});
+			return;
+		}
 		const title = typeof rawTitle === "string" ? rawTitle.trim() : "";
 		if (title) {
 			if (conv.title !== title) {
@@ -422,14 +470,24 @@ export function scheduleAgySessionTitleSync(
 				}
 				void host.refreshSessions?.();
 				host.notifyPeerViewers?.(turnCwd, conv.id, { conv, refreshSessions: true });
+				agyAdapterLog.info("title_updated", {
+					convId: conv.id,
+					sid: sessionId,
+					cwd: turnCwd,
+					title,
+					source: "summary",
+				});
 			}
 			return;
 		}
 		if (allowRetry) {
+			agyAdapterLog.info("title_sync_retry", { convId: conv.id, sid: sessionId, delayMs: 3000 });
 			const timer = setTimeout(() => {
 				void attempt(false);
 			}, 3000);
 			timer.unref?.();
+		} else {
+			agyAdapterLog.info("title_sync_empty", { convId: conv.id, sid: sessionId });
 		}
 	};
 

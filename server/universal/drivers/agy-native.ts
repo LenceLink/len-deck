@@ -31,6 +31,9 @@ import {
 	slugifyAgyModelLabel,
 } from "../agy-connect-client.js";
 import { rebuildAgyConversationFromTranscript } from "../agy-session-sync.js";
+import { createLogger } from "../../logger.js";
+
+const agyNativeLog = createLogger("agy-native");
 import {
 	AgyCascadeProjection,
 	type AgyBackgroundTaskItem,
@@ -1678,7 +1681,7 @@ export class AgyNativeDriver extends BaseAgentDriver {
 			const title = typeof rawSummary === "string" ? rawSummary.trim() : "";
 			return title || null;
 		} catch (err) {
-			console.warn(`[agy-native] 获取会话标题失败（cascadeId=${cascadeId}）: ${messageOf(err)}`);
+			agyNativeLog.warn("title_fetch_failed", { sid: cascadeId, err: messageOf(err) });
 			return null;
 		}
 	}
@@ -2717,6 +2720,11 @@ export class AgyNativeDriver extends BaseAgentDriver {
 	 * 严禁调用 `deleteTrajectory`，也绝不关闭或杀掉全局共享的 `agy server`。
 	 */
 	dispose(): void {
+		agyNativeLog.info("driver_dispose", {
+			sid: this.activeSessionId || undefined,
+			hadActiveTurn: Boolean(this.activeTurn),
+			streamCount: this.sessionStreams.size,
+		});
 		this.disposed = true;
 		this.aborted = true;
 		this.unsubscribeMagpieRoute?.();

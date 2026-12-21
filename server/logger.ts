@@ -1,0 +1,276 @@
+/**
+ * 统一轻量服务端日志模块（参考 t3code 的双路分离与按大小轮转设计）：
+ * - 控制台（stdout/stderr）：人类可读单行，含 ISO 时间戳、级别、模块与关键键值（conv/sid）。
+ * - 持久化文件（<dataDir>/logs/server.ndjson）：结构化 NDJSON，便于 rg / jq 精确检索。
+ * - 默认按 10 MiB 轮转，保留 5 份历史文件；可通过环境变量调整。
+ */
+
+import { appendFile, mkdir, rename, stat, unlink } from "node:fs/promises";
+import { join } from "node:path";
+import { resolveDataDir } from "./data-dir.js";
+
+export type LogLevel = "debug" | "info" | "warn" | "error" | "silent";
+
+const LEVEL_RANK: Record<LogLevel, number> = {
+	debug: 10,
+	info: 20,
+	warn: 30,
+	error: 40,
+	silent: 100,
+};
+
+const DEFAULT_MAX_BYTES = 10 * 1024 * 1024;
+const DEFAULT_MAX_FILES = 5;
+const MAX_FIELD_STRING_LEN = 512;
+
+export interface LogFields {
+	convId?: string;
+	sid?: string;
+	[key: string]: unknown;
+}
+
+export interface ScopedLogger {
+	debug(event: string, fields?: LogFields): void;
+	info(event: string, fields?: LogFields): void;
+	warn(event: string, fields?: LogFields): void;
+	error(event: string, fields?: LogFields): void;
+}
+
+export interface LoggerConfig {
+	dataDir?: string;
+	logDir?: string;
+	fileName?: string;
+	level?: LogLevel;
+	maxBytes?: number;
+	maxFiles?: number;
+	/** 是否同时输出到控制台（默认开启） */
+	console?: boolean;
+	/** 是否写入 NDJSON 文件（默认开启） */
+	file?: boolean;
+}
+
+interface ActiveLoggerState {
+	logDir: string;
+	filePath: string;
+	level: LogLevel;
+	maxBytes: number;
+	maxFiles: number;
+	consoleEnabled: boolean;
+	fileEnabled: boolean;
+	dirReady: boolean;
+	approxSizeBytes: number;
+	sizeInitialized: boolean;
+	writeChain: Promise<void>;
+}
+
+function parseLevel(raw: string | undefined): LogLevel {
+	const v = raw?.trim().toLowerCase();
+	if (v === "debug" || v === "info" || v === "warn" || v === "error" || v === "silent") {
+		return v;
+	}
+	return "info";
+}
+
+function parsePositiveInt(raw: string | undefined, fallback: number): number {
+	if (!raw) return fallback;
+	const n = Number(raw);
+	return Number.isFinite(n) && n > 0 ? Math.floor(n) : fallback;
+}
+
+function resolveDefaultLogDir(dataDir?: string): string {
+	const envLogDir = process.env.PI_WEB_LOG_DIR?.trim();
+	if (envLogDir) return envLogDir;
+	return join(resolveDataDir(dataDir), "logs");
+}
+
+function buildState(config?: LoggerConfig): ActiveLoggerState {
+	const logDir = config?.logDir?.trim() || resolveDefaultLogDir(config?.dataDir);
+	const fileName = config?.fileName?.trim() || "server.ndjson";
+	const maxMb = parsePositiveInt(process.env.PI_WEB_LOG_MAX_MB, 0);
+	const maxBytes = config?.maxBytes ?? (maxMb > 0 ? maxMb * 1024 * 1024 : DEFAULT_MAX_BYTES);
+	const maxFiles = config?.maxFiles ?? parsePositiveInt(process.env.PI_WEB_LOG_MAX_FILES, DEFAULT_MAX_FILES);
+	const level = config?.level ?? parseLevel(process.env.PI_WEB_LOG_LEVEL);
+	return {
+		logDir,
+		filePath: join(logDir, fileName),
+		level,
+		maxBytes: Math.max(1024, maxBytes),
+		maxFiles: Math.max(1, maxFiles),
+		consoleEnabled: config?.console ?? true,
+		fileEnabled: config?.file ?? true,
+		dirReady: false,
+		approxSizeBytes: 0,
+		sizeInitialized: false,
+		writeChain: Promise.resolve(),
+	};
+}
+
+let activeState: ActiveLoggerState | null = null;
+
+function getState(): ActiveLoggerState {
+	if (!activeState) {
+		activeState = buildState();
+	}
+	return activeState;
+}
+
+/** 初始化全局日志配置（建议在 server/index.ts 解析 dataDir 后调用） */
+export function initLogger(config?: LoggerConfig): void {
+	activeState = buildState(config);
+}
+
+/** 获取当前持久化日志文件路径（供诊断与测试使用） */
+export function getLogFilePath(): string {
+	return getState().filePath;
+}
+
+/** 等待当前已入队的日志写盘完成 */
+export function flushLogger(): Promise<void> {
+	return activeState ? activeState.writeChain : Promise.resolve();
+}
+
+function truncateString(s: string): string {
+	return s.length > MAX_FIELD_STRING_LEN ? `${s.slice(0, MAX_FIELD_STRING_LEN)}...` : s;
+}
+
+function sanitizeValue(value: unknown): unknown {
+	if (value === null || value === undefined) return undefined;
+	if (typeof value === "string") return truncateString(value);
+	if (typeof value === "number" || typeof value === "boolean") return value;
+	if (value instanceof Error) return truncateString(value.message || value.name);
+	try {
+		return truncateString(JSON.stringify(value));
+	} catch {
+		return truncateString(String(value));
+	}
+}
+
+function sanitizeFields(fields?: LogFields): Record<string, unknown> {
+	const out: Record<string, unknown> = {};
+	if (!fields) return out;
+	for (const [k, v] of Object.entries(fields)) {
+		const cleaned = sanitizeValue(v);
+		if (cleaned !== undefined) out[k] = cleaned;
+	}
+	return out;
+}
+
+function formatConsoleLine(
+	ts: string,
+	level: Exclude<LogLevel, "silent">,
+	scope: string,
+	event: string,
+	fields: Record<string, unknown>,
+): string {
+	const parts: string[] = [`${ts} [${level.toUpperCase()}] [${scope}] ${event}`];
+	if (typeof fields.convId === "string" && fields.convId) {
+		parts.push(`conv=${fields.convId}`);
+	}
+	if (typeof fields.sid === "string" && fields.sid) {
+		parts.push(`sid=${fields.sid}`);
+	}
+	for (const [k, v] of Object.entries(fields)) {
+		if (k === "convId" || k === "sid") continue;
+		if (typeof v === "string") {
+			const needsQuote = /[\s"=]/.test(v);
+			parts.push(`${k}=${needsQuote ? JSON.stringify(v) : v}`);
+		} else {
+			parts.push(`${k}=${String(v)}`);
+		}
+	}
+	return parts.join(" ");
+}
+
+async function rotateIfNeeded(state: ActiveLoggerState, incomingBytes: number): Promise<void> {
+	if (!state.sizeInitialized) {
+		try {
+			const st = await stat(state.filePath);
+			state.approxSizeBytes = st.size;
+		} catch {
+			state.approxSizeBytes = 0;
+		}
+		state.sizeInitialized = true;
+	}
+	if (state.approxSizeBytes + incomingBytes <= state.maxBytes) return;
+
+	// 删除最老一份并依次顺延 .1 -> .2 -> ...
+	for (let i = state.maxFiles; i >= 1; i--) {
+		const target = `${state.filePath}.${i}`;
+		if (i === state.maxFiles) {
+			try {
+				await unlink(target);
+			} catch {
+				// 文件不存在属正常情况
+			}
+			continue;
+		}
+		try {
+			await rename(target, `${state.filePath}.${i + 1}`);
+		} catch {
+			// 旧分片缺失则跳过
+		}
+	}
+	try {
+		await rename(state.filePath, `${state.filePath}.1`);
+	} catch {
+		// 主文件不存在则跳过
+	}
+	state.approxSizeBytes = 0;
+}
+
+function enqueueWrite(state: ActiveLoggerState, line: string): void {
+	const bytes = Buffer.byteLength(line, "utf8");
+	state.writeChain = state.writeChain
+		.then(async () => {
+			if (!state.dirReady) {
+				await mkdir(state.logDir, { recursive: true });
+				state.dirReady = true;
+			}
+			await rotateIfNeeded(state, bytes);
+			await appendFile(state.filePath, line, "utf8");
+			state.approxSizeBytes += bytes;
+		})
+		.catch(() => {
+			// 日志写入失败绝不反噬主业务流程
+		});
+}
+
+function emit(scope: string, level: Exclude<LogLevel, "silent">, event: string, fields?: LogFields): void {
+	const state = getState();
+	if (LEVEL_RANK[level] < LEVEL_RANK[state.level]) return;
+
+	const ts = new Date().toISOString();
+	const cleanFields = sanitizeFields(fields);
+
+	if (state.consoleEnabled) {
+		const line = formatConsoleLine(ts, level, scope, event, cleanFields);
+		if (level === "error") {
+			console.error(line);
+		} else if (level === "warn") {
+			console.warn(line);
+		} else {
+			console.log(line);
+		}
+	}
+
+	if (state.fileEnabled) {
+		const record = {
+			ts,
+			level,
+			scope,
+			event,
+			...cleanFields,
+		};
+		enqueueWrite(state, `${JSON.stringify(record)}\n`);
+	}
+}
+
+/** 创建带模块前缀的结构化日志器 */
+export function createLogger(scope: string): ScopedLogger {
+	return {
+		debug: (event, fields) => emit(scope, "debug", event, fields),
+		info: (event, fields) => emit(scope, "info", event, fields),
+		warn: (event, fields) => emit(scope, "warn", event, fields),
+		error: (event, fields) => emit(scope, "error", event, fields),
+	};
+}

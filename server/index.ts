@@ -44,6 +44,7 @@ import { createConnection } from "node:net";
 import { delimiter, join, resolve } from "node:path";
 import { homedir } from "node:os";
 import { resolveDataDir, setConfiguredDataDir } from "./data-dir.js";
+import { createLogger, getLogFilePath, initLogger } from "./logger.js";
 import { randomBytes, randomUUID } from "node:crypto";
 import express from "express";
 import { createMobilePushService } from "./mobile-push.js";
@@ -151,11 +152,14 @@ try {
 } catch (err) {
 	console.warn(`[data] 无法创建数据目录 ${DATA_DIR}: ${(err as Error).message}`);
 }
+initLogger({ dataDir: DATA_DIR });
+const serverLog = createLogger("server");
 try {
 	mkdirSync(CWD, { recursive: true });
 } catch (err) {
-	console.warn(`[cwd] 无法创建工作区目录 ${CWD}: ${(err as Error).message}`);
+	serverLog.warn("cwd_mkdir_failed", { cwd: CWD, err });
 }
+serverLog.info("server_init", { cwd: CWD, dataDir: DATA_DIR, logFile: getLogFilePath() });
 const FILE_CFG = loadServerFileConfig(DATA_DIR);
 const PORT = Number(cliFlag("--port") ?? process.env.PI_WEB_PORT ?? FILE_CFG.port ?? 8787);
 if (!Number.isInteger(PORT) || PORT <= 0 || PORT > 65535) {
