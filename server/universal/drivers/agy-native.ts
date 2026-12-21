@@ -241,6 +241,8 @@ const MAX_SESSION_STREAMS = 8;
 const STREAM_RECONNECT_BASE_MS = 500;
 const STREAM_RECONNECT_MAX_MS = 15_000;
 const STREAM_RECONNECT_MAX_ATTEMPTS = 10;
+/** 外部旁观流快速退避耗尽后的低频保活探测间隔（覆盖 agy 1.6+ 无 transcript.jsonl 场景，避免永久失联） */
+const STREAM_RECONNECT_DORMANT_MS = 30_000;
 /** 可恢复的底层传输断流特征（如 Node fetch/undici 抛出的 TypeError: terminated） */
 const RECOVERABLE_STREAM_ERROR_RE =
 	/\b(terminated|econnreset|socket hang up|fetch failed|epipe|etimedout|econnrefused|premature close|err_stream_premature_close|network error|connection reset|broken pipe)\b/i;
@@ -1037,18 +1039,36 @@ export class AgyNativeDriver extends BaseAgentDriver {
 			}
 		}
 
-		// 非主动关闭且仍需外部旁观时，按指数退避自动重连（重连后首帧静默快进基线）
+		// 非主动关闭且仍需外部旁观时，按指数退避自动重连（重连后首帧静默快进基线）；
+		// 快速退避耗尽后仍保留外部旁观标记，切入低频保活探测（30s），避免 agy 1.6+ 无 transcript.jsonl 时永久失联。
 		if (!isCurrentStream || entry.manualStop || this.disposed || !this.externalWatchedSessions.has(cascadeId)) return;
 		const attempt = this.streamReconnectAttempts.get(cascadeId) ?? 0;
+		const errMsg = err ? messageOf(err) : "stream ended";
+		let delayMs: number;
 		if (attempt >= STREAM_RECONNECT_MAX_ATTEMPTS) {
-			// 重连耗尽：清理监听标记与计数并通知宿主降级回 transcript.jsonl 兜底，避免共享 server 长时间重启后永久失联
-			this.externalWatchedSessions.delete(cascadeId);
-			this.streamReconnectAttempts.delete(cascadeId);
-			this.externalSideEffectsListener?.onStreamFallback?.(cascadeId);
-			return;
+			delayMs = STREAM_RECONNECT_DORMANT_MS;
+			if (attempt === STREAM_RECONNECT_MAX_ATTEMPTS) {
+				// 仅首次触达上限时触发一次 transcript 降级回调并记 warn，之后保持低频保活探测直至 cli-server 恢复
+				this.streamReconnectAttempts.set(cascadeId, STREAM_RECONNECT_MAX_ATTEMPTS + 1);
+				agyNativeLog.warn("external_stream_dormant_probe", {
+					sid: cascadeId,
+					attempt,
+					probeIntervalMs: STREAM_RECONNECT_DORMANT_MS,
+					error: errMsg,
+				});
+				this.externalSideEffectsListener?.onStreamFallback?.(cascadeId);
+			}
+		} else {
+			this.streamReconnectAttempts.set(cascadeId, attempt + 1);
+			delayMs = Math.min(STREAM_RECONNECT_MAX_MS, STREAM_RECONNECT_BASE_MS * Math.pow(2, attempt));
+			agyNativeLog.warn("external_stream_reconnect", {
+				sid: cascadeId,
+				attempt: attempt + 1,
+				maxAttempts: STREAM_RECONNECT_MAX_ATTEMPTS,
+				delayMs,
+				error: errMsg,
+			});
 		}
-		this.streamReconnectAttempts.set(cascadeId, attempt + 1);
-		const delayMs = Math.min(STREAM_RECONNECT_MAX_MS, STREAM_RECONNECT_BASE_MS * Math.pow(2, attempt));
 		this.clearReconnectTimer(cascadeId);
 		const timer = setTimeout(() => {
 			this.streamReconnectTimers.delete(cascadeId);

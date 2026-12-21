@@ -2064,8 +2064,11 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 			if (typeof reused.setThinkingLevel === "function") {
 				reused.setThinkingLevel(this.thinkingLevel);
 			}
-			// 同标签页跨路线或跨目录切回已保活进程时，令当前会话重走 session/resume 同步磁盘最新历史
-			if (canReuseCached && conv?.driverSessionId) {
+			// 同标签页跨路线或跨目录切回已保活进程时，令当前 ACP 会话重走 session/resume 同步磁盘最新历史；
+			// 原生 agy 驱动若已持有活跃长驻流，跳过 invalidateSession 避免误掐实时同步流。
+			const reusedNativeStream = (reused as BaseAgentDriver & { hasActiveSessionStream?: (sid: string) => boolean })
+				.hasActiveSessionStream;
+			if (canReuseCached && conv?.driverSessionId && !reusedNativeStream?.call(reused, conv.driverSessionId)) {
 				reused.invalidateSession?.(conv.driverSessionId);
 			}
 			sessionLog.info("driver_reuse", {

@@ -41,6 +41,7 @@ export interface UniversalSessionListHost {
 	};
 	driver: {
 		invalidateSession?(sessionId: string): void;
+		hasActiveSessionStream?(sessionId: string): boolean;
 		resumeSession(sessionId: string): Promise<unknown>;
 	};
 	findStreamingPeer?: (cwd: string, convId: string) => unknown;
@@ -116,7 +117,7 @@ export function sessionConversations(
 				if (c.turnTiming && !full.turnTiming && full.messages.length === c.messages.length) {
 					full.turnTiming = c.turnTiming;
 				}
-				if (full.driverSessionId) {
+				if (full.driverSessionId && !host.driver.hasActiveSessionStream?.(full.driverSessionId)) {
 					host.driver.invalidateSession?.(full.driverSessionId);
 				}
 				host.conversations.set(c.id, full);
@@ -177,7 +178,7 @@ export async function sessionConversationsAsync(
 				if (latestMem.turnTiming && !full.turnTiming && full.messages.length === latestMem.messages.length) {
 					full.turnTiming = latestMem.turnTiming;
 				}
-				if (full.driverSessionId) {
+				if (full.driverSessionId && !host.driver.hasActiveSessionStream?.(full.driverSessionId)) {
 					host.driver.invalidateSession?.(full.driverSessionId);
 				}
 				host.conversations.set(c.id, full);
@@ -476,20 +477,33 @@ export function syncExternalConversation(
 	}
 	const fresh = host.store.loadConversation(cwd, convId);
 	if (fresh) {
-		if (fresh.driverSessionId) {
-			// 另一端已修改该会话并落盘，清除本端 driver 的 loadedSessions 缓存，确保下次本端发消息时重新 session/resume 加载最新历史
+		const hasActiveNativeStream = Boolean(
+			fresh.driverSessionId && host.driver.hasActiveSessionStream?.(fresh.driverSessionId),
+		);
+		if (fresh.driverSessionId && !hasActiveNativeStream) {
+			// 另一端已修改该会话并落盘，清除本端 ACP driver 的 loadedSessions 缓存，确保下次本端发消息时重新 session/resume 加载最新历史；
+			// 若本端原生 agy 驱动正持有该会话活跃长驻流，禁止 invalidateSession 掐断实时状态流。
 			host.driver.invalidateSession?.(fresh.driverSessionId);
 		}
 		const existing = host.conversations.get(convId);
+		const isStaleAgyDisk =
+			hasActiveNativeStream &&
+			typeof existing?.agySyncedStep === "number" &&
+			typeof fresh.agySyncedStep === "number" &&
+			fresh.agySyncedStep < existing.agySyncedStep;
 		const changed =
-			!existing ||
-			fresh.updatedAt >= existing.updatedAt ||
-			fresh.messages.length !== existing.messages.length ||
-			fresh.title !== existing.title ||
-			Boolean(fresh.pinned) !== Boolean(existing.pinned);
+			!isStaleAgyDisk &&
+			(!existing ||
+				fresh.updatedAt >= existing.updatedAt ||
+				fresh.messages.length !== existing.messages.length ||
+				fresh.title !== existing.title ||
+				Boolean(fresh.pinned) !== Boolean(existing.pinned));
 		if (changed) {
 			if (existing?.turnTiming && !fresh.turnTiming && fresh.messages.length === existing.messages.length) {
 				fresh.turnTiming = existing.turnTiming;
+			}
+			if (hasActiveNativeStream && existing?.externalWorking && !fresh.externalWorking) {
+				fresh.externalWorking = true;
 			}
 			const prevDriverSid = existing?.driverSessionId;
 			host.conversations.set(convId, fresh);

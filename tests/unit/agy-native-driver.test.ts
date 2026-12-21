@@ -3015,10 +3015,30 @@ describe("AgyNativeDriver", () => {
 		expect(conv.agySyncedStep).toBe(2);
 	});
 
-	it("单流外部旁观重连耗尽后清理监听标记并触发 onStreamFallback 降级", async () => {
+	it("单流外部旁观快速退避耗尽后仅触发一次 onStreamFallback，并保持 30s 低频保活探测直至恢复或解绑", async () => {
 		vi.useFakeTimers();
 		try {
-			const streamAgentState = vi.fn().mockRejectedValue(new Error("server unavailable"));
+			let shouldRecover = false;
+			const streamAgentState = vi.fn(
+				(
+					_cid: string,
+					onUpdate: (env: AgyStateUpdateEnvelope) => void,
+					opts?: { signal?: AbortSignal },
+				): Promise<void> => {
+					if (!shouldRecover) {
+						return Promise.reject(new Error("server unavailable"));
+					}
+					onUpdate({
+						update: {
+							status: "CASCADE_RUN_STATUS_IDLE",
+							mainTrajectoryUpdate: { stepsUpdate: { indices: [], steps: [], totalLength: 0 } },
+						},
+					});
+					return new Promise<void>((resolve) => {
+						opts?.signal?.addEventListener("abort", () => resolve(), { once: true });
+					});
+				},
+			);
 			const client = {
 				streamAgentState,
 				getModelConfigData: vi.fn().mockResolvedValue({ clientModelConfigs: [] }),
@@ -3032,13 +3052,29 @@ describe("AgyNativeDriver", () => {
 
 			try {
 				driver.attachExternalSession("cas-fallback-1");
-				for (let i = 0; i < 12; i++) {
+				// 1 次初始建流 + 10 次指数退避，触达上限并触发一次 onStreamFallback
+				for (let i = 0; i < 11; i++) {
 					await vi.runOnlyPendingTimersAsync();
 				}
 				expect(fallbacks).toEqual(["cas-fallback-1"]);
-				const callsAfterFallback = streamAgentState.mock.calls.length;
+
+				// 进入 30s 低频保活探测：再过 30s 会探测一次，且不再重复触发 onStreamFallback
+				const callsAtFallback = streamAgentState.mock.calls.length;
+				await vi.advanceTimersByTimeAsync(30_000);
+				expect(streamAgentState.mock.calls.length).toBe(callsAtFallback + 1);
+				expect(fallbacks).toEqual(["cas-fallback-1"]);
+
+				// cli-server 恢复后，下一次 30s 探测自动重连并恢复活跃长驻流
+				shouldRecover = true;
+				await vi.advanceTimersByTimeAsync(30_000);
+				expect(driver.hasActiveSessionStream("cas-fallback-1")).toBe(true);
+
+				// 解绑后停止一切探测与长驻流
+				driver.detachExternalSession("cas-fallback-1");
+				expect(driver.hasActiveSessionStream("cas-fallback-1")).toBe(false);
+				const callsAfterDetach = streamAgentState.mock.calls.length;
 				await vi.advanceTimersByTimeAsync(60_000);
-				expect(streamAgentState.mock.calls.length).toBe(callsAfterFallback);
+				expect(streamAgentState.mock.calls.length).toBe(callsAfterDetach);
 			} finally {
 				driver.dispose();
 			}
