@@ -2457,19 +2457,23 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 		} else {
 			sessionLog.info(turnEvent, turnLogFields);
 		}
-		// 新建会话首轮正常结束后异步拉取底层自动标题（挂在会话层，不受后台 turnDriver.dispose() 或跨工作区切换影响）
+		// 新建会话首轮正常结束后异步同步底层自动标题（优先订阅摘要推送流，无订阅能力时回退轮询补查）
 		if (
 			turn.isFirstTurn &&
 			!opts?.aborted &&
 			!opts?.errorMessage &&
 			turnSid &&
-			typeof turnDriver.fetchSessionTitle === "function"
+			(typeof turnDriver.watchSessionTitle === "function" || typeof turnDriver.fetchSessionTitle === "function")
 		) {
-			const fetchTitle = turnDriver.fetchSessionTitle.bind(turnDriver);
+			const watchTitle =
+				typeof turnDriver.watchSessionTitle === "function" ? turnDriver.watchSessionTitle.bind(turnDriver) : undefined;
+			const fetchTitle =
+				typeof turnDriver.fetchSessionTitle === "function" ? turnDriver.fetchSessionTitle.bind(turnDriver) : undefined;
 			scheduleAgySessionTitleSync(this as unknown as AgySessionAdapterHost, {
 				conv,
 				turnCwd: turn.cwd,
 				sessionId: turnSid,
+				watchTitle,
 				fetchTitle,
 			});
 		}

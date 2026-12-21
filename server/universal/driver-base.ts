@@ -369,4 +369,7 @@ export abstract class BaseAgentDriver {
 
 	/** 无状态单次查询底层会话自动标题（不依赖 driver 存活态，供会话层首轮收尾后异步补查） */
 	fetchSessionTitle?(_sessionId: string): Promise<string | null>;
+
+	/** 按需一次性订阅新开会话的自动标题推送（严格白名单，不影响历史会话），返回退订函数 */
+	watchSessionTitle?(_sessionId: string, _onTitle: (title: string) => void): () => void;
 }

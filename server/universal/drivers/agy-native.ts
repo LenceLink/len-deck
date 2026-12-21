@@ -1686,6 +1686,18 @@ export class AgyNativeDriver extends BaseAgentDriver {
 		}
 	}
 
+	/**
+	 * 通过共享 client 的 JetboxSubscribeToSummaries 按需一次性订阅新开会话的自动标题推送。
+	 * 不检查 this.disposed（共享 client 独立于 driver 生命周期），且严格只接收调用方登记的 cascadeId。
+	 */
+	watchSessionTitle(sessionId: string, onTitle: (title: string) => void): () => void {
+		const cascadeId = sessionId.trim();
+		if (!cascadeId || this.isMagpieRoute() || typeof this.client.watchSessionTitle !== "function") {
+			return () => {};
+		}
+		return this.client.watchSessionTitle(cascadeId, onTitle);
+	}
+
 	/** 从原始帧中提取会话标题（协议若推送新标题字段则回调已注册监听器） */
 	private handleEnvelopeTitle(cascadeId: string, envelope: AgyStateUpdateEnvelope): void {
 		const update = readRecord(envelope?.update);

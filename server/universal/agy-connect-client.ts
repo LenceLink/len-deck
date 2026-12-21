@@ -527,6 +527,12 @@ export class AgyConnectClient {
 	private startingPromise: Promise<AgyServerMeta> | null = null;
 	private modelConfigCache: { data: AgyModelConfigData; fetchedAt: number } | null = null;
 
+	/** 共享 server 摘要流（JetboxSubscribeToSummaries）按需订阅：仅保存等待自动标题的新会话白名单 */
+	private readonly pendingTitleWatchers = new Map<string, Set<(title: string) => void>>();
+	private summaryStreamAbort: AbortController | null = null;
+	private summaryStreamReconnectTimer: NodeJS.Timeout | null = null;
+	private summaryStreamReconnectAttempts = 0;
+
 	constructor(options: AgyConnectClientOptions = {}) {
 		this.routeKey = options.routeKey ?? "official";
 		this.cliServerMetaPath = options.cliServerMetaPath ?? defaultCliServerMetaPath();
@@ -1098,14 +1104,14 @@ export class AgyConnectClient {
 	}
 
 	/**
-	 * 订阅指定会话的实时状态流（StreamAgentStateUpdates，ConnectRPC 5B 帧流）。
+	 * 通用 ConnectRPC 5B 帧 Server-Streaming 连接器。
 	 * 支持通过 AbortSignal 取消，并在收到结束帧（flags & 0x02）时正常退出或抛出服务端错误。
 	 */
-	async streamAgentState(
-		conversationId: string,
-		onUpdate: (envelope: AgyStateUpdateEnvelope) => void,
+	private async openConnectStream<T>(
+		method: string,
+		body: Record<string, unknown>,
+		onFrame: (payload: T) => void,
 		options?: {
-			subscriberId?: string;
 			signal?: AbortSignal;
 			autoStart?: boolean;
 			allowIdeFallback?: boolean;
@@ -1119,11 +1125,10 @@ export class AgyConnectClient {
 			: await this.discoverServer({ allowIdeFallback: options?.allowIdeFallback });
 		if (options?.signal?.aborted) return;
 		if (!meta) {
-			throw new AgyConnectError("StreamAgentStateUpdates", "shared agy server is not running");
+			throw new AgyConnectError(method, "shared agy server is not running");
 		}
-		const url = `http://127.0.0.1:${meta.port}${SERVICE_PREFIX}/StreamAgentStateUpdates`;
-		const subscriberId = options?.subscriberId ?? `lendeck-${process.pid}-${Date.now()}-${++subscriberSeq}`;
-		const reqFrame = encodeConnectFrame({ conversationId, subscriberId }, 0x00);
+		const url = `http://127.0.0.1:${meta.port}${SERVICE_PREFIX}/${method}`;
+		const reqFrame = encodeConnectFrame(body, 0x00);
 
 		let res: Response;
 		try {
@@ -1140,7 +1145,7 @@ export class AgyConnectClient {
 		} catch (err) {
 			if (options?.signal?.aborted) return;
 			this.invalidateServerCache();
-			throw new AgyConnectError("StreamAgentStateUpdates", redactSecret((err as Error).message, meta.csrfToken));
+			throw new AgyConnectError(method, redactSecret((err as Error).message, meta.csrfToken));
 		}
 
 		if (!res.ok) {
@@ -1149,12 +1154,12 @@ export class AgyConnectClient {
 			}
 			const detail = await res.text().catch(() => "");
 			const safeDetail = detail ? redactSecret(detail, meta.csrfToken).slice(0, 240) : "";
-			throw new AgyConnectError("StreamAgentStateUpdates", safeDetail || `HTTP ${res.status}`, {
+			throw new AgyConnectError(method, safeDetail || `HTTP ${res.status}`, {
 				status: res.status,
 			});
 		}
 		if (!res.body) {
-			throw new AgyConnectError("StreamAgentStateUpdates", "empty response body");
+			throw new AgyConnectError(method, "empty response body");
 		}
 
 		const reader = res.body.getReader();
@@ -1171,7 +1176,7 @@ export class AgyConnectClient {
 				const frames = decoder.push(value);
 				for (const frame of frames) {
 					if ((frame.flags & 0x01) !== 0) {
-						throw new AgyConnectError("StreamAgentStateUpdates", "unsupported compressed ConnectRPC frame");
+						throw new AgyConnectError(method, "unsupported compressed ConnectRPC frame");
 					}
 					const rawText = frame.payload.toString("utf8");
 					if (!rawText.trim()) continue;
@@ -1181,25 +1186,25 @@ export class AgyConnectClient {
 						try {
 							endObj = JSON.parse(rawText) as { error?: { code?: string; message?: string } };
 						} catch {
-							throw new AgyConnectError("StreamAgentStateUpdates", "malformed end stream frame");
+							throw new AgyConnectError(method, "malformed end stream frame");
 						}
 						if (endObj?.error) {
 							throw new AgyConnectError(
-								"StreamAgentStateUpdates",
+								method,
 								redactSecret(endObj.error.message || endObj.error.code || "stream ended with error", meta.csrfToken),
 								{ code: endObj.error.code },
 							);
 						}
 						return;
 					}
-					let parsed: AgyStateUpdateEnvelope;
+					let parsed: T;
 					try {
-						parsed = JSON.parse(rawText) as AgyStateUpdateEnvelope;
+						parsed = JSON.parse(rawText) as T;
 					} catch {
 						// 忽略单帧解析异常，避免破坏整条流
 						continue;
 					}
-					onUpdate(parsed);
+					onFrame(parsed);
 				}
 			}
 		} catch (err) {
@@ -1215,6 +1220,154 @@ export class AgyConnectClient {
 				reader.releaseLock();
 			} catch {}
 		}
+	}
+
+	/**
+	 * 订阅指定会话的实时状态流（StreamAgentStateUpdates，ConnectRPC 5B 帧流）。
+	 * 支持通过 AbortSignal 取消，并在收到结束帧（flags & 0x02）时正常退出或抛出服务端错误。
+	 */
+	async streamAgentState(
+		conversationId: string,
+		onUpdate: (envelope: AgyStateUpdateEnvelope) => void,
+		options?: {
+			subscriberId?: string;
+			signal?: AbortSignal;
+			autoStart?: boolean;
+			allowIdeFallback?: boolean;
+		},
+	): Promise<void> {
+		const subscriberId = options?.subscriberId ?? `lendeck-${process.pid}-${Date.now()}-${++subscriberSeq}`;
+		await this.openConnectStream<AgyStateUpdateEnvelope>(
+			"StreamAgentStateUpdates",
+			{ conversationId, subscriberId },
+			onUpdate,
+			options,
+		);
+	}
+
+	/**
+	 * 订阅共享 server 的会话摘要变更流（JetboxSubscribeToSummaries，ConnectRPC 5B 帧流）。
+	 * 首帧含当前摘要快照，后续推送增量变更（含 summary 与 annotations.title）。
+	 */
+	async subscribeSummaries(
+		onUpdates: (updates: Record<string, AgyTrajectorySummary & { annotations?: { title?: string } }>) => void,
+		options?: {
+			signal?: AbortSignal;
+			autoStart?: boolean;
+			allowIdeFallback?: boolean;
+		},
+	): Promise<void> {
+		await this.openConnectStream<{
+			updates?: Record<string, AgyTrajectorySummary & { annotations?: { title?: string } }>;
+		}>(
+			"JetboxSubscribeToSummaries",
+			{},
+			(frame) => {
+				if (frame?.updates && typeof frame.updates === "object") {
+					onUpdates(frame.updates);
+				}
+			},
+			options,
+		);
+	}
+
+	/**
+	 * 按需一次性订阅单个新开会话的自动标题推送。
+	 * - 严格白名单：仅向已登记的 cascadeId 回调，忽略流中其他所有历史会话；
+	 * - 收到非空 summary / annotations.title 后立即回调并移除登记；
+	 * - 无待等待会话时自动关闭长流，零常驻开销。
+	 */
+	watchSessionTitle(sessionId: string, onTitle: (title: string) => void): () => void {
+		const cascadeId = sessionId.trim();
+		if (!cascadeId) return () => {};
+		let set = this.pendingTitleWatchers.get(cascadeId);
+		if (!set) {
+			set = new Set();
+			this.pendingTitleWatchers.set(cascadeId, set);
+		}
+		set.add(onTitle);
+		this.ensureSummaryStream();
+
+		return () => {
+			const bucket = this.pendingTitleWatchers.get(cascadeId);
+			if (!bucket) return;
+			bucket.delete(onTitle);
+			if (bucket.size === 0) {
+				this.pendingTitleWatchers.delete(cascadeId);
+			}
+			this.stopSummaryStreamIfIdle();
+		};
+	}
+
+	private stopSummaryStreamIfIdle(): void {
+		if (this.pendingTitleWatchers.size > 0) return;
+		if (this.summaryStreamReconnectTimer) {
+			clearTimeout(this.summaryStreamReconnectTimer);
+			this.summaryStreamReconnectTimer = null;
+		}
+		this.summaryStreamReconnectAttempts = 0;
+		const ctrl = this.summaryStreamAbort;
+		this.summaryStreamAbort = null;
+		if (ctrl) {
+			ctrl.abort();
+		}
+	}
+
+	private ensureSummaryStream(): void {
+		if (this.summaryStreamAbort || this.pendingTitleWatchers.size === 0) return;
+		if (this.summaryStreamReconnectTimer) {
+			clearTimeout(this.summaryStreamReconnectTimer);
+			this.summaryStreamReconnectTimer = null;
+		}
+		const ctrl = new AbortController();
+		this.summaryStreamAbort = ctrl;
+
+		void this.subscribeSummaries(
+			(updates) => {
+				this.summaryStreamReconnectAttempts = 0;
+				for (const [cid, entry] of Object.entries(updates)) {
+					const watchers = this.pendingTitleWatchers.get(cid);
+					if (!watchers || watchers.size === 0) continue;
+					const rawTitle =
+						typeof entry?.summary === "string" && entry.summary.trim()
+							? entry.summary
+							: typeof entry?.annotations?.title === "string" && entry.annotations.title.trim()
+								? entry.annotations.title
+								: "";
+					const title = rawTitle.trim();
+					if (!title) continue;
+					this.pendingTitleWatchers.delete(cid);
+					for (const cb of [...watchers]) {
+						try {
+							cb(title);
+						} catch {}
+					}
+				}
+				this.stopSummaryStreamIfIdle();
+			},
+			{ signal: ctrl.signal, autoStart: false },
+		)
+			.catch((err) => {
+				if (ctrl.signal.aborted) return;
+				console.warn(
+					`[agy-connect] JetboxSubscribeToSummaries 异常断开（pending=${this.pendingTitleWatchers.size}）:`,
+					err instanceof Error ? err.message : String(err),
+				);
+			})
+			.finally(() => {
+				if (this.summaryStreamAbort === ctrl) {
+					this.summaryStreamAbort = null;
+				}
+				if (this.pendingTitleWatchers.size === 0) return;
+				const backoffMs = [1000, 3000, 8000][this.summaryStreamReconnectAttempts];
+				if (typeof backoffMs !== "number") return;
+				this.summaryStreamReconnectAttempts += 1;
+				this.summaryStreamReconnectTimer = setTimeout(() => {
+					this.summaryStreamReconnectTimer = null;
+					this.ensureSummaryStream();
+				}, backoffMs);
+				this.summaryStreamReconnectTimer.unref?.();
+			});
 	}
 }
 

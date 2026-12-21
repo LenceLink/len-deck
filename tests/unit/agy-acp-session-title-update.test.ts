@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ClientStateStore } from "../../server/client-state.js";
+import { AgyConnectClient } from "../../server/universal/agy-connect-client.js";
 import {
 	AgyAcpDriver,
 	MockAgentDriver,
@@ -462,5 +463,160 @@ describe("ACP session_info_update 异步标题回写", () => {
 		expect(abortedConv.title).toBe("中止前标题");
 
 		await session.dispose();
+	});
+
+	it("首轮结束优先走 watchSessionTitle 主动推送（非首轮历史会话不注册），dispose 后推送仍可回写标题", async () => {
+		const dataDir = mkdtempSync(join(tmpdir(), "len-title-watch-"));
+		tempDirs.push(dataDir);
+		const cwd = "/tmp/proj-watch";
+		const store = new UniversalSessionStore(dataDir, "agy");
+		const stateStore = new ClientStateStore(join(dataDir, "client-state.json"));
+
+		const fetchSessionTitle = vi.fn().mockResolvedValue("不应走轮询");
+		let pushTitle: ((title: string) => void) | undefined;
+		const unsub = vi.fn();
+		const watchSessionTitle = vi.fn((_sid: string, cb: (title: string) => void) => {
+			pushTitle = cb;
+			return unsub;
+		});
+		const bgDriver = new MockAgentDriver(cwd);
+		(bgDriver as unknown as { fetchSessionTitle: typeof fetchSessionTitle }).fetchSessionTitle = fetchSessionTitle;
+		(bgDriver as unknown as { watchSessionTitle: typeof watchSessionTitle }).watchSessionTitle = watchSessionTitle;
+
+		const session = new UniversalSession({
+			clientId: "c-watch",
+			cwd,
+			dataDir,
+			send: () => {},
+			store,
+			stateStore,
+			driver: new MockAgentDriver(cwd),
+			driverFactory: (nextCwd) => new MockAgentDriver(nextCwd),
+			engine: "agy",
+		});
+
+		const makeConv = (id: string, sid: string): UniversalConversation => ({
+			id,
+			title: "初始标题",
+			driverSessionId: sid,
+			createdAt: 1000,
+			updatedAt: 1000,
+			messages: [],
+			isEphemeral: false,
+		});
+		const makeTurn = (conv: UniversalConversation, isFirstTurn: boolean): UniversalTurn => ({
+			conv,
+			cwd,
+			model: "agy-model",
+			thinking: "off",
+			driver: bgDriver,
+			driverSessionId: conv.driverSessionId ?? null,
+			isFirstTurn,
+			contextWindow: 128000,
+			firstTokenAt: null,
+			segStartAt: null,
+			segLastAt: null,
+			activeGenMs: 0,
+			streamChunkCount: 0,
+			inToolWait: false,
+			streamingMessage: null,
+			streamingThinking: "",
+			streamingText: "",
+			pendingToolResults: [],
+			steeringQueue: [],
+			invocationAnchors: [],
+			awaitingInvocationAnchor: false,
+			pendingThinkingBlock: null,
+			activeThinkingBlock: null,
+		});
+
+		const histConv = makeConv("uconv-hist-1", "cas-hist-1");
+		const newConv = makeConv("uconv-new-1", "cas-new-1");
+		(session as unknown as { bgTurns: Map<string, UniversalTurn> }).bgTurns.set(histConv.id, makeTurn(histConv, false));
+		(session as unknown as { bgTurns: Map<string, UniversalTurn> }).bgTurns.set(newConv.id, makeTurn(newConv, true));
+
+		// 非首轮历史会话不注册订阅
+		session.finalizeTurn({ sessionId: "cas-hist-1" }, makeTurn(histConv, false));
+		expect(watchSessionTitle).not.toHaveBeenCalled();
+
+		// 新会话首轮结束注册订阅（不触发轮询），收到推送后立即回写并退订
+		session.finalizeTurn({ sessionId: "cas-new-1" }, makeTurn(newConv, true));
+		expect(watchSessionTitle).toHaveBeenCalledTimes(1);
+		expect(watchSessionTitle).toHaveBeenCalledWith("cas-new-1", expect.any(Function));
+		expect(fetchSessionTitle).not.toHaveBeenCalled();
+
+		pushTitle!("主动推送的新标题");
+		expect(unsub).toHaveBeenCalledTimes(1);
+		expect(newConv.title).toBe("主动推送的新标题");
+		expect(histConv.title).toBe("初始标题");
+		expect(stateStore.getSessionTitle(cwd, newConv.id)).toBe("主动推送的新标题");
+
+		await session.dispose();
+	});
+
+	it("AgyConnectClient.watchSessionTitle 仅向白名单新会话回调并忽略首帧历史会话，收到后自动关流", async () => {
+		let abortSeen = false;
+		const encodeFrame = (obj: unknown): Uint8Array => {
+			const payload = Buffer.from(JSON.stringify(obj), "utf8");
+			const frame = Buffer.alloc(5 + payload.length);
+			frame[0] = 0;
+			frame.writeUInt32BE(payload.length, 1);
+			payload.copy(frame, 5);
+			return new Uint8Array(frame);
+		};
+		let enqueueFrame!: (chunk: Uint8Array) => void;
+		const fetchImpl = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+			init?.signal?.addEventListener("abort", () => {
+				abortSeen = true;
+			});
+			const stream = new ReadableStream<Uint8Array>({
+				start(controller) {
+					enqueueFrame = (chunk) => controller.enqueue(chunk);
+					// 首帧含历史会话标题（不应触发）及新会话空标题
+					controller.enqueue(
+						encodeFrame({
+							updates: {
+								"cas-hist-only": { summary: "历史旧会话标题" },
+								"cas-new-target": { summary: "" },
+							},
+						}),
+					);
+				},
+			});
+			return new Response(stream, {
+				status: 200,
+				headers: { "Content-Type": "application/connect+json" },
+			});
+		});
+
+		const client = new AgyConnectClient({ fetchImpl: fetchImpl as unknown as typeof fetch });
+		vi.spyOn(client, "discoverServer").mockResolvedValue({
+			port: 36487,
+			csrfToken: "tok-test",
+			pid: 1,
+		} as Awaited<ReturnType<AgyConnectClient["discoverServer"]>>);
+
+		const received: string[] = [];
+		client.watchSessionTitle("cas-new-target", (title) => received.push(title));
+
+		await vi.waitFor(() => {
+			expect(fetchImpl).toHaveBeenCalledTimes(1);
+		});
+		// 首帧历史会话不会触发新会话回调，且流仍保持打开等待新会话增量
+		expect(received).toEqual([]);
+		expect(abortSeen).toBe(false);
+
+		// 增量帧推送新会话 annotations.title 后立刻回调并自动关闭长流
+		enqueueFrame(
+			encodeFrame({
+				updates: {
+					"cas-new-target": { annotations: { title: "Chinese Greeting" } },
+				},
+			}),
+		);
+		await vi.waitFor(() => {
+			expect(received).toEqual(["Chinese Greeting"]);
+		});
+		expect(abortSeen).toBe(true);
 	});
 });

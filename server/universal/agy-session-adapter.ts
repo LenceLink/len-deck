@@ -383,7 +383,9 @@ export function scheduleAgyTurnFinalizeRefresh(
 }
 
 /**
- * 新建会话首轮收尾后异步拉取底层自动标题（首次为空时按 3s / 8s 两档退避补查，覆盖收尾后 11s）。
+ * 新建会话首轮收尾后同步底层自动标题：
+ * - 优先使用共享摘要长流（JetboxSubscribeToSummaries）按需一次性订阅（严格白名单，绝不影响历史会话）；
+ * - 若驱动不支持订阅流，则回退到 fetchSessionTitle 按 3s / 8s 两档退避补查。
  * 调度与落盘挂在会话层而非 driver 实例，不受后台轮次 turnDriver.dispose() 影响，
  * 且固定按 turnCwd 写回原会话文件与标题索引，兼容跨会话与跨工作区切换。
  */
@@ -393,10 +395,11 @@ export function scheduleAgySessionTitleSync(
 		conv: UniversalConversation;
 		turnCwd: string;
 		sessionId: string;
-		fetchTitle: (sessionId: string) => Promise<string | null>;
+		fetchTitle?: (sessionId: string) => Promise<string | null>;
+		watchTitle?: (sessionId: string, onTitle: (title: string) => void) => () => void;
 	},
 ): void {
-	const { conv, turnCwd, fetchTitle } = params;
+	const { conv, turnCwd, fetchTitle, watchTitle } = params;
 	const sessionId = params.sessionId.trim();
 	if (!sessionId || host.disposed || conv.titleManual || conv.isSubagent || !conv.id.startsWith("uconv-")) {
 		agyAdapterLog.info("title_sync_skip", {
@@ -415,6 +418,66 @@ export function scheduleAgySessionTitleSync(
 		return;
 	}
 
+	const applyTitle = (rawTitle: string | null, source: "summary_stream" | "summary"): boolean => {
+		if (host.disposed || conv.titleManual) {
+			agyAdapterLog.info("title_sync_skip", {
+				convId: conv.id,
+				sid: sessionId,
+				reason: host.disposed ? "host_disposed" : "title_manual",
+			});
+			return true;
+		}
+		if (conv.driverSessionId && conv.driverSessionId !== sessionId) {
+			agyAdapterLog.info("title_sync_skip", {
+				convId: conv.id,
+				sid: sessionId,
+				reason: "sid_changed",
+				currentSid: conv.driverSessionId,
+			});
+			return true;
+		}
+		const title = typeof rawTitle === "string" ? rawTitle.trim() : "";
+		if (!title) return false;
+		if (conv.title !== title) {
+			conv.title = title;
+			if (!conv.isEphemeral) {
+				host.store.queueWrite(turnCwd, conv);
+			}
+			host.stateStore?.saveSessionTitle?.(turnCwd, conv.id, title);
+			if (host.activeConvId === conv.id && normalizePathKey(turnCwd) === normalizePathKey(host.cwd)) {
+				host.flushSnapshot();
+			}
+			void host.refreshSessions?.();
+			host.notifyPeerViewers?.(turnCwd, conv.id, { conv, refreshSessions: true });
+			agyAdapterLog.info("title_updated", {
+				convId: conv.id,
+				sid: sessionId,
+				cwd: turnCwd,
+				title,
+				source,
+			});
+		}
+		return true;
+	};
+
+	if (typeof watchTitle === "function") {
+		let unsub: (() => void) | null = null;
+		const cleanup = () => {
+			if (unsub) {
+				const fn = unsub;
+				unsub = null;
+				fn();
+			}
+		};
+		unsub = watchTitle(sessionId, (title) => {
+			cleanup();
+			applyTitle(title, "summary_stream");
+		});
+		agyAdapterLog.info("title_sync_watch", { convId: conv.id, sid: sessionId, cwd: turnCwd });
+		return;
+	}
+
+	if (typeof fetchTitle !== "function") return;
 	const retryDelays = [3000, 8000];
 
 	const attempt = async (retryIndex: number): Promise<void> => {
@@ -442,46 +505,7 @@ export function scheduleAgySessionTitleSync(
 			agyAdapterLog.warn("title_fetch_failed", { convId: conv.id, sid: sessionId, err });
 			return;
 		}
-		if (host.disposed || conv.titleManual) {
-			agyAdapterLog.info("title_sync_skip", {
-				convId: conv.id,
-				sid: sessionId,
-				reason: host.disposed ? "host_disposed" : "title_manual",
-			});
-			return;
-		}
-		if (conv.driverSessionId && conv.driverSessionId !== sessionId) {
-			agyAdapterLog.info("title_sync_skip", {
-				convId: conv.id,
-				sid: sessionId,
-				reason: "sid_changed",
-				currentSid: conv.driverSessionId,
-			});
-			return;
-		}
-		const title = typeof rawTitle === "string" ? rawTitle.trim() : "";
-		if (title) {
-			if (conv.title !== title) {
-				conv.title = title;
-				if (!conv.isEphemeral) {
-					host.store.queueWrite(turnCwd, conv);
-				}
-				host.stateStore?.saveSessionTitle?.(turnCwd, conv.id, title);
-				if (host.activeConvId === conv.id && normalizePathKey(turnCwd) === normalizePathKey(host.cwd)) {
-					host.flushSnapshot();
-				}
-				void host.refreshSessions?.();
-				host.notifyPeerViewers?.(turnCwd, conv.id, { conv, refreshSessions: true });
-				agyAdapterLog.info("title_updated", {
-					convId: conv.id,
-					sid: sessionId,
-					cwd: turnCwd,
-					title,
-					source: "summary",
-				});
-			}
-			return;
-		}
+		if (applyTitle(rawTitle, "summary")) return;
 		const delayMs = retryDelays[retryIndex];
 		if (typeof delayMs === "number") {
 			agyAdapterLog.info("title_sync_retry", {
