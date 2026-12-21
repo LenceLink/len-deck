@@ -143,6 +143,132 @@ describe("hook-stream-anchor: 滞后落盘 Hook 原地归位且不打断流式�
 		);
 		expect(content.map((b) => (b.type === "toolCall" ? `tc:${b.name}` : b.type))).toEqual(["text", "tc:hook"]);
 	});
+
+	it("同秒碰撞：schedule 自身被记为锚点且与 PreInvocation 同秒时，因果下界阻止插回 schedule 之前", () => {
+		const content: UiContentBlock[] = [];
+		const anchors: InvocationStreamAnchor[] = [];
+
+		const scheduleBlock: UiContentBlock = {
+			type: "toolCall",
+			id: "tc-schedule-1",
+			name: "schedule",
+			arguments: { DurationSeconds: 8 },
+			argumentsText: '{"DurationSeconds":8}',
+		};
+		const scheduleStartedAt = Date.parse("2026-12-21T10:32:08.120Z");
+		content.push(scheduleBlock);
+		anchors.push({ startedAt: scheduleStartedAt, anchorBlock: scheduleBlock });
+
+		const nextThinking: UiContentBlock = { type: "thinking", thinking: "等待定时器回调" };
+		content.push(nextThinking);
+		anchors.push({ startedAt: Date.parse("2026-12-21T10:32:08.900Z"), anchorBlock: nextThinking });
+
+		const inserted = insertHookEventIntoStream(
+			content,
+			anchors,
+			{
+				callId: "agy-hook-tc-10",
+				hookEvent: "PreInvocation",
+				message: "【进度提醒】",
+				timestamp: Date.parse("2026-12-21T10:32:08Z"),
+				phase: "before",
+			},
+			false,
+			{ block: scheduleBlock, startedAt: scheduleStartedAt },
+		);
+
+		expect(inserted).toBe(true);
+		expect(content.map((b) => (b.type === "toolCall" ? `tc:${b.name}` : b.type))).toEqual([
+			"tc:schedule",
+			"tc:hook",
+			"thinking",
+		]);
+		expect(content[content.length - 1]).toBe(nextThinking);
+	});
+
+	it("原生 agy 无时间戳且存在因果下界时，不会把 PreInvocation 插回已完成工具之前", () => {
+		const content: UiContentBlock[] = [];
+		const anchors: InvocationStreamAnchor[] = [];
+
+		const toolBlock: UiContentBlock = {
+			type: "toolCall",
+			id: "tc-native-1",
+			name: "run_command",
+			arguments: {},
+			argumentsText: "{}",
+		};
+		const toolStartedAt = Date.parse("2026-12-21T10:32:08.100Z");
+		content.push(toolBlock);
+		anchors.push({ startedAt: toolStartedAt, anchorBlock: toolBlock });
+
+		// 下一锚点尚未到达：无时间戳的 PreInvocation 必须尾插到工具之后
+		insertHookEventIntoStream(
+			content,
+			anchors,
+			{
+				callId: "agy-hook-10",
+				hookEvent: "PreInvocation",
+				message: "【进度提醒】",
+				phase: "before",
+			},
+			false,
+			{ block: toolBlock, startedAt: toolStartedAt },
+		);
+		expect(content.map((b) => (b.type === "toolCall" ? `tc:${b.name}` : b.type))).toEqual([
+			"tc:run_command",
+			"tc:hook",
+		]);
+	});
+
+	it("跨多步历史迟到：即使期间已执行新工具，秒级时间严格早于新工具的旧 Hook 仍可回插到历史锚点前", () => {
+		const content: UiContentBlock[] = [];
+		const anchors: InvocationStreamAnchor[] = [];
+
+		const oldTool: UiContentBlock = {
+			type: "toolCall",
+			id: "tc-old",
+			name: "run_command",
+			arguments: {},
+			argumentsText: "{}",
+		};
+		content.push(oldTool);
+
+		const oldText: UiContentBlock = { type: "text", text: "旧阶段输出" };
+		content.push(oldText);
+		anchors.push({ startedAt: Date.parse("2026-12-21T10:32:10.300Z"), anchorBlock: oldText });
+
+		const newTool: UiContentBlock = {
+			type: "toolCall",
+			id: "tc-new",
+			name: "schedule",
+			arguments: {},
+			argumentsText: "{}",
+		};
+		const newToolStartedAt = Date.parse("2026-12-21T10:32:40.200Z");
+		content.push(newTool);
+		anchors.push({ startedAt: newToolStartedAt, anchorBlock: newTool });
+
+		insertHookEventIntoStream(
+			content,
+			anchors,
+			{
+				callId: "agy-hook-old",
+				hookEvent: "PreInvocation",
+				message: "【历史进度提醒】",
+				timestamp: Date.parse("2026-12-21T10:32:09Z"),
+				phase: "before",
+			},
+			false,
+			{ block: newTool, startedAt: newToolStartedAt },
+		);
+
+		expect(content.map((b) => (b.type === "toolCall" ? `tc:${b.name}` : b.type))).toEqual([
+			"tc:run_command",
+			"tc:hook",
+			"text",
+			"tc:schedule",
+		]);
+	});
 });
 
 describe("AgyAcpDriver: 落盘滞后时的异步补扫", () => {

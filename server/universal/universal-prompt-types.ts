@@ -18,7 +18,7 @@ import type { syncAgyBackgroundTasks } from "./agy-session-adapter.js";
 import type { SessionDraftCache } from "../domains/session-meta.js";
 import type { SandboxManager } from "../sandbox-service.js";
 import type { ClientStateStore } from "../client-state.js";
-import type { InvocationStreamAnchor } from "./hook-stream-anchor.js";
+import type { InvocationStreamAnchor, ToolCausalBoundary } from "./hook-stream-anchor.js";
 import type {
 	PlanStep,
 	PromptAttachment,
@@ -86,6 +86,8 @@ export type UniversalTurn = {
 	invocationAnchors: InvocationStreamAnchor[];
 	/** 当前是否正等待下一轮 invocation 的首块到达 */
 	awaitingInvocationAnchor: boolean;
+	/** 最近一次已完成或转后台的非 hook 工具因果下界，防止滞后 Hook 插回该工具之前 */
+	lastCompletedToolBoundary?: ToolCausalBoundary;
 	/**
 	 * agy 正文块已在流中时，新插入到该正文块之前的那块思考。
 	 * 同一段思考的后续 delta 续写进它，避免每个 delta 各插一块把思考切碎；正文开始吐字即失效。
@@ -105,6 +107,8 @@ export interface UniversalToolCallMeta {
 	runInBackground?: boolean;
 	description?: string;
 	taskStopId?: string;
+	/** 该工具调用启动时的本机时间戳（毫秒），供滞后 Hook 因果下界比对 */
+	startedAt?: number;
 }
 
 /** 问卷应答最小契约：桥接驱动只需实现 respondQuestion。 */

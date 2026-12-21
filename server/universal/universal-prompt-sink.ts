@@ -139,6 +139,7 @@ export function buildPromptEventSink(host: UniversalPromptRunnerHost, ctx: Promp
 			host.finishActiveThinking(turn);
 			recordToolPreEdit(turn.turnDiffCapture, toolName, args);
 			// 记录工具调用元数据，供 onToolEnd 识别 agy / Claude 后台任务标题与命令
+			const toolStartedAt = Date.now();
 			host.toolCallMeta.set(callId, {
 				name: toolName,
 				summary: typeof args.toolSummary === "string" ? args.toolSummary : undefined,
@@ -153,6 +154,7 @@ export function buildPromptEventSink(host: UniversalPromptRunnerHost, ctx: Promp
 				runInBackground: args.run_in_background === true,
 				description: typeof args.description === "string" ? args.description : undefined,
 				taskStopId: typeof args.task_id === "string" ? args.task_id : undefined,
+				startedAt: toolStartedAt,
 			});
 			// agy 的 run_command 超时转后台或 schedule 定时器启动后 ACP 可能不推文本，按需启动 transcript 轮询
 			host.maybeStartAgyBgPollForTool(turnDriver, toolName, conv, turn.driverSessionId);
@@ -237,9 +239,16 @@ export function buildPromptEventSink(host: UniversalPromptRunnerHost, ctx: Promp
 			const safeText = outputDelta.length > 64 * 1024 ? outputDelta.slice(outputDelta.length - 64 * 1024) : outputDelta;
 			// agy-acp 转后台任务时会在 in_progress 阶段通过 onToolUpdate 推送 task id 与日志路径
 			// 必须锚定在输出开头且 taskId 归属当前会话，避免 grep/read_file 读到日志文本时误判为后台任务
-			if (host.onAgyToolUpdateBackgroundTask(conv, toolName, callId, safeText, host.toolCallMeta.get(callId))) {
-				// 工具转后台后即将开启下一轮模型调用，标记等待新一步锚点
+			const toolMeta = host.toolCallMeta.get(callId);
+			if (host.onAgyToolUpdateBackgroundTask(conv, toolName, callId, safeText, toolMeta)) {
+				// 工具转后台后即将开启下一轮模型调用，标记等待新一步锚点并记录因果下界
 				turn.awaitingInvocationAnchor = true;
+				if (matched && toolName !== "hook") {
+					turn.lastCompletedToolBoundary = {
+						block: matched,
+						startedAt: toolMeta?.startedAt ?? Date.now(),
+					};
+				}
 			}
 			const deltaMsg: ServerMessage = {
 				type: "tool_delta",
@@ -309,6 +318,13 @@ export function buildPromptEventSink(host: UniversalPromptRunnerHost, ctx: Promp
 			turn.pendingToolResults.push(toolMsg);
 			if (meta?.name !== "hook") {
 				turn.awaitingInvocationAnchor = true;
+				const tcBlock = turn.streamingMessage?.content.find((b) => b.type === "toolCall" && b.id === callId);
+				if (tcBlock) {
+					turn.lastCompletedToolBoundary = {
+						block: tcBlock,
+						startedAt: meta?.startedAt ?? Date.now(),
+					};
+				}
 			}
 			if (isForeground()) host.scheduleThrottledSnapshot();
 			else host.notifyPeerViewers?.(turn.cwd, conv.id);
@@ -321,6 +337,7 @@ export function buildPromptEventSink(host: UniversalPromptRunnerHost, ctx: Promp
 				turn.invocationAnchors,
 				hook,
 				turn.awaitingInvocationAnchor,
+				turn.lastCompletedToolBoundary,
 			);
 			const existingPending = turn.pendingToolResults.find((m) => m?.toolCallId === hook.callId);
 			if (!existingPending) {
