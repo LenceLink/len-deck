@@ -31,7 +31,10 @@ function headerFor(spec) {
  * @returns {Promise<string>}
  */
 export async function renderBinMirror(distSource, spec) {
-	const body = String(distSource ?? "").replace(/\r\n/g, "\n");
+	const body = String(distSource ?? "")
+		.replace(/\r\n/g, "\n")
+		// 剥离指向 dist 内 .js.map 的 sourcemap 尾注（bin/lib/ 下无对应 .map，且不同构建环境可能开关 sourcemap 导致工作区漂移）
+		.replace(/\n*\/\/# sourceMappingURL=[^\n]*\s*$/, "\n");
 	if (!body.trim()) throw new Error(`renderBinMirror: 空的编译产物（${spec.distPath}）`);
 	const raw = `${headerFor(spec)}${body.startsWith("\n") ? body.slice(1) : body}`;
 	const config = (await prettier.resolveConfig(join(REPO_ROOT, spec.targetPath))) ?? {};

@@ -44,6 +44,14 @@ describe("bin/lib 镜像件与 server 单源同源", () => {
 		expect(cli).not.toContain("function shQuote(");
 		expect(cli).not.toContain("function psQuote(");
 	});
+
+	it("renderBinMirror 剥离末尾 sourceMappingURL 注释，避免构建产物污染 bin/lib 镜像", async () => {
+		const spec = MIRRORS[0];
+		const withMap = await renderBinMirror("export const x = 1;\n//# sourceMappingURL=foo.js.map\n", spec);
+		const withoutMap = await renderBinMirror("export const x = 1;\n", spec);
+		expect(withMap).toBe(withoutMap);
+		expect(withMap).not.toContain("sourceMappingURL");
+	});
 });
 
 describe("shell 引号单源（原来 bin 与 server 各一份）", () => {
