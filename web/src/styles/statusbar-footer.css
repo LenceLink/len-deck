@@ -558,11 +558,13 @@
 	padding: 0 4px;
 	color: var(--text-dim);
 }
-.statusbar .engine-picker-btn:hover,
-.footer .engine-picker-btn:hover {
-	background: var(--glow-12);
-	border-color: transparent;
-	color: var(--text);
+@media (hover: hover) and (pointer: fine) {
+	.statusbar .engine-picker-btn:hover,
+	.footer .engine-picker-btn:hover {
+		background: var(--glow-12);
+		border-color: transparent;
+		color: var(--text);
+	}
 }
 .statusbar .engine-picker-btn.engine-pi .engine-picker-icon,
 .footer .engine-picker-btn.engine-pi .engine-picker-icon {

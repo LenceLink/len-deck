@@ -1,0 +1,27 @@
+/* 域样式统一归层导入入口（由 styles.css 顶部 @layer guard, base, theme, drawer, shell; 声明层序） */
+/* 规则：无内部 @layer 的文件通过 layer(...) 显式归层；内部已写 @layer base 的文件保持裸导入，避免形成 base.base 嵌套子层 */
+
+/* 原 styles.css 顶部域样式 */
+@import "./agy-usage.css" layer(base);
+@import "./app-dialog.css" layer(drawer);
+@import "./msg-select.css" layer(base);
+@import "./message-time.css";
+@import "./message-model.css";
+@import "./work-cluster.css";
+@import "./left-panel.css" layer(base);
+@import "./statusbar-footer.css" layer(base);
+@import "./topbar-model.css" layer(base);
+@import "./message-stream.css" layer(base);
+@import "./settings-prompt-tools.css" layer(base);
+@import "./file-preview-panel.css" layer(base);
+
+/* 原 main.tsx 顶层直引的 8 个域样式（统一收口入 styles.css 级联层体系） */
+@import "./code-content.css" layer(base);
+@import "./quick-ask.css";
+@import "./scheduler.css";
+@import "./tpl-wizard.css";
+@import "./settings-market.css";
+@import "./tool-inspector.css";
+@import "./message-markdown.css";
+/* 触屏兜底：置于最高 shell 层，确保任意主题与抽屉下均压掉触屏残留 :hover 底色 */
+@import "./touch-ui.css" layer(shell);
