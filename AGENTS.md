@@ -59,14 +59,15 @@ pi 编码智能体（`@earendil-works/pi-coding-agent` SDK）的 Web 聊天界�
 | 本地化 / 模块字典 / 语言包同步 | `web/src/i18n/catalog.ts`★ · `web/src/i18n/messages/` · `scripts/lib/i18n-catalog.mjs` | [`i18n.md`](docs/i18n.md) |
 | UI 布局 / 主题 / 样式红线 | `web/src/styles.css` · `themes/` | [`agent-rules.md`](docs/agent-rules.md#三ui-布局与样式规范) |
 | 目录结构与全量文件清单 | — | [`directory-reference.md`](docs/directory-reference.md) |
-| 文件落位 / 临时产物（根目录白名单、脚本落点） | `.gitignore` · `scripts/` | [`agent-rules.md`](docs/agent-rules.md#八文件落位与临时产物) |
+| 文件落位 / 临时产物 | `.gitignore` · `scripts/` | [`agent-rules.md`](docs/agent-rules.md#八文件落位与临时产物) |
+| 运行日志 | `server/logger.ts`★（`~/.pi-web/logs/server.ndjson`） | [`env-vars.md`](docs/env-vars.md) |
 
 ## 2. 工程流
 
 | 主题 | 文档 | 常用入口 |
 | --- | --- | --- |
-| 开发工作流 / CI | [`development.md`](docs/development.md) | `npm run dev` · `npm run typecheck` · `npm run lint` · `npm test` · `npm run test:smoke` · `npm run ci:local`（本地复刻 CI 门禁） |
-| 测试规范 | [`development.md`](docs/development.md) | 端口 ≥8900、data-dir `mkdtemp`、禁 `pkill -f`、用例走 `tests/lib/ensure-build.mjs`（禁自跑 build） |
+| 开发工作流 / CI | [`development.md`](docs/development.md) | `npm run dev` · `typecheck` · `lint` · `npm test` · `test:smoke` · `ci:local` |
+| 测试规范 | [`development.md`](docs/development.md) | 端口 ≥8900、data-dir `mkdtemp`、禁 `pkill -f`、走 `tests/lib/ensure-build.mjs` |
 | 发布 | [`release.md`](docs/release.md) | `npm run changelog:i18n` → commit → tag `vX.Y.Z`（自动出说明/桌面/扩展/手机 APK）→ `npm run release:npm` → `npm run release:check` |
 | 部署 | [`deployment.md`](docs/deployment.md) | `len-deck server install` · `docker compose up -d` |
 | 环境变量全表 | [`env-vars.md`](docs/env-vars.md) | `PI_WEB_PORT` · `PI_WEB_HOST` · `PI_WEB_CWD` · `PI_WEB_DATA_DIR` · `PI_WEB_TOKEN` · `PI_WEB_SDK` |
