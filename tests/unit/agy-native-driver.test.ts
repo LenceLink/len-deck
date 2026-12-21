@@ -1323,12 +1323,57 @@ describe("AgyNativeDriver", () => {
 				};
 			};
 		};
-		// 非 SDK 模式的 agy server 在 SendUserCascadeMessage 中拒绝非 builtin_agent 的顶层 customAgentSpec
-		expect(sendReq.customAgentSpec).toBeUndefined();
+		// 非 SDK 模式的 agy server 在 SendUserCascadeMessage 中仅允许顶层 customAgentSpec 指定 builtinAgent，
+		// 严禁携带 promptSectionCustomization / mcpServers（后两者走 cascadeConfig.plannerConfig）
+		expect(sendReq.customAgentSpec).toEqual({
+			builtinAgent: { defaultAgent: { surface: "AGENT_SURFACE_CLI" } },
+		});
 		expect(sendReq.cascadeConfig?.plannerConfig?.customizationConfig?.mcpServers?.[0]?.serverName).toBe("pi_host");
 		expect(sendReq.cascadeConfig?.plannerConfig?.promptSectionCustomizationConfig?.appendPromptSections).toEqual([
 			{ title: "LenDeck Custom Instructions", content: "请始终使用中文回答" },
 		]);
+	});
+
+	it("普通会话在 StartCascade / SendUserCascadeMessage 携带 AGENT_SURFACE_CLI，quickAskMode 不注入 builtinAgent", async () => {
+		const mock = createMockClient();
+		const driver = new AgyNativeDriver("/tmp/agy-native-cli-surface", { client: mock.client });
+		await driver.createSession();
+		const startOpts = mock.startCascade.mock.calls[0]?.[1] as {
+			customAgentSpec?: Record<string, unknown>;
+		};
+		expect(startOpts?.customAgentSpec).toEqual({
+			builtinAgent: { defaultAgent: { surface: "AGENT_SURFACE_CLI" } },
+		});
+
+		autoCompleteTurn(mock);
+		const { sink } = createRecordingSink();
+		await driver.sendPrompt("hello", undefined, sink);
+		const sendReq = mock.sendCascadeUserMessage.mock.calls.at(-1)?.[0] as {
+			customAgentSpec?: Record<string, unknown>;
+		};
+		expect(sendReq.customAgentSpec).toEqual({
+			builtinAgent: { defaultAgent: { surface: "AGENT_SURFACE_CLI" } },
+		});
+
+		// quickAskMode 走自定义 agentConfig / agentPath，不得注入互斥的 builtinAgent
+		const quickMock = createMockClient();
+		const quickDriver = new AgyNativeDriver("/tmp/agy-native-quick-surface", {
+			client: quickMock.client,
+			quickAskMode: true,
+		});
+		await quickDriver.createSession();
+		const quickStartOpts = quickMock.startCascade.mock.calls[0]?.[1] as {
+			customAgentSpec?: { builtinAgent?: unknown };
+		};
+		expect(quickStartOpts?.customAgentSpec?.builtinAgent).toBeUndefined();
+
+		autoCompleteTurn(quickMock);
+		const { sink: quickSink } = createRecordingSink();
+		await quickDriver.sendPrompt("quick hello", undefined, quickSink);
+		const quickSendReq = quickMock.sendCascadeUserMessage.mock.calls.at(-1)?.[0] as {
+			customAgentSpec?: unknown;
+		};
+		expect(quickSendReq.customAgentSpec).toBeUndefined();
 	});
 
 	it("多模态两层分流：图片 inlineData，视频/音频/PDF/Office/SVG/代码/超限/不支持或读盘失败统一走文本路径引用", async () => {

@@ -84,6 +84,15 @@ export interface AgyMcpServerSpec {
 export interface AgyCustomAgentSpec {
 	/** 由 GetAgentScripts 解析出的完整 AgentConfig（激活自定义 agent.md 的工具白名单与提示词组件） */
 	agentConfig?: Record<string, unknown>;
+	/** 内置 Agent 配置（指定 defaultAgent.surface = AGENT_SURFACE_CLI 可与原生 agy CLI 对齐提示词与工具集） */
+	builtinAgent?: {
+		defaultAgent?: {
+			surface?: "AGENT_SURFACE_UNSPECIFIED" | "AGENT_SURFACE_BASELINE" | "AGENT_SURFACE_CLI" | "AGENT_SURFACE_HUB";
+			isInteractive?: boolean;
+			[key: string]: unknown;
+		};
+		[key: string]: unknown;
+	};
 	mcpServers?: AgyMcpServerSpec[];
 	promptSectionCustomization?: {
 		appendPromptSections?: AgyPromptSection[];

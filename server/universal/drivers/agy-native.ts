@@ -515,6 +515,37 @@ export class AgyNativeDriver extends BaseAgentDriver {
 		this.magpieDelegate?.setSystemPromptAppendix(this.systemPromptAppendix);
 	}
 
+	/**
+	 * 原生 agy CLI 默认下发的 builtinAgent 规格：
+	 * 指定 surface = AGENT_SURFACE_CLI 后，cli-server 会对齐原生 CLI 的提示词与工具集
+	 * （注入 <cli_overrides>、关闭桌面端 <featured_plugins> 与 search_marketplace 工具），
+	 * 避免在原生 agy CLI 与 len-deck（agy native）之间切换同一会话时前缀缓存失效。
+	 */
+	private static readonly CLI_BUILTIN_AGENT_SPEC: NonNullable<AgyCustomAgentSpec["builtinAgent"]> = {
+		defaultAgent: { surface: "AGENT_SURFACE_CLI" },
+	};
+
+	/** 判断当前会话是否应挂载 CLI 内置 Agent 标识（排除 quick-ask / 自定义 agentPath 或已指定互斥 config oneof） */
+	private shouldUseCliBuiltinAgent(spec?: AgyCustomAgentSpec): boolean {
+		if (this.options.quickAskMode || this.options.agentPath) return false;
+		const rec = spec as Record<string, unknown> | undefined;
+		if (rec?.agentConfig || rec?.customAgent || rec?.codingAgent) return false;
+		return true;
+	}
+
+	/**
+	 * 构造发往 SendUserCascadeMessage 顶层的 customAgentSpec：
+	 * 非 SDK 模式的 cli-server 仅允许顶层 customAgentSpec 指定 builtinAgent（promptSectionCustomization / mcpServers
+	 * 须改走 cascadeConfig.plannerConfig），此处只透传 builtinAgent 以保持与原生 CLI 一致的提示词前缀与工具表。
+	 */
+	private buildSendCustomAgentSpec(spec?: AgyCustomAgentSpec): AgyCustomAgentSpec | undefined {
+		if (spec?.builtinAgent) return { builtinAgent: spec.builtinAgent };
+		if (this.shouldUseCliBuiltinAgent(spec)) {
+			return { builtinAgent: AgyNativeDriver.CLI_BUILTIN_AGENT_SPEC };
+		}
+		return undefined;
+	}
+
 	/** 构造发往 StartCascade / SendUserCascadeMessage 的 customAgentSpec（无任何内容时返回 undefined） */
 	private buildCustomAgentSpec(): AgyCustomAgentSpec | undefined {
 		const base: Record<string, unknown> = this.options.customAgentSpec ? { ...this.options.customAgentSpec } : {};
@@ -604,7 +635,11 @@ export class AgyNativeDriver extends BaseAgentDriver {
 		const resolvedAgentConfig = await this.resolveCustomAgentConfig(agentSource, baseCustomAgentSpec);
 		const customAgentSpec = resolvedAgentConfig
 			? { ...(baseCustomAgentSpec ?? {}), agentConfig: resolvedAgentConfig }
-			: baseCustomAgentSpec;
+			: !agentSource?.agentPath &&
+				  !baseCustomAgentSpec?.builtinAgent &&
+				  this.shouldUseCliBuiltinAgent(baseCustomAgentSpec)
+				? { ...(baseCustomAgentSpec ?? {}), builtinAgent: AgyNativeDriver.CLI_BUILTIN_AGENT_SPEC }
+				: baseCustomAgentSpec;
 		const cascadeId = await this.client.startCascade([workspaceUri], {
 			agentPath: agentSource?.agentPath,
 			customAgentSpec,
@@ -1595,11 +1630,13 @@ export class AgyNativeDriver extends BaseAgentDriver {
 					try {
 						turnState.baselineStepWaterline = projection.getMaxStepIndex();
 						turnState.dispatched = true;
+						const sendCustomAgentSpec = this.buildSendCustomAgentSpec(customAgentSpec);
 						await this.client.sendCascadeUserMessage({
 							cascadeId,
 							clientMessageId,
 							items: [{ text: effectiveText }],
 							...(media.length > 0 ? { media } : {}),
+							...(sendCustomAgentSpec ? { customAgentSpec: sendCustomAgentSpec } : {}),
 							cascadeConfig: this.buildCascadeConfig(requestedModel, customAgentSpec),
 						});
 						// 若发送 RPC 期间用户触发了 abort/dispose，补发一次 cancelInvocation 防幽灵运行
@@ -1896,11 +1933,13 @@ export class AgyNativeDriver extends BaseAgentDriver {
 			const syntheticText = text.trim() ? text : hasImage ? "[图片]" : hasAttachments ? "[附件]" : effectiveText;
 			// 先登记待回执插话再发 RPC，确保服务端 USER_INPUT 帧即便早于 RPC 响应到达也能精准落位
 			projection.registerPendingLocalSteer(clientMessageId, syntheticText);
+			const sendCustomAgentSpec = this.buildSendCustomAgentSpec(customAgentSpec);
 			await this.client.sendCascadeUserMessage({
 				cascadeId: target,
 				clientMessageId,
 				items: [{ text: effectiveText }],
 				...(media.length > 0 ? { media } : {}),
+				...(sendCustomAgentSpec ? { customAgentSpec: sendCustomAgentSpec } : {}),
 				cascadeConfig: this.buildCascadeConfig(requestedModel, customAgentSpec),
 			});
 			this.connected = true;
