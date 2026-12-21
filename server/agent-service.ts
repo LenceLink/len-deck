@@ -11,6 +11,9 @@ import { appendUnpersistedTail, clearFullHistoryCache, getFullHistoryMessages } 
 import { PendingQuestion, type QuestionResult } from "./pending-question.js";
 import { formatSubagentsCompletionNotice } from "./subagent-notify.js";
 import { createHash, randomUUID } from "node:crypto";
+import { createLogger } from "./logger.js";
+
+const agentLog = createLogger("agent-service");
 import {
 	deliverMobileNotificationEvent,
 	mobileNotificationOutcome,
@@ -5327,10 +5330,12 @@ export class ClientSession implements DispatchSession {
 
 	async abortConversation(conv: Conversation): Promise<void> {
 		if (this.convs.get(conv.id) !== conv) return;
+		agentLog.info("conversation_abort", { convId: conv.id });
 		conv.goalGeneration++;
 		try {
 			(conv.session as unknown as { clearQueue?: () => { steering: string[]; followUp: string[] } }).clearQueue?.();
 		} catch (err) {
+			agentLog.warn("conversation_abort_clear_queue_failed", { convId: conv.id, err });
 			console.error("[agent-service] clearQueue failed during abortConversation:", err);
 		}
 		conv.queueSteering = [];
@@ -6436,6 +6441,7 @@ export class ClientSession implements DispatchSession {
 					compactionStartReason(conv.compaction, event.reason),
 					conv.compaction?.startedAt ?? Date.now(),
 				);
+				agentLog.info("compaction_start", { convId: conv.id, reason: conv.compaction.reason });
 				conv.lastCompactionTokens = null;
 				void this.markCompactionPending(conv);
 				if (conv.id === this.peekActive()?.id) this.flushSnapshot();
@@ -6460,6 +6466,18 @@ export class ClientSession implements DispatchSession {
 				// SDK 在 emit compaction_end 之前已经清掉自己的压缩标志，所以这里是
 				// 「一定可以提交」的时刻：开闸并排空排队中的投递（失败/取消同样排空）。
 				conv.compaction = null;
+				if (event.errorMessage) {
+					agentLog.warn("compaction_end", { convId: conv.id, status: "failed", err: event.errorMessage });
+				} else if (event.aborted) {
+					agentLog.info("compaction_end", { convId: conv.id, status: "cancelled" });
+				} else if (event.result) {
+					agentLog.info("compaction_end", {
+						convId: conv.id,
+						status: "completed",
+						tokensBefore: event.result.tokensBefore,
+						tokensAfter: event.result.estimatedTokensAfter ?? event.result.tokensBefore,
+					});
+				}
 				void this.drainDeliveries(conv);
 				if (event.errorMessage) {
 					this.emit({
@@ -6489,6 +6507,14 @@ export class ClientSession implements DispatchSession {
 				break;
 			}
 			case "auto_retry_start": {
+				agentLog.warn("auto_retry", {
+					convId: conv.id,
+					phase: "start",
+					attempt: event.attempt,
+					maxAttempts: event.maxAttempts,
+					delayMs: event.delayMs,
+					err: event.errorMessage,
+				});
 				conv.retryState = {
 					attempt: event.attempt,
 					maxAttempts: event.maxAttempts,
@@ -6498,6 +6524,13 @@ export class ClientSession implements DispatchSession {
 				break;
 			}
 			case "auto_retry_end": {
+				agentLog.warn("auto_retry", {
+					convId: conv.id,
+					phase: "end",
+					attempt: event.attempt,
+					success: event.success,
+					err: event.finalError,
+				});
 				// 收尾（issue #978）：重试预算耗尽时记下最后一次 attempt/maxAttempts，供最终错误气泡显示。
 				if (!event.success && conv.retryState && conv.retryState.maxAttempts > 0) {
 					conv.lastRetrySummary = {
@@ -9655,6 +9688,10 @@ export class ClientSession implements DispatchSession {
 				throw new Error("这个智能体的模型由身份固定：请到设备中心改 Bot，或新开一条私聊。 / Bot model is fixed");
 		}
 		await session.setModel(model);
+		agentLog.info("model_switch", {
+			modelId: `${model.provider}/${model.id}`,
+			source: "applySessionModel",
+		});
 		const available = this.getAvailableThinkingLevels(session);
 		if (available.length > 0 && !available.includes(session.thinkingLevel)) {
 			const aligned = clampThinkingLevelToAvailable(session.thinkingLevel, available);
@@ -12556,6 +12593,7 @@ export class ClientSession implements DispatchSession {
 	): Promise<void> {
 		const current = () => this.convs.get(conv.id) === conv && conv.runtime === expectedRuntime;
 		if (!current()) return;
+		agentLog.warn("conversation_force_reset", { convId: conv.id, reason });
 		finishTurnTiming(conv);
 		const ownFile = (() => {
 			try {
@@ -12644,6 +12682,7 @@ export class ClientSession implements DispatchSession {
 			this.emitConversations();
 			void this.pushSlashCommands();
 		} catch (err) {
+			agentLog.error("conversation_force_reset_failed", { convId: conv.id, err });
 			this.emit({
 				type: "notice",
 				level: "error",
@@ -13205,12 +13244,16 @@ export class ClientSession implements DispatchSession {
 					await this.restoreKeyForModel(mid, this.cwd);
 					await this.applySessionModel(this.session, baseModel);
 					modelRestored = true;
-				} catch {}
+				} catch (err) {
+					agentLog.warn("model_restore_failed", { cwd: this.cwd, err });
+				}
 			}
 			if (!modelRestored) {
 				try {
 					await this.restoreProjectModelForCwd(this.cwd);
-				} catch {}
+				} catch (err) {
+					agentLog.warn("model_restore_failed", { cwd: this.cwd, err });
+				}
 			}
 			// 新会话的思考强度走全局记忆（按模型 → 全局默认），不再继承上一条会话的档位：
 			// 继承会把「上次在哪个目录/哪条会话里选的档位」带进新会话，表现成思考强度随工作目录漂移。
@@ -13236,9 +13279,16 @@ export class ClientSession implements DispatchSession {
 				textEn: "New chat ready",
 			});
 			if (this.activeId !== conv.id) return false;
+			agentLog.info("conversation_created", {
+				convId: conv.id,
+				cwd: this.cwd,
+				ephemeral: Boolean(ephemeral),
+				independent,
+			});
 			onReady?.(conv.id);
 			ready = true;
 		} catch (err) {
+			agentLog.error("conversation_create_failed", { cwd: this.cwd, err });
 			this.emit({
 				type: "transition_progress",
 				kind: "new_chat",
@@ -13738,6 +13788,11 @@ export class ClientSession implements DispatchSession {
 	private removeConversation(id: string, runtimeDisposed = false): void {
 		const conv = this.convs.get(id);
 		if (!conv || id === this.activeId) return;
+		agentLog.debug("conversation_removed", {
+			convId: id,
+			isSubagent: Boolean(conv.isSubagent),
+			runtimeDisposed,
+		});
 		// 会话关掉就把它专属的 Bot MCP 桥释放掉，避免一个 Bot 一份桥常驻。
 		const botBridge = this.botMcpByConversation.get(id);
 		if (botBridge) {
@@ -13812,7 +13867,9 @@ export class ClientSession implements DispatchSession {
 				rmSync(ephemeralDir, { recursive: true, force: true });
 			} catch {}
 			if (conv.subagentWorktree && !conv.subagentWorktree.finalized) {
-				void this.finalizeSubagentWorktree(conv).catch(() => {});
+				void this.finalizeSubagentWorktree(conv).catch((err) => {
+					agentLog.warn("worktree_cleanup_failed", { convId: id, err });
+				});
 			}
 		}
 		if (conv.isEphemeral) {
@@ -14205,6 +14262,7 @@ export class ClientSession implements DispatchSession {
 			return;
 		}
 		if (!this.convs.has(id)) {
+			agentLog.warn("conversation_switch_missing", { convId: id });
 			this.emit({
 				type: "transition_progress",
 				kind: "conversation",
@@ -14259,11 +14317,14 @@ export class ClientSession implements DispatchSession {
 						await this.restoreProjectModelForCwd(newCwd);
 						if (this.disposed || this.activeId !== convId || this.cwd !== newCwd) return;
 						this.flushSnapshot();
-					} catch {}
+					} catch (err) {
+						agentLog.warn("project_restore_failed", { cwd: newCwd, err });
+					}
 				})();
 			}
 			this.applyCwdSideEffects(newCwd);
 		}
+		agentLog.info("conversation_switch", { convId: id, cwd: newCwd, cwdChanged });
 		this.notifyConversationChanged();
 		this.pushSettings();
 	}
@@ -15663,6 +15724,11 @@ export class ClientSession implements DispatchSession {
 					return;
 				}
 				if (this.takeOverConversationElsewhere) {
+					agentLog.info("session_open_takeover", {
+						path: targetPath,
+						ownerClientId: owner.clientId,
+						ownerConvId: owner.convId,
+					});
 					await this.takeOverConversationElsewhere(owner.clientId, owner.convId);
 					outcome = "reused";
 					return;
@@ -15840,11 +15906,13 @@ export class ClientSession implements DispatchSession {
 				textEn: "Session loaded",
 			});
 			outcome = "loaded";
+			agentLog.info("session_open", { path: targetPath, convId: conv.id, cwd: targetCwd });
 			timing.mark("workspace-and-settings");
 			this.flushSnapshot();
 			timing.mark("snapshot-send");
 		} catch (err) {
 			outcome = "error";
+			agentLog.warn("session_open_failed", { path: path || sessionId || "", err });
 			openedTerminals?.killAll();
 			if (openedRuntime) await openedRuntime.dispose().catch(() => {});
 			this.emit({
@@ -16044,7 +16112,13 @@ export class ClientSession implements DispatchSession {
 				text: "🌱 已派生新分支会话并自动切换（原对话保持不变）",
 				textEn: "🌱 Forked new branch session and switched to it (original preserved)",
 			});
+			agentLog.info("session_fork", {
+				convId: forkedConversationId,
+				sourceConvId: targetConv.id,
+				messageId,
+			});
 		} catch (err) {
+			agentLog.warn("session_fork_failed", { sourceConvId: targetConv.id, messageId, err });
 			if (!forkPublished) {
 				if (forkedConversationId) {
 					this.convs.delete(forkedConversationId);
@@ -16198,9 +16272,11 @@ export class ClientSession implements DispatchSession {
 						: "Rolled back to selected message; subsequent content discarded, ready to continue.",
 			});
 			this.emittedMessages = null;
+			agentLog.info("session_rollback", { convId: targetConv.id, messageId, workspaceRestored });
 			this.emitConversations();
 			this.flushSnapshot(true);
 		} catch (err) {
+			agentLog.warn("session_rollback_failed", { convId: targetConv.id, messageId, err });
 			this.emit({
 				type: "notice",
 				level: "error",
@@ -16795,7 +16871,9 @@ export class ClientSession implements DispatchSession {
 			this.notifyConversationChanged();
 			this.pushSettings();
 			void this.refreshWorktreeInfo();
+			agentLog.info("workspace_switch", { cwd: abs, forNewChat });
 		} catch (err) {
+			agentLog.warn("workspace_switch_failed", { target: newCwd.trim(), err });
 			this.emit({
 				type: "transition_progress",
 				kind: "cwd",
@@ -17058,7 +17136,9 @@ export class ClientSession implements DispatchSession {
 				} catch {}
 			}
 			if (conv === this.peekActive()) this.notifyPluginModelChange();
+			agentLog.info("model_switch", { convId: conv.id, modelId });
 		} catch (err) {
+			agentLog.warn("model_switch_failed", { convId: conv.id, modelId, err });
 			this.emit({
 				type: "notice",
 				level: "error",

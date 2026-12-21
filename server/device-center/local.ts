@@ -30,6 +30,9 @@ import { connectDeviceP2P, deviceP2PAvailable } from "./device-p2p.js";
 import type { DeviceP2PSignal } from "./device-p2p-protocol.js";
 import { INTEGRATION_HTTP_TIMEOUT_MS, VERIFICATION_HTTP_TIMEOUT_MS } from "./verification-limits.js";
 import { scrubHubMessage } from "./hub-message-scrub.js";
+import { createLogger } from "../logger.js";
+
+const localHubLog = createLogger("device-center");
 
 export { scrubHubMessage } from "./hub-message-scrub.js";
 
@@ -257,11 +260,13 @@ export async function installLocalDeviceCenter(options: Options) {
 					if (connection.runtime && isLocalTaskRuntime(connection.runtime))
 						hub.attachLocalDeviceRuntime(connection.runtime);
 					await syncBots();
+					localHubLog.info("local_hub_started", { hubUrl: hub.config.hubUrl });
 				} catch (error) {
 					await connection?.close();
 					connection = undefined;
 					localHub = undefined;
 					await hub.close();
+					localHubLog.warn("local_hub_start_failed", { err: error });
 					throw error;
 				}
 			})().finally(() => {
@@ -321,6 +326,7 @@ export async function installLocalDeviceCenter(options: Options) {
 		if (closed) return;
 		// Bot 身份是本机的（`LOCAL_BOT_SCOPE`），不再跟着配对重算；房间引擎也永远本机。
 		await ensureLocalHub();
+		localHubLog.info("local_hub_reconnected", {});
 	}
 	/**
 	 * 把本机 Bot 列表推给一台 Hub（`PUT /api/agent/bots`）。被认证的 Hub 才能确认 owner。
@@ -372,6 +378,8 @@ export async function installLocalDeviceCenter(options: Options) {
 		const remote = config;
 		if (remote && remote !== engine)
 			await pushBots(remote).catch((error) => {
+				// 仅记录 hubUrl，严禁输出 credential 等敏感配置。
+				localHubLog.warn("hub_bot_mirror_failed", { hubUrl: remote.hubUrl, err: error });
 				// 账号被换绑是安全信号，不能当“镜像失败”吞掉；其余镜像失败不该拖死本地保存。
 				if ((error as { code?: string })?.code === "ACCOUNT_BINDING_CHANGED") throw error;
 			});
@@ -1875,6 +1883,7 @@ export async function installLocalDeviceCenter(options: Options) {
 			connection = undefined;
 			await localHub?.close();
 			localHub = undefined;
+			localHubLog.info("local_hub_closed", {});
 		},
 	};
 }

@@ -17,6 +17,9 @@ import {
 	type NormalizedOutcome,
 } from "./task-outcome.js";
 import { validateDeviceArtifact } from "./work-contract.js";
+import { createLogger } from "../logger.js";
+
+const recoveryLog = createLogger("task-recovery");
 
 export { computeOutcomeFingerprint, normalizeTaskOutcome, type NormalizedOutcome };
 
@@ -477,11 +480,20 @@ export class TaskRecoveryManager {
 					reason: "Recovery state capacity exceeded",
 				});
 				this.loadError = true;
+				recoveryLog.error("task_recovery_load_failed", {
+					reason: "capacity_exceeded",
+					path: this.statePath,
+				});
 				return;
 			}
 		} catch (error) {
 			if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
 				this.loadError = true;
+				recoveryLog.error("task_recovery_load_failed", {
+					reason: "stat_failed",
+					path: this.statePath,
+					err: error,
+				});
 				return;
 			}
 		}
@@ -490,6 +502,10 @@ export class TaskRecoveryManager {
 		const loaded = this.doc.read();
 		if (this.doc.state === "foreign" || this.doc.state === "damaged") {
 			this.loadError = true;
+			recoveryLog.error("task_recovery_load_failed", {
+				reason: `storage_${this.doc.state}`,
+				path: this.statePath,
+			});
 			return;
 		}
 		if (this.doc.state !== "absent") {
@@ -526,6 +542,11 @@ export class TaskRecoveryManager {
 				} catch (error) {
 					if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
 						this.loadError = true;
+						recoveryLog.error("task_recovery_load_failed", {
+							reason: "legacy_outbox_read_failed",
+							path: this.legacyOutboxPath,
+							err: error,
+						});
 						return;
 					}
 				}
@@ -549,6 +570,11 @@ export class TaskRecoveryManager {
 				} catch (error) {
 					if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
 						this.loadError = true;
+						recoveryLog.error("task_recovery_load_failed", {
+							reason: "legacy_leases_read_failed",
+							path: this.legacyLeasesPath,
+							err: error,
+						});
 						return;
 					}
 				}
@@ -568,8 +594,13 @@ export class TaskRecoveryManager {
 				try {
 					await this.persistState(loadedState);
 					this.cleanupLegacyFiles();
-				} catch {
+				} catch (err) {
 					this.loadError = true;
+					recoveryLog.error("task_recovery_load_failed", {
+						reason: "legacy_migrate_persist_failed",
+						path: this.statePath,
+						err,
+					});
 					return;
 				}
 			}
@@ -599,7 +630,13 @@ export class TaskRecoveryManager {
 				this.haltedOrphans.push(lease);
 				try {
 					onHaltOrphaned?.(lease);
-				} catch {}
+				} catch (err) {
+					recoveryLog.warn("task_recovery_halt_callback_failed", {
+						taskId: lease.taskId,
+						attemptId: lease.attemptId,
+						err,
+					});
+				}
 
 				const outboxKey = this.leaseKey(lease.taskId, lease.attemptId);
 				const existingOutbox = this.outbox.get(outboxKey);

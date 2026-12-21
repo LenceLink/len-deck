@@ -71,6 +71,7 @@ import { normalizeWorkspaceRoots } from "./client-state.js";
 import { compareVersions, ensureBackup } from "./plugin-updater.js";
 import { createProject } from "./plugin-project.js";
 import { assertInsideRoots, isInsideRoots } from "./path-boundary.js";
+import { createLogger } from "./logger.js";
 import { listAllMcpServers, checkMcpServer, installMcpServer } from "./mcp-manager.js";
 import type { McpProjectRuntimeRegistry } from "./mcp-project-runtime.js";
 import type { Request, Response } from "express";
@@ -131,6 +132,8 @@ import {
 	runtimeSettingsValues,
 	saveSettingsValues,
 } from "./plugin-settings.js";
+
+const pluginLog = createLogger("plugins");
 
 export type {
 	PluginToolEvent,
@@ -1494,6 +1497,7 @@ export class PluginManager {
 		lang?: () => ServerLang,
 		scope: PluginLoadScope = "all",
 	): Promise<UiPluginInfo[]> {
+		const startedAt = Date.now();
 		const l = lang?.() ?? "en";
 		const found = await this.scan(lang);
 		if (generation !== this.lifecycleGeneration) return [];
@@ -1531,6 +1535,17 @@ export class PluginManager {
 			}
 		}
 		this.cascadeRequiresRefusals(found, lang);
+		// 整批加载结束后的结构化汇总（只读统计，不改变加载结果）。
+		const active = found.filter((f) => this.loaded.has(f.id)).length;
+		const failed = found.filter((f) => !this.loaded.has(f.id) && this.attempted.has(f.id)).length;
+		pluginLog.info("plugins_loaded", {
+			generation,
+			scope,
+			total: found.length,
+			active,
+			failed,
+			durMs: Date.now() - startedAt,
+		});
 		return found.map((f) => {
 			const base = this.loaded.get(f.id)?.info ?? f;
 			const withPhase = { ...base, active: this.loaded.has(f.id) };
@@ -1599,7 +1614,9 @@ export class PluginManager {
 			for (const task of bgTasks.values()) {
 				try {
 					task.stop?.();
-				} catch {}
+				} catch (err) {
+					pluginLog.warn("plugin_bg_task_stop_failed", { pluginId: id, taskId: task.id, err });
+				}
 			}
 			this.pluginBgTasks.delete(id);
 			try {
@@ -2686,7 +2703,8 @@ export class PluginManager {
 						...(models ? { models } : {}),
 						...(reason ? { reason } : {}),
 					});
-				} catch {
+				} catch (err) {
+					pluginLog.warn("plugin_permission_request_failed", { pluginId: info.id, family, err });
 					return false;
 				}
 				if (!ans?.ok) return false;
@@ -3086,6 +3104,12 @@ export class PluginManager {
 						if (!isCurrent() || !bgTaskTable.has(id)) return;
 						if (consecutiveFailures >= maxFailures) {
 							removeEffect();
+							pluginLog.warn("plugin_bg_task_dead", {
+								pluginId: info.id,
+								taskId: id,
+								reason: "heartbeat_failed",
+								consecutiveFailures,
+							});
 							try {
 								task.onDead?.("heartbeat_failed");
 							} catch (e) {

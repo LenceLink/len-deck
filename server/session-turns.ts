@@ -22,6 +22,9 @@
  * 退役窗口里返回 `gated`（意图留队），等新 session 绑好后重投，消息不会丢。
  */
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
+import { createLogger } from "./logger.js";
+
+const turnLog = createLogger("session-turns");
 
 /** 已退役（dispose 过）的会话对象。按对象身份记，与 `session-identity.ts` 同口径。 */
 const retired = new WeakSet<object>();
@@ -61,6 +64,7 @@ export function retireSession(session: unknown): void {
 	if (typeof session !== "object" || session === null) return;
 	retired.add(session);
 	clearStaleRunnerRef(session);
+	turnLog.debug("session_retired");
 }
 
 /** 跨引擎（Universal driver / DSH runtime 等）标记退役通用别名。 */
@@ -96,7 +100,10 @@ export function assertTargetTurnable<T extends object>(
 	action: string,
 ): asserts target is T {
 	if (!target) throw new SessionRetiredError(`the conversation for "${action}" is gone`);
-	if (isRetiredSession(target)) throw new SessionRetiredError(`the conversation for "${action}" was disposed`);
+	if (isRetiredSession(target)) {
+		turnLog.warn("session_turn_rejected_retired", { action });
+		throw new SessionRetiredError(`the conversation for "${action}" was disposed`);
+	}
 }
 
 function assertTurnable(session: AgentSession | undefined, action: string): asserts session is AgentSession {

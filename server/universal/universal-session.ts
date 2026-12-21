@@ -1616,6 +1616,7 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 				await turnDriver.setModel(turn.model);
 			} catch (err: unknown) {
 				const msg = err instanceof Error ? err.message : String(err);
+				sessionLog.warn("model_set_failed", { convId: turn.conv.id, model: turn.model, err: msg });
 				console.warn(`[universal-session] setModel(${turn.model}) 失败，本轮沿用驱动当前模型：${msg}`);
 				if (isForeground()) {
 					this.emitNotice(
@@ -4187,6 +4188,7 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 			});
 		} catch (err: unknown) {
 			const errMsg = err instanceof Error ? err.message : String(err);
+			sessionLog.warn("session_switch_failed", { path, sessionId, err: errMsg });
 			this.send({
 				type: "transition_progress",
 				kind: "session",
@@ -5790,6 +5792,7 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 				this.conversations.get(targetConv.id) === targetConv &&
 				targetConv.driverSessionId === targetDriverSessionId;
 			const compactionToken = this.deliveryGate.beginCompaction(targetConv, "manual");
+			sessionLog.info("compaction_start", { convId: targetConv.id, hasInstructions: Boolean(instructions?.trim()) });
 			this.emitNotice("info", "正在压缩上下文，请稍候…", "Compacting conversation context...");
 			try {
 				if (driver.getSessionId?.() !== targetDriverSessionId && typeof driver.resumeSession === "function") {
@@ -5825,12 +5828,19 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 					if (!targetConv.isEphemeral) this.store.saveConversation(targetCwd, targetConv);
 					// 仅当用户仍停留在原会话时才刷新当前视图快照
 					if (this.activeConvId === targetConv.id) this.flushSnapshot(true);
+					sessionLog.info("compaction_end", {
+						convId: targetConv.id,
+						ok: true,
+						tokensBefore: res.tokensBefore,
+						tokensAfter: res.tokensAfter,
+					});
 					this.emitNotice(
 						"info",
 						`上下文压缩完成${res.summary ? `：${res.summary}` : ""}`,
 						`Context compacted${res.summary ? `: ${res.summary}` : ""}`,
 					);
 				} else {
+					sessionLog.warn("compaction_end", { convId: targetConv.id, ok: false, err: res?.error || "unknown" });
 					console.warn(`[compactActiveConversation] failed: ${res?.error || "unknown"}`);
 					this.emitNotice(
 						"warning",
@@ -5839,6 +5849,11 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 					);
 				}
 			} catch (err) {
+				sessionLog.warn("compaction_end", {
+					convId: targetConv.id,
+					ok: false,
+					err: err instanceof Error ? err.message : String(err),
+				});
 				console.warn(`[compactActiveConversation] error:`, err);
 				this.emitNotice(
 					"error",
@@ -6707,6 +6722,12 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 		const effectiveTitle = title ?? subagentTitle(prompt);
 		const effectiveModel = model ?? (template?.model?.trim() || null) ?? this.currentModel;
 		const targetCwd = cwd || this.cwd;
+		sessionLog.info("subagent_spawn", {
+			convId,
+			type: effectiveType,
+			parentId: effectiveParentId,
+			model: effectiveModel,
+		});
 
 		const subConv: UniversalConversation = {
 			id: convId,
@@ -6763,7 +6784,9 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 		if (effectiveModel && subDriver.setModel) {
 			try {
 				await subDriver.setModel(effectiveModel);
-			} catch {}
+			} catch (err) {
+				sessionLog.warn("model_set_failed", { convId, model: effectiveModel, err });
+			}
 		}
 
 		if (this.disposed || generation !== this.projectGeneration || this.subagentDrivers.get(convId) !== subDriver)
@@ -6913,8 +6936,14 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 				}
 				this.subagentDrivers.delete(convId);
 				try {
-					if (subDriver !== this.driver) void subDriver.dispose();
-				} catch {}
+					if (subDriver !== this.driver) {
+						void Promise.resolve(subDriver.dispose()).catch((err) =>
+							sessionLog.warn("driver_dispose_failed", { convId, err }),
+						);
+					}
+				} catch (err) {
+					sessionLog.warn("driver_dispose_failed", { convId, err });
+				}
 				this.notifySubagentWaitListeners();
 				this.flushSnapshot();
 				void this.refreshSessions();
@@ -6922,6 +6951,7 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 			onError: (err: Error | string) => {
 				finishSubThinking();
 				const errMsg = typeof err === "string" ? err : err.message;
+				sessionLog.warn("subagent_failed", { convId, type: conv.subagentType, err: errMsg });
 				conv.subagentError = errMsg;
 				conv.subagentStreaming = false;
 				conv.subagentState = "done";
@@ -6931,8 +6961,14 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 				}
 				this.subagentDrivers.delete(convId);
 				try {
-					if (subDriver !== this.driver) void subDriver.dispose();
-				} catch {}
+					if (subDriver !== this.driver) {
+						void Promise.resolve(subDriver.dispose()).catch((err) =>
+							sessionLog.warn("driver_dispose_failed", { convId, err }),
+						);
+					}
+				} catch (err) {
+					sessionLog.warn("driver_dispose_failed", { convId, err });
+				}
 				this.notifySubagentWaitListeners();
 				this.flushSnapshot();
 				void this.refreshSessions();
@@ -7017,8 +7053,14 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 			this.subagentDrivers.delete(convId);
 			try {
 				await driver.abort();
-				if (driver !== this.driver) void driver.dispose();
-			} catch {}
+				if (driver !== this.driver) {
+					void Promise.resolve(driver.dispose()).catch((err) =>
+						sessionLog.warn("driver_dispose_failed", { convId, err }),
+					);
+				}
+			} catch (err) {
+				sessionLog.warn("driver_dispose_failed", { convId, err });
+			}
 		}
 
 		this.notifySubagentWaitListeners();
@@ -7306,7 +7348,9 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 			try {
 				void bgTurn.driver.abort();
 				void bgTurn.driver.dispose();
-			} catch {}
+			} catch (err) {
+				sessionLog.warn("driver_dispose_failed", { convId: bgTurn.conv.id, err });
+			}
 		}
 		this.bgTurns.clear();
 		this.markerOrigins.clear();
@@ -7314,7 +7358,9 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 			try {
 				void driver.abort();
 				void driver.dispose();
-			} catch {}
+			} catch (err) {
+				sessionLog.warn("driver_dispose_failed", { err });
+			}
 		}
 		this.subagentDrivers.clear();
 		this.subagentWaitListeners.clear();
@@ -7332,7 +7378,9 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 			if (!parked) {
 				try {
 					void drv.dispose();
-				} catch {}
+				} catch (err) {
+					sessionLog.warn("driver_dispose_failed", { slotKey, err });
+				}
 			}
 		}
 		this.onDisposed?.();

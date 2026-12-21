@@ -26,6 +26,9 @@ import {
 	onAgyMagpieRouteChange,
 	resolveAgyTranscriptPath,
 } from "../../domains/agy-magpie-route.js";
+import { createLogger } from "../../logger.js";
+
+const agyLog = createLogger("driver-agy");
 
 export interface AgyModelOption {
 	id: string;
@@ -773,6 +776,7 @@ export class AgyDriver extends BaseAgentDriver {
 
 		proc.on("error", (err) => {
 			if (this.activeProcess !== proc) return;
+			agyLog.warn("driver_process_error", { err });
 			this.clearIdleTimer();
 			this.activeProcess = null;
 			this.activeProcKey = "";
@@ -788,6 +792,8 @@ export class AgyDriver extends BaseAgentDriver {
 
 		proc.on("close", (code) => {
 			if (this.activeProcess !== proc) return;
+			if (code !== 0 && code !== null) agyLog.warn("driver_process_exit", { code, aborted: this.aborted });
+			else agyLog.info("driver_process_exit", { code, aborted: this.aborted });
 			this.clearIdleTimer();
 			this.activeProcess = null;
 			this.activeProcKey = "";

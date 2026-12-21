@@ -38,6 +38,9 @@ import {
 	parseRemoteWorkspaceUri,
 	resolveWorkspaceSessionDir,
 } from "./remote-ssh-service.js";
+import { createLogger } from "./logger.js";
+
+const termLog = createLogger("terminals");
 
 export interface CommandsFile {
 	commands: CommandDef[];
@@ -1075,6 +1078,12 @@ export class TerminalManager {
 				const entry = this.find(id);
 				return entry ? this.info(entry) : null;
 			} catch (err) {
+				termLog.error("native_cli_start_failed", {
+					terminalId: id,
+					cwd: cwd || fallbackCwd,
+					engine: opts.nativeCli?.preset,
+					err,
+				});
 				if (this.pendingNativeCli.get(id) === pending && !pending.controller.signal.aborted) {
 					const message = `Failed to start CLI: ${(err as Error).message}`;
 					this.nativeCliRuntime?.onStatus(id, { phase: "error", error: (err as Error).message, updatedAt: Date.now() });
@@ -1231,6 +1240,7 @@ export class TerminalManager {
 		try {
 			await run?.persistent?.terminate();
 		} catch (error) {
+			termLog.warn("native_cli_stop_failed", { terminalId: id, err: error });
 			if (run) run.stopping = false;
 			if (entry && !entry.retired) entry.nativeCliLifetime = new AbortController();
 			if (run?.persistent) this.armNativeCliProbe(id, run);
@@ -1505,6 +1515,13 @@ export class TerminalManager {
 			}
 		} catch (err) {
 			const helper = brokenSpawnHelper();
+			termLog.error("terminal_spawn_failed", {
+				terminalId: id,
+				cwd: abs,
+				shell,
+				err,
+				brokenHelper: helper || undefined,
+			});
 			this.fail(
 				id,
 				helper
@@ -2044,6 +2061,7 @@ export class TerminalManager {
 		this.emit({ type: "terminal_output", terminalId: id, data: marker });
 		entry.exited = true;
 		entry.exitCode = exitCode;
+		termLog.debug("terminal_exit", { terminalId: id, exitCode });
 		this.cleanupNativeCli(entry);
 		const pendingWatches = entry.watches;
 		entry.watches = [];

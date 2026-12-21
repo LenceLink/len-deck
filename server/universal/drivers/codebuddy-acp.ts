@@ -12,6 +12,9 @@ import { BaseAgentDriver, type AgentCapabilities, type AgentEventSink } from "..
 import { collectEnabledMcpServers, toAcpMcpServers } from "../engine-mcp.js";
 import { decodeInlineImage, describeCliAttachment } from "../../domains/attachments.js";
 import { probeEngineCliVersion } from "../../engine-cli.js";
+import { createLogger } from "../../logger.js";
+
+const codebuddyLog = createLogger("driver-codebuddy-acp");
 
 /**
  * CodeBuddy Code ACP 驱动（通过常驻 `codebuddy --acp` stdio JSON-RPC 2.0 通信）。
@@ -668,12 +671,19 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 			executablePath: this.executablePath,
 			cwd: this.cwd,
 		});
-		const proc = spawnChild({
-			cmd: launch.file,
-			args: [...launch.args, "--acp", ...this.extraArgs],
-			cwd: this.cwd,
-			keepColor: true,
-		}).child;
+		const proc = (() => {
+			try {
+				return spawnChild({
+					cmd: launch.file,
+					args: [...launch.args, "--acp", ...this.extraArgs],
+					cwd: this.cwd,
+					keepColor: true,
+				}).child;
+			} catch (err) {
+				codebuddyLog.error("driver_spawn_failed", { err });
+				throw err;
+			}
+		})();
 
 		this.activeProcess = proc;
 		this.activeSpawnCwd = this.cwd;
@@ -707,6 +717,7 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 
 		proc.on("error", (err) => {
 			if (this.activeProcess !== proc) return;
+			codebuddyLog.warn("driver_process_error", { err });
 			for (const turn of this.activeTurns.values()) {
 				if (!turn.aborted) turn.sink?.onError(`CodeBuddy ACP 启动失败: ${err.message}`);
 			}
@@ -715,6 +726,8 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 
 		proc.on("close", (code) => {
 			if (this.activeProcess !== proc) return;
+			if (code !== 0 && code !== null) codebuddyLog.warn("driver_process_exit", { code });
+			else codebuddyLog.info("driver_process_exit", { code });
 			const stderrHint = this.activeStderr.trim();
 			for (const turn of this.activeTurns.values()) {
 				if (!turn.aborted && !turn.completed) {

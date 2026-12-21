@@ -15,6 +15,10 @@
  * 那才是持久化的正确落点）。内存有界见 `prune()`。
  */
 
+import { createLogger } from "./logger.js";
+
+const authLog = createLogger("auth");
+
 /** 固定窗口长度：窗口从本窗口的第一次失败开始算，到期整体清零（不滑动续命）。 */
 export const AUTH_FAILURE_WINDOW_MS = 60_000;
 /** 窗口内允许的失败次数：第 `AUTH_FAILURE_LIMIT` 次失败之后即拦截（`>=` 判据）。 */
@@ -50,7 +54,11 @@ export function authBlocked(remoteAddress: string | undefined, now: number = Dat
 		windows.delete(key);
 		return false;
 	}
-	return window.failures >= AUTH_FAILURE_LIMIT;
+	if (window.failures >= AUTH_FAILURE_LIMIT) {
+		authLog.warn("auth_throttle_blocked", { addressKey: key });
+		return true;
+	}
+	return false;
 }
 
 /** 记一次口令比对失败；窗口过期则从这一刻重新开窗。 */
@@ -63,11 +71,20 @@ export function noteAuthFailure(remoteAddress: string | undefined, now: number =
 		return;
 	}
 	window.failures += 1;
+	if (window.failures === AUTH_FAILURE_LIMIT) {
+		authLog.warn("auth_throttle_triggered", {
+			addressKey: key,
+			failures: window.failures,
+			windowMs: AUTH_FAILURE_WINDOW_MS,
+		});
+	}
 }
 
 /** 口令比对成功：清零该来源的失败计数（否则「试错几次后终于输对」也会被后面的窗口拦住）。 */
 export function resetAuth(remoteAddress: string | undefined): void {
-	windows.delete(authFailureKey(remoteAddress));
+	const key = authFailureKey(remoteAddress);
+	windows.delete(key);
+	authLog.debug("auth_reset", { addressKey: key });
 }
 
 /** 当前跟踪的来源数（观测用；接进 `/api/health` 后可暴露给排障，测试据此断言内存有界）。 */

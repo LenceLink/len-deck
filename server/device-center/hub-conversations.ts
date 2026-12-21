@@ -7,6 +7,9 @@ import {
 	type HubTask,
 	type HubConversation,
 } from "./store.js";
+import { createLogger } from "../logger.js";
+
+const hubConvLog = createLogger("device-center");
 
 export const CLOSED_CONVERSATION_RETENTION = 200;
 export const ROOM_RECEIPT_RETENTION = 2000;
@@ -170,6 +173,12 @@ export function establishConversation(state: HubState, task: HubTask): HubConver
 	task.conversationId = conversation.id;
 	task.resume = false;
 	state.conversations.push(conversation);
+	hubConvLog.debug("hub_conversation_established", {
+		conversationId: conversation.id,
+		roomId: task.roomId,
+		botId: task.botId,
+		taskId: task.id,
+	});
 	return conversation;
 }
 
@@ -201,16 +210,46 @@ export function queueParentResult(
 		child.kind === "reply" ||
 		!child.parentTaskId ||
 		!child.report
-	)
+	) {
+		const reason = child.cancelRequested
+			? "cancel_requested"
+			: !isTerminal(child.status)
+				? "not_terminal"
+				: child.kind === "result"
+					? "kind_result"
+					: child.kind === "reply"
+						? "kind_reply"
+						: !child.parentTaskId
+							? "parent_task_missing"
+							: "report_missing";
+		hubConvLog.warn("hub_parent_result_skipped", {
+			childTaskId: child.id,
+			conversationId: child.conversationId,
+			reason,
+		});
 		return;
-	if (state.tasks.some((task) => task.resultOfTaskId === child.id)) return;
+	}
+	if (state.tasks.some((task) => task.resultOfTaskId === child.id)) {
+		hubConvLog.warn("hub_parent_result_skipped", {
+			childTaskId: child.id,
+			conversationId: child.conversationId,
+			reason: "result_exists",
+		});
+		return;
+	}
 	if (
 		child.kind === "request" &&
 		state.tasks.some(
 			(task) => task.kind === "reply" && task.requestId === child.requestId && task.roomId === child.roomId,
 		)
-	)
+	) {
+		hubConvLog.warn("hub_parent_result_skipped", {
+			childTaskId: child.id,
+			conversationId: child.conversationId,
+			reason: "reply_exists",
+		});
 		return;
+	}
 	const parent = state.tasks.find((task) => task.id === child.parentTaskId);
 	const conversation = state.conversations.find((entry) => entry.id === parent?.conversationId);
 	const root = state.tasks.find((task) => task.id === child.rootTaskId);
@@ -228,8 +267,28 @@ export function queueParentResult(
 		!state.rooms.some((room) => room.id === child.roomId && room.botIds.includes(bot.id)) ||
 		(root.dispatchCount ?? 0) >= (limits?.maxDispatchBudget ?? 16) ||
 		(child.dispatchDepth ?? 0) >= (limits?.maxDispatchDepth ?? 8)
-	)
+	) {
+		const conversationId = conversation?.id ?? child.conversationId;
+		const reason = !parent
+			? "parent_missing"
+			: !conversation
+				? "conversation_missing"
+				: conversation.closed
+					? "conversation_closed"
+					: !root
+						? "root_missing"
+						: !bot
+							? "bot_unavailable"
+							: bot.deviceId !== conversation.deviceId || bot.revision !== conversation.botRevision
+								? "bot_drift"
+								: !state.rooms.some((room) => room.id === child.roomId && room.botIds.includes(bot.id))
+									? "room_unavailable"
+									: (root.dispatchCount ?? 0) >= (limits?.maxDispatchBudget ?? 16)
+										? "dispatch_budget_exceeded"
+										: "dispatch_depth_exceeded";
+		hubConvLog.warn("hub_parent_result_skipped", { childTaskId: child.id, conversationId, reason });
 		return;
+	}
 	root.dispatchCount = (root.dispatchCount ?? 0) + 1;
 	const now = Date.now();
 	const task: HubTask = {

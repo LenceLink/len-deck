@@ -17,6 +17,9 @@ import {
 import { assertModelProviderEnabled } from "../../model-provider-guard.js";
 import { startModelRewriteProxy, type ModelRewriteProxy } from "../acp/model-rewrite-proxy.js";
 import { CodexDriver, type CodexDriverOptions } from "./codex.js";
+import { createLogger } from "../../logger.js";
+
+const codexAcpLog = createLogger("driver-codex-acp");
 
 const DEFAULT_OPENAI_BASE_URL = "https://api.openai.com/v1";
 
@@ -229,6 +232,7 @@ export class CodexAcpDriver extends AcpAgentDriver {
 					const msg = err instanceof Error ? err.message : String(err);
 					if (/modelId\[effort\]/i.test(msg)) {
 						const effort = this.thinkingLevel || "medium";
+						codexAcpLog.warn("model_select_fallback", { model: targetModel, effort, err: msg });
 						await this.trySetSessionModel(connection, sessionId, `${targetModel}[${effort}]`).catch(() => undefined);
 						modelSet = true;
 					} else {

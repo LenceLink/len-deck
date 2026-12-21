@@ -3,6 +3,9 @@ import { join } from "node:path";
 import { nextCronFire, parseCronSpec } from "./plugin-schedule.js";
 import { createSerializedJsonWriter, type SerializedJsonWriter } from "./serialized-json-writer.js";
 import { MATERIAL_LIMITS } from "./material.js";
+import { createLogger } from "./logger.js";
+
+const schedulerLog = createLogger("scheduler");
 
 export type SchedulerKind = "cron" | "interval";
 export type SchedulerCatchUp = "skip" | "once";
@@ -693,6 +696,7 @@ export class SchedulerStore {
 			try {
 				this.opts.onTaskRemoved?.(id);
 			} catch (err) {
+				schedulerLog.warn("scheduler_task_removed_hook_failed", { taskId: id, err });
 				this.reportFailure(err);
 			}
 		}
@@ -708,7 +712,9 @@ export class SchedulerStore {
 			this.changed();
 			try {
 				this.opts.onTaskRemoved?.(id);
-			} catch {}
+			} catch (err) {
+				schedulerLog.warn("scheduler_task_removed_hook_failed", { taskId: id, err });
+			}
 		}
 		return ok;
 	}
@@ -798,6 +804,12 @@ export class SchedulerStore {
 			scheduledFor: triggerAt !== undefined ? Math.max(0, triggerAt) : startedAt,
 		};
 		const scheduleBase = triggerAt !== undefined ? Math.max(triggerAt, startedAt) : startedAt;
+		schedulerLog.info("scheduler_task_fire", {
+			taskId: id,
+			name: task.name,
+			manual,
+			runId: occurrence.runId,
+		});
 		// 运行位与下次触发时间必须在第一个 await 之前落到内存：落盘是异步的，否则同一个 tick 里的
 		// 第二次触发会穿过重入检查，面板也会在那几毫秒里显示成「没在跑」。落盘失败时逐个回滚，
 		// 保持「写失败 = 没开始」这条旧语义。
@@ -827,6 +839,13 @@ export class SchedulerStore {
 				`定时任务「${task.name}」${manual ? "手动" : "定时"}触发失败：${persistError}`,
 				`Scheduled task "${task.name}" ${manual ? "manual" : "automatic"} run failed: ${persistError}`,
 			);
+			schedulerLog.warn("scheduler_task_result", {
+				taskId: id,
+				runId: occurrence.runId,
+				ok: false,
+				durMs: Date.now() - startedAt,
+				error: persistError.slice(0, 500),
+			});
 			return { ok: false, error: persistError };
 		}
 		this.changed();
@@ -878,6 +897,23 @@ export class SchedulerStore {
 			}
 			this.running.delete(id);
 			this.changed();
+		}
+		if (result.ok) {
+			schedulerLog.info("scheduler_task_result", {
+				taskId: id,
+				runId: result.runId ?? occurrence.runId,
+				ok: true,
+				durMs: durationMs,
+				error: result.error?.slice(0, 500),
+			});
+		} else {
+			schedulerLog.warn("scheduler_task_result", {
+				taskId: id,
+				runId: result.runId ?? occurrence.runId,
+				ok: false,
+				durMs: durationMs,
+				error: result.error?.slice(0, 500),
+			});
 		}
 		const label = `⏰ ${task.name}`;
 		if (result.ok) {

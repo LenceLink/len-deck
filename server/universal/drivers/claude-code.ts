@@ -22,6 +22,9 @@ import { collectEnabledMcpServers, toClaudeMcpConfig } from "../engine-mcp.js";
 import { spawnChildPiped, type SpawnedChild } from "../../spawn-child.js";
 import { buildClaudeBillionContextEnv } from "../../domains/billion-context-proxy.js";
 import { revertClaudeSessionJsonl } from "./claude-session-jsonl.js";
+import { createLogger } from "../../logger.js";
+
+const claudeLog = createLogger("driver-claude-code");
 
 /** Legal values of Claude Code's `--permission-mode` plus pi-web-ui virtual `autoPick`. */
 const CLAUDE_PERMISSION_MODES = [
@@ -474,6 +477,7 @@ export class ClaudeCodeDriver extends BaseAgentDriver {
 		} catch (err: unknown) {
 			cleanup();
 			const msg = err instanceof Error ? err.message : String(err);
+			claudeLog.error("driver_spawn_failed", { err });
 			sink.onError(
 				`无法启动 Claude Code CLI: ${msg}。请确保已全局安装 npm i -g @anthropic-ai/claude-code 且已在终端运行 claude 完成登录。`,
 			);
@@ -505,6 +509,7 @@ export class ClaudeCodeDriver extends BaseAgentDriver {
 		return new Promise<void>((resolve) => {
 			proc.on("error", (err: Error) => {
 				cleanup();
+				claudeLog.warn("driver_process_error", { err });
 				if (mySeq !== this.turnSeq) {
 					resolve();
 					return;
@@ -521,6 +526,8 @@ export class ClaudeCodeDriver extends BaseAgentDriver {
 
 			proc.on("close", (code: number | null) => {
 				cleanup();
+				if (code !== 0 && code !== null) claudeLog.warn("driver_process_exit", { code, aborted: this.aborted });
+				else claudeLog.info("driver_process_exit", { code, aborted: this.aborted });
 				this.activeStdin = null;
 				this.pendingRequestId = null;
 				if (mySeq !== this.turnSeq) {

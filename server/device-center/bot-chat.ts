@@ -4,6 +4,9 @@ import { buildBotMemoryInjection, botMemoryRoot, createBotMemory } from "./bot-m
 import { registerBotExecution, type BotExecutionCapability } from "./bot-execution.js";
 import type { LocalBot } from "./bots.js";
 import { messageSearchText } from "../session-search.js";
+import { createLogger } from "../logger.js";
+
+const botChatLog = createLogger("bot-chat");
 
 /**
  * 私聊 = 一条普通对话 + 一个常驻的 Bot 身份。单源在这里。
@@ -359,7 +362,10 @@ export async function createBotChatCapability(botId: string): Promise<
 	| undefined
 > {
 	const bot = await resolveBotChatBot(botId);
-	if (!bot) return undefined;
+	if (!bot) {
+		botChatLog.warn("bot_chat_bot_unavailable", { botId });
+		return undefined;
+	}
 	const memoryRoot = host?.dataDir ? botMemoryRoot(host.dataDir, bot.id) : undefined;
 	let memoryBlock: string | undefined;
 	if (memoryRoot) {
@@ -371,7 +377,8 @@ export async function createBotChatCapability(botId: string): Promise<
 					searchable: bot.tools.includes("memory"),
 				})
 			)?.text;
-		} catch {
+		} catch (err) {
+			botChatLog.warn("bot_chat_memory_injection_failed", { botId, cwd: bot.cwd, err });
 			memoryBlock = undefined;
 		}
 	}

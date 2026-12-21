@@ -1,6 +1,9 @@
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { StringDecoder } from "node:string_decoder";
 import type { SpawnedChild } from "../../spawn-child.js";
+import { createLogger } from "../../logger.js";
+
+const acpLog = createLogger("acp-connection");
 import type {
 	AcpCancelMode,
 	AcpClientCapabilities,
@@ -85,6 +88,15 @@ export class AcpConnection {
 		child.on("error", (error) => this.close(error));
 		child.on("close", (code) => {
 			const detail = this.stderr.trim();
+			const hasPending = this.pending.size > 0;
+			const fields = {
+				label: this.label,
+				code,
+				stderrTail: detail.slice(-500),
+				hasPending,
+			};
+			if (hasPending) acpLog.error("acp_process_closed", fields);
+			else acpLog.warn("acp_process_closed", fields);
 			const message = detail
 				? `${this.label} exited before completion (${code}): ${detail}`
 				: `${this.label} exited before completion (${code})`;

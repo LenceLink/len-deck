@@ -1,7 +1,10 @@
 import { resolve } from "node:path";
 import { McpBridge } from "./mcp-bridge.js";
 import { createMcpHotReload, type McpHotReload } from "./mcp-hot-reload.js";
+import { createLogger } from "./logger.js";
 import type { PluginAgentTool } from "./plugins.js";
+
+const mcpLog = createLogger("mcp");
 
 type Bridge = Pick<McpBridge, "load" | "reload" | "dispose" | "getTools">;
 interface ProjectRuntime {
@@ -80,6 +83,7 @@ export class McpProjectRuntimeRegistry {
 				inUse = this.options.isProjectInUse(entry.cwd);
 			} catch (err) {
 				this.options.log?.("[mcp] ownership check failed; retaining project", entry.cwd, err);
+				mcpLog.warn("mcp_project_owner_check_failed", { cwd: entry.cwd, err });
 			}
 			if (!inUse) await this.disposeProject(entry.cwd);
 		}
@@ -135,6 +139,7 @@ export class McpProjectRuntimeRegistry {
 			busy: 1,
 		};
 		this.projects.set(key, entry);
+		mcpLog.info("mcp_project_created", { cwd: projectCwd });
 		watcher.start();
 		entry.ready = Promise.resolve().then(async () => {
 			if (!current()) return;
@@ -150,7 +155,10 @@ export class McpProjectRuntimeRegistry {
 		entry.tail = entry.ready.catch(() => {});
 		void entry.ready
 			.then(() => (current() ? watcher.apply() : undefined))
-			.catch((err) => this.options.log?.("[mcp] project initialization failed", projectCwd, err));
+			.catch((err) => {
+				this.options.log?.("[mcp] project initialization failed", projectCwd, err);
+				mcpLog.error("mcp_project_init_failed", { cwd: projectCwd, err });
+			});
 		return entry;
 	}
 
@@ -193,7 +201,12 @@ export class McpProjectRuntimeRegistry {
 	/** Global configuration is shared on disk, while connections remain project-owned. */
 	async reload(cwd: string, scope: "project" | "global" = "project"): Promise<void> {
 		const entry = this.entry(cwd);
-		await Promise.all((scope === "global" ? [...this.projects.values()] : [entry]).map((p) => this.enqueue(p)));
+		try {
+			await Promise.all((scope === "global" ? [...this.projects.values()] : [entry]).map((p) => this.enqueue(p)));
+		} catch (err) {
+			mcpLog.warn("mcp_project_reload_failed", { cwd, err });
+			throw err;
+		}
 	}
 
 	async disposeProject(cwd: string): Promise<void> {
@@ -202,6 +215,7 @@ export class McpProjectRuntimeRegistry {
 		if (!entry) return;
 		this.projects.delete(key);
 		entry.closed = true;
+		mcpLog.debug("mcp_project_disposed", { cwd });
 		entry.watcher.dispose();
 		entry.bridge.dispose();
 		const cleanup = entry.tail.catch(() => {}).then(() => entry.bridge.dispose());

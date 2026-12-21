@@ -10,6 +10,9 @@ import { spawnChildPiped, type SpawnedChild } from "../../spawn-child.js";
 import { decodeInlineImage, describeCliAttachment } from "../../domains/attachments.js";
 import { collectEnabledMcpServers, toCodexMcpOverrides } from "../engine-mcp.js";
 import { isProtocolSupportedByEngine, listCustomModelsFromConfig } from "../../model-resolver.js";
+import { createLogger } from "../../logger.js";
+
+const codexLog = createLogger("driver-codex");
 
 export interface CodexDriverOptions {
 	executablePath?: string;
@@ -168,12 +171,19 @@ export class CodexDriver extends BaseAgentDriver {
 			if (this.model !== "default") args.push("--model", this.model);
 			if (this.sessionId) args.push("resume", this.sessionId);
 			args.push(...imageArgs, "-");
-			const spawned = spawnChildPiped({
-				cmd: launch.file,
-				args,
-				cwd,
-				env: mcp.env,
-			});
+			const spawned = (() => {
+				try {
+					return spawnChildPiped({
+						cmd: launch.file,
+						args,
+						cwd,
+						env: mcp.env,
+					});
+				} catch (err) {
+					codexLog.error("driver_spawn_failed", { err });
+					throw err;
+				}
+			})();
 			const child = spawned.child;
 			let finish!: () => void;
 			const run: ActiveRun = {
@@ -295,10 +305,15 @@ export class CodexDriver extends BaseAgentDriver {
 				}
 			};
 			child.on("error", (err) => {
+				codexLog.warn("driver_process_error", { err });
 				error = err;
 				settle(null);
 			});
-			child.on("close", settle);
+			child.on("close", (code) => {
+				if (code !== 0 && code !== null) codexLog.warn("driver_process_exit", { code, completed });
+				else codexLog.info("driver_process_exit", { code, completed });
+				settle(code);
+			});
 			child.stdin?.end(input);
 			await run.done;
 		} finally {

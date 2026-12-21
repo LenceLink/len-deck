@@ -16,6 +16,9 @@
  * - 重启策略默认 `never`：无人值守时宁可「如实报告 unhealthy」也不要反复拉起抖动的外部连接。
  */
 import { randomUUID } from "node:crypto";
+import { createLogger } from "./logger.js";
+
+const bgLog = createLogger("background-executors");
 export type BackgroundExecutorKind = "boot" | "on-demand";
 export type BackgroundExecutorRestartPolicy = "never" | "on-failure";
 export type BackgroundExecutorState = "pending" | "running" | "failed" | "stopped";
@@ -156,6 +159,7 @@ export class BackgroundExecutorRegistry {
 		if (failed.length > 0) {
 			this.log("warning", `background executors failed to start: ${failed.join(", ")}`);
 		}
+		bgLog.info("background_boot_summary", { started, failed });
 		return { started, failed };
 	}
 
@@ -195,7 +199,13 @@ export class BackgroundExecutorRegistry {
 	startProbing(intervalMs = DEFAULT_PROBE_MS): void {
 		if (this.timer) return;
 		const ms = Math.max(1_000, Math.min(intervalMs, 60 * 60_000));
-		this.timer = setInterval(() => void this.probe().catch(() => {}), ms);
+		this.timer = setInterval(
+			() =>
+				void this.probe().catch((err) => {
+					bgLog.error("background_probe_failed", { err });
+				}),
+			ms,
+		);
 		this.timer.unref?.();
 	}
 

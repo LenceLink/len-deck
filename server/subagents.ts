@@ -19,7 +19,10 @@ import { CONVERSATION_TOOL_NAME } from "./tool-manager.js";
 import { richQuestionsSchema } from "./question-params.js";
 import { questionsFromMessage } from "./conversation-communication.js";
 import { Value } from "typebox/value";
+import { createLogger } from "./logger.js";
 export { CONVERSATION_TOOL_NAME } from "./tool-manager.js";
+
+const subagentLog = createLogger("subagents");
 
 export type SubagentState = "running" | "queued" | "done" | "canceled";
 
@@ -494,6 +497,7 @@ export function makeSubagentTool(
 			rememberRunKey(spec.key, convId);
 			return { ok: true, convId, executionId: host.getSubagent(convId)?.executionId };
 		} catch (err) {
+			subagentLog.warn("subagent_spawn_failed", { type: spec.type, cwd, model: spec.model, err });
 			return { ok: false, error: err instanceof Error ? err.message : String(err) };
 		}
 	};
@@ -1330,6 +1334,7 @@ export function makeSubagentTool(
 						);
 					}
 					await host.stopSubagent(stopTarget);
+					subagentLog.info("subagent_stop", { runId: stopTarget });
 					const stopId = shortId(p.runId);
 					return text(
 						pick(
@@ -1518,6 +1523,14 @@ export function makeSubagentTool(
 						.join("\n\n");
 
 					const remaining = Array.from(wanted).filter((id) => !isSettled(id));
+
+					if (remaining.length > 0 && !signal?.aborted) {
+						subagentLog.warn("subagent_wait_timeout", {
+							timeoutSecs,
+							waitedSecs,
+							remainingCount: remaining.length,
+						});
+					}
 
 					const head =
 						remaining.length === 0
@@ -1860,6 +1873,7 @@ export function makeSubagentTool(
 							);
 						}
 						const doneId = shortId(targetId);
+						subagentLog.debug("subagent_dismiss", { runId: targetId, ok: true });
 						return text(
 							pick(
 								getLang(),
@@ -1923,6 +1937,7 @@ export function makeSubagentTool(
 						});
 						if (res.ok) {
 							dismissed.push(targetId);
+							subagentLog.debug("subagent_dismiss", { runId: targetId, ok: true });
 						} else {
 							skipped.push({ runId: targetId, reason: res.reason ?? "failed" });
 						}

@@ -15,6 +15,10 @@
  * 边界：`prompt` 不进这条链（它自带 targetConversationId，且是热路径）；沙盒创建这类带进度界面的
  * 长操作也按普通命令排队，只是会让后续工作区命令等到它落定。
  */
+import { createLogger } from "./logger.js";
+
+const queueLog = createLogger("workspace-queue");
+
 const tails = new WeakMap<object, Promise<unknown>>();
 
 /** 单条工作区命令默认超时（60s），避免单条 hang 住永久饿死后续队列（P3-09）。 */
@@ -36,19 +40,31 @@ export function runWorkspaceCommand<T>(
 	run: (signal: AbortSignal) => Promise<T> | T,
 	options?: WorkspaceCommandOptions,
 ): Promise<T> {
+	const queued = tails.has(session);
 	const prev = tails.get(session) ?? Promise.resolve();
 	const timeoutMs = options?.timeoutMs ?? DEFAULT_WORKSPACE_COMMAND_TIMEOUT_MS;
 	const execute = async (): Promise<T> => {
 		const controller = new AbortController();
+		let timedOut = false;
+		const runWithLog = async (): Promise<T> => {
+			try {
+				return await run(controller.signal);
+			} catch (err) {
+				if (!timedOut) queueLog.warn("workspace_command_failed", { label: options?.label, err });
+				throw err;
+			}
+		};
 		if (timeoutMs <= 0) {
-			return await run(controller.signal);
+			return await runWithLog();
 		}
 		let timer: ReturnType<typeof setTimeout> | null = null;
-		const runPromise = Promise.resolve().then(() => run(controller.signal));
+		const runPromise = Promise.resolve().then(() => runWithLog());
 		// 超时后若原命令最终才 reject，静默消费避免 unhandledRejection。
 		runPromise.catch(() => {});
 		const timeoutPromise = new Promise<never>((_resolve, reject) => {
 			timer = setTimeout(() => {
+				timedOut = true;
+				queueLog.warn("workspace_command_timeout", { label: options?.label, timeoutMs, queued });
 				const tag = options?.label ? ` (${options.label})` : "";
 				const err = new Error(`Workspace command timed out after ${timeoutMs}ms${tag}`);
 				controller.abort(err);

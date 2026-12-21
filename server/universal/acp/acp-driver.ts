@@ -4,6 +4,9 @@ import { touchPersistentEngine, unregisterPersistentEngine } from "../../domains
 import { spawnChildPiped } from "../../spawn-child.js";
 import { collectEnabledMcpServers, withInternalMcpServer } from "../engine-mcp.js";
 import { AcpConnection, AcpRpcError } from "./connection.js";
+import { createLogger } from "../../logger.js";
+
+const driverLog = createLogger("acp-driver");
 import {
 	acpElicitationContent,
 	askAcpElicitationQuestions,
@@ -349,7 +352,8 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 		let launch: AcpLaunchSpec;
 		try {
 			launch = this.resolveLaunchAsync ? await this.resolveLaunchAsync(cwd) : this.resolveLaunch(cwd);
-		} catch {
+		} catch (err) {
+			driverLog.warn("acp_fork_failed", { driver: this.name, err });
 			return "";
 		}
 		let spawned: ReturnType<typeof spawnChildPiped> | undefined;
@@ -386,7 +390,8 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 				15_000,
 			);
 			return typeof forked?.sessionId === "string" ? forked.sessionId : "";
-		} catch {
+		} catch (err) {
+			driverLog.warn("acp_fork_failed", { driver: this.name, err });
 			return "";
 		} finally {
 			if (connection) await connection.stop().catch(() => undefined);
@@ -791,6 +796,7 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 			}
 		} catch (error) {
 			// 启动失败：停止已拉起的子进程、清理 active 并恢复原常驻连接保活定时器
+			driverLog.error("acp_spawn_failed", { driver: this.name, err: error });
 			if (spawned) await spawned.stop().catch(() => undefined);
 			if (persistentState && this.persistent === persistentState && !persistentState.connection) {
 				this.persistent = undefined;
@@ -1016,6 +1022,7 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 	}
 
 	async dispose(): Promise<void> {
+		driverLog.debug("acp_dispose", { driver: this.name });
 		this.markDisposing();
 		await this.abort();
 		await this.stopPersistent();
