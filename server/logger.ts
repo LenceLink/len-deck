@@ -7,6 +7,7 @@
 
 import { appendFile, mkdir, rename, stat, unlink } from "node:fs/promises";
 import { join } from "node:path";
+import { format } from "node:util";
 import { resolveDataDir } from "./data-dir.js";
 
 export type LogLevel = "debug" | "info" | "warn" | "error" | "silent";
@@ -22,6 +23,15 @@ const LEVEL_RANK: Record<LogLevel, number> = {
 const DEFAULT_MAX_BYTES = 10 * 1024 * 1024;
 const DEFAULT_MAX_FILES = 5;
 const MAX_FIELD_STRING_LEN = 512;
+const MAX_CONSOLE_MSG_LEN = 2048;
+
+// 仅在 installConsoleCapture() 激活期间记录接管前的 console 引用，防止递归与双写；未接管时直走 console.* 便于测试 spy
+let activeRawConsole: {
+	log: typeof console.log;
+	warn: typeof console.warn;
+	error: typeof console.error;
+} | null = null;
+let consoleCaptureInstalled = false;
 
 export interface LogFields {
 	convId?: string;
@@ -245,11 +255,11 @@ function emit(scope: string, level: Exclude<LogLevel, "silent">, event: string, 
 	if (state.consoleEnabled) {
 		const line = formatConsoleLine(ts, level, scope, event, cleanFields);
 		if (level === "error") {
-			console.error(line);
+			(activeRawConsole?.error ?? console.error)(line);
 		} else if (level === "warn") {
-			console.warn(line);
+			(activeRawConsole?.warn ?? console.warn)(line);
 		} else {
-			console.log(line);
+			(activeRawConsole?.log ?? console.log)(line);
 		}
 	}
 
@@ -272,5 +282,74 @@ export function createLogger(scope: string): ScopedLogger {
 		info: (event, fields) => emit(scope, "info", event, fields),
 		warn: (event, fields) => emit(scope, "warn", event, fields),
 		error: (event, fields) => emit(scope, "error", event, fields),
+	};
+}
+
+function captureConsoleArgs(level: "info" | "warn" | "error", args: unknown[]): void {
+	const state = getState();
+	if (!state.fileEnabled || LEVEL_RANK[level] < LEVEL_RANK[state.level]) return;
+	if (args.length === 0) return;
+
+	let text: string;
+	try {
+		text = format(...args);
+	} catch {
+		text = args.map((a) => String(a)).join(" ");
+	}
+	const trimmed = text.trim();
+	if (!trimmed) return;
+
+	const prefixMatch = trimmed.match(/^\[([a-zA-Z0-9._:/-]+)\]\s*/);
+	const scope = prefixMatch?.[1] ?? "console";
+	const body = prefixMatch ? trimmed.slice(prefixMatch[0].length) : trimmed;
+	const msg = body.length > MAX_CONSOLE_MSG_LEN ? `${body.slice(0, MAX_CONSOLE_MSG_LEN)}...` : body;
+
+	const record = {
+		ts: new Date().toISOString(),
+		level,
+		scope,
+		event: "console",
+		msg,
+	};
+	enqueueWrite(state, `${JSON.stringify(record)}\n`);
+}
+
+/**
+ * 接管全局 console.log / warn / error，原样打印到控制台的同时自动写入 server.ndjson。
+ * 返回卸载函数（供测试还原）；重复调用幂等。
+ */
+export function installConsoleCapture(): () => void {
+	if (consoleCaptureInstalled) {
+		return () => {};
+	}
+	consoleCaptureInstalled = true;
+	const prevLog = console.log;
+	const prevWarn = console.warn;
+	const prevError = console.error;
+	activeRawConsole = {
+		log: prevLog.bind(console),
+		warn: prevWarn.bind(console),
+		error: prevError.bind(console),
+	};
+
+	console.log = (...args: unknown[]) => {
+		prevLog.apply(console, args);
+		captureConsoleArgs("info", args);
+	};
+	console.warn = (...args: unknown[]) => {
+		prevWarn.apply(console, args);
+		captureConsoleArgs("warn", args);
+	};
+	console.error = (...args: unknown[]) => {
+		prevError.apply(console, args);
+		captureConsoleArgs("error", args);
+	};
+
+	return () => {
+		console.log = prevLog;
+		console.warn = prevWarn;
+		console.error = prevError;
+		activeRawConsole = null;
+		consoleCaptureInstalled = false;
 	};
 }

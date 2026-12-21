@@ -44,7 +44,7 @@ import { createConnection } from "node:net";
 import { delimiter, join, resolve } from "node:path";
 import { homedir } from "node:os";
 import { resolveDataDir, setConfiguredDataDir } from "./data-dir.js";
-import { createLogger, getLogFilePath, initLogger } from "./logger.js";
+import { createLogger, getLogFilePath, initLogger, installConsoleCapture } from "./logger.js";
 import { randomBytes, randomUUID } from "node:crypto";
 import express from "express";
 import { createMobilePushService } from "./mobile-push.js";
@@ -153,6 +153,7 @@ try {
 	console.warn(`[data] 无法创建数据目录 ${DATA_DIR}: ${(err as Error).message}`);
 }
 initLogger({ dataDir: DATA_DIR });
+installConsoleCapture();
 const serverLog = createLogger("server");
 try {
 	mkdirSync(CWD, { recursive: true });

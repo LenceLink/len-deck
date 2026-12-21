@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createLogger, flushLogger, getLogFilePath, initLogger } from "../../server/logger.js";
+import { createLogger, flushLogger, getLogFilePath, initLogger, installConsoleCapture } from "../../server/logger.js";
 
 describe("server/logger", () => {
 	const tempDirs: string[] = [];
@@ -79,5 +79,51 @@ describe("server/logger", () => {
 		expect(existsSync(`${filePath}.1`)).toBe(true);
 		expect(existsSync(`${filePath}.2`)).toBe(true);
 		expect(existsSync(`${filePath}.3`)).toBe(false);
+	});
+
+	it("captures legacy console.* calls into server.ndjson without duplicating structured logger lines", async () => {
+		const dataDir = makeTempDir();
+		initLogger({ dataDir, level: "info", console: false, file: true });
+
+		const uninstall = installConsoleCapture();
+		try {
+			console.log("[agy-acp] connected session=abc");
+			console.warn("[mcp] tool timeout");
+			console.log("plain startup line");
+			const log = createLogger("server");
+			log.info("server_init", { port: 8787 });
+			await flushLogger();
+		} finally {
+			uninstall();
+		}
+
+		const lines = readFileSync(getLogFilePath(), "utf8").trim().split("\n");
+		const parsed = lines.map((line) => JSON.parse(line));
+		expect(parsed).toHaveLength(4);
+
+		expect(parsed[0]).toMatchObject({
+			level: "info",
+			scope: "agy-acp",
+			event: "console",
+			msg: "connected session=abc",
+		});
+		expect(parsed[1]).toMatchObject({
+			level: "warn",
+			scope: "mcp",
+			event: "console",
+			msg: "tool timeout",
+		});
+		expect(parsed[2]).toMatchObject({
+			level: "info",
+			scope: "console",
+			event: "console",
+			msg: "plain startup line",
+		});
+		expect(parsed[3]).toMatchObject({
+			level: "info",
+			scope: "server",
+			event: "server_init",
+			port: 8787,
+		});
 	});
 });
