@@ -14,6 +14,7 @@ interface FakeConv {
 	title: string;
 	isStreaming: boolean;
 	messages: Array<{ id: string; role: string }>;
+	updatedAt?: number;
 }
 
 function makeConv(overrides: Partial<FakeConv> = {}): FakeConv {
@@ -293,6 +294,93 @@ describe("DSH 引擎 Room 多端同屏同步", () => {
 		expect(service.hasRoom({ cwd: "/workspace" })).toBe(true);
 		expect(service.hasRoom({ conversationId: "missing-room" })).toBe(false);
 		await service.disposeAll();
+	});
+
+	it("离线同 driverSessionId 冲突按新鲜度裁决：消息更多或更新时间更新的新副本替换旧 Room", () => {
+		const convOld = makeConv({
+			id: "dOld",
+			sessionId: "sid-same",
+			sessionFile: "/tmp/dsh-old.jsonl",
+			messages: [{ id: "m1", role: "user" }],
+			updatedAt: 100,
+		});
+		const convNew = makeConv({
+			id: "dNew",
+			sessionId: "sid-same",
+			sessionFile: "/tmp/dsh-new.jsonl",
+			messages: [
+				{ id: "m1", role: "user" },
+				{ id: "m2", role: "assistant" },
+				{ id: "m3", role: "user" },
+			],
+			updatedAt: 50,
+		});
+		const oldSession = new FakeDshSession("C", "/workspace", convOld);
+		const newSession = new FakeDshSession("D", "/workspace", convNew);
+		const hub = new DshRoomHub(
+			() =>
+				new Map<string, DshRoomSessionLike>([
+					["C", oldSession],
+					["D", newSession],
+				]),
+			"dsh",
+		);
+		hub.registerConversation("C", convOld);
+		const winner = hub.registerConversation("D", convNew);
+		expect(winner?.meta.roomId).toBe("dNew");
+		expect(hub.listRooms().map((r) => r.meta.roomId)).toEqual(["dNew"]);
+
+		// 消息数相同但 updatedAt 更新：新副本胜出
+		const convTie = makeConv({
+			id: "dTie",
+			sessionId: "sid-same",
+			sessionFile: "/tmp/dsh-tie.jsonl",
+			messages: [
+				{ id: "m1", role: "user" },
+				{ id: "m2", role: "assistant" },
+				{ id: "m3", role: "user" },
+			],
+			updatedAt: 200,
+		});
+		const tieSession = new FakeDshSession("E", "/workspace", convTie);
+		const hubTie = new DshRoomHub(
+			() =>
+				new Map<string, DshRoomSessionLike>([
+					["D", newSession],
+					["E", tieSession],
+				]),
+			"dsh",
+		);
+		hubTie.registerConversation("D", convNew);
+		const tieWinner = hubTie.registerConversation("E", convTie);
+		expect(tieWinner?.meta.roomId).toBe("dTie");
+		expect(hubTie.listRooms().map((r) => r.meta.roomId)).toEqual(["dTie"]);
+
+		// 新副本消息更少且更旧：复用既有 Room，不驱逐
+		const convStale = makeConv({
+			id: "dStale",
+			sessionId: "sid-same",
+			sessionFile: "/tmp/dsh-stale.jsonl",
+			messages: [{ id: "m1", role: "user" }],
+			updatedAt: 10,
+		});
+		const staleSession = new FakeDshSession("F", "/workspace", convStale);
+		const hubStale = new DshRoomHub(
+			() =>
+				new Map<string, DshRoomSessionLike>([
+					["D", newSession],
+					["F", staleSession],
+				]),
+			"dsh",
+		);
+		hubStale.registerConversation("D", convNew);
+		const reused = hubStale.registerConversation("F", convStale);
+		expect(reused?.meta.roomId).toBe("dNew");
+		expect(hubStale.listRooms().map((r) => r.meta.roomId)).toEqual(["dNew"]);
+
+		hub.dispose();
+		hubTie.dispose();
+		hubStale.dispose();
 	});
 
 	it("子代理来源登记为 subagent 且默认附着模式为 ro", () => {
