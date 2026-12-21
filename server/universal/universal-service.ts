@@ -187,7 +187,9 @@ export class UniversalAgentService implements EngineService {
 						},
 						onLocalConversations: (conversations) => this.onEngineConversations?.(clientId, conversations),
 						onDisposed: () => {
-							this.roomHubStore?.detachViewer(clientId);
+							// 客户端会话彻底销毁：先同步可能转移的 Room 并驱逐仍归属它的 Room，再清掉 viewer 残留
+							this.roomHubStore?.onOwnerDisposed(clientId);
+							this.roomHubStore?.removeViewer(clientId);
 							this.onEngineClientDisposed?.(clientId);
 						},
 						onConversationSwitched: (convId) => {

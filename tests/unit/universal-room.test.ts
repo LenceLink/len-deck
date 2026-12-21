@@ -8,7 +8,9 @@ import { UnifiedSessionIndex } from "../../server/unified-sessions.js";
 import { MockAgentDriver } from "../../server/universal/drivers/mock-driver.js";
 import { UniversalAgentService } from "../../server/universal/universal-service.js";
 import type { DispatchSession, EngineService } from "../../server/engine-service.js";
-import type { ClientMessage, EngineId, ServerMessage } from "../../server/protocol.js";
+import type { ClientMessage, EngineId, ServerMessage, UiMessage } from "../../server/protocol.js";
+import { UniversalRoomHub, type UniversalRoomSessionLike } from "../../server/universal/universal-room-hub.js";
+import type { UniversalConversation } from "../../server/universal/universal-types.js";
 
 /** 取某客户端收到的最后一个快照/增量帧。 */
 function lastSnapshot(frames: ServerMessage[]): Extract<ServerMessage, { type: "snapshot" | "snapshot_delta" }> {
@@ -396,6 +398,173 @@ describe("Universal 全局会话 Room（阶段 3）", () => {
 			await pA;
 		} finally {
 			await service.disposeAll();
+		}
+	});
+});
+
+/** 构造最小 UniversalConversation 假体。 */
+function makeUniversalConv(id: string, patch: Partial<UniversalConversation> = {}): UniversalConversation {
+	return { id, title: id, createdAt: 1, updatedAt: 1, messages: [], ...patch };
+}
+
+/** 构造指定条数的消息列表（用于新鲜度 messageCount 比较）。 */
+function makeUiMessages(count: number): UiMessage[] {
+	return Array.from({ length: count }, (_, i) => ({ id: `m${i}`, role: "user", content: [] }));
+}
+
+/** 构造最小 UniversalRoomSessionLike 假体（默认在线、未销毁、非流式）。 */
+function makeFakeRoomSession(
+	ownerClientId: string,
+	convs: UniversalConversation[],
+	patch: { disposed?: boolean; sinkCount?: number; cwd?: string } = {},
+): UniversalRoomSessionLike {
+	const map = new Map(convs.map((c) => [c.id, c]));
+	return {
+		ownerClientId,
+		currentCwd: patch.cwd ?? "/tmp",
+		isDisposed: patch.disposed ?? false,
+		activeConversationId: () => convs[0]?.id ?? "",
+		sinkCount: () => patch.sinkCount ?? 1,
+		listRoomConversations: () => [...map.values()],
+		findRoomConversation: (id) => map.get(id),
+		isConvStreamingLocal: () => false,
+	};
+}
+
+describe("UniversalRoomHub（基于 RoomHubCore 的薄适配器）", () => {
+	it("离线同 driverSessionId 冲突：新副本更鲜时替换旧 Room，旧副本更鲜时保留旧 Room", () => {
+		const sessions = new Map<string, UniversalRoomSessionLike>();
+		const hub = new UniversalRoomHub(() => sessions, "agy-acp");
+		try {
+			// 旧持有方离线（sinkCount=0），消息 2 条、updatedAt=100
+			const oldConv = makeUniversalConv("conv-old", {
+				driverSessionId: "drv-1",
+				updatedAt: 100,
+				messages: makeUiMessages(2),
+			});
+			sessions.set("owner-old", makeFakeRoomSession("owner-old", [oldConv], { sinkCount: 0 }));
+			hub.registerConversation("owner-old", oldConv);
+			expect(hub.registry.getRoom("conv-old")).toBeTruthy();
+
+			// 新副本同样离线但消息更多（更鲜）：驱逐旧 Room 并接管 driverSessionId 索引
+			const freshConv = makeUniversalConv("conv-new", {
+				driverSessionId: "drv-1",
+				updatedAt: 50,
+				messages: makeUiMessages(5),
+			});
+			sessions.set("owner-new", makeFakeRoomSession("owner-new", [freshConv], { sinkCount: 0 }));
+			const winner = hub.registerConversation("owner-new", freshConv);
+			expect(winner?.meta.roomId).toBe("conv-new");
+			expect(hub.registry.getRoom("conv-old")).toBeUndefined();
+			expect(hub.registry.getRoom("conv-new")?.payload?.ownerClientId).toBe("owner-new");
+
+			// 反向：新副本消息更少（旧副本更鲜）时复用旧 Room，不新建
+			const staleConv = makeUniversalConv("conv-stale", {
+				driverSessionId: "drv-1",
+				updatedAt: 200,
+				messages: makeUiMessages(1),
+			});
+			sessions.set("owner-stale", makeFakeRoomSession("owner-stale", [staleConv], { sinkCount: 0 }));
+			const reused = hub.registerConversation("owner-stale", staleConv);
+			expect(reused?.meta.roomId).toBe("conv-new");
+			expect(hub.registry.getRoom("conv-stale")).toBeUndefined();
+		} finally {
+			hub.dispose();
+		}
+	});
+
+	it("离线同 driverSessionId 且消息数相同：按 updatedAt 较新者替换", () => {
+		const sessions = new Map<string, UniversalRoomSessionLike>();
+		const hub = new UniversalRoomHub(() => sessions, "agy-acp");
+		try {
+			const oldConv = makeUniversalConv("conv-old", {
+				driverSessionId: "drv-2",
+				updatedAt: 100,
+				messages: makeUiMessages(2),
+			});
+			sessions.set("owner-old", makeFakeRoomSession("owner-old", [oldConv], { sinkCount: 0 }));
+			hub.registerConversation("owner-old", oldConv);
+
+			const newerConv = makeUniversalConv("conv-newer", {
+				driverSessionId: "drv-2",
+				updatedAt: 200,
+				messages: makeUiMessages(2),
+			});
+			sessions.set("owner-newer", makeFakeRoomSession("owner-newer", [newerConv], { sinkCount: 0 }));
+			const winner = hub.registerConversation("owner-newer", newerConv);
+			expect(winner?.meta.roomId).toBe("conv-newer");
+			expect(hub.registry.getRoom("conv-old")).toBeUndefined();
+		} finally {
+			hub.dispose();
+		}
+	});
+
+	it("onOwnerDisposed 驱逐房主 Room 并清理 viewer 附着，removeViewer 彻底移除 viewer 记录", () => {
+		const sessions = new Map<string, UniversalRoomSessionLike>();
+		const hub = new UniversalRoomHub(() => sessions, "agy-acp");
+		try {
+			const conv = makeUniversalConv("conv-a");
+			sessions.set("owner-a", makeFakeRoomSession("owner-a", [conv]));
+			hub.registerConversation("owner-a", conv);
+			hub.attachViewer("conv-a", "viewer-v", "ro", () => {}, 4);
+			expect(hub.viewerOf("viewer-v")?.roomId).toBe("conv-a");
+
+			// 房主会话销毁（从宿主表移除）：驱逐其 Room，viewer 仅保留 viewSeq
+			sessions.delete("owner-a");
+			hub.onOwnerDisposed("owner-a");
+			expect(hub.registry.getRoom("conv-a")).toBeUndefined();
+			expect(hub.viewerOf("viewer-v")).toEqual({ viewSeq: 4 });
+
+			hub.removeViewer("viewer-v");
+			expect(hub.viewerOf("viewer-v")).toBeUndefined();
+			expect(hub.viewSeqOf("viewer-v")).toBeUndefined();
+		} finally {
+			hub.dispose();
+		}
+	});
+
+	it("显式传入 sessionCwd 时作为 cwd 兜底，未传时回落到持有方 currentCwd", () => {
+		const sessions = new Map<string, UniversalRoomSessionLike>();
+		const hub = new UniversalRoomHub(() => sessions, "agy-acp");
+		try {
+			const convWithExplicit = makeUniversalConv("conv-explicit");
+			sessions.set("owner-a", makeFakeRoomSession("owner-a", [convWithExplicit], { cwd: "/from-session" }));
+			hub.registerConversation("owner-a", convWithExplicit, "/explicit-cwd");
+			expect(hub.registry.getRoom("conv-explicit")?.meta.cwd).toBe("/explicit-cwd");
+
+			const convFallback = makeUniversalConv("conv-fallback");
+			sessions.set("owner-b", makeFakeRoomSession("owner-b", [convFallback], { cwd: "/from-session" }));
+			hub.registerConversation("owner-b", convFallback);
+			expect(hub.registry.getRoom("conv-fallback")?.meta.cwd).toBe("/from-session");
+		} finally {
+			hub.dispose();
+		}
+	});
+
+	it("客户端会话 dispose（detach 无 sink）后其持有的 Room 被清理", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "universal-room-dispose-"));
+		const service = new UniversalAgentService({
+			cwd: dir,
+			dataDir: dir,
+			agentDir: dir,
+			engine: "agy-acp",
+			driverFactory: (cwd) => new MockAgentDriver(cwd),
+		});
+		try {
+			const sessionA = (await service.attach("A", () => {})) as unknown as {
+				newChat: () => Promise<boolean>;
+				activeConversationId: () => string;
+			};
+			await sessionA.newChat();
+			const convId = sessionA.activeConversationId();
+			expect(service.hasRoom({ conversationId: convId })).toBe(true);
+			// 无 sink 的 detach 会销毁客户端会话，触发 onOwnerDisposed 清理其 Room
+			service.detach("A");
+			expect((service as any).roomHub.registry.getRoom(convId)).toBeUndefined();
+			expect(service.hasRoom({ conversationId: convId })).toBe(false);
+		} finally {
+			await service.disposeAll();
+			await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
 		}
 	});
 });
