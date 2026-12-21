@@ -5,6 +5,7 @@
  * open_shared_conversation / restart_service / mark_session_read 与 unknown type 统计全部原样保留。
  */
 import { resolve } from "node:path";
+import { withLogContext } from "../logger.js";
 import type { ClientMessage, ServerMessage } from "../protocol.js";
 import type { DispatchSession, EngineService } from "../engine-service.js";
 import { handleSessionLifecycleMessage } from "../dispatch-domain-handlers.js";
@@ -34,6 +35,18 @@ export interface WsDispatchRoutesContext {
 
 /** 执行内联 switch 分发；异常分支与抽离前完全一致（console.error + error notice）。 */
 export function dispatchInlineMessage(ctx: WsDispatchRoutesContext, deps: WsDispatchRoutesDeps): void {
+	const { msg, cs, clientId } = ctx;
+	const activeConvId = cs.activeConversationId?.();
+	withLogContext(
+		{
+			clientId,
+			...(activeConvId ? { convId: activeConvId } : {}),
+		},
+		() => dispatchInlineMessageInner(ctx, deps),
+	);
+}
+
+function dispatchInlineMessageInner(ctx: WsDispatchRoutesContext, deps: WsDispatchRoutesDeps): void {
 	const { msg, cs, clientId } = ctx;
 	const service = deps.service();
 	const scheduler = deps.scheduler();

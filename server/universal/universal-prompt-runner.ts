@@ -26,7 +26,7 @@ import { buildPromptEventSink } from "./universal-prompt-sink.js";
 import { restoreConversationPermissionMode } from "./permission-mode-state.js";
 import type { PromptAttachment, UiMessage } from "../protocol.js";
 import type { UniversalConversation } from "./universal-types.js";
-import { createLogger } from "../logger.js";
+import { createLogger, updateLogContext, withLogContext } from "../logger.js";
 
 const runnerLog = createLogger("universal-session");
 import type {
@@ -40,6 +40,27 @@ import type {
  * 执行一轮 Universal prompt：门禁/排队/斜杠命令/轮次建立/事件 sink/驱动投递/错误收尾。
  */
 export async function runUniversalPrompt(
+	host: UniversalPromptRunnerHost,
+	text: string,
+	attachments?: PromptAttachment[],
+	_queue?: boolean,
+	targetConvOrTurnId: UniversalConversation | string = host.activeConv,
+	rebuiltContext = "",
+	opts?: UniversalPromptCallOpts,
+): Promise<void> {
+	const targetConv = typeof targetConvOrTurnId === "string" ? host.activeConv : targetConvOrTurnId;
+	// 在回合入口绑定 AsyncLocalStorage 日志上下文，内部所有 logger 与 console.* 自动携带关键参数
+	return withLogContext(
+		{
+			convId: targetConv.id,
+			engine: targetConv.engine || host.engine,
+			...(targetConv.driverSessionId ? { sid: targetConv.driverSessionId } : {}),
+		},
+		() => runUniversalPromptInner(host, text, attachments, _queue, targetConvOrTurnId, rebuiltContext, opts),
+	);
+}
+
+async function runUniversalPromptInner(
 	host: UniversalPromptRunnerHost,
 	text: string,
 	attachments?: PromptAttachment[],
@@ -508,6 +529,10 @@ export async function runUniversalPrompt(
 				await host.store.saveConversation(turn.cwd, conv);
 			}
 		}
+		updateLogContext({
+			...(turn.driverSessionId ? { sid: turn.driverSessionId } : {}),
+			driverId: turnDriver.id,
+		});
 
 		const sink = buildPromptEventSink(host, { turn, conv, turnDriver, isForeground });
 

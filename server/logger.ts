@@ -5,6 +5,7 @@
  * - 默认按 10 MiB 轮转，保留 5 份历史文件；可通过环境变量调整。
  */
 
+import { AsyncLocalStorage } from "node:async_hooks";
 import { appendFile, mkdir, rename, stat, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { format } from "node:util";
@@ -44,6 +45,8 @@ export interface ScopedLogger {
 	info(event: string, fields?: LogFields): void;
 	warn(event: string, fields?: LogFields): void;
 	error(event: string, fields?: LogFields): void;
+	/** 绑定默认关键字段，返回子 logger，调用时无需重复传入 */
+	child(defaultFields: LogFields): ScopedLogger;
 }
 
 export interface LoggerConfig {
@@ -121,6 +124,41 @@ function buildState(config?: LoggerConfig): ActiveLoggerState {
 }
 
 let activeState: ActiveLoggerState | null = null;
+const logContextStore = new AsyncLocalStorage<LogFields>();
+const RESERVED_CONSOLE_KEYS = new Set(["ts", "level", "scope", "event", "msg"]);
+
+/**
+ * 在当前异步调用链中绑定日志关键参数（如 convId/sid/engine/clientId）。
+ * 作用域内所有 createLogger(...) 与 console.* 写入 server.ndjson 时都会自动附带这些参数；
+ * 调用点显式传入的同名字段优先覆盖上下文。
+ */
+export function withLogContext<T>(fields: LogFields, fn: () => T): T {
+	const parent = logContextStore.getStore();
+	const merged: LogFields = parent ? { ...parent } : {};
+	for (const [k, v] of Object.entries(fields)) {
+		if (v !== undefined && v !== null && v !== "") {
+			merged[k] = v;
+		}
+	}
+	return logContextStore.run(merged, fn);
+}
+
+/** 在当前 withLogContext 作用域内补充或更新关键参数（例如创建会话后补充 sid/driverId） */
+export function updateLogContext(fields: LogFields): void {
+	const store = logContextStore.getStore();
+	if (!store) return;
+	for (const [k, v] of Object.entries(fields)) {
+		if (v !== undefined && v !== null && v !== "") {
+			store[k] = v;
+		}
+	}
+}
+
+/** 获取当前异步调用链绑定的日志关键参数快照 */
+export function getLogContext(): LogFields | undefined {
+	const store = logContextStore.getStore();
+	return store ? { ...store } : undefined;
+}
 
 function getState(): ActiveLoggerState {
 	if (!activeState) {
@@ -250,12 +288,21 @@ function enqueueWrite(state: ActiveLoggerState, line: string): void {
 		});
 }
 
-function emit(scope: string, level: Exclude<LogLevel, "silent">, event: string, fields?: LogFields): void {
+function emit(
+	scope: string,
+	level: Exclude<LogLevel, "silent">,
+	event: string,
+	fields?: LogFields,
+	baseFields?: LogFields,
+): void {
 	const state = getState();
 	if (LEVEL_RANK[level] < LEVEL_RANK[state.level]) return;
 
 	const ts = new Date().toISOString();
-	const cleanFields = sanitizeFields(fields);
+	const ctxFields = logContextStore.getStore();
+	const mergedFields: LogFields | undefined =
+		ctxFields || baseFields || fields ? { ...ctxFields, ...baseFields, ...fields } : undefined;
+	const cleanFields = sanitizeFields(mergedFields);
 
 	if (state.consoleEnabled) {
 		const line = formatConsoleLine(ts, level, scope, event, cleanFields);
@@ -280,13 +327,15 @@ function emit(scope: string, level: Exclude<LogLevel, "silent">, event: string, 
 	}
 }
 
-/** 创建带模块前缀的结构化日志器 */
-export function createLogger(scope: string): ScopedLogger {
+/** 创建带模块前缀的结构化日志器（可选预绑定默认字段，也可通过 .child() 派生） */
+export function createLogger(scope: string, baseFields?: LogFields): ScopedLogger {
+	const cleanBase = baseFields ? { ...baseFields } : undefined;
 	return {
-		debug: (event, fields) => emit(scope, "debug", event, fields),
-		info: (event, fields) => emit(scope, "info", event, fields),
-		warn: (event, fields) => emit(scope, "warn", event, fields),
-		error: (event, fields) => emit(scope, "error", event, fields),
+		debug: (event, fields) => emit(scope, "debug", event, fields, cleanBase),
+		info: (event, fields) => emit(scope, "info", event, fields, cleanBase),
+		warn: (event, fields) => emit(scope, "warn", event, fields, cleanBase),
+		error: (event, fields) => emit(scope, "error", event, fields, cleanBase),
+		child: (extraFields) => createLogger(scope, { ...cleanBase, ...extraFields }),
 	};
 }
 
@@ -313,11 +362,18 @@ function captureConsoleArgs(level: "info" | "warn" | "error", args: unknown[]): 
 	}
 	const msg = body.length > MAX_CONSOLE_MSG_LEN ? `${body.slice(0, MAX_CONSOLE_MSG_LEN)}...` : body;
 
+	const ctxFields = sanitizeFields(logContextStore.getStore());
+	const safeCtx: Record<string, unknown> = {};
+	for (const [k, v] of Object.entries(ctxFields)) {
+		if (!RESERVED_CONSOLE_KEYS.has(k)) safeCtx[k] = v;
+	}
+
 	const record = {
 		ts: new Date().toISOString(),
 		level,
 		scope,
 		event: "console",
+		...safeCtx,
 		msg,
 	};
 	enqueueWrite(state, `${JSON.stringify(record)}\n`);

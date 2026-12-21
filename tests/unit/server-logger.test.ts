@@ -2,7 +2,16 @@ import { mkdtempSync, readFileSync, existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createLogger, flushLogger, getLogFilePath, initLogger, installConsoleCapture } from "../../server/logger.js";
+import {
+	createLogger,
+	flushLogger,
+	getLogContext,
+	getLogFilePath,
+	initLogger,
+	installConsoleCapture,
+	updateLogContext,
+	withLogContext,
+} from "../../server/logger.js";
 
 describe("server/logger", () => {
 	const tempDirs: string[] = [];
@@ -143,5 +152,83 @@ describe("server/logger", () => {
 		} finally {
 			if (prevLogDir !== undefined) process.env.PI_WEB_LOG_DIR = prevLogDir;
 		}
+	});
+
+	it("auto-attaches AsyncLocalStorage context and child() fields to structured logs and console captures", async () => {
+		const dataDir = makeTempDir();
+		initLogger({ dataDir, level: "info", console: false, file: true });
+
+		const uninstall = installConsoleCapture();
+		try {
+			const baseLog = createLogger("universal-session");
+			const childLog = baseLog.child({ component: "runner" });
+
+			await withLogContext({ convId: "uconv-ctx-1", engine: "agy" }, async () => {
+				baseLog.info("step_before_sid");
+				await Promise.resolve();
+				updateLogContext({ sid: "sid-ctx-1", driverId: "agy-native" });
+				expect(getLogContext()).toMatchObject({
+					convId: "uconv-ctx-1",
+					engine: "agy",
+					sid: "sid-ctx-1",
+					driverId: "agy-native",
+				});
+				childLog.info("step_with_child");
+				// 显式参数优先覆盖上下文同名字段
+				childLog.info("step_override", { convId: "uconv-explicit" });
+				console.warn("[agy] legacy warning inside context");
+			});
+
+			// 退出上下文后不再泄漏
+			expect(getLogContext()).toBeUndefined();
+			baseLog.info("outside_context");
+			await flushLogger();
+		} finally {
+			uninstall();
+		}
+
+		const records = readFileSync(getLogFilePath(), "utf8")
+			.trim()
+			.split("\n")
+			.map((line) => JSON.parse(line));
+		expect(records).toHaveLength(5);
+
+		expect(records[0]).toMatchObject({
+			event: "step_before_sid",
+			convId: "uconv-ctx-1",
+			engine: "agy",
+		});
+		expect(records[0].sid).toBeUndefined();
+
+		expect(records[1]).toMatchObject({
+			event: "step_with_child",
+			convId: "uconv-ctx-1",
+			engine: "agy",
+			sid: "sid-ctx-1",
+			driverId: "agy-native",
+			component: "runner",
+		});
+
+		expect(records[2]).toMatchObject({
+			event: "step_override",
+			convId: "uconv-explicit",
+			engine: "agy",
+			sid: "sid-ctx-1",
+			component: "runner",
+		});
+
+		expect(records[3]).toMatchObject({
+			level: "warn",
+			scope: "agy",
+			event: "console",
+			convId: "uconv-ctx-1",
+			engine: "agy",
+			sid: "sid-ctx-1",
+			driverId: "agy-native",
+			msg: "legacy warning inside context",
+		});
+
+		expect(records[4]).toMatchObject({ event: "outside_context" });
+		expect(records[4].convId).toBeUndefined();
 	});
 });
