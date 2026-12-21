@@ -2,6 +2,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { scheduleAgyTurnFinalizeRefresh } from "../../server/universal/agy-session-adapter.js";
 import { findAgyTurnLiveUsage, prefetchAgyBiliSamples } from "../../server/universal/agy-session-sync.js";
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -332,5 +333,244 @@ describe("findAgyTurnLiveUsage 结合反查样本补回 bili 内部步骤", () =
 		expect(live!.stepUsages[2]!.cacheReadTokens).toBe(0);
 		// 本轮累计用量需计入 bili 中间轮额外 token
 		expect(live!.turnUsage.cacheReadTokens).toBe(174336 + 158208 + 0);
+	});
+
+	it("steer 分段封口锁定 lastStepIndex 后，即使后续已进入新一轮流式仍能回写 compress 内部步且不污染 turnTiming", async () => {
+		vi.useFakeTimers();
+		try {
+			const convId = "driver-steer-compress-1";
+			const now = Date.now();
+			const t0 = now - 60_000;
+			const t1 = now - 5_000;
+			const t2 = now - 2_000;
+			const t3 = now - 1_000;
+			writeTranscript(convId, [
+				{
+					step_index: 10,
+					type: "USER_INPUT",
+					content: "<USER_REQUEST>第一段问题</USER_REQUEST>",
+					created_at: new Date(t0).toISOString(),
+				},
+				{
+					step_index: 11,
+					type: "PLANNER_RESPONSE",
+					status: "DONE",
+					content: "第一段最终回复",
+					input_tokens: 9062,
+					cache_read_tokens: 21065,
+					output_tokens: 536,
+					created_at: new Date(t1).toISOString(),
+				},
+				// 用户在第一段收尾时提前插队（steer）
+				{
+					step_index: 12,
+					type: "USER_INPUT",
+					content: "<USER_REQUEST>插队新问题</USER_REQUEST>",
+					created_at: new Date(t2).toISOString(),
+				},
+			]);
+
+			// 封口时刻先用 preSteer=true 提取上界：此时 bili 样本尚未拉取到，仅含原生 1 步
+			globalThis.fetch = (async () => jsonResponse({ samples: [] })) as typeof fetch;
+			const preSteerLive = findAgyTurnLiveUsage(convId, { preSteer: true });
+			expect(preSteerLive).not.toBeNull();
+			expect(preSteerLive!.lastStepIndex).toBe(11);
+			expect(preSteerLive!.stepUsages).toHaveLength(1);
+
+			// 紧接着新一段开始产生 PLANNER_RESPONSE（step_index=13），且 bili 样本已包含第 11 步的 compress 中间轮
+			writeTranscript(convId, [
+				{
+					step_index: 10,
+					type: "USER_INPUT",
+					content: "<USER_REQUEST>第一段问题</USER_REQUEST>",
+					created_at: new Date(t0).toISOString(),
+				},
+				{
+					step_index: 11,
+					type: "PLANNER_RESPONSE",
+					status: "DONE",
+					content: "第一段最终回复",
+					input_tokens: 9062,
+					cache_read_tokens: 21065,
+					output_tokens: 536,
+					created_at: new Date(t1).toISOString(),
+				},
+				{
+					step_index: 12,
+					type: "USER_INPUT",
+					content: "<USER_REQUEST>插队新问题</USER_REQUEST>",
+					created_at: new Date(t2).toISOString(),
+				},
+				{
+					step_index: 13,
+					type: "PLANNER_RESPONSE",
+					status: "DONE",
+					content: "第二段回复",
+					input_tokens: 2902,
+					cache_read_tokens: 27981,
+					output_tokens: 141,
+					created_at: new Date(t3).toISOString(),
+				},
+			]);
+
+			globalThis.fetch = (async (input: RequestInfo | URL) => {
+				const url = new URL(String(input));
+				if (url.pathname === "/__bili/cache-samples" && url.searchParams.get("session") === convId) {
+					return jsonResponse({
+						samples: [
+							{
+								seq: 129,
+								at: t1 - 5_000,
+								input: 143741,
+								cached: 141603,
+								output: 1523,
+								captureId: "cap-steer-compress",
+								captureRound: 1,
+								acpTools: ["compress"],
+							},
+							{
+								seq: 130,
+								at: t1,
+								input: 30127,
+								cached: 21065,
+								output: 536,
+								captureId: "cap-steer-compress",
+								captureRound: 2,
+							},
+						],
+					});
+				}
+				return jsonResponse({}, 404);
+			}) as typeof fetch;
+
+			const prevStreamMsg: any = {
+				id: "a-seg-1",
+				role: "assistant",
+				content: [{ type: "text", text: "第一段最终回复" }],
+				timestamp: t0,
+				stepUsages: preSteerLive!.stepUsages,
+				usage: { inputTokens: 9062, outputTokens: 536, cacheReadTokens: 21065, cacheWriteTokens: 0 },
+			};
+			const activeTurnTiming: any = {
+				startedAt: t2,
+				stepUsages: [
+					{ label: "第二段实时步", inputTokens: 2902, outputTokens: 141, cacheReadTokens: 27981, cacheWriteTokens: 0 },
+				],
+			};
+			const conv: any = {
+				id: "uconv-steer-1",
+				driverSessionId: convId,
+				messages: [
+					{ id: "u-seg-1", role: "user", content: [{ type: "text", text: "第一段问题" }], timestamp: t0 },
+					prevStreamMsg,
+					{ id: "u-seg-2", role: "user", content: [{ type: "text", text: "插队新问题" }], timestamp: t2 },
+				],
+				stats: { tokens: { input: 9062, output: 536, cacheRead: 21065, cacheWrite: 0 } },
+				turnTiming: activeTurnTiming,
+			};
+			const saveConversation = vi.fn();
+			const flushSnapshot = vi.fn();
+			const host: any = {
+				disposed: false,
+				activeConvId: conv.id,
+				isConvStreaming: () => true,
+				reconcileAgyStatsFromMessages: vi.fn(() => false),
+				store: { saveConversation },
+				flushSnapshot,
+			};
+
+			scheduleAgyTurnFinalizeRefresh(host, conv, prevStreamMsg, "/tmp/cwd", convId, {
+				value: preSteerLive!.lastStepIndex,
+			});
+
+			await vi.advanceTimersByTimeAsync(400);
+
+			expect(prevStreamMsg.stepUsages).toHaveLength(2);
+			expect(prevStreamMsg.stepUsages[0]).toMatchObject({
+				label: "compress",
+				source: "bili",
+				inputTokens: 143741 - 141603,
+				cacheReadTokens: 141603,
+				outputTokens: 1523,
+			});
+			expect(prevStreamMsg.stepUsages[1]).toMatchObject({
+				label: "回复",
+				inputTokens: 9062,
+				cacheReadTokens: 21065,
+				outputTokens: 536,
+			});
+			expect(prevStreamMsg.usage.cacheReadTokens).toBe(141603 + 21065);
+			expect(prevStreamMsg.usage.outputTokens).toBe(1523 + 536);
+			// 新一轮实时 turnTiming 绝不能被历史分段补刷覆盖
+			expect(conv.turnTiming.stepUsages).toEqual([
+				{ label: "第二段实时步", inputTokens: 2902, outputTokens: 141, cacheReadTokens: 27981, cacheWriteTokens: 0 },
+			]);
+			expect(saveConversation).toHaveBeenCalledTimes(1);
+			expect(flushSnapshot).toHaveBeenCalledWith(true);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("未锁定 maxStepIndex（-1）且已出现后续 user 消息时，仍跳过回写防止串台", async () => {
+		vi.useFakeTimers();
+		try {
+			const convId = "driver-unbounded-guard-1";
+			const now = Date.now();
+			writeTranscript(convId, [
+				{
+					step_index: 1,
+					type: "USER_INPUT",
+					content: "<USER_REQUEST>新问题</USER_REQUEST>",
+					created_at: new Date(now - 2_000).toISOString(),
+				},
+				{
+					step_index: 2,
+					type: "PLANNER_RESPONSE",
+					status: "DONE",
+					content: "新回复",
+					input_tokens: 1000,
+					cache_read_tokens: 5000,
+					output_tokens: 100,
+					created_at: new Date(now - 1_000).toISOString(),
+				},
+			]);
+			globalThis.fetch = (async () => jsonResponse({ samples: [] })) as typeof fetch;
+
+			const prevStreamMsg: any = {
+				id: "a-old-1",
+				role: "assistant",
+				content: [{ type: "text", text: "旧回复" }],
+				timestamp: now - 10_000,
+				stepUsages: [{ label: "回复", inputTokens: 10, outputTokens: 20, cacheReadTokens: 30, cacheWriteTokens: 0 }],
+			};
+			const conv: any = {
+				id: "uconv-unbounded-1",
+				driverSessionId: convId,
+				messages: [
+					prevStreamMsg,
+					{ id: "u-next-1", role: "user", content: [{ type: "text", text: "新问题" }], timestamp: now - 2_000 },
+				],
+				stats: { tokens: { input: 10, output: 20, cacheRead: 30, cacheWrite: 0 } },
+			};
+			const saveConversation = vi.fn();
+			const host: any = {
+				disposed: false,
+				activeConvId: conv.id,
+				isConvStreaming: () => false,
+				reconcileAgyStatsFromMessages: vi.fn(() => false),
+				store: { saveConversation },
+				flushSnapshot: vi.fn(),
+			};
+
+			scheduleAgyTurnFinalizeRefresh(host, conv, prevStreamMsg, "/tmp/cwd", convId, { value: -1 });
+			await vi.advanceTimersByTimeAsync(400);
+
+			expect(prevStreamMsg.stepUsages).toHaveLength(1);
+			expect(prevStreamMsg.stepUsages[0].inputTokens).toBe(10);
+			expect(saveConversation).not.toHaveBeenCalled();
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 });

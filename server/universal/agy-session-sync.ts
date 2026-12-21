@@ -2013,6 +2013,7 @@ interface AgyTurnLiveCollected {
 	turnUsage: AgyMessageUsage;
 	stepItems: Array<{ step: AgyTurnStepUsage; totalInput: number; tsMs: number | null }>;
 	turnStartMs: number | null;
+	lastStepIndex: number;
 }
 
 /** 扫描 transcript 提取本轮最新用量、累计用量、逐 step 明细与本轮起始时间 */
@@ -2032,6 +2033,7 @@ function collectAgyTurnLiveUsage(
 	const stepItemsRev: Array<{ step: AgyTurnStepUsage; totalInput: number; tsMs: number | null }> = [];
 	let skippedTrailingSteerInput = false;
 	let turnStartMs: number | null = null;
+	let lastStepIndex = -1;
 	const hasMaxStepBound = typeof opts?.maxStepIndex === "number" && opts.maxStepIndex >= 0;
 	for (let i = steps.length - 1; i >= 0; i--) {
 		const st = steps[i];
@@ -2078,11 +2080,14 @@ function collectAgyTurnLiveUsage(
 				totalInput: totalIn,
 				tsMs: Number.isFinite(parsedTs) ? parsedTs : null,
 			});
-			if (!latest) latest = usage;
+			if (!latest) {
+				latest = usage;
+				lastStepIndex = stepIdx;
+			}
 		}
 	}
 	if (!latest) return null;
-	return { latest, turnOutputTokens, turnUsage, stepItems: stepItemsRev.reverse(), turnStartMs };
+	return { latest, turnOutputTokens, turnUsage, stepItems: stepItemsRev.reverse(), turnStartMs, lastStepIndex };
 }
 
 /** 用本轮 transcript 的 token 签名构造 bili 会话反查探针 */
@@ -2121,10 +2126,11 @@ export function findAgyTurnLiveUsage(
 	turnOutputTokens: number;
 	turnUsage: AgyMessageUsage;
 	stepUsages: AgyTurnStepUsage[];
+	lastStepIndex: number;
 } | null {
 	const collected = collectAgyTurnLiveUsage(convId, opts);
 	if (!collected) return null;
-	const { latest, turnOutputTokens, turnUsage, stepItems, turnStartMs } = collected;
+	const { latest, turnOutputTokens, turnUsage, stepItems, turnStartMs, lastStepIndex } = collected;
 	// 异步触发 bili 样本缓存刷新（带 token 签名探针以支持反查真实 bili 会话），并用当前缓存同步融合代理内部被折叠的子请求
 	void prefetchBiliCacheSamples(convId, false, buildAgyProbe(collected));
 	const biliSamples = getCachedBiliSamples(convId);
@@ -2134,7 +2140,7 @@ export function findAgyTurnLiveUsage(
 		turnUsage.cacheReadTokens = (turnUsage.cacheReadTokens ?? 0) + merged.extraCacheRead;
 		turnUsage.outputTokens = (turnUsage.outputTokens ?? 0) + merged.extraOutput;
 	}
-	return { latest, turnOutputTokens, turnUsage, stepUsages: merged.stepUsages };
+	return { latest, turnOutputTokens, turnUsage, stepUsages: merged.stepUsages, lastStepIndex };
 }
 
 /**
