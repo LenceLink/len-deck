@@ -250,7 +250,26 @@ export class PluginManager {
 	// 记录最近一次完成 syncBuiltinPlugins 的代数，避免同代内每次 WS 握手重复执行同步 cpSync(plugin-sdk)
 	private syncedBuiltinGeneration = -1;
 	private loadingByScope = new Map<PluginLoadScope, Promise<UiPluginInfo[]>>();
+	// 单调递增版本号：任何设置/DOM/动态 UI/卸载/自愈变更都递增它并清空快照缓存，彻底消除并发写回与过期命中
+	private snapshotCacheVersion = 0;
+	private loadedSnapshotCache = new Map<
+		PluginLoadScope,
+		{
+			generation: number;
+			version: number;
+			lang: ServerLang;
+			dirSignature: string;
+			attemptedCount: number;
+			loadedCount: number;
+			plugins: UiPluginInfo[];
+		}
+	>();
 	private reloading: Promise<UiPluginInfo[]> | undefined;
+
+	private invalidateSnapshotCache(): void {
+		this.snapshotCacheVersion += 1;
+		this.loadedSnapshotCache.clear();
+	}
 
 	/** 正在执行插件 deactivate 的同步栈深度（见 runDeactivate / guard） */
 	private deactivating = 0;
@@ -746,6 +765,7 @@ export class PluginManager {
 	}
 
 	async pushToAll(): Promise<void> {
+		this.invalidateSnapshotCache();
 		const list = await this.scan();
 		this.deliverAll({ type: "plugins", plugins: list, epoch: this.epochCounter });
 	}
@@ -766,6 +786,7 @@ export class PluginManager {
 		const changed = await this.domConsentStore.set(id, granted);
 		if (!changed) return { changed: false };
 		this.epochCounter += 1;
+		this.invalidateSnapshotCache();
 		void this.pushToAll().catch(() => {});
 		return { changed: true };
 	}
@@ -1405,11 +1426,129 @@ export class PluginManager {
 		const scope: PluginLoadScope = opts?.scope ?? "all";
 		const running = this.loadingByScope.get(scope);
 		if (running) return running;
-		const pending = this.loadGeneration(this.lifecycleGeneration, lang, scope).finally(() => {
+		const generation = this.lifecycleGeneration;
+		const currentLang = lang?.() ?? "en";
+		const pending = (async (): Promise<UiPluginInfo[]> => {
+			// 同代且缓存版本未变时，用轻量目录签名判断是否可复用上次快照，避免高频 WS 握手反复全量 scan
+			const cached = this.loadedSnapshotCache.get(scope);
+			if (
+				cached &&
+				cached.generation === generation &&
+				cached.version === this.snapshotCacheVersion &&
+				cached.lang === currentLang &&
+				cached.attemptedCount === this.attempted.size &&
+				cached.loadedCount === this.loaded.size
+			) {
+				const sig = await this.computePluginsDirSignature(generation);
+				if (
+					sig !== null &&
+					sig === cached.dirSignature &&
+					generation === this.lifecycleGeneration &&
+					cached.version === this.snapshotCacheVersion &&
+					this.loadedSnapshotCache.get(scope) === cached &&
+					cached.attemptedCount === this.attempted.size &&
+					cached.loadedCount === this.loaded.size
+				) {
+					return this.hydrateCachedPlugins(cached.plugins);
+				}
+			}
+			// 先确保内置插件物化完成再采样前后双签名，避免首次物化写入磁盘导致 sigBefore !== sigAfter 而白白多扫一轮
+			await this.syncBuiltinPlugins();
+			const verBefore = this.snapshotCacheVersion;
+			const sigBefore = await this.computePluginsDirSignature(generation);
+			const list = await this.loadGeneration(generation, () => currentLang, scope);
+			if (generation === this.lifecycleGeneration && verBefore === this.snapshotCacheVersion && sigBefore !== null) {
+				const sigAfter = await this.computePluginsDirSignature(generation);
+				if (
+					sigAfter !== null &&
+					sigAfter === sigBefore &&
+					generation === this.lifecycleGeneration &&
+					verBefore === this.snapshotCacheVersion
+				) {
+					this.loadedSnapshotCache.set(scope, {
+						generation,
+						version: verBefore,
+						lang: currentLang,
+						dirSignature: sigAfter,
+						attemptedCount: this.attempted.size,
+						loadedCount: this.loaded.size,
+						plugins: list,
+					});
+				}
+			}
+			return list;
+		})().finally(() => {
 			if (this.loadingByScope.get(scope) === pending) this.loadingByScope.delete(scope);
 		});
 		this.loadingByScope.set(scope, pending);
 		return pending;
+	}
+
+	/** 仅做目录项与关键元数据文件的 stat 签名，不读文件内容，用于安全跳过重复 scan */
+	private async computePluginsDirSignature(generation: number): Promise<string | null> {
+		let names: string[];
+		try {
+			names = await readdir(this.pluginsDir);
+		} catch (err) {
+			if ((err as NodeJS.ErrnoException | null)?.code === "ENOENT") {
+				names = [];
+			} else {
+				return null;
+			}
+		}
+		if (generation !== this.lifecycleGeneration) return null;
+		const statToken = async (filePath: string): Promise<string | null> => {
+			try {
+				const st = await stat(filePath);
+				return `${st.mtimeMs}:${st.ctimeMs}:${st.size}:${st.ino}`;
+			} catch (err) {
+				if ((err as NodeJS.ErrnoException | null)?.code === "ENOENT") return "-";
+				// 非 ENOENT（如权限异常/IO 错误）返回 null，主动放弃缓存命中与写入
+				return null;
+			}
+		};
+		const domToken = await statToken(join(this.dataDir, "plugin-dom.json"));
+		if (domToken === null) return null;
+		const parts: string[] = [`dom:${domToken}`];
+		for (const name of names.sort()) {
+			if (!ID_RE.test(name)) continue;
+			const dir = pluginCodeDir(this.dataDir, name);
+			const stateDir = pluginStateDir(this.dataDir, name);
+			const metaParts: string[] = [name];
+			for (const filePath of [
+				join(dir, "manifest.json"),
+				join(dir, "index.mjs"),
+				join(dir, "client", "entry.mjs"),
+				join(dir, ".pi-source.json"),
+				join(stateDir, "storage.json"),
+				join(stateDir, "secrets.bin"),
+				join(this.dataDir, "plugin-overrides", `${name}.json`),
+			]) {
+				const tok = await statToken(filePath);
+				if (tok === null) return null;
+				metaParts.push(tok);
+			}
+			parts.push(metaParts.join("|"));
+		}
+		return parts.join("\n");
+	}
+
+	/** 基于缓存快照深拷贝并补齐最新的激活态、动态 UI 与动态注册工具列表 */
+	private hydrateCachedPlugins(cached: UiPluginInfo[]): UiPluginInfo[] {
+		return cached.map((f) => {
+			const base = structuredClone(this.loaded.get(f.id)?.info ?? f);
+			const ui = this.uiOf(f.id);
+			const withPhase: UiPluginInfo = {
+				...base,
+				active: this.loaded.has(f.id),
+				...(ui ? { ui } : {}),
+			};
+			if (!ui) delete withPhase.ui;
+			const agentTools = this.agentToolsSnapshot(f.id);
+			if (agentTools.length) return { ...withPhase, agentTools };
+			const { agentTools: _drop, ...rest } = withPhase as UiPluginInfo & { agentTools?: unknown };
+			return rest;
+		});
 	}
 
 	/** 取得（或创建）某个插件的投递账本。 */
@@ -1469,6 +1608,7 @@ export class PluginManager {
 	 * 成功激活的常驻插件保持不动，其余插件的懒激活状态不受影响。
 	 */
 	async rescanAlwaysOn(lang?: () => ServerLang): Promise<UiPluginInfo[]> {
+		this.invalidateSnapshotCache();
 		// eslint-disable-next-line unicorn/no-useless-spread -- snapshot: deactivateEntry mutates this.loaded mid-loop
 		for (const [id, p] of [...this.loaded]) {
 			if (p.info.alwaysOn !== true || !p.info.error) continue;
@@ -1609,6 +1749,7 @@ export class PluginManager {
 	 * `dispose()` 也复用此路径，避免两份回收清单漂移导致卸载残留。
 	 */
 	private deactivateEntry(id: string, p: LoadedPlugin, opts?: { quiet?: boolean }): void {
+		this.invalidateSnapshotCache();
 		this.runDeactivate(id, p.deactivate);
 		this.releaseEntry(p, opts);
 		const bgTasks = this.pluginBgTasks.get(id);
@@ -1643,6 +1784,7 @@ export class PluginManager {
 	async dispose(): Promise<void> {
 		this.lifecycleGeneration += 1;
 		this.loadingByScope.clear();
+		this.invalidateSnapshotCache();
 		this.reloading = undefined;
 		await Promise.all([...this.ledgers.values()].map((entry) => entry.delivery.dispose()));
 		this.ledgers.clear();

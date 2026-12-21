@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -152,5 +152,32 @@ describe("bundled module provisioning", () => {
 		rmSync(join(data, "plugins", "sample", "index.mjs"));
 		await prepareBundledPlugins(data, catalog);
 		expect(existsSync(join(data, "plugins", "sample", "index.mjs"))).toBe(true);
+	});
+	it("reuses cached snapshot across repeated ensureLoaded calls and invalidates on disk changes", async () => {
+		manager = new PluginManager(data, root, catalog);
+		const scanSpy = vi.spyOn(manager as unknown as { scan: (...args: unknown[]) => Promise<unknown> }, "scan");
+		const first = await manager.ensureLoaded();
+		expect(first.map((p) => p.id)).toContain("sample");
+		expect(scanSpy).toHaveBeenCalledTimes(1);
+
+		// 磁盘未变化时命中目录签名快路径，不再重复扫盘
+		const second = await manager.ensureLoaded();
+		expect(second.map((p) => p.id)).toContain("sample");
+		expect(scanSpy).toHaveBeenCalledTimes(1);
+
+		// 新增磁盘插件后目录签名变化，立刻失效缓存并重新扫盘
+		const extraDir = join(data, "plugins", "extra");
+		mkdirSync(extraDir, { recursive: true });
+		writeFileSync(join(extraDir, "manifest.json"), JSON.stringify({ id: "extra", name: "Extra", version: "1.0.0" }));
+		writeFileSync(join(extraDir, "index.mjs"), "export default {};");
+		const third = await manager.ensureLoaded();
+		expect(third.map((p) => p.id)).toContain("extra");
+		expect(scanSpy).toHaveBeenCalledTimes(2);
+
+		// pushToAll（由设置保存/DOM 授权/动态 UI 触发）必须清空缓存，下次 ensureLoaded 强制重扫不返回旧快照
+		await manager.pushToAll();
+		const fourth = await manager.ensureLoaded();
+		expect(fourth.map((p) => p.id)).toContain("extra");
+		expect(scanSpy).toHaveBeenCalledTimes(4);
 	});
 });

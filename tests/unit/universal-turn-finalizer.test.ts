@@ -503,4 +503,34 @@ describe("createDriverSessionHooks 引擎行为差异", () => {
 		expect(host.syncAgyWakeupForConv).toHaveBeenCalledWith(conv, host.cwd);
 		expect(host.watchAgyTranscript).toHaveBeenCalledWith(conv, host.cwd);
 	});
+
+	it("finalizeUniversalTurn：单层 provider 前缀等价不误报 model_drift，真实不同模型正常告警", () => {
+		const conv = makeConv();
+		const driver = new MockAgentDriver("/tmp/universal-finalizer");
+		const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+		try {
+			// 正向单层前缀：agy/gemini-neon-medium vs gemini-neon-medium → 不误报
+			const turn1 = makeTurn(conv, driver, { model: "agy/gemini-neon-medium" });
+			const host1 = makeFinalizerHost(conv, turn1, driver);
+			finalizeUniversalTurn(host1, { model: "gemini-neon-medium" });
+
+			// 反向单层前缀 + 大小写差异：gemini-neon-medium vs AGY/Gemini-Neon-Medium → 不误报
+			const turn2 = makeTurn(conv, driver, { model: "gemini-neon-medium" });
+			const host2 = makeFinalizerHost(conv, turn2, driver);
+			finalizeUniversalTurn(host2, { model: "AGY/Gemini-Neon-Medium" });
+
+			const noDriftLogs = warnSpy.mock.calls.filter((args) => args.some((a) => String(a).includes("model_drift")));
+			expect(noDriftLogs).toHaveLength(0);
+
+			// 真实模型漂移：agy/gemini-neon-medium vs claude-sonnet-4 → 必须告警
+			const turn3 = makeTurn(conv, driver, { model: "agy/gemini-neon-medium" });
+			const host3 = makeFinalizerHost(conv, turn3, driver);
+			finalizeUniversalTurn(host3, { model: "claude-sonnet-4" });
+
+			const driftLogs = warnSpy.mock.calls.filter((args) => args.some((a) => String(a).includes("model_drift")));
+			expect(driftLogs.length).toBeGreaterThanOrEqual(1);
+		} finally {
+			warnSpy.mockRestore();
+		}
+	});
 });

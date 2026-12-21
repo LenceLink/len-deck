@@ -167,6 +167,58 @@ describe("mcp.json 热加载：文件监视", () => {
 		await waitFor(() => state.reloads === 1);
 	});
 
+	it("可选项目 .pi 目录尚未创建时监听最近父目录，不回落轮询，新建后自动热加载", async () => {
+		const dataDir = tempDir();
+		const cwd = tempDir();
+		const logs: string[] = [];
+		let reloads = 0;
+		const hot = createMcpHotReload({
+			dataDir,
+			cwd,
+			debounceMs: 25,
+			pollIntervalMs: 5000,
+			log: (...a) => logs.push(a.map(String).join(" ")),
+			reload: async () => {
+				reloads += 1;
+				return { servers: 1, tools: 1, kept: 0, started: 1, stopped: 0, failed: 0 };
+			},
+		});
+		disposables.push(() => hot.dispose());
+		hot.start();
+
+		expect(logs.some((line) => line.includes("目录监视不可用"))).toBe(false);
+
+		const piDir = join(cwd, ".pi");
+		mkdirSync(piDir, { recursive: true });
+		writeConfig(piDir, { srv: SPEC });
+		await waitFor(() => reloads === 1);
+		expect(logs.some((line) => line.includes("目录监视不可用"))).toBe(false);
+	});
+
+	it("多层嵌套缺失目录逐级创建后自动升级监听并触发热加载", async () => {
+		const base = tempDir();
+		const nestedDataDir = join(base, "level1", "level2");
+		let reloads = 0;
+		const logs: string[] = [];
+		const hot = createMcpHotReload({
+			dataDir: nestedDataDir,
+			debounceMs: 25,
+			pollIntervalMs: 5000,
+			log: (...a) => logs.push(a.map(String).join(" ")),
+			reload: async () => {
+				reloads += 1;
+				return { servers: 1, tools: 1, kept: 0, started: 1, stopped: 0, failed: 0 };
+			},
+		});
+		disposables.push(() => hot.dispose());
+		hot.start();
+
+		expect(logs.some((line) => line.includes("目录监视不可用"))).toBe(false);
+		mkdirSync(nestedDataDir, { recursive: true });
+		writeConfig(nestedDataDir, { srv: SPEC });
+		await waitFor(() => reloads === 1);
+	});
+
 	it("dispose 之后不再响应文件变化", async () => {
 		const dir = tempDir();
 		writeConfig(dir, { srv: SPEC });

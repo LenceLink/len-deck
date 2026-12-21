@@ -1096,13 +1096,20 @@ export class AgyNativeDriver extends BaseAgentDriver {
 		} else {
 			this.streamReconnectAttempts.set(cascadeId, attempt + 1);
 			delayMs = Math.min(STREAM_RECONNECT_MAX_MS, STREAM_RECONNECT_BASE_MS * Math.pow(2, attempt));
-			agyNativeLog.warn("external_stream_reconnect", {
+			const isColdStartNotRunning = attempt < 2 && /shared agy server is not running/i.test(errMsg);
+			const logFields = {
 				sid: cascadeId,
 				attempt: attempt + 1,
 				maxAttempts: STREAM_RECONNECT_MAX_ATTEMPTS,
 				delayMs,
 				error: errMsg,
-			});
+			};
+			// 冷启动瞬间 shared agy server 尚未就绪时的前两次退避属预期状态，降级为 info 避免刷屏 WARN
+			if (isColdStartNotRunning) {
+				agyNativeLog.info("external_stream_reconnect", logFields);
+			} else {
+				agyNativeLog.warn("external_stream_reconnect", logFields);
+			}
 		}
 		this.clearReconnectTimer(cascadeId);
 		const timer = setTimeout(() => {

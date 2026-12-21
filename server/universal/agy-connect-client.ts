@@ -584,8 +584,9 @@ export class AgyConnectClient {
 		const cliMeta = await readServerMetaFile(this.cliServerMetaPath, "cli-server");
 		if (cliMeta) {
 			if (this.cachedMeta && (this.cachedMeta.pid !== cliMeta.pid || this.cachedMeta.port !== cliMeta.port)) {
-				// 共享 server 重启换端口后清空旧模型配置缓存，避免沿用失效数据
+				// 共享 server 重启换端口后清空旧模型配置与配额能力缓存，避免沿用失效数据
 				this.modelConfigCache = null;
+				this.quotaUnimplementedCache = null;
 				connectLog.info("connect.server.changed", {
 					routeKey: this.routeKey,
 					oldPid: this.cachedMeta.pid,
@@ -597,9 +598,10 @@ export class AgyConnectClient {
 			this.cachedMeta = cliMeta;
 			return cliMeta;
 		}
-		// cli-server 不可用时立即清空旧元数据与模型配置缓存，避免服务器重启后旧模型缓存滞留
+		// cli-server 不可用时立即清空旧元数据、模型配置与配额能力缓存，避免服务器重启后旧缓存滞留
 		this.cachedMeta = null;
 		this.modelConfigCache = null;
+		this.quotaUnimplementedCache = null;
 		if (options?.allowIdeFallback) {
 			try {
 				const entries = await readdir(this.ideDaemonDir);
@@ -705,17 +707,27 @@ export class AgyConnectClient {
 		});
 	}
 
-	/** 清空缓存的服务端元数据与模型配置缓存（连接断开或鉴权失效时触发重发现） */
+	/** 清空缓存的服务端元数据、模型配置与配额能力缓存（连接断开或鉴权失效时触发重发现） */
 	invalidateServerCache(): void {
 		this.cachedMeta = null;
 		this.modelConfigCache = null;
+		this.quotaUnimplementedCache = null;
 	}
+
+	/** 记录 RequestAgentQuota 返回 501 unimplemented 后的短期跳过缓存（绑定当前 server pid:port） */
+	private quotaUnimplementedCache: { serverKey: string; until: number } | null = null;
 
 	/** 发起 Unary ConnectRPC 请求（JSON 负载 + x-codeium-csrf-token 请求头） */
 	async unary<TResp = Record<string, unknown>>(
 		method: string,
 		body: Record<string, unknown>,
-		options?: { autoStart?: boolean; signal?: AbortSignal; allowIdeFallback?: boolean; timeoutMs?: number },
+		options?: {
+			autoStart?: boolean;
+			signal?: AbortSignal;
+			allowIdeFallback?: boolean;
+			timeoutMs?: number;
+			allowUnimplemented?: boolean;
+		},
 	): Promise<TResp> {
 		const meta = options?.autoStart
 			? await this.ensureServer()
@@ -783,14 +795,22 @@ export class AgyConnectClient {
 					}
 				}
 			} catch {}
-			connectLog.warn("connect.unary.http_error", {
+			const expectedUnimplemented = Boolean(
+				options?.allowUnimplemented && res.status === 501 && code?.toLowerCase() === "unimplemented",
+			);
+			const logPayload = {
 				method,
 				routeKey: this.routeKey,
 				status: res.status,
 				code,
 				detail: detail.slice(0, 240),
 				cacheInvalidated: res.status === 401 || res.status === 403,
-			});
+			};
+			if (expectedUnimplemented) {
+				connectLog.debug("connect.unary.http_error", logPayload);
+			} else {
+				connectLog.warn("connect.unary.http_error", logPayload);
+			}
 			throw new AgyConnectError(method, detail || `HTTP ${res.status}`, {
 				status: res.status,
 				code,
@@ -1086,15 +1106,39 @@ export class AgyConnectClient {
 		signal?: AbortSignal;
 		timeoutMs?: number;
 	}): Promise<Record<string, unknown>> {
-		return this.unary<Record<string, unknown>>(
-			"RequestAgentQuota",
-			{},
-			{
-				autoStart: options?.autoStart ?? false,
-				signal: options?.signal,
-				timeoutMs: options?.timeoutMs ?? 20_000,
-			},
-		);
+		const cachedServerKey = this.cachedMeta ? `${this.cachedMeta.pid}:${this.cachedMeta.port}` : null;
+		if (
+			this.quotaUnimplementedCache &&
+			cachedServerKey !== null &&
+			this.quotaUnimplementedCache.serverKey === cachedServerKey &&
+			Date.now() < this.quotaUnimplementedCache.until
+		) {
+			throw new AgyConnectError("RequestAgentQuota", "unimplemented (cached)", {
+				status: 501,
+				code: "unimplemented",
+			});
+		}
+		try {
+			return await this.unary<Record<string, unknown>>(
+				"RequestAgentQuota",
+				{},
+				{
+					autoStart: options?.autoStart ?? false,
+					signal: options?.signal,
+					timeoutMs: options?.timeoutMs ?? 20_000,
+					allowUnimplemented: true,
+				},
+			);
+		} catch (err) {
+			if (err instanceof AgyConnectError && err.status === 501 && err.code?.toLowerCase() === "unimplemented") {
+				// 绑定当前共享 server 实例（pid:port）缓存 5 分钟，server 换进程或失效后自动重探测
+				const serverKey = this.cachedMeta ? `${this.cachedMeta.pid}:${this.cachedMeta.port}` : null;
+				if (serverKey) {
+					this.quotaUnimplementedCache = { serverKey, until: Date.now() + 5 * 60_000 };
+				}
+			}
+			throw err;
+		}
 	}
 
 	/** 读取指定会话的完整步骤列表（用于补齐 transcript.jsonl 缺失的毫秒级时间戳与耗时） */

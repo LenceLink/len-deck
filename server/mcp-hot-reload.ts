@@ -1,5 +1,5 @@
-import { readFileSync, watch, type FSWatcher } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, readFileSync, watch, type FSWatcher } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import {
 	getGlobalMcpPath,
 	getProjectMcpPath,
@@ -182,27 +182,121 @@ export function createMcpHotReload(deps: McpHotReloadDeps): McpHotReload {
 		poller.unref();
 	}
 
+	/** 向上找到最近存在的父目录与紧邻的缺失子目录名（用于监听尚未创建的 .pi 等可选目录） */
+	function findNearestExistingParent(targetDir: string): { parentDir: string; expectedChild: string } | null {
+		let cur = targetDir;
+		while (true) {
+			const parent = dirname(cur);
+			if (parent === cur) return null;
+			if (existsSync(parent)) {
+				return { parentDir: parent, expectedChild: basename(cur) };
+			}
+			cur = parent;
+		}
+	}
+
+	let settingUpWatchers = false;
+
+	function setupWatchers(): void {
+		if (disposed || poller || settingUpWatchers) return;
+		settingUpWatchers = true;
+		try {
+			for (const w of watchers) {
+				try {
+					w.close();
+				} catch {}
+			}
+			watchers = [];
+
+			const dirsToWatch = new Set<string>();
+			dirsToWatch.add(deps.dataDir);
+			if (globalFile) dirsToWatch.add(dirname(globalFile));
+			if (projectFile) dirsToWatch.add(dirname(projectFile));
+
+			// 记录每个需要监视的父目录及其关心的目标缺失子目录路径，避免对同一父目录重复挂载 watcher
+			const parentWatches = new Map<string, Map<string, string>>();
+
+			for (const dir of dirsToWatch) {
+				if (!existsSync(dir)) {
+					const fallback = findNearestExistingParent(dir);
+					if (fallback) {
+						let children = parentWatches.get(fallback.parentDir);
+						if (!children) {
+							children = new Map<string, string>();
+							parentWatches.set(fallback.parentDir, children);
+						}
+						children.set(fallback.expectedChild, join(fallback.parentDir, fallback.expectedChild));
+					}
+					continue;
+				}
+				try {
+					const w = watch(dir, { persistent: false }, (_event, filename) => {
+						if (disposed) return;
+						// 若被监视目录本身被删除，退回到父目录监听以便后续重建时自动恢复
+						if (!existsSync(dir)) {
+							setupWatchers();
+							schedule();
+							return;
+						}
+						if (typeof filename === "string" && filename && filename !== "mcp.json") return;
+						schedule();
+					});
+					w.on("error", () => {
+						if (disposed) return;
+						if (!existsSync(dir)) {
+							setupWatchers();
+							schedule();
+							return;
+						}
+						fallBackToPolling();
+					});
+					watchers.push(w);
+				} catch {
+					fallBackToPolling();
+					return;
+				}
+			}
+
+			for (const [parentDir, expectedChildren] of parentWatches) {
+				try {
+					const w = watch(parentDir, { persistent: false }, (_event, filename) => {
+						if (disposed) return;
+						if (typeof filename === "string" && filename && !expectedChildren.has(filename)) return;
+						// 仅当缺失子目录真正创建出来（或父目录自身消失）时才重建 watcher，避免无关事件 / filename=null 引发拆装风暴
+						const shouldRebuild =
+							!existsSync(parentDir) || [...expectedChildren.values()].some((childPath) => existsSync(childPath));
+						if (!shouldRebuild) return;
+						setupWatchers();
+						schedule();
+					});
+					w.on("error", () => {
+						if (disposed) return;
+						if (!existsSync(parentDir)) {
+							setupWatchers();
+							return;
+						}
+						fallBackToPolling();
+					});
+					watchers.push(w);
+				} catch {
+					fallBackToPolling();
+					return;
+				}
+			}
+
+			// 若所有目标目录均找不到可挂 watcher 的父级，兜底回落轮询而不是静默失去热加载
+			if (watchers.length === 0 && !poller) {
+				fallBackToPolling();
+			}
+		} finally {
+			settingUpWatchers = false;
+		}
+	}
+
 	function start(): void {
 		if (disposed || watchers.length > 0 || poller) return;
 		applied = readOnce().fp;
-
-		const dirsToWatch = new Set<string>();
-		dirsToWatch.add(deps.dataDir);
-		if (globalFile) dirsToWatch.add(dirname(globalFile));
-		if (projectFile) dirsToWatch.add(dirname(projectFile));
-
-		for (const dir of dirsToWatch) {
-			try {
-				const w = watch(dir, { persistent: false }, (_event, filename) => {
-					if (typeof filename === "string" && filename && filename !== "mcp.json") return;
-					schedule();
-				});
-				w.on("error", () => fallBackToPolling());
-				watchers.push(w);
-			} catch {
-				fallBackToPolling();
-			}
-		}
+		setupWatchers();
 	}
 
 	function dispose(): void {

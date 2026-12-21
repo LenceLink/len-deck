@@ -614,4 +614,38 @@ describe("AgyConnectClient", () => {
 			vi.resetModules();
 		}
 	});
+
+	it("requestAgentQuota：真实 HTTP 501 Unimplemented 后按 server 实例短期缓存跳过 RPC，换端口或 invalidateServerCache 后重新探测", async () => {
+		const metaPath = await writeMeta("tok-1");
+		let fetchCalls = 0;
+		const fetchImpl = vi.fn(async () => {
+			fetchCalls += 1;
+			return new Response(JSON.stringify({ code: "Unimplemented", message: "RequestAgentQuota: unimplemented" }), {
+				status: 501,
+				headers: { "content-type": "application/json" },
+			});
+		});
+		const client = new AgyConnectClient({
+			cliServerMetaPath: metaPath,
+			fetchImpl: fetchImpl as unknown as typeof fetch,
+		});
+
+		await expect(client.requestAgentQuota()).rejects.toMatchObject({ status: 501, code: "Unimplemented" });
+		expect(fetchCalls).toBe(1);
+
+		// 同一 server (pid:port) 命中 5 分钟缓存，不再发起网络请求
+		await expect(client.requestAgentQuota()).rejects.toMatchObject({ status: 501, code: "unimplemented" });
+		expect(fetchCalls).toBe(1);
+
+		// 切换 server 端口并通过 discoverServer(bypassCache) 发现新实例后，旧缓存失效并重新探测
+		await writeFile(metaPath, JSON.stringify({ pid: process.pid, port: 43211, csrfToken: "tok-2" }), "utf8");
+		await client.discoverServer({ bypassCache: true });
+		await expect(client.requestAgentQuota()).rejects.toMatchObject({ status: 501, code: "Unimplemented" });
+		expect(fetchCalls).toBe(2);
+
+		// invalidateServerCache 后也清空缓存，允许重新探测
+		client.invalidateServerCache();
+		await expect(client.requestAgentQuota()).rejects.toMatchObject({ status: 501, code: "Unimplemented" });
+		expect(fetchCalls).toBe(3);
+	});
 });

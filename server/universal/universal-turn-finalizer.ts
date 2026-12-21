@@ -157,12 +157,26 @@ export function finalizeUniversalTurn(
 	host.denyPendingApprovals(opts?.aborted ? "aborted" : "turn_finished", conv.id);
 	const turnDriver = turn.driver;
 	const turnModel = meta?.model ?? turn.model ?? host.currentModel;
-	if (meta?.model && turn.model && meta.model !== turn.model) {
+	// 仅允许剥离单层 provider 前缀（如 agy/gemini-neon-medium → gemini-neon-medium），并做 trim 与大小写归一
+	const stripSingleProviderPrefix = (id: string): string => {
+		const trimmed = id.trim().toLowerCase();
+		const idx = trimmed.indexOf("/");
+		return idx > 0 ? trimmed.slice(idx + 1) : trimmed;
+	};
+	const expectedNorm = turn.model?.trim().toLowerCase() ?? "";
+	const actualNorm = meta?.model?.trim().toLowerCase() ?? "";
+	const modelEquivalent =
+		!expectedNorm ||
+		!actualNorm ||
+		expectedNorm === actualNorm ||
+		stripSingleProviderPrefix(expectedNorm) === actualNorm ||
+		expectedNorm === stripSingleProviderPrefix(actualNorm);
+	if (!modelEquivalent) {
 		sessionLog.warn("model_drift", {
 			convId: conv.id,
 			sid: conv.driverSessionId || undefined,
 			expected: turn.model,
-			actual: meta.model,
+			actual: meta?.model,
 		});
 	}
 	const turnWin =
