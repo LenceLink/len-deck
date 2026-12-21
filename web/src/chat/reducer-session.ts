@@ -177,13 +177,16 @@ export function reduceSessionAction(state: ChatState, action: Action): ChatState
 			// 否则服务端省略的可选字段（externalWorking / lastTurnClientId / nativeCli /
 			// subagentHandoffs / errorMessage 等）会在前端永久粘滞旧值。
 			// 仅显式保留 4 个合法的增量缺省字段：
-			// - historyStart / historyTotal / historyGeneration：分页窗口基线，由前端
-			//   earlier_messages 或全量快照维护，增量帧不携带；
+			// - historyStart / historyTotal / historyGeneration：分页窗口基线，通常由
+			//   MessageWindowTap 注入，但未命中窗口缓存（如 LRU 淘汰或 scope 重置）时增量帧
+			//   会省略它们；其中 historyTotal 需补计本次 d.appended.length 以防偏小；
 			// - draft：Pi 引擎在 snapshot_delta 中刻意省略以节省带宽，仅当服务端
 			//   未下发（undefined）时沿用旧草稿，显式 null/新对象则以服务端为准。
 			const carried: Partial<UiState> = {};
 			if (d.state.historyStart === undefined && ui.historyStart !== undefined) carried.historyStart = ui.historyStart;
-			if (d.state.historyTotal === undefined && ui.historyTotal !== undefined) carried.historyTotal = ui.historyTotal;
+			if (d.state.historyTotal === undefined && ui.historyTotal !== undefined) {
+				carried.historyTotal = ui.historyTotal + d.appended.length;
+			}
 			if (d.state.historyGeneration === undefined && ui.historyGeneration !== undefined) {
 				carried.historyGeneration = ui.historyGeneration;
 			}

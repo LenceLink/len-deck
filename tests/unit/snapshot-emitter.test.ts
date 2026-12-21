@@ -12,7 +12,8 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import { SnapshotEmitter, isAppendOnlyMessages } from "../../server/domains/session-core/index.js";
-import type { EngineChromeSnapshot, UiMessage, UiState } from "../../server/protocol.js";
+import { DshClientSession } from "../../server/dsh/dsh-agent-service.js";
+import type { EngineChromeSnapshot, ServerMessage, UiMessage, UiState } from "../../server/protocol.js";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 
@@ -377,6 +378,116 @@ describe("SnapshotEmitter · 帧构造与状态机", () => {
 		expect(delta.type).toBe("snapshot_delta");
 		if (delta.type !== "snapshot_delta") return;
 		expect(delta.baseRev).toBe(6);
+	});
+
+	it("回调抛错时不推进内部状态，下一次正常调用仍以抛错前 rev 为 baseRev", () => {
+		const emitter = new SnapshotEmitter();
+		const a = msg("a");
+		const b = msg("b");
+		emitter.buildFrame({
+			conversationId: "c1",
+			rev: 2,
+			messages: [a],
+			buildLightState: (incremental) => makeLightState(2, incremental),
+		});
+
+		// 增量分支 buildLightState 抛错：不得污染 emittedRev=2
+		expect(() =>
+			emitter.buildFrame({
+				conversationId: "c1",
+				rev: 3,
+				messages: [a, b],
+				buildLightState: () => {
+					throw new Error("boom-delta");
+				},
+			}),
+		).toThrow("boom-delta");
+
+		// 全量分支 buildEngineChrome 抛错：同样不得污染 emittedRev=2
+		expect(() =>
+			emitter.buildFrame({
+				conversationId: "c2",
+				rev: 4,
+				messages: [],
+				buildLightState: (incremental) => makeLightState(4, incremental),
+				buildEngineChrome: () => {
+					throw new Error("boom-chrome");
+				},
+			}),
+		).toThrow("boom-chrome");
+
+		// 恢复正常：baseRev 仍必须是 2，且 appended 仍包含 b
+		const recovered = emitter.buildFrame({
+			conversationId: "c1",
+			rev: 5,
+			messages: [a, b],
+			buildLightState: (incremental) => makeLightState(5, incremental),
+		});
+		expect(recovered.type).toBe("snapshot_delta");
+		if (recovered.type !== "snapshot_delta") return;
+		expect(recovered.baseRev).toBe(2);
+		expect(recovered.appended).toEqual([b]);
+	});
+
+	it("DSH 真实 emitSnapshotNow 集成：切换空会话强制全量，非连续 rev 下 baseRev 指向真实上一帧", () => {
+		const emitted: ServerMessage[] = [];
+		const conv1 = { id: "dsh-1", messages: [] as UiMessage[], queue: { steering: [], followUp: [] } };
+		const conv2 = { id: "dsh-2", messages: [] as UiMessage[], queue: { steering: [], followUp: [] } };
+		const proto = DshClientSession.prototype as unknown as {
+			emitSnapshotNow(forceFull?: boolean): void;
+		};
+		const host: Record<string, unknown> = {
+			disposed: false,
+			activeId: "dsh-1",
+			conv: conv1,
+			snapRev: 0,
+			sandboxes: {},
+			markerSvc: {},
+			turnDiffsBySession: new Map(),
+			sessionDrafts: new Map(),
+			settings: { goalModeEnabled: false },
+			agentPresetsAvailable: false,
+			agentPresets: [],
+			agentPresetDefault: "standard",
+			permissionOptions: [],
+			emit: (m: ServerMessage) => emitted.push(m),
+			buildLightState: (rev: number) => ({
+				...makeLightState(rev, false),
+				conversationId: host.activeId as string,
+			}),
+		};
+		// 挂载生产类的惰性 snapshotEmitter getter，模拟无构造器运行态
+		const getterDesc = Object.getOwnPropertyDescriptor(DshClientSession.prototype, "snapshotEmitter");
+		if (getterDesc) Object.defineProperty(host, "snapshotEmitter", getterDesc);
+
+		// 1. 首帧全量（rev=1）
+		proto.emitSnapshotNow.call(host, false);
+		expect(emitted[0]?.type).toBe("snapshot");
+
+		// 2. 外部递增 snapRev（模拟 Room 快照消耗 rev=2），再追加消息应发 delta 且 baseRev=1（非 rev-1=2）
+		host.snapRev = 2;
+		const m1 = msg("m1");
+		conv1.messages.push(m1);
+		proto.emitSnapshotNow.call(host, false);
+		const delta = emitted[1];
+		expect(delta?.type).toBe("snapshot_delta");
+		if (delta?.type === "snapshot_delta") {
+			expect(delta.rev).toBe(3);
+			expect(delta.baseRev).toBe(1);
+			expect(delta.appended).toEqual([m1]);
+		}
+
+		// 3. 切换到同样为空消息的新会话 dsh-2：必须下发全量 snapshot，不再错发 snapshot_delta
+		conv1.messages.length = 0;
+		proto.emitSnapshotNow.call(host, true); // 回到空消息基线（dsh-1）
+		host.activeId = "dsh-2";
+		host.conv = conv2;
+		proto.emitSnapshotNow.call(host, false);
+		const afterSwitch = emitted[3];
+		expect(afterSwitch?.type).toBe("snapshot");
+		if (afterSwitch?.type === "snapshot") {
+			expect(afterSwitch.state.conversationId).toBe("dsh-2");
+		}
 	});
 });
 

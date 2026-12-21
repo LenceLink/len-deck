@@ -203,6 +203,13 @@ describe("chat-reducer", () => {
 		expect(omitted.state!.historyTotal).toBe(20);
 		expect(omitted.state!.historyGeneration).toBe("g1");
 
+		// 省略 historyTotal 且有新追加消息时，historyTotal 同步累加 appended 长度
+		const appendedMsg = { id: "m-new", role: "user", content: [{ type: "text", text: "hi" }] };
+		const omittedWithAppend = reducer(afterSnap, deltaAction(makeUi({ rev: 2 }), [appendedMsg]));
+		expect(omittedWithAppend.state!.historyStart).toBe(5);
+		expect(omittedWithAppend.state!.historyTotal).toBe(21);
+		expect(omittedWithAppend.state!.historyGeneration).toBe("g1");
+
 		const updated = reducer(
 			afterSnap,
 			deltaAction(makeUi({ rev: 2, historyStart: 2, historyTotal: 10, historyGeneration: "g2" })),

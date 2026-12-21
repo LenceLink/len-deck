@@ -51,7 +51,7 @@ export class SnapshotEmitter {
 
 	/**
 	 * 判定是否增量并推进内部状态，返回可直接发送的 `snapshot` / `snapshot_delta` 帧。
-	 * 无论最终走增量还是全量，都会把状态推进到本帧，保证下一帧的 baseRev 与会话 ID 正确。
+	 * 先调用外部回调完成帧构造，成功后再提交内部状态，避免回调抛错污染下一次 `baseRev`。
 	 */
 	buildFrame(opts: SnapshotFrameOptions): SnapshotFrame {
 		const baseRev = this.emittedRev;
@@ -65,12 +65,9 @@ export class SnapshotEmitter {
 			baseRev > 0 &&
 			this.emittedConvId === opts.conversationId &&
 			isAppendOnlyMessages(prev, opts.messages);
-		this.emittedMessages = opts.messages;
-		this.emittedConvId = opts.conversationId;
-		this.emittedRev = opts.rev;
-		if (opts.mutationSeq !== undefined) this.emittedMutationSeq = opts.mutationSeq;
+		let frame: SnapshotFrame;
 		if (incremental && prev !== null) {
-			return {
+			frame = {
 				type: "snapshot_delta",
 				conversationId: opts.conversationId,
 				rev: opts.rev,
@@ -78,13 +75,19 @@ export class SnapshotEmitter {
 				appended: opts.messages.slice(prev.length),
 				state: opts.buildLightState(true),
 			};
+		} else {
+			const engineChrome = opts.buildEngineChrome?.();
+			frame = {
+				type: "snapshot",
+				state: { ...opts.buildLightState(false), messages: opts.messages },
+				...(engineChrome ? { engineChrome } : {}),
+			};
 		}
-		const engineChrome = opts.buildEngineChrome?.();
-		return {
-			type: "snapshot",
-			state: { ...opts.buildLightState(false), messages: opts.messages },
-			...(engineChrome ? { engineChrome } : {}),
-		};
+		this.emittedMessages = opts.messages;
+		this.emittedConvId = opts.conversationId;
+		this.emittedRev = opts.rev;
+		if (opts.mutationSeq !== undefined) this.emittedMutationSeq = opts.mutationSeq;
+		return frame;
 	}
 
 	/** 清空已发射状态（如 Pi rollback 后强制下一帧全量）。 */
