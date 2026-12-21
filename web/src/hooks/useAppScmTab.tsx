@@ -1,8 +1,10 @@
-import { Suspense, useMemo } from "react";
+import { lazy, Suspense, useMemo } from "react";
 import type { ComponentProps } from "react";
-import { ScmPanel } from "../components/SCMPanel";
+import type { ScmPanel as ScmPanelComponent } from "../components/SCMPanel";
 
-type ScmPanelProps = ComponentProps<typeof ScmPanel>;
+const ScmPanel = lazy(() => import("../components/SCMPanel").then((m) => ({ default: m.ScmPanel })));
+
+type ScmPanelProps = ComponentProps<typeof ScmPanelComponent>;
 
 export interface AppScmTabParams {
 	chat: ScmPanelProps["chat"];

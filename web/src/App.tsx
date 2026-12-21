@@ -58,7 +58,6 @@ import { resolveQuestionQueue, mergeOwnedPending } from "./question-queue";
 import { presetText } from "./components/DshPresetBar";
 const BottomDock = lazy(() => import("./components/BottomDock").then((m) => ({ default: m.BottomDock })));
 const TerminalPanel = lazy(() => import("./components/TerminalPanel").then((m) => ({ default: m.TerminalPanel })));
-const ScmPanel = lazy(() => import("./components/SCMPanel").then((m) => ({ default: m.ScmPanel })));
 import type { BottomDockTab } from "./components/BottomDock";
 const NativeCliPanel = lazy(() => import("./components/NativeCliPanel").then((m) => ({ default: m.NativeCliPanel })));
 import "./native-cli.css";

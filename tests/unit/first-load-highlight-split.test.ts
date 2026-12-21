@@ -1,6 +1,16 @@
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import viteConfig from "../../web/vite.config";
 import { loadExtraHighlightLanguage, loadExtraHighlightLanguages, loadHighlighter } from "../../web/src/code-highlight";
+import {
+	getHighlightLanguages,
+	getHighlightPlugin,
+	loadHighlightPlugin,
+} from "../../web/src/markdown-highlight-loader";
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
 interface ChunkGroup {
 	name: string;
@@ -55,5 +65,29 @@ describe("扩展语言按需加载", () => {
 		expect(Object.keys(all)).toHaveLength(10);
 		expect(typeof all.dockerfile).toBe("function");
 		expect(typeof all.properties).toBe("function");
+	});
+});
+
+describe("Markdown 高亮与 SCM 懒加载防回流守卫", () => {
+	it("markdown-highlight-loader 禁止直接动态 import('lowlight')（防止拖入全量 192 种语言）", () => {
+		const src = readFileSync(join(ROOT, "web/src/markdown-highlight-loader.ts"), "utf8");
+		expect(src).not.toMatch(/import\(\s*["']lowlight["']\s*\)/);
+	});
+
+	it("loadHighlightPlugin 加载后合并 common 与扩展语言，且不含非 common 冷门语言", async () => {
+		await loadHighlightPlugin();
+		expect(typeof getHighlightPlugin()).toBe("function");
+		const langs = getHighlightLanguages() as Record<string, unknown> | undefined;
+		expect(langs).toBeTruthy();
+		expect(typeof langs?.typescript).toBe("function");
+		expect(typeof langs?.dockerfile).toBe("function");
+		expect(langs?.mathematica).toBeUndefined();
+		expect(langs?.abnf).toBeUndefined();
+	});
+
+	it("useAppScmTab 仅做类型引用并懒加载 SCMPanel，禁止静态值导入", () => {
+		const src = readFileSync(join(ROOT, "web/src/hooks/useAppScmTab.tsx"), "utf8");
+		expect(src).not.toMatch(/^\s*import\s+(?!type\b)[^;]*SCMPanel/m);
+		expect(src).toMatch(/lazy\(\(\)\s*=>\s*import\(["']\.\.\/components\/SCMPanel["']\)/);
 	});
 });

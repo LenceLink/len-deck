@@ -8,9 +8,13 @@ let mergedLanguages: HighlightLanguages;
 let pending: Promise<void> | undefined;
 const listeners = new Set<() => void>();
 
-/** rehype-highlight 模块动态导入入口（便于测试替换） */
+/** rehype-highlight 与 lowlight.common 动态导入入口（经具名静态桥接模块，便于测试替换且可 tree-shake 掉 lowlight.all） */
 export const highlightImport = {
-	load: () => import("rehype-highlight"),
+	load: () =>
+		import("./markdown-highlight-bundle").then((m) => ({
+			default: m.rehypeHighlight,
+			common: m.common,
+		})),
 };
 
 /** 已加载则返回插件实例，未加载返回 undefined */
@@ -35,16 +39,13 @@ export function subscribeHighlightPlugin(listener: () => void) {
 export function loadHighlightPlugin(): Promise<void> {
 	if (plugin) return Promise.resolve();
 	if (!pending) {
-		pending = Promise.all([
-			highlightImport.load(),
-			import("lowlight").catch(() => null),
-			loadExtraHighlightLanguages().catch(() => null),
-		]).then(
-			([module, lowlightMod, extraLangs]) => {
+		pending = Promise.all([highlightImport.load(), loadExtraHighlightLanguages().catch(() => null)]).then(
+			([module, extraLangs]) => {
 				plugin = module.default;
-				if (lowlightMod?.common && extraLangs) {
+				const commonLangs = "common" in module ? module.common : undefined;
+				if (commonLangs && extraLangs) {
 					// rehype-highlight 的 languages 选项会替换默认 common，这里合并二者避免丢失内置语言
-					mergedLanguages = { ...lowlightMod.common, ...extraLangs } as HighlightLanguages;
+					mergedLanguages = { ...commonLangs, ...extraLangs } as HighlightLanguages;
 				}
 				pending = undefined;
 				for (const listener of listeners) listener();
