@@ -383,7 +383,7 @@ export function scheduleAgyTurnFinalizeRefresh(
 }
 
 /**
- * 新建会话首轮收尾后异步拉取底层自动标题（首次为空时延迟 3s 补查一次）。
+ * 新建会话首轮收尾后异步拉取底层自动标题（首次为空时按 3s / 8s 两档退避补查，覆盖收尾后 11s）。
  * 调度与落盘挂在会话层而非 driver 实例，不受后台轮次 turnDriver.dispose() 影响，
  * 且固定按 turnCwd 写回原会话文件与标题索引，兼容跨会话与跨工作区切换。
  */
@@ -415,7 +415,9 @@ export function scheduleAgySessionTitleSync(
 		return;
 	}
 
-	const attempt = async (allowRetry: boolean): Promise<void> => {
+	const retryDelays = [3000, 8000];
+
+	const attempt = async (retryIndex: number): Promise<void> => {
 		if (host.disposed || conv.titleManual) {
 			agyAdapterLog.info("title_sync_skip", {
 				convId: conv.id,
@@ -480,18 +482,24 @@ export function scheduleAgySessionTitleSync(
 			}
 			return;
 		}
-		if (allowRetry) {
-			agyAdapterLog.info("title_sync_retry", { convId: conv.id, sid: sessionId, delayMs: 3000 });
+		const delayMs = retryDelays[retryIndex];
+		if (typeof delayMs === "number") {
+			agyAdapterLog.info("title_sync_retry", {
+				convId: conv.id,
+				sid: sessionId,
+				delayMs,
+				attempt: retryIndex + 1,
+			});
 			const timer = setTimeout(() => {
-				void attempt(false);
-			}, 3000);
+				void attempt(retryIndex + 1);
+			}, delayMs);
 			timer.unref?.();
 		} else {
 			agyAdapterLog.info("title_sync_empty", { convId: conv.id, sid: sessionId });
 		}
 	};
 
-	void attempt(true);
+	void attempt(0);
 }
 
 /** 为原生 agy 驱动绑定单流外部状态与副作用监听（后台任务/计划/审批/提问/旁观兜底） */

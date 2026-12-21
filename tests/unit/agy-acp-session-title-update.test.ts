@@ -147,7 +147,7 @@ describe("ACP session_info_update 异步标题回写", () => {
 		await session.dispose();
 	});
 
-	it("首轮后台结束（!isFg）且 turnDriver 同步 dispose 后，3s 补查仍能回写 summary 标题", async () => {
+	it("首轮后台结束（!isFg）且 turnDriver 同步 dispose 后，3s/8s 两档补查仍能回写 summary 标题", async () => {
 		vi.useFakeTimers();
 		try {
 			const dataDir = mkdtempSync(join(tmpdir(), "len-title-bg-"));
@@ -157,7 +157,11 @@ describe("ACP session_info_update 异步标题回写", () => {
 			const stateStore = new ClientStateStore(join(dataDir, "client-state.json"));
 
 			let disposed = false;
-			const fetchSessionTitle = vi.fn().mockResolvedValueOnce(null).mockResolvedValueOnce("后台首轮自动标题");
+			const fetchSessionTitle = vi
+				.fn()
+				.mockResolvedValueOnce(null)
+				.mockResolvedValueOnce(null)
+				.mockResolvedValueOnce("后台首轮自动标题");
 			const bgDriver = new MockAgentDriver(cwd);
 			(bgDriver as unknown as { fetchSessionTitle: (sid: string) => Promise<string | null> }).fetchSessionTitle =
 				fetchSessionTitle;
@@ -230,6 +234,11 @@ describe("ACP session_info_update 异步标题回写", () => {
 			await vi.advanceTimersByTimeAsync(3000);
 			await Promise.resolve();
 			expect(fetchSessionTitle).toHaveBeenCalledTimes(2);
+			expect(conv.title).toBe("临时首句");
+
+			await vi.advanceTimersByTimeAsync(8000);
+			await Promise.resolve();
+			expect(fetchSessionTitle).toHaveBeenCalledTimes(3);
 			expect(conv.title).toBe("后台首轮自动标题");
 			expect(stateStore.getSessionTitle(cwd, conv.id)).toBe("后台首轮自动标题");
 
