@@ -1,7 +1,12 @@
-import { mkdtempSync, readFileSync, existsSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, existsSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+	clearSourceMapCacheForTest,
+	getSourceMapCacheSizeForTest,
+	mapGeneratedLineToSource,
+} from "../../server/log-source-map.js";
 import {
 	createLogger,
 	flushLogger,
@@ -230,5 +235,68 @@ describe("server/logger", () => {
 
 		expect(records[4]).toMatchObject({ event: "outside_context" });
 		expect(records[4].convId).toBeUndefined();
+	});
+
+	it("auto-records caller source file and line number for structured logs and console captures", async () => {
+		const dataDir = makeTempDir();
+		initLogger({ dataDir, level: "info", console: false, file: true });
+
+		const uninstall = installConsoleCapture();
+		try {
+			const log = createLogger("caller-check");
+			log.info("structured_here");
+			console.warn("[caller-check] console_here");
+			await flushLogger();
+		} finally {
+			uninstall();
+		}
+
+		const records = readFileSync(getLogFilePath(), "utf8")
+			.trim()
+			.split("\n")
+			.map((line) => JSON.parse(line));
+		expect(records).toHaveLength(2);
+		expect(records[0].src).toMatch(/^tests\/unit\/server-logger\.test\.ts:\d+$/);
+		expect(records[1].src).toMatch(/^tests\/unit\/server-logger\.test\.ts:\d+$/);
+		// console.warn 紧跟在 log.info 的下一行
+		const line0 = Number(String(records[0].src).split(":").pop());
+		const line1 = Number(String(records[1].src).split(":").pop());
+		expect(line1).toBe(line0 + 1);
+	});
+
+	it("maps compiled .js lines back to .ts source lines via compact VLQ decoder with LRU cap", () => {
+		clearSourceMapCacheForTest();
+		const dir = makeTempDir();
+		const jsFile = join(dir, "demo.js");
+		const mapFile = `${jsFile}.map`;
+		writeFileSync(jsFile, "line1\nline2\nline3\n", "utf8");
+		// mappings:
+		// genLine 1 -> origLine 10 (0-based 9 = 'S')
+		// genLine 2 -> origLine 25 (+15 = 'e')
+		// genLine 3 -> empty (回溯至 genLine 2 -> origLine 25)
+		writeFileSync(
+			mapFile,
+			JSON.stringify({
+				version: 3,
+				file: "demo.js",
+				sources: ["demo.ts"],
+				names: [],
+				// segment 顺序：genCol, srcIdx, origLineDelta, origColDelta
+				mappings: "AASA;AAeA;",
+			}),
+			"utf8",
+		);
+
+		expect(mapGeneratedLineToSource(jsFile, 1)).toBe(`${join(dir, "demo.ts")}:10`);
+		expect(mapGeneratedLineToSource(jsFile, 2)).toBe(`${join(dir, "demo.ts")}:25`);
+		expect(mapGeneratedLineToSource(jsFile, 3)).toBe(`${join(dir, "demo.ts")}:25`);
+		expect(getSourceMapCacheSizeForTest()).toBe(1);
+
+		// 验证超过 64 个文件时 LRU 生效，不无限增长
+		for (let i = 0; i < 80; i++) {
+			mapGeneratedLineToSource(join(dir, `missing-${i}.js`), 1);
+		}
+		expect(getSourceMapCacheSizeForTest()).toBeLessThanOrEqual(64);
+		clearSourceMapCacheForTest();
 	});
 });

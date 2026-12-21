@@ -10,6 +10,7 @@ import { appendFile, mkdir, rename, stat, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { format } from "node:util";
 import { resolveDataDir } from "./data-dir.js";
+import { resolveCallerLocation } from "./log-source-map.js";
 
 export type LogLevel = "debug" | "info" | "warn" | "error" | "silent";
 
@@ -125,7 +126,7 @@ function buildState(config?: LoggerConfig): ActiveLoggerState {
 
 let activeState: ActiveLoggerState | null = null;
 const logContextStore = new AsyncLocalStorage<LogFields>();
-const RESERVED_CONSOLE_KEYS = new Set(["ts", "level", "scope", "event", "msg"]);
+const RESERVED_CONSOLE_KEYS = new Set(["ts", "level", "scope", "event", "msg", "src"]);
 
 /**
  * 在当前异步调用链中绑定日志关键参数（如 convId/sid/engine/clientId）。
@@ -300,8 +301,16 @@ function emit(
 
 	const ts = new Date().toISOString();
 	const ctxFields = logContextStore.getStore();
+	const callerSrc = fields && typeof fields.src === "string" && fields.src ? undefined : resolveCallerLocation();
 	const mergedFields: LogFields | undefined =
-		ctxFields || baseFields || fields ? { ...ctxFields, ...baseFields, ...fields } : undefined;
+		ctxFields || baseFields || fields || callerSrc
+			? {
+					...ctxFields,
+					...baseFields,
+					...fields,
+					...(callerSrc ? { src: callerSrc } : {}),
+				}
+			: undefined;
 	const cleanFields = sanitizeFields(mergedFields);
 
 	if (state.consoleEnabled) {
@@ -367,6 +376,7 @@ function captureConsoleArgs(level: "info" | "warn" | "error", args: unknown[]): 
 	for (const [k, v] of Object.entries(ctxFields)) {
 		if (!RESERVED_CONSOLE_KEYS.has(k)) safeCtx[k] = v;
 	}
+	const src = resolveCallerLocation();
 
 	const record = {
 		ts: new Date().toISOString(),
@@ -374,6 +384,7 @@ function captureConsoleArgs(level: "info" | "warn" | "error", args: unknown[]): 
 		scope,
 		event: "console",
 		...safeCtx,
+		...(src ? { src } : {}),
 		msg,
 	};
 	enqueueWrite(state, `${JSON.stringify(record)}\n`);
