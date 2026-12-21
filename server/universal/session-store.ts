@@ -1075,6 +1075,19 @@ export class UniversalSessionStore {
 		});
 	}
 
+	/** 将快照原子写入磁盘并刷新文件缓存，供 enqueueWrite 与 updateConversation 复用 */
+	protected async persistSnapshot(file: string, snapshot: UniversalConversation): Promise<void> {
+		await writeJsonAtomic(file, snapshot);
+		try {
+			const st = statSync(file);
+			this.cachePut(file, { mtimeMs: st.mtimeMs, size: st.size, conv: snapshot });
+			this.invalidateGlobalDriverSessionIdsCache();
+		} catch {
+			this.cacheDelete(file);
+			this.invalidateGlobalDriverSessionIdsCache();
+		}
+	}
+
 	private enqueueWrite(file: string, data: UniversalConversation): Promise<void> {
 		// 入队瞬间冻结 messages 浅拷贝，避免异步落盘期间外部原地 push 污染写后缓存；同时剥离仅内存态字段
 		const clean = withoutExternalWorking(data);
@@ -1086,15 +1099,7 @@ export class UniversalSessionStore {
 		const next = previous
 			.catch(() => {})
 			.then(async () => {
-				await writeJsonAtomic(file, snapshot);
-				try {
-					const st = statSync(file);
-					this.cachePut(file, { mtimeMs: st.mtimeMs, size: st.size, conv: snapshot });
-					this.invalidateGlobalDriverSessionIdsCache();
-				} catch {
-					this.cacheDelete(file);
-					this.invalidateGlobalDriverSessionIdsCache();
-				}
+				await this.persistSnapshot(file, snapshot);
 			})
 			.catch((err) => {
 				this.cacheDelete(file);
@@ -1361,27 +1366,63 @@ export class UniversalSessionStore {
 		}
 	}
 
+	/**
+	 * 在同文件串行写链上原子执行「异步读取最新快照 → 原地修改 → 原子写回并更新缓存」，
+	 * 消除 flushWrites 后单独 await 读取再写入之间的丢更新窗口。
+	 */
+	private updateConversation(
+		cwd: string,
+		convId: string,
+		mutator: (conv: UniversalConversation) => void,
+	): Promise<void> {
+		const file = this.convPath(cwd, convId);
+		const previous = this.writeChains.get(file) ?? Promise.resolve();
+		const next = previous
+			.catch(() => {})
+			.then(async () => {
+				const conv = await this.loadConversationAsync(cwd, convId);
+				if (!conv) return;
+				const updated: UniversalConversation = {
+					...withoutExternalWorking(conv),
+					cwd: conv.cwd || cwd,
+					engine: conv.engine || this.engine,
+					messages: conv.messages.slice(),
+				};
+				mutator(updated);
+				this.cacheDelete(file);
+				this.invalidateGlobalDriverSessionIdsCache();
+				await this.persistSnapshot(file, updated);
+			})
+			.catch((err) => {
+				this.cacheDelete(file);
+				this.invalidateGlobalDriverSessionIdsCache();
+				storeLog.error("store.conversation.update_failed", {
+					file,
+					convId,
+					error: err instanceof Error ? err.message : String(err),
+				});
+				throw err;
+			});
+		const tail = next.catch(() => {});
+		this.writeChains.set(file, tail);
+		void tail.then(() => {
+			if (this.writeChains.get(file) === tail) this.writeChains.delete(file);
+		});
+		return next;
+	}
+
 	async renameConversation(cwd: string, convId: string, title: string): Promise<void> {
-		// 先等排队写入落盘，否则「读旧快照 + 改标题」会把带消息的新版本盖回去。
-		await this.flushWrites(this.convPath(cwd, convId));
-		// 异步入口内改走异步读取，避免阻塞事件循环；flushWrites 已保证读到已落盘的最新快照
-		const conv = await this.loadConversationAsync(cwd, convId);
-		if (conv) {
+		await this.updateConversation(cwd, convId, (conv) => {
 			conv.title = title;
 			conv.titleManual = true;
 			conv.updatedAt = Date.now();
-			await this.saveConversation(cwd, conv);
-		}
+		});
 	}
 
 	async pinConversation(cwd: string, convId: string, pinned: boolean): Promise<void> {
-		await this.flushWrites(this.convPath(cwd, convId));
-		// 异步入口内改走异步读取，避免阻塞事件循环；flushWrites 已保证读到已落盘的最新快照
-		const conv = await this.loadConversationAsync(cwd, convId);
-		if (conv) {
+		await this.updateConversation(cwd, convId, (conv) => {
 			conv.pinned = pinned;
 			conv.updatedAt = Date.now();
-			await this.saveConversation(cwd, conv);
-		}
+		});
 	}
 }

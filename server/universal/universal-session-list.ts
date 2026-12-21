@@ -151,9 +151,10 @@ export async function sessionConversationsAsync(
 	host: UniversalSessionListHost,
 	targetCwd: string,
 ): Promise<{ list: UniversalConversation[]; activeConvUpdated: boolean }> {
+	const diskConvs = await listConversationSummariesForHost(host.store, targetCwd);
+	// 在磁盘异步扫描完成后再读取内存会话快照，避免 await 期间会话替换或删除导致的旧引用回写
 	const isCurrentCwd = normalizePathKey(targetCwd) === normalizePathKey(host.cwd);
 	const memoryConvs = isCurrentCwd ? Array.from(host.conversations.values()) : [];
-	const diskConvs = await listConversationSummariesForHost(host.store, targetCwd);
 	const convMap = new Map<string, UniversalConversation>();
 	for (const c of diskConvs) {
 		convMap.set(c.id, c);
@@ -171,8 +172,13 @@ export async function sessionConversationsAsync(
 			if (full) {
 				// 跨 await 后二次校验内存态：若期间已被删、开始流式或已有更新快照，则不覆盖内存会话
 				const latestMem = host.conversations.get(c.id);
-				if (!latestMem || host.isConvStreamingLocal(c.id) || latestMem.updatedAt > full.updatedAt) {
-					if (latestMem) convMap.set(c.id, latestMem);
+				if (!latestMem) {
+					// 期间已被删除：同步从返回列表移除磁盘摘要，防止幽灵条目残留
+					convMap.delete(c.id);
+					continue;
+				}
+				if (host.isConvStreamingLocal(c.id) || latestMem.updatedAt > full.updatedAt) {
+					convMap.set(c.id, latestMem);
 					continue;
 				}
 				if (latestMem.turnTiming && !full.turnTiming && full.messages.length === latestMem.messages.length) {

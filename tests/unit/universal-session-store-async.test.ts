@@ -418,9 +418,11 @@ describe("UniversalSessionStore 异步只读热路径", () => {
 		await expect(store.pinConversation(cwd, "uconv-missing", true)).resolves.toBeUndefined();
 
 		// 写失败边界：错误必须向上抛出，不得吞掉
-		const saveSpy = vi.spyOn(store, "saveConversation").mockRejectedValueOnce(new Error("write failed"));
+		const persistSpy = vi
+			.spyOn(store as unknown as { persistSnapshot: (...args: unknown[]) => Promise<void> }, "persistSnapshot")
+			.mockRejectedValueOnce(new Error("write failed"));
 		await expect(store.renameConversation(cwd, "uconv-rename-store", "失败标题")).rejects.toThrow("write failed");
-		saveSpy.mockRestore();
+		persistSpy.mockRestore();
 	});
 });
 

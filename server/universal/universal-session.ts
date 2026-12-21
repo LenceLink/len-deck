@@ -348,6 +348,8 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 	private emittedConvId: string | null = null;
 	private convMutationSeq = 0;
 	private emittedMutationSeq = 0;
+	/** switchConversation 并发序号保护：跨 await 后若已有更新的切换请求则放弃旧落地 */
+	private switchSeq = 0;
 
 	/** 标记已发消息存在原地修改（非末尾追加），下次 flushSnapshot 需强制全量 */
 	markMessagesMutated(schedule = false): void {
@@ -3217,12 +3219,14 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 
 	async switchConversation(id: string): Promise<void> {
 		assertEngineWorkspaceSupported(this.sandboxes, this.cwd, this.engine);
+		const mySeq = ++this.switchSeq;
 		// 切换会话前立即取消旧会话尚未发出的防抖快照，避免旧会话在途增量或全量包抢占通道
 		this.snapshotScheduler.cancel();
 		let conv = this.conversations.get(id);
 		if (!(this.turnConvId === id && this.isStreaming)) {
 			// 单会话切换直接按 id 加载，不再先全目录扫 listConversations；原生 agy-* 会在下方 syncAgyWakeupForConv 精准同步
 			const fresh = await this.store.loadConversationAsync(this.cwd, id);
+			if (this.disposed || mySeq !== this.switchSeq) return;
 			// 跨 await 后重新读取内存态：若期间已进入流式或内存已有更新快照，不用磁盘旧副本覆盖
 			const latestConv = this.conversations.get(id) ?? conv;
 			if (
@@ -3242,6 +3246,7 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 		}
 		if (!conv) {
 			const loaded = await this.store.loadConversationAsync(this.cwd, id);
+			if (this.disposed || mySeq !== this.switchSeq) return;
 			const latestConv = this.conversations.get(id);
 			if (latestConv) {
 				// 跨 await 后若内存已装入该会话，优先保留内存最新版本
@@ -3253,6 +3258,7 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 		}
 		if (!conv && typeof this.stateStore?.getRecentProjects === "function") {
 			const projects = await this.stateStore.getRecentProjects(this.clientId);
+			if (this.disposed || mySeq !== this.switchSeq) return;
 			const candidateProjects: string[] = [];
 			for (const proj of projects) {
 				const p = typeof proj === "string" ? proj : proj?.path;
@@ -3262,8 +3268,10 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 			// 第一遍：O(1) 按文件直接探测目标会话，避免把无关项目全目录 listConversations 扫一遍
 			for (const p of candidateProjects) {
 				const found = await this.store.loadConversationAsync(p, id);
+				if (this.disposed || mySeq !== this.switchSeq) return;
 				if (found) {
 					await this.setCwd(p, { targetConv: found, deferSnapshot: true });
+					if (this.disposed || mySeq !== this.switchSeq) return;
 					conv = this.conversations.get(id) ?? found;
 					this.conversations.set(conv.id, conv);
 					break;
@@ -3274,6 +3282,7 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 				const hit = this.driverHooks.findMirrorConversation(id, this.cwd, this.store);
 				if (hit) {
 					await this.setCwd(hit.ws, { targetConv: hit.conv, deferSnapshot: true });
+					if (this.disposed || mySeq !== this.switchSeq) return;
 					conv = this.conversations.get(id) ?? hit.conv;
 					this.conversations.set(conv.id, conv);
 				}
@@ -3282,9 +3291,12 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 			if (!conv) {
 				for (const p of candidateProjects) {
 					await this.store.listConversationSummariesAsync(p);
+					if (this.disposed || mySeq !== this.switchSeq) return;
 					const found = await this.store.loadConversationAsync(p, id);
+					if (this.disposed || mySeq !== this.switchSeq) return;
 					if (found) {
 						await this.setCwd(p, { targetConv: found, deferSnapshot: true });
+						if (this.disposed || mySeq !== this.switchSeq) return;
 						conv = this.conversations.get(id) ?? found;
 						this.conversations.set(conv.id, conv);
 						break;
@@ -3296,6 +3308,7 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 			const hit = this.driverHooks.findMirrorConversation(id, this.cwd, this.store);
 			if (hit) {
 				await this.setCwd(hit.ws, { targetConv: hit.conv, deferSnapshot: true });
+				if (this.disposed || mySeq !== this.switchSeq) return;
 				conv = this.conversations.get(id) ?? hit.conv;
 				this.conversations.set(conv.id, conv);
 			}

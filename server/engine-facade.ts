@@ -272,10 +272,13 @@ export function createEngineFacade(runtime: EngineRuntime): EngineService {
 		 * 直接退回请求方自己的会话。
 		 */
 		async dismissConversation(clientId, msg) {
-			const engine = ensureEngine(resolveClientEngine(clientId));
-			// 契约中的可选 `dismissConversation(clientId, msg)` 仅 pi 引擎实现（跨客户端 daemon 路由），
-			// 其他引擎的 `dismissConversation` 属于会话级本端语义，不走这里。
-			if (typeof engine.dismissConversation === "function") return engine.dismissConversation(clientId, msg);
+			const engineId = resolveClientEngine(clientId);
+			const engine = ensureEngine(engineId);
+			// 仅 pi 引擎实现了跨客户端 daemon 路由签名的 `dismissConversation(clientId, msg)`；
+			// dsh 等引擎的同名方法签名是会话级本端语义 `(id, withFinishedSubagents, force)`，不得误走此分支。
+			if (engineId === "pi" && typeof engine.dismissConversation === "function") {
+				return engine.dismissConversation(clientId, msg);
+			}
 			const cs = engine.get(clientId);
 			if (!cs?.dismissConversation) return false;
 			await cs.dismissConversation(msg.id, msg.withFinishedSubagents, msg.force);

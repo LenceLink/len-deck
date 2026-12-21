@@ -224,10 +224,24 @@ export function handleSessionLifecycleMessage(
 			});
 			return true;
 		case "rename_session":
-			void cs.renameSession(msg.path, msg.name);
+			void Promise.resolve(cs.renameSession(msg.path, msg.name)).catch((err) => {
+				send?.({
+					type: "notice",
+					level: "error",
+					text: `重命名会话失败：${(err as Error).message}`,
+					textEn: `Failed to rename session: ${(err as Error).message}`,
+				});
+			});
 			return true;
 		case "rename_conversation":
-			void cs.renameConversation(msg.id, msg.name);
+			void Promise.resolve(cs.renameConversation(msg.id, msg.name)).catch((err) => {
+				send?.({
+					type: "notice",
+					level: "error",
+					text: `重命名对话失败：${(err as Error).message}`,
+					textEn: `Failed to rename conversation: ${(err as Error).message}`,
+				});
+			});
 			return true;
 		case "dismiss_conversation":
 			// 关闭运行中会话会切换活动会话并可能销毁底层 session，纳入工作区命令队列串行。
@@ -254,10 +268,24 @@ export function handleSessionLifecycleMessage(
 			void cs.persistConversation?.(msg.id);
 			return true;
 		case "pin_conversation":
-			void cs.setConversationPinned?.(msg.id, msg.pinned);
+			void Promise.resolve(cs.setConversationPinned?.(msg.id, msg.pinned)).catch((err) => {
+				send?.({
+					type: "notice",
+					level: "error",
+					text: `置顶对话失败：${(err as Error).message}`,
+					textEn: `Failed to pin conversation: ${(err as Error).message}`,
+				});
+			});
 			return true;
 		case "pin_session":
-			void cs.pinSession?.(msg.path, msg.pinned);
+			void Promise.resolve(cs.pinSession?.(msg.path, msg.pinned)).catch((err) => {
+				send?.({
+					type: "notice",
+					level: "error",
+					text: `置顶会话失败：${(err as Error).message}`,
+					textEn: `Failed to pin session: ${(err as Error).message}`,
+				});
+			});
 			return true;
 		case "dismiss_finished_subagents":
 			void cs.dismissFinishedSubagents(msg.parentId);

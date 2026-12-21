@@ -50,7 +50,6 @@ let sourceTsHookInstalled = false;
  */
 function installSourceTsHook(): void {
 	if (sourceTsHookInstalled) return;
-	sourceTsHookInstalled = true;
 	const esbuild = nodeRequire("esbuild") as {
 		transformSync: (input: string, options: { loader: "ts"; format: "esm"; target: string }) => { code: string };
 	};
@@ -82,6 +81,8 @@ function installSourceTsHook(): void {
 			return nextLoad(url, context);
 		},
 	});
+	// 仅在 esbuild 与 registerHooks 均成功后置位，避免首次失败后掩盖真实报错
+	sourceTsHookInstalled = true;
 }
 
 /** 同步加载引擎模块：优先编译产物 .js，源码态回退 .ts；失败时携带模块名抛出。 */

@@ -8,9 +8,10 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { ClientStateStore } from "../../server/client-state.js";
 import { GlobalRunningRegistry } from "../../server/domains/running-registry.js";
+import { createEngineFacade } from "../../server/engine-facade.js";
 import { createEngineRuntime } from "../../server/engine-runtime.js";
 import { McpProjectRuntimeRegistry } from "../../server/mcp-project-runtime.js";
 
@@ -65,13 +66,16 @@ describe("引擎懒加载", () => {
 			runningRegistry: new GlobalRunningRegistry(),
 		});
 		const registries: McpProjectRuntimeRegistry[] = [];
+		// 记录调用前进程内已缓存的引擎模块路径，避免同一 Vitest worker 跨文件顺序依赖误报
+		const baselineLoaded = new Set(loadedEngineModulePaths());
+		const newlyLoaded = () => loadedEngineModulePaths().filter((path) => !baselineLoaded.has(path));
 		try {
 			// 只初始化 claude / agy：不得加载 pi / dsh 引擎模块
 			runtime.ensureEngine("claude");
 			runtime.ensureEngine("agy");
 			expect(runtime.activeEngineEntries().map((entry) => entry.engine)).toEqual(["claude", "agy"]);
 			expect(runtime.getPiServiceInstance()).toBeNull();
-			expect(loadedEngineModulePaths()).toEqual([]);
+			expect(newlyLoaded()).toEqual([]);
 
 			// 记录待注入的 MCP 运行时本身不得触发 pi 模块加载
 			const firstMcp = new McpProjectRuntimeRegistry({
@@ -85,7 +89,7 @@ describe("引擎懒加载", () => {
 			registries.push(firstMcp);
 			runtime.setMcpProjects(firstMcp);
 			expect(runtime.getPiServiceInstance()).toBeNull();
-			expect(loadedEngineModulePaths()).toEqual([]);
+			expect(newlyLoaded()).toEqual([]);
 
 			// 首次 ensureEngine("pi") 同步加载模块并注入启动期登记的 MCP 运行时
 			const piService = runtime.ensureEngine("pi");
@@ -124,5 +128,35 @@ describe("引擎懒加载", () => {
 			for (const registry of registries) await registry.dispose();
 			rmSync(tmp, { recursive: true, force: true });
 		}
+	});
+
+	it("engineFacade.dismissConversation 仅对 pi 走 daemon 路由，不误命中 dsh 同名会话级方法", async () => {
+		const piDaemonDismiss = vi.fn().mockResolvedValue(true);
+		const dshWrongServiceDismiss = vi.fn();
+		const dshSessionDismiss = vi.fn().mockResolvedValue(undefined);
+		const engines: Record<string, any> = {
+			pi: { dismissConversation: piDaemonDismiss },
+			dsh: {
+				// 模拟 DshAgentService.dismissConversation(id, withFinishedSubagents, force)
+				dismissConversation: dshWrongServiceDismiss,
+				get: () => ({ dismissConversation: dshSessionDismiss }),
+			},
+		};
+		const facade = createEngineFacade({
+			ensureEngine: (engine: string) => engines[engine],
+			activeEngines: () => Object.values(engines),
+			activeEngineEntries: () => [],
+			getPiServiceInstance: () => engines.pi,
+			resolveClientEngine: (clientId: string) => (clientId === "c-dsh" ? "dsh" : "pi"),
+			getEffectiveDefaultEngine: () => "pi",
+		} as any);
+
+		const msg = { type: "dismiss_conversation", id: "conv-1", withFinishedSubagents: true, force: false } as any;
+		expect(await facade.dismissConversation!("c-dsh", msg)).toBe(true);
+		expect(dshWrongServiceDismiss).not.toHaveBeenCalled();
+		expect(dshSessionDismiss).toHaveBeenCalledWith("conv-1", true, false);
+
+		expect(await facade.dismissConversation!("c-pi", msg)).toBe(true);
+		expect(piDaemonDismiss).toHaveBeenCalledWith("c-pi", msg);
 	});
 });
