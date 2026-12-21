@@ -2,6 +2,9 @@ import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { zstdDecompressSync } from "node:zlib";
 import { pick, type ServerLang } from "../i18n.js";
+import { createLogger } from "../logger.js";
+
+const log = createLogger("dsh-sessions");
 
 export interface SessionHeader {
 	id?: string;
@@ -156,7 +159,8 @@ export function readSessionLog(file: string): SessionLog {
 		let value: Record<string, unknown>;
 		try {
 			value = JSON.parse(line);
-		} catch {
+		} catch (err) {
+			log.debug("dsh.session_log_decode_error", { file, error: (err as Error).message });
 			continue;
 		}
 		if (!value || typeof value !== "object") continue;

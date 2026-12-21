@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { resolveAgyProxyEnv } from "../domains/billion-context-proxy.js";
 import { resolveEngineCliLaunch } from "../engine-cli.js";
 import { spawnChild } from "../spawn-child.js";
+import { createLogger } from "../logger.js";
 
 /** 单帧最大载荷上限（128MB），兼容长会话/多图全量快照首帧并防止畸形帧头触发 OOM */
 export const MAX_CONNECT_FRAME_BYTES = 128 * 1024 * 1024;
@@ -22,6 +23,8 @@ const SEND_MEDIA_MESSAGE_TIMEOUT_MS = 120_000;
 const CANCEL_INVOCATION_TIMEOUT_MS = 5_000;
 /** ConnectRPC 订阅者 ID 递增序列号，防同毫秒内双源建流碰撞 */
 let subscriberSeq = 0;
+
+const connectLog = createLogger("agy-connect");
 
 /** 对任意错误文本脱敏，防止服务端回显 csrfToken 泄露到日志 */
 function redactSecret(text: string, secret?: string): string {
@@ -440,7 +443,15 @@ async function readServerMetaFile(
 			mode: typeof parsed.mode === "string" ? parsed.mode : undefined,
 			source,
 		};
-	} catch {
+	} catch (error) {
+		const code = (error as NodeJS.ErrnoException)?.code;
+		if (code !== "ENOENT") {
+			connectLog.debug("connect.meta.read_failed", {
+				file: filePath,
+				source,
+				error: error instanceof Error ? error.message : String(error),
+			});
+		}
 		return null;
 	}
 }
@@ -466,7 +477,12 @@ export async function spawnAgyServerStart(timeoutMs = 10_000): Promise<void> {
 			() => {
 				if (settled) return;
 				settled = true;
-				void spawned.stop({ graceMs: 800, timeoutMs: 2_000 }).catch(() => {});
+				connectLog.warn("connect.start.timeout", { timeoutMs });
+				void spawned.stop({ graceMs: 800, timeoutMs: 2_000 }).catch((err) => {
+					connectLog.debug("connect.start.stop_failed", {
+						error: err instanceof Error ? err.message : String(err),
+					});
+				});
 				rejectPromise(new Error("agy server start timed out"));
 			},
 			Math.max(1_000, timeoutMs),
@@ -483,7 +499,11 @@ export async function spawnAgyServerStart(timeoutMs = 10_000): Promise<void> {
 			settled = true;
 			clearTimeout(timer);
 			if (code === 0) resolvePromise();
-			else rejectPromise(new Error(`agy server start exited with code ${code}${stderr ? `: ${stderr.trim()}` : ""}`));
+			else {
+				const stderrTail = stderr.trim().slice(-500);
+				connectLog.warn("connect.start.exit_nonzero", { exitCode: code, stderrTail });
+				rejectPromise(new Error(`agy server start exited with code ${code}${stderr ? `: ${stderr.trim()}` : ""}`));
+			}
 		});
 	});
 }
@@ -557,6 +577,13 @@ export class AgyConnectClient {
 			if (this.cachedMeta && (this.cachedMeta.pid !== cliMeta.pid || this.cachedMeta.port !== cliMeta.port)) {
 				// 共享 server 重启换端口后清空旧模型配置缓存，避免沿用失效数据
 				this.modelConfigCache = null;
+				connectLog.info("connect.server.changed", {
+					routeKey: this.routeKey,
+					oldPid: this.cachedMeta.pid,
+					oldPort: this.cachedMeta.port,
+					newPid: cliMeta.pid,
+					newPort: cliMeta.port,
+				});
 			}
 			this.cachedMeta = cliMeta;
 			return cliMeta;
@@ -575,8 +602,15 @@ export class AgyConnectClient {
 						return ideMeta;
 					}
 				}
-			} catch {
+			} catch (error) {
 				// IDE daemon 目录不存在时静默忽略
+				const code = (error as NodeJS.ErrnoException)?.code;
+				if (code !== "ENOENT") {
+					connectLog.debug("connect.ide_discover.failed", {
+						dir: this.ideDaemonDir,
+						error: error instanceof Error ? error.message : String(error),
+					});
+				}
 			}
 		}
 		return null;
@@ -603,7 +637,17 @@ export class AgyConnectClient {
 				} catch (err) {
 					// 并发拉起时若另一进程已启动成功，允许下方轮询兜底识别
 					const afterErr = await this.discoverServer({ bypassCache: true });
-					if (afterErr) return afterErr;
+					if (afterErr) {
+						connectLog.info("connect.ensure_server.recovered_after_error", {
+							routeKey: this.routeKey,
+							pid: afterErr.pid,
+						});
+						return afterErr;
+					}
+					connectLog.warn("connect.ensure_server.start_failed", {
+						routeKey: this.routeKey,
+						error: redactSecret((err as Error).message, this.cachedMeta?.csrfToken ?? ""),
+					});
 					throw new AgyConnectError(
 						"ensureServer",
 						redactSecret((err as Error).message, this.cachedMeta?.csrfToken ?? ""),
@@ -622,6 +666,10 @@ export class AgyConnectClient {
 				}
 				const finalMeta = await this.discoverServer({ bypassCache: true });
 				if (finalMeta) return finalMeta;
+				connectLog.warn("connect.ensure_server.timeout", {
+					routeKey: this.routeKey,
+					startTimeoutMs: this.startTimeoutMs,
+				});
 				throw new AgyConnectError("ensureServer", "shared agy server metadata not ready before timeout");
 			})().finally(() => {
 				this.startingPromise = null;
@@ -686,8 +734,20 @@ export class AgyConnectClient {
 			});
 		} catch (err) {
 			// 调用方主动 abort 或请求自身超时不代表共享服务端失效，不应误清服务端与模型缓存
-			if (!options?.signal?.aborted && !timeoutSignal?.aborted) {
+			const callerAborted = Boolean(options?.signal?.aborted);
+			const timedOut = Boolean(timeoutSignal?.aborted);
+			if (!callerAborted && !timedOut) {
 				this.invalidateServerCache();
+			}
+			if (!callerAborted) {
+				connectLog.warn("connect.unary.request_failed", {
+					method,
+					routeKey: this.routeKey,
+					timedOut,
+					timeoutMs,
+					cacheInvalidated: !timedOut,
+					error: redactSecret((err as Error).message, meta.csrfToken),
+				});
 			}
 			throw new AgyConnectError(method, redactSecret((err as Error).message, meta.csrfToken));
 		}
@@ -714,6 +774,14 @@ export class AgyConnectClient {
 					}
 				}
 			} catch {}
+			connectLog.warn("connect.unary.http_error", {
+				method,
+				routeKey: this.routeKey,
+				status: res.status,
+				code,
+				detail: detail.slice(0, 240),
+				cacheInvalidated: res.status === 401 || res.status === 403,
+			});
 			throw new AgyConnectError(method, detail || `HTTP ${res.status}`, {
 				status: res.status,
 				code,
@@ -725,6 +793,7 @@ export class AgyConnectClient {
 			return JSON.parse(text) as TResp;
 		} catch {
 			// 不透传 V8 JSON.parse 原始响应片段，防止服务端回显 csrfToken 泄漏
+			connectLog.warn("connect.unary.invalid_json", { method, routeKey: this.routeKey, length: text.length });
 			throw new AgyConnectError(method, "invalid JSON response");
 		}
 	}
@@ -1145,6 +1214,11 @@ export class AgyConnectClient {
 		} catch (err) {
 			if (options?.signal?.aborted) return;
 			this.invalidateServerCache();
+			connectLog.warn("connect.stream.request_failed", {
+				method,
+				routeKey: this.routeKey,
+				error: redactSecret((err as Error).message, meta.csrfToken),
+			});
 			throw new AgyConnectError(method, redactSecret((err as Error).message, meta.csrfToken));
 		}
 
@@ -1154,11 +1228,19 @@ export class AgyConnectClient {
 			}
 			const detail = await res.text().catch(() => "");
 			const safeDetail = detail ? redactSecret(detail, meta.csrfToken).slice(0, 240) : "";
+			connectLog.warn("connect.stream.http_error", {
+				method,
+				routeKey: this.routeKey,
+				status: res.status,
+				detail: safeDetail,
+				cacheInvalidated: res.status === 401 || res.status === 403,
+			});
 			throw new AgyConnectError(method, safeDetail || `HTTP ${res.status}`, {
 				status: res.status,
 			});
 		}
 		if (!res.body) {
+			connectLog.warn("connect.stream.empty_body", { method, routeKey: this.routeKey });
 			throw new AgyConnectError(method, "empty response body");
 		}
 
@@ -1186,6 +1268,7 @@ export class AgyConnectClient {
 						try {
 							endObj = JSON.parse(rawText) as { error?: { code?: string; message?: string } };
 						} catch {
+							connectLog.warn("connect.stream.malformed_end_frame", { method, routeKey: this.routeKey });
 							throw new AgyConnectError(method, "malformed end stream frame");
 						}
 						if (endObj?.error) {
@@ -1202,6 +1285,11 @@ export class AgyConnectClient {
 						parsed = JSON.parse(rawText) as T;
 					} catch {
 						// 忽略单帧解析异常，避免破坏整条流
+						connectLog.debug("connect.stream.frame_parse_skipped", {
+							method,
+							routeKey: this.routeKey,
+							payloadBytes: frame.payload.byteLength,
+						});
 						continue;
 					}
 					onFrame(parsed);
@@ -1209,16 +1297,38 @@ export class AgyConnectClient {
 			}
 		} catch (err) {
 			if (options?.signal?.aborted) return;
+			connectLog.warn("connect.stream.aborted", {
+				method,
+				routeKey: this.routeKey,
+				streamDone,
+				// 流内错误可能回显服务端响应文本，统一脱敏 csrfToken 后再落日志
+				error: redactSecret(err instanceof Error ? err.message : String(err), meta.csrfToken),
+			});
 			throw err;
 		} finally {
 			if (!streamDone) {
 				try {
-					void reader.cancel().catch(() => {});
-				} catch {}
+					void reader.cancel().catch((err) => {
+						connectLog.debug("connect.stream.cancel_failed", {
+							method,
+							error: redactSecret(err instanceof Error ? err.message : String(err), meta.csrfToken),
+						});
+					});
+				} catch (err) {
+					connectLog.debug("connect.stream.cancel_failed", {
+						method,
+						error: redactSecret(err instanceof Error ? err.message : String(err), meta.csrfToken),
+					});
+				}
 			}
 			try {
 				reader.releaseLock();
-			} catch {}
+			} catch (err) {
+				connectLog.debug("connect.stream.release_failed", {
+					method,
+					error: redactSecret(err instanceof Error ? err.message : String(err), meta.csrfToken),
+				});
+			}
 		}
 	}
 
@@ -1340,7 +1450,12 @@ export class AgyConnectClient {
 					for (const cb of [...watchers]) {
 						try {
 							cb(title);
-						} catch {}
+						} catch (err) {
+							connectLog.warn("connect.summary_stream.callback_failed", {
+								cascadeId: cid,
+								error: err instanceof Error ? err.message : String(err),
+							});
+						}
 					}
 				}
 				this.stopSummaryStreamIfIdle();
@@ -1360,8 +1475,18 @@ export class AgyConnectClient {
 				}
 				if (this.pendingTitleWatchers.size === 0) return;
 				const backoffMs = [1000, 3000, 8000][this.summaryStreamReconnectAttempts];
-				if (typeof backoffMs !== "number") return;
+				if (typeof backoffMs !== "number") {
+					connectLog.warn("connect.summary_stream.give_up", {
+						pending: this.pendingTitleWatchers.size,
+					});
+					return;
+				}
 				this.summaryStreamReconnectAttempts += 1;
+				connectLog.warn("connect.summary_stream.reconnect_scheduled", {
+					attempt: this.summaryStreamReconnectAttempts,
+					backoffMs,
+					pending: this.pendingTitleWatchers.size,
+				});
 				this.summaryStreamReconnectTimer = setTimeout(() => {
 					this.summaryStreamReconnectTimer = null;
 					this.ensureSummaryStream();

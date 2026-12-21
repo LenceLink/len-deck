@@ -11,6 +11,10 @@ import { mapSessionsConcurrent } from "../session-scan.js";
 import { resolveWorkspaceSessionDir } from "../remote-ssh-service.js";
 import type { NativeCliConfig, SessionSummary } from "../protocol.js";
 
+import { createLogger } from "../logger.js";
+
+const sessionLog = createLogger("sessions");
+
 export interface SessionFileCacheEntry {
 	mtime: number;
 	size: number;
@@ -130,6 +134,7 @@ export class PiSessionCatalog {
 		if (this.warnedCwdKeys.size > 500) this.warnedCwdKeys.clear();
 		this.warnedCwdKeys.add(cwdKey);
 		console.warn(`[sessions] 会话列表读取失败（cwd=${cwdKey}）`);
+		sessionLog.warn("session_list_load_failed", { cwdKey });
 	}
 
 	async loadInfos(opts: LoadPiSessionInfosOptions): Promise<LoadPiSessionInfosResult> {

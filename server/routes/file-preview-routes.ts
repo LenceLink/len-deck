@@ -6,6 +6,9 @@ import { findAttachment } from "../attachment-store.js";
 import { isAbsoluteWirePath, wireToAbs } from "../files-service.js";
 import { isOfficeFile, OFFICE_MAX_FILE_BYTES, unzipFiles } from "../office-parse.js";
 import { isRemoteWorkspaceUri, serveRemoteWorkspaceFile, type RemoteSshService } from "../remote-ssh-service.js";
+import { createLogger } from "../logger.js";
+
+const previewLog = createLogger("file-preview");
 
 export interface FilePreviewRouteDeps {
 	defaultCwd: string;
@@ -49,6 +52,10 @@ export function registerFilePreviewRoutes(app: Express, deps: FilePreviewRouteDe
 				else res.destroy(err);
 			});
 		} catch (err) {
+			previewLog.warn("attachment_preview_failed", {
+				hash: String(req.params.hash ?? "").slice(0, 128),
+				error: err instanceof Error ? err.message.slice(0, 500) : String(err).slice(0, 500),
+			});
 			res.status(500).end((err as Error).message);
 		}
 	});
@@ -165,6 +172,9 @@ export function registerFilePreviewRoutes(app: Express, deps: FilePreviewRouteDe
 			const lines = rawLines.slice(-maxLines);
 			res.json({ exists: true, lines, totalBytes: st.size, updatedAt: st.mtimeMs });
 		} catch (err) {
+			previewLog.warn("bg_task_log_failed", {
+				error: err instanceof Error ? err.message.slice(0, 500) : String(err).slice(0, 500),
+			});
 			res.status(500).json({ error: (err as Error).message });
 		}
 	});

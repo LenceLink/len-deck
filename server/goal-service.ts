@@ -26,6 +26,9 @@ import {
 	type MaterialRef,
 } from "./material.js";
 import type { WebUIContext } from "./webui-context.js";
+import { createLogger } from "./logger.js";
+
+const goalLog = createLogger("goal");
 
 /**
  * 目标记录：`GoalStatus`（快照 / 回显字段）+ 材料指针。
@@ -34,6 +37,7 @@ import type { WebUIContext } from "./webui-context.js";
  * 老目标没有该字段 ≡ `[]`（R9），且为空时**不写字段**，
  * 让无材料的快速照与今天逐字节一致（R10）。
  */
+
 export type GoalRecord = GoalStatus & { materials?: string[] };
 
 export interface GoalConversation {
@@ -1155,6 +1159,10 @@ export class GoalService {
 			refinedGoal = parsed.goal;
 			parsedSteps = parsed.steps;
 		} catch (err) {
+			goalLog.error("goal_survey_failed", {
+				conversationId: wizardConversationId,
+				error: err instanceof Error ? err.message.slice(0, 500) : String(err).slice(0, 500),
+			});
 			this.host.emit({
 				type: "notice",
 				level: "error",
@@ -1408,7 +1416,11 @@ export class GoalService {
 				display: true,
 				details: { type: "goal-wizard", ...details },
 			});
-		} catch {}
+		} catch (err) {
+			goalLog.warn("goal_wizard_card_failed", {
+				error: err instanceof Error ? err.message.slice(0, 500) : String(err).slice(0, 500),
+			});
+		}
 	}
 
 	private roleBridgeReady(): boolean {
@@ -1454,7 +1466,11 @@ export class GoalService {
 			} else {
 				await this.host.stopRoleAgent?.(conv.id);
 			}
-		} catch {
+		} catch (err) {
+			goalLog.warn("goal_preempt_main_run_failed", {
+				conversationId: conv.id,
+				error: err instanceof Error ? err.message.slice(0, 500) : String(err).slice(0, 500),
+			});
 		} finally {
 			conv.preemptingMainRun = false;
 		}

@@ -16,6 +16,9 @@ import {
 } from "../locales.js";
 import { resolvePluginClientFile, resolvePluginSharedFile, type PluginManager } from "../plugins.js";
 import { listThemes, readThemeCss, resolveThemeFile } from "../themes.js";
+import { createLogger } from "../logger.js";
+
+const assetsLog = createLogger("assets");
 
 export interface AssetsPluginsRouteDeps {
 	pkgRoot: string;
@@ -123,6 +126,10 @@ export function registerAssetsAndPluginsRoutes(app: Express, deps: AssetsPlugins
 			loadServerStrings(dataDir);
 			res.json({ ok: true, ...meta });
 		} catch (e) {
+			assetsLog.warn("locale_install_failed", {
+				code,
+				error: e instanceof Error ? e.message.slice(0, 500) : String(e).slice(0, 500),
+			});
 			res.status(502).json({ error: e instanceof Error ? e.message : String(e) });
 		}
 	});
@@ -315,6 +322,9 @@ export function registerWebDistRoutes(app: Express, deps: WebDistRouteDeps): voi
 			res.setHeader("Cache-Control", noStore ? "no-store" : "public, max-age=0");
 			res.sendFile(join(webDist, "index.html"), { dotfiles: "allow" }, (err) => {
 				if (err && !res.headersSent) {
+					assetsLog.warn("index_html_serve_failed", {
+						error: err.message.slice(0, 500),
+					});
 					res.status(503).send("正在更新 pi-web-ui，请稍后刷新…");
 				}
 			});

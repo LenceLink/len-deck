@@ -40,6 +40,9 @@ import {
 } from "./canvas-scheduler.js";
 
 import { CanvasRuntimeError, canvasErrorMessage, canvasRuntimeMessage } from "./canvas-runtime-messages.js";
+import { createLogger } from "../logger.js";
+
+const log = createLogger("canvas");
 
 export type CanvasEventBroadcaster = (msg: ServerMessage) => void;
 export type EngineServiceGetter = (engine: CanvasEngineId) => any;
@@ -87,6 +90,10 @@ export class CanvasOrchestrator {
 		this.runtimeWrites = this.runtimeWrites.then(() => saveCanvasRuntimeState(this.dataDir, graph));
 		this.runtimeWrites = this.runtimeWrites.catch((error: unknown) => {
 			console.error(`[canvas] 运行时状态写入失败（可从图重建）：${graph.id}`, error);
+			log.error("canvas.runtime_save_failed", {
+				graphId: graph.id,
+				error: error instanceof Error ? error.message : String(error),
+			});
 		});
 	}
 
@@ -190,7 +197,13 @@ export class CanvasOrchestrator {
 				const dir = pathJoin(this.dataDir, "canvas", "logs");
 				if (!fsExistsSync(dir)) fsMkdirSync(dir, { recursive: true });
 				writeFileSync(pathJoin(dir, `${graphId}__${nodeId}.json`), JSON.stringify(list.slice(-300)));
-			} catch {}
+			} catch (err) {
+				log.warn("canvas.log_persist_failed", {
+					graphId,
+					nodeId,
+					error: (err as Error).message,
+				});
+			}
 		}
 	}
 
@@ -304,6 +317,7 @@ export class CanvasOrchestrator {
 				this.stopAll(graph.id);
 				graph.status = "error";
 				graph.run.error = "Canvas run exceeded 30 minute deadline";
+				log.warn("canvas.run_deadline_exceeded", { graphId: graph.id, runId });
 				this.queueRuntimeSave(graph);
 				this.broadcastCanvasRuntime(graph);
 			},
@@ -852,6 +866,12 @@ export class CanvasOrchestrator {
 		} catch (err: unknown) {
 			if (!lifecycleCurrent() || controller.signal.aborted) return;
 			const msg = (err as Error).message || String(err);
+			log.error("canvas.node_failed", {
+				graphId: graph.id,
+				nodeId: node.id,
+				engine: node.engine,
+				error: msg,
+			});
 			node.status = "error";
 			node.error = msg;
 			node.errorMessage = canvasErrorMessage(err);
@@ -1207,6 +1227,11 @@ export class CanvasOrchestrator {
 			});
 		}
 		void this.handleDownstreamEdges(graph, node, decision).catch((error: unknown) => {
+			log.error("canvas.downstream_failed", {
+				graphId,
+				nodeId,
+				error: error instanceof Error ? error.message : String(error),
+			});
 			node.status = "error";
 			node.error = String(error);
 			node.errorMessage = canvasErrorMessage(error);
@@ -1262,6 +1287,7 @@ export class CanvasOrchestrator {
 			} catch (err: unknown) {
 				if (execution.abortController?.signal.aborted || this.activeExecutions.get(execKey) !== execution) return;
 				const errMsg = err instanceof Error ? err.message : String(err);
+				log.warn("canvas.steer_failed", { graphId, nodeId, error: errMsg });
 				this.appendLog(
 					graphId,
 					nodeId,

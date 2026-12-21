@@ -13,6 +13,7 @@ import { IMAGE_SNIFF_BYTES, imageMimeOfExt, isAudioFile, previewKind, sniffImage
 import type { FindOperations, LsOperations, ReadOperations, WriteOperations } from "@earendil-works/pi-coding-agent";
 import { openVersionedDoc, type VersionedDoc } from "./versioned-doc.js";
 import { resolveDataDir } from "./data-dir.js";
+import { createLogger } from "./logger.js";
 import type {
 	RemoteSshDirItem,
 	RemoteSshHostTrustOffer,
@@ -26,6 +27,8 @@ const IDLE_TIMEOUT_MS = 30 * 60 * 1000;
 const PROBE_TIMEOUT_MS = 25_000;
 
 export { shellQuotePosix } from "./shell-quote.js";
+
+const sshLog = createLogger("remote-ssh");
 
 export interface ParsedRemoteUri {
 	username: string;
@@ -474,6 +477,9 @@ export class RemoteSshService {
 			await primary.write(data);
 		} catch (error) {
 			console.error("[remote-ssh] 旧版 profiles 迁移到 global-hosts.json 失败:", error);
+			sshLog.error("ssh_profiles_migrate_failed", {
+				error: error instanceof Error ? error.message.slice(0, 500) : String(error).slice(0, 500),
+			});
 		}
 		return data;
 	}
@@ -910,6 +916,13 @@ export class RemoteSshService {
 			} catch (err) {
 				const anyErr = err as Error & { hostTrust?: RemoteSshHostTrustOffer };
 				const hostKey = (err as Error & { hostKey?: Buffer }).hostKey;
+				sshLog.warn("ssh_connect_failed", {
+					host: params.host,
+					port,
+					username: params.username,
+					hostTrustRequired: Boolean(anyErr.hostTrust),
+					error: err instanceof Error ? err.message.slice(0, 500) : String(err).slice(0, 500),
+				});
 				if (anyErr.hostTrust && Buffer.isBuffer(hostKey)) {
 					if (!this.pendingHostKeys) this.pendingHostKeys = new Map();
 					this.pendingHostKeys.set(`${anyErr.hostTrust.host.toLowerCase()}:${anyErr.hostTrust.port}`, {
@@ -934,6 +947,11 @@ export class RemoteSshService {
 				// 已经连上了就不能因为「配置没落盘」判失败，也绝不算保存成功：原因随回执回去。
 				profileSaveError = (error as Error).message || String(error);
 				console.error(`[remote-ssh] 已连接，但 profile 未保存：${profileSaveError}`);
+				sshLog.warn("ssh_profile_save_failed", {
+					host: hydrated.host,
+					port: hydrated.port ?? port,
+					error: profileSaveError.slice(0, 500),
+				});
 			}
 		}
 
@@ -975,6 +993,11 @@ done
 				...(profileSaveError ? { profileSaveError } : {}),
 			};
 		} catch (err) {
+			sshLog.warn("ssh_probe_exec_failed", {
+				connectionId: conn.id,
+				host: hydrated.host,
+				error: err instanceof Error ? err.message.slice(0, 500) : String(err).slice(0, 500),
+			});
 			return {
 				ok: false,
 				connectionId: conn.id,

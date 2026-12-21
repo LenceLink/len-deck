@@ -2,6 +2,9 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, rm } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { writeAtomic } from "../atomic-file.js";
+import { createLogger } from "../logger.js";
+
+const memoryLog = createLogger("bot-memory");
 
 /**
  * Bot 个人记忆（"独立记忆目录"）单源。
@@ -270,6 +273,7 @@ export function createBotMemory(options: BotMemoryOptions) {
 			raw = await readFile(indexPath, "utf8");
 		} catch (error) {
 			if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+			memoryLog.error("bot_memory_index_read_failed", { root, err: error });
 			throw error;
 		}
 		const entries: MemoryEntry[] = [];
@@ -277,8 +281,9 @@ export function createBotMemory(options: BotMemoryOptions) {
 			if (!line.trim()) continue;
 			try {
 				entries.push(normalizeLoaded(JSON.parse(line) as MemoryEntry));
-			} catch {
+			} catch (error) {
 				// 单行损坏不拖垮整个记忆：跳过并在下次 compact 时清掉。
+				memoryLog.warn("bot_memory_index_line_corrupt", { root, err: error });
 			}
 		}
 		return entries;
@@ -310,7 +315,9 @@ export function createBotMemory(options: BotMemoryOptions) {
 				.split("\n")
 				.filter(Boolean)
 				.map((line) => JSON.parse(line) as Record<string, unknown>);
-		} catch {
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "ENOENT")
+				memoryLog.warn("bot_memory_audit_read_failed", { root, err: error });
 			return [];
 		}
 	}
@@ -320,7 +327,10 @@ export function createBotMemory(options: BotMemoryOptions) {
 		let lines: string[] = [];
 		try {
 			lines = (await readFile(auditPath, "utf8")).split("\n").filter(Boolean);
-		} catch {}
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "ENOENT")
+				memoryLog.warn("bot_memory_audit_read_failed", { root, err: error });
+		}
 		lines.push(JSON.stringify({ at: now(), ...record }));
 		let body = `${lines.join("\n")}\n`;
 		if (Buffer.byteLength(body) > MEMORY_AUDIT_MAX_BYTES) {

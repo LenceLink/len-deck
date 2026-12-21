@@ -5,6 +5,7 @@ import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { writeJsonAtomic } from "../atomic-file.js";
 import { noteStorageIssue, openVersionedDoc, StorageBlockedError } from "../versioned-doc.js";
+import { createLogger } from "../logger.js";
 import type { Device, DeviceHubStore } from "./store.js";
 import { DEVICE_FILE_SYNC_LIMITS } from "./file-sync.js";
 import {
@@ -12,6 +13,8 @@ import {
 	validateChunkedManifest,
 	type ChunkedTransferManifest,
 } from "./transfer-stream.js";
+
+const transferLog = createLogger("device-transfers");
 
 export type TransferRelay = {
 	callDevice(
@@ -269,7 +272,10 @@ export async function installDeviceTransfers(options: Options) {
 		}
 	} catch (error) {
 		if (error instanceof StorageBlockedError) throw error;
-		if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw new Error("Transfer receipt storage unavailable");
+		if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+			transferLog.error("transfer_registry_load_failed", { file: path, err: error });
+			throw new Error("Transfer receipt storage unavailable");
+		}
 	}
 	const doc = openVersionedDoc<Receipt[]>({
 		file: path,
@@ -286,8 +292,14 @@ export async function installDeviceTransfers(options: Options) {
 		empty: () => [],
 	});
 	const loaded = doc.read();
-	if (doc.state === "foreign" || doc.state === "damaged")
+	if (doc.state === "foreign" || doc.state === "damaged") {
+		transferLog.error("transfer_registry_blocked", {
+			file: path,
+			state: doc.state,
+			reason: doc.blockedReason,
+		});
 		throw new StorageBlockedError(path, doc.state, "Transfer receipt storage unavailable");
+	}
 	receipts = loaded.filter((row: Receipt) => row.expiresAt > Date.now() || row.job?.stopUnconfirmed);
 	for (const row of receipts)
 		if (row.job && ["queued", "staging", "cancelling", "applying"].includes(row.job.status)) {
@@ -624,8 +636,15 @@ export async function installDeviceTransfers(options: Options) {
 				}
 				res.json({ ...transferSummary(result), transferId: receipt.id });
 			} catch (error) {
+				const status = controller.signal.aborted ? 504 : ((error as { status?: number }).status ?? 502);
+				if (status >= 500)
+					transferLog.warn("transfer_request_failed", {
+						action: typeof req.body?.action === "string" ? req.body.action : undefined,
+						roomId: typeof req.body?.roomId === "string" ? req.body.roomId : undefined,
+						status,
+						err: error,
+					});
 				if (!res.destroyed && !res.headersSent) {
-					const status = controller.signal.aborted ? 504 : ((error as { status?: number }).status ?? 502);
 					res.status(status).json({
 						error:
 							status === 502
@@ -815,7 +834,13 @@ export async function installDeviceTransfers(options: Options) {
 		)
 			fail(429, "Transfer capacity busy");
 		const controller = new AbortController();
-		const deadline = setTimeout(() => controller.abort(new Error("Transfer deadline exceeded")), 20 * 60 * 1000);
+		const deadline = setTimeout(
+			() => {
+				transferLog.warn("transfer_deadline_exceeded", { transferId: row.id });
+				controller.abort(new Error("Transfer deadline exceeded"));
+			},
+			20 * 60 * 1000,
+		);
 		deadline.unref();
 		const slot = {
 			controller,
@@ -899,8 +924,13 @@ export async function installDeviceTransfers(options: Options) {
 							typeof chunk.sha256 !== "string" ||
 							chunk.sha256 !== file.chunkHashes![i] ||
 							createHash("sha256").update(Buffer.from(chunk.data, "base64")).digest("hex") !== chunk.sha256
-						)
+						) {
+							transferLog.error("transfer_source_chunk_integrity_failed", {
+								transferId: row.id,
+								chunkIndex,
+							});
 							fail(502, "Invalid source chunk");
+						}
 						const progress = await rpc(
 							row,
 							"transfer_chunk",
@@ -941,6 +971,12 @@ export async function installDeviceTransfers(options: Options) {
 				});
 			} catch (error) {
 				slot.blocked = !!(error as { stopUnconfirmed?: boolean })?.stopUnconfirmed;
+				transferLog.error("transfer_schedule_failed", {
+					transferId: row.id,
+					roomId: row.roomId,
+					stopUnconfirmed: slot.blocked,
+					err: error,
+				});
 				await updateJob(row.id, (j) => {
 					if (slot.blocked) j.stopUnconfirmed = true;
 					if (j.status !== "cancelling" && j.status !== "cancelled") {
@@ -989,7 +1025,9 @@ export async function installDeviceTransfers(options: Options) {
 						transfers.find((t) => t.transferId === row.id)!,
 						transferSummary(status),
 					);
-				} catch {}
+				} catch (error) {
+					transferLog.debug("transfer_status_probe_failed", { transferId: row.id, err: error });
+				}
 			}
 			res.json({ transfers });
 		} catch (error) {
@@ -1079,6 +1117,14 @@ export async function installDeviceTransfers(options: Options) {
 			schedule(row, reserved);
 			res.status(202).json(view(row));
 		} catch (error) {
+			const status = (error as { status?: number }).status ?? 500;
+			if (status >= 500)
+				transferLog.error("transfer_start_failed", {
+					transferId: row?.id,
+					roomId: row?.roomId,
+					status,
+					err: error,
+				});
 			if (reserved && row) {
 				releaseSlot(row.id);
 				await updateJob(row.id, (j) => {

@@ -21,6 +21,7 @@ import {
 } from "../engine-probe.js";
 import type { MultiEngineBroker } from "../multi-engine.js";
 import type { PluginManager } from "../plugins.js";
+import { createLogger } from "../logger.js";
 
 /** update_engine / uninstall_engine 共用的引擎展示名（原来两处各抄一份）。 */
 const ENGINE_DISPLAY_NAMES: Record<string, { zh: string; en: string }> = {
@@ -39,6 +40,8 @@ function resolveEngineDisplayName(engineId: string): { zh: string; en: string } 
 	if (catalogName) return { zh: catalogName, en: catalogName };
 	return { zh: engineId.toUpperCase(), en: engineId.toUpperCase() };
 }
+
+const engineLog = createLogger("ws-engine");
 
 export interface WsEngineRoutesDeps {
 	/** 当前连接是否已握手拿到 clientId。 */
@@ -125,6 +128,12 @@ export function createWsEngineRoutes(deps: WsEngineRoutesDeps): WsEngineRoutes {
 				});
 			} catch (err) {
 				const message = err instanceof Error ? err.message : String(err);
+				engineLog.error("engine_switch_failed", {
+					clientId,
+					fromEngine: prevEngine,
+					toEngine: targetEngine,
+					error: message.slice(0, 500),
+				});
 				send({
 					type: "notice",
 					level: "error",
@@ -382,6 +391,12 @@ export function createWsEngineRoutes(deps: WsEngineRoutesDeps): WsEngineRoutes {
 				}
 			})
 			.catch((err: unknown) => {
+				engineLog.error("engine_attach_failed", {
+					clientId: cid,
+					fromEngine: prevEngine,
+					toEngine: targetEngine,
+					error: err instanceof Error ? err.message.slice(0, 500) : String(err).slice(0, 500),
+				});
 				setClientEngine(cid, prevEngine);
 				const rollbackGen = deps.nextAttachGen();
 				ensureEngine(prevEngine)
@@ -395,7 +410,13 @@ export function createWsEngineRoutes(deps: WsEngineRoutesDeps): WsEngineRoutes {
 						deps.setAttachDone(true);
 						for (const m of deps.drainPending()) deps.dispatch(m);
 					})
-					.catch(() => {
+					.catch((rollbackErr) => {
+						engineLog.warn("engine_switch_rollback_failed", {
+							clientId: cid,
+							prevEngine,
+							error:
+								rollbackErr instanceof Error ? rollbackErr.message.slice(0, 500) : String(rollbackErr).slice(0, 500),
+						});
 						deps.setAttachDone(true);
 					});
 				send({
@@ -467,6 +488,10 @@ export function createWsEngineRoutes(deps: WsEngineRoutesDeps): WsEngineRoutes {
 			});
 		} else {
 			const detail = res.error || (res.output ? res.output.slice(-200) : "");
+			engineLog.warn("engine_update_failed", {
+				engine: targetEngine,
+				error: detail.slice(0, 500),
+			});
 			send({
 				type: "notice",
 				level: "error",
@@ -551,6 +576,10 @@ export function createWsEngineRoutes(deps: WsEngineRoutesDeps): WsEngineRoutes {
 			});
 		} else {
 			const detail = res.error || (res.output ? res.output.slice(-200) : "");
+			engineLog.warn("engine_uninstall_failed", {
+				engine: targetEngine,
+				error: detail.slice(0, 500),
+			});
 			send({
 				type: "notice",
 				level: "error",

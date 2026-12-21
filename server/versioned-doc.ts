@@ -21,6 +21,9 @@
 import { readFileSync, renameSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import { readFileRetry, writeJsonAtomic } from "./atomic-file.js";
+import { createLogger } from "./logger.js";
+
+const storageLog = createLogger("storage");
 
 /** 同文件异步写串行链：按规范化绝对路径串行化 `write()`，避免并发判态+落盘乱序覆盖或竞态污染 issue。 */
 const fileWriteChains = new Map<string, Promise<void>>();
@@ -54,6 +57,13 @@ function rememberIssue(issue: StorageIssue): void {
 		issues.delete(oldest.value);
 	}
 	console.error(`[storage] ${issue.label} ${issue.file}：${issue.reason}`);
+	storageLog.warn("storage_issue", {
+		label: issue.label,
+		file: issue.file,
+		state: issue.state,
+		reason: issue.reason,
+		...(issue.foundVersion === undefined ? {} : { foundVersion: issue.foundVersion }),
+	});
 }
 
 /**
@@ -188,6 +198,12 @@ export function openVersionedDoc<T>(options: VersionedDocOptions<T>): VersionedD
 			return;
 		}
 		console.error(`[storage] ${options.label} ${options.file} ${reason}，已改名留存到 ${moved}，本次按空库启动`);
+		storageLog.warn("storage_quarantined", {
+			label: options.label,
+			file: options.file,
+			reason,
+			movedTo: moved,
+		});
 		state = "absent";
 		forgetStorageIssue(options.file);
 	};
@@ -287,6 +303,13 @@ export function openVersionedDoc<T>(options: VersionedDocOptions<T>): VersionedD
 					await inspectAsync();
 					if (state === "foreign" || state === "damaged") {
 						rejectedWrites += 1;
+						storageLog.warn("storage_write_rejected", {
+							label: options.label,
+							file: options.file,
+							state,
+							reason: blockedReason,
+							rejectedWrites,
+						});
 						throw new StorageBlockedError(options.file, state, blockedReason);
 					}
 					const writeOpts =

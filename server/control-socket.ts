@@ -3,6 +3,7 @@ import { chmodSync, existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { ControlService } from "./contracts/agent-contracts.js";
 import type { UiServiceInfo } from "./protocol.js";
+import { createLogger } from "./logger.js";
 
 const CONTROL_PROBE_TIMEOUT_MS = 300;
 
@@ -24,6 +25,8 @@ function probeControlPath(path: string): Promise<string | null> {
 }
 
 const CONTROL_IDLE_TIMEOUT_MS = 5_000;
+
+const controlLog = createLogger("control");
 
 export function controlPath(dataDir: string, port: number): string {
 	return process.platform === "win32" ? `\\\\.\\pipe\\pi-web-ui-${port}` : join(dataDir, "pi-web-ui.sock");
@@ -71,7 +74,12 @@ export function startControlServer(opts: {
 			if (probeErr && existsSync(path)) {
 				try {
 					rmSync(path);
-				} catch {}
+				} catch (err) {
+					controlLog.warn("control_socket_cleanup_failed", {
+						path,
+						error: err instanceof Error ? err.message.slice(0, 500) : String(err).slice(0, 500),
+					});
+				}
 			}
 			server.listen(path, () => {
 				bound = true;
@@ -85,8 +93,10 @@ export function startControlServer(opts: {
 	server.on("error", (err: NodeJS.ErrnoException) => {
 		if (err.code === "EADDRINUSE") {
 			console.warn(`[control] socket ${path} already in use — control socket disabled`);
+			controlLog.warn("control_socket_in_use", { path });
 		} else {
 			console.warn(`[control] socket error: ${err.message}`);
+			controlLog.warn("control_socket_error", { path, code: err.code ?? null, message: err.message.slice(0, 500) });
 		}
 	});
 

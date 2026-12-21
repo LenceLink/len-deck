@@ -4,6 +4,9 @@ import type { IncomingMessage } from "node:http";
 import { WebSocket, type Server as WebSocketServer } from "ws";
 import type { ServerMessage } from "../protocol.js";
 import { createHostMetricsSampler } from "../host-metrics.js";
+import { createLogger } from "../logger.js";
+
+const wsLog = createLogger("ws");
 
 /** 广播/心跳发送前的背压阈值：套接字积压超过它就跳过本次投递（避免慢客户端拖垮事件循环）。 */
 export const BROADCAST_BACKPRESSURE_MAX_BYTES = 262_144;
@@ -121,6 +124,7 @@ export function makeWsUpgradeHandler(
  */
 export function startWsHeartbeat(wss: WebSocketServer): NodeJS.Timeout {
 	const sampleHostMetrics = createHostMetricsSampler();
+	const slowWarnAt = new WeakMap<WebSocket, number>();
 	const timer = setInterval(() => {
 		const serverNow = Date.now();
 		let message: ServerMessage = { type: "heartbeat", serverNow };
@@ -137,6 +141,11 @@ export function startWsHeartbeat(wss: WebSocketServer): NodeJS.Timeout {
 				if (tracked.isAlive === false) {
 					tracked.missedPings = (tracked.missedPings || 0) + 1;
 					if (tracked.missedPings >= 3) {
+						wsLog.warn("ws_heartbeat_timeout", {
+							missedPings: tracked.missedPings,
+							latencyMs: tracked.latencyMs ?? null,
+							bufferedAmount: ws.bufferedAmount,
+						});
 						try {
 							ws.terminate?.();
 						} catch {}
@@ -150,11 +159,27 @@ export function startWsHeartbeat(wss: WebSocketServer): NodeJS.Timeout {
 				tracked.pingSentAt = performance.now();
 				try {
 					ws.ping();
-				} catch {
+				} catch (err) {
+					wsLog.warn("ws_ping_failed", {
+						error: err instanceof Error ? err.message.slice(0, 500) : String(err).slice(0, 500),
+					});
 					try {
 						ws.terminate?.();
 					} catch {}
 					continue;
+				}
+
+				if (ws.bufferedAmount > BROADCAST_BACKPRESSURE_MAX_BYTES) {
+					const now = Date.now();
+					const lastAt = slowWarnAt.get(ws) ?? 0;
+					if (now - lastAt >= 30_000) {
+						slowWarnAt.set(ws, now);
+						wsLog.warn("ws_broadcast_backpressure", {
+							bufferedAmount: ws.bufferedAmount,
+							limitBytes: BROADCAST_BACKPRESSURE_MAX_BYTES,
+							latencyMs: tracked.latencyMs ?? null,
+						});
+					}
 				}
 
 				if (ws.bufferedAmount <= BROADCAST_BACKPRESSURE_MAX_BYTES) {

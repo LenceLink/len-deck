@@ -3,6 +3,9 @@ import { hostWithoutPort, isLoopbackHost } from "./host-guard.js";
 import { isLoopbackAddress } from "./server-config.js";
 import { captureMacScreenshot } from "./system-screenshot-macos.js";
 import { captureWindowsScreenshot } from "./system-screenshot-windows.js";
+import { createLogger } from "./logger.js";
+
+const log = createLogger("system-screenshot");
 
 type Capture = (token: string, locale: "zh" | "en", signal: AbortSignal, hideWindow: boolean) => Promise<string | null>;
 
@@ -79,6 +82,7 @@ export function registerSystemScreenshotRoutes(
 			const code = ["window-not-focused", "screen-too-large", "screenshot-timeout"].includes(reason)
 				? reason
 				: "capture-failed";
+			log.warn("screenshot.capture_failed", { platform, code, reason: reason.slice(-500) });
 			if (!res.destroyed) res.status(500).json({ error: code });
 		} finally {
 			res.off("close", disconnect);

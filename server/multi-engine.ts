@@ -17,6 +17,7 @@ import type {
 	SessionSearchResult,
 	SessionSummary,
 } from "./protocol.js";
+import { createLogger } from "./logger.js";
 
 const CLI_OVERLAY_FRAME_TYPES = new Set<ServerMessage["type"]>([
 	"snapshot",
@@ -56,6 +57,8 @@ interface PendingSearch {
 	anyOk: boolean;
 	timer: ReturnType<typeof setTimeout>;
 }
+
+const multiEngineLog = createLogger("multi-engine");
 
 export interface MultiEngineBrokerOptions {
 	clientId: string;
@@ -214,7 +217,13 @@ export class MultiEngineBroker {
 				for (const reqPath of this.requestedProjectPaths) {
 					pushCwdOnce(reqPath);
 				}
-			} catch {}
+			} catch (err) {
+				multiEngineLog.warn("engine_premount_failed", {
+					clientId: this.options.clientId,
+					engine,
+					error: err instanceof Error ? err.message.slice(0, 500) : String(err).slice(0, 500),
+				});
+			}
 		};
 		const BG_CONCURRENCY = 4;
 		for (let i = 0; i < others.length; i += BG_CONCURRENCY) {
@@ -246,6 +255,11 @@ export class MultiEngineBroker {
 				})
 				.catch((err) => {
 					// attach 失败时清除缓存条目，允许后续重试而非永久卡死在 rejected Promise 上
+					multiEngineLog.warn("engine_attach_failed", {
+						clientId: this.options.clientId,
+						engine,
+						error: err instanceof Error ? err.message.slice(0, 500) : String(err).slice(0, 500),
+					});
 					if (this.attached.get(engine) === entry) {
 						this.attached.delete(engine);
 					}
@@ -822,6 +836,12 @@ export class MultiEngineBroker {
 			}
 		} catch (err) {
 			// 切引擎失败时回滚活动引擎状态，避免丢弃旧引擎帧导致前端永久卡死
+			multiEngineLog.error("engine_switch_failed", {
+				clientId: this.options.clientId,
+				fromEngine: prevEngine,
+				toEngine: targetEngine,
+				error: err instanceof Error ? err.message.slice(0, 500) : String(err).slice(0, 500),
+			});
 			if (!this.disposed && seq === this.switchSeq) {
 				this.activeEngine = prevEngine;
 				this.needsFullSnapshot.delete(targetEngine);

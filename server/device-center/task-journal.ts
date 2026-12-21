@@ -3,6 +3,9 @@ import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { writeAtomic } from "../atomic-file.js";
 import { sanitizeTextForJournal, sanitizeToolParameters } from "./task-progress.js";
+import { createLogger } from "../logger.js";
+
+const journalLog = createLogger("task-journal");
 
 export const MAX_JOURNAL_SEGMENT_ENTRIES = 50;
 export const MAX_JOURNAL_SEGMENT_BYTES = 64 * 1024;
@@ -132,6 +135,7 @@ export function createTaskJournalManager(baseDir: string) {
 			return JSON.parse(data) as TaskJournalMeta;
 		} catch (cause: any) {
 			if (cause?.code === "ENOENT") return null;
+			journalLog.error("task_journal_meta_load_failed", { taskId: dir, err: cause });
 			throw new Error("Task journal metadata is corrupted: " + String(cause));
 		}
 	}
@@ -401,7 +405,9 @@ export function createTaskJournalManager(baseDir: string) {
 								const oldLines = (await readFile(join(dir, f), "utf8")).split("\n").filter((l) => l.trim().length > 0);
 								meta.droppedCount += oldLines.length;
 								await unlink(join(dir, f));
-							} catch {}
+							} catch (error) {
+								journalLog.warn("task_journal_segment_cleanup_failed", { taskId, file: f, err: error });
+							}
 						}
 						meta.truncated = true;
 						const remaining = (await readdir(dir))
@@ -441,7 +447,9 @@ export function createTaskJournalManager(baseDir: string) {
 					return null;
 				}
 				return parsed;
-			} catch {
+			} catch (error) {
+				if ((error as NodeJS.ErrnoException).code !== "ENOENT")
+					journalLog.warn("task_journal_meta_read_failed", { taskId, err: error });
 				return null;
 			}
 		},
@@ -500,6 +508,7 @@ export function createTaskJournalManager(baseDir: string) {
 					corrupted = true;
 				}
 			}
+			if (corrupted) journalLog.warn("task_journal_corrupted", { taskId, segmentCount: files.length });
 
 			allEntries.sort((a, b) => a.sequence - b.sequence);
 

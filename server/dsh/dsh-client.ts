@@ -13,6 +13,9 @@ import {
 import { assertModelProviderEnabled } from "../model-provider-guard.js";
 import { sleep } from "../async-utils.js";
 import { spawnChildPiped, type SpawnedChild } from "../spawn-child.js";
+import { createLogger } from "../logger.js";
+
+const log = createLogger("dsh-client");
 
 const require = createRequire(import.meta.url);
 
@@ -336,6 +339,7 @@ export class DshRuntime {
 			this.stderrTail = (this.stderrTail + chunk).slice(-4000);
 		});
 		spawned.on("error", (err) => {
+			log.error("dsh.runtime_spawn_error", { cwd: this.cwd, model: this.model, error: err.message });
 			this.failPending(
 				new DshTransportError(bilingual(`runtime failed to start: ${err.message}`, `runtime 启动失败: ${err.message}`)),
 			);
@@ -345,6 +349,15 @@ export class DshRuntime {
 			const intentional = this.closed;
 			this.debug("exit", { code, signal, intentional });
 			const stderrSnippet = this.stderrTail.trim().slice(-2000);
+			if (!intentional) {
+				log.error("dsh.runtime_unexpected_exit", {
+					cwd: this.cwd,
+					model: this.model,
+					code,
+					signal,
+					stderr: stderrSnippet.slice(-500),
+				});
+			}
 			const err = new DshTransportError(
 				bilingual(
 					`DSH runtime exited (code=${code} signal=${signal}) stderr: ${stderrSnippet}`,
@@ -368,6 +381,12 @@ export class DshRuntime {
 				`[dsh] initialize 失败 (model=${bareModelId} cwd=${this.cwd}): ${(err as Error).message}` +
 					(this.stderrTail ? `\n  launcher stderr: ${this.stderrTail.slice(-600)}` : ""),
 			);
+			log.error("dsh.initialize_failed", {
+				cwd: this.cwd,
+				model: bareModelId,
+				error: (err as Error).message,
+				stderr: this.stderrTail.trim().slice(-500),
+			});
 			void this.kill();
 			throw err;
 		}
@@ -387,6 +406,7 @@ export class DshRuntime {
 			console.warn(
 				`[dsh:client] stdout buffer exceeded ${MAX_STDOUT_BUFFER_CHARS} chars without a complete line; dropping runtime`,
 			);
+			log.error("dsh.stdout_overflow", { cwd: this.cwd, model: this.model, limit: MAX_STDOUT_BUFFER_CHARS });
 			this.buffer = "";
 			this.failPending(
 				new DshTransportError(
@@ -413,7 +433,8 @@ export class DshRuntime {
 			};
 			try {
 				msg = JSON.parse(line);
-			} catch {
+			} catch (err) {
+				log.debug("dsh.decode_error", { cwd: this.cwd, preview: line.slice(0, 200), error: (err as Error).message });
 				continue;
 			}
 			if (msg.id !== undefined && msg.id !== null) {
@@ -440,6 +461,7 @@ export class DshRuntime {
 		return new Promise((resolve2, reject) => {
 			const timer = setTimeout(() => {
 				this.pending.delete(id);
+				log.warn("dsh.request_timeout", { method, timeoutMs, cwd: this.cwd, model: this.model });
 				reject(new DshTransportError(bilingual(`Request ${method} timed out`, `请求 ${method} 超时`)));
 			}, timeoutMs);
 			this.pending.set(id, {

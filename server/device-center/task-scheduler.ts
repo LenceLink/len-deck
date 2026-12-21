@@ -6,6 +6,9 @@ import {
 	DEFAULT_EXECUTION_SETTINGS,
 	validateExecutionSettings,
 } from "./execution-settings.js";
+import { createLogger } from "../logger.js";
+
+const schedulerLog = createLogger("task-scheduler");
 
 export type TaskBlockReason =
 	"none" | "max_concurrency_reached" | "bot_busy" | "workspace_conflict" | "workspace_blocked" | "room_fairness_yield";
@@ -352,6 +355,7 @@ export class DeviceTaskScheduler {
 	}
 
 	public markBlocked(taskId: string, attemptId: string, error: unknown): void {
+		schedulerLog.error("task_scheduler_workspace_blocked", { taskId, attemptId, err: error });
 		for (const item of this.active) {
 			if (item.taskId === taskId && item.attemptId === attemptId) {
 				item.blocked = error;
@@ -382,6 +386,12 @@ export class DeviceTaskScheduler {
 			}
 		}
 		for (const { entry, error } of toReject) {
+			schedulerLog.warn("task_scheduler_queued_task_rejected", {
+				taskId: entry.taskId,
+				attemptId: entry.attemptId,
+				botId: entry.botId,
+				reason: "workspace_blocked",
+			});
 			entry.reject(error);
 		}
 
@@ -458,6 +468,12 @@ export class DeviceTaskScheduler {
 				entry.start();
 				this.recordRoomDispatch(entry.roomId);
 			} catch (error) {
+				schedulerLog.error("task_scheduler_dispatch_failed", {
+					taskId: entry.taskId,
+					attemptId: entry.attemptId,
+					botId: entry.botId,
+					err: error,
+				});
 				entry.reject(error);
 				this.drain();
 			}

@@ -1,5 +1,8 @@
 import { armDelay } from "../plugin-schedule.js";
+import { createLogger } from "../logger.js";
 import { botMemoryRoot, createBotMemory } from "./bot-memory.js";
+
+const memorySchedulerLog = createLogger("bot-memory-scheduler");
 
 /**
  * Bot 记忆的日常维护（衰减 + 归档 + 重建投影）。
@@ -40,6 +43,8 @@ export async function runBotMemoryMaintenanceOnce(
 			result.demoted += outcome.demoted;
 			result.archived += outcome.archived;
 		} catch (error) {
+			// 单个 Bot 的维护失败不能静默吞掉，记录后可继续处理其他 Bot。
+			memorySchedulerLog.error("bot_memory_maintenance_failed", { botId: bot.id, err: error });
 			options.onError?.(bot.id, error);
 		}
 	}
@@ -71,7 +76,10 @@ export function startBotMemoryMaintenance(options: BotMemoryMaintenanceOptions):
 			}
 			nextAt = now() + interval;
 			void runBotMemoryMaintenanceOnce(options)
-				.catch((error) => options.onError?.("*", error))
+				.catch((error) => {
+					memorySchedulerLog.error("bot_memory_maintenance_run_failed", { err: error });
+					options.onError?.("*", error);
+				})
 				.finally(schedule);
 		}, delay);
 		timer.unref?.();

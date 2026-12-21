@@ -25,6 +25,9 @@ import type { UniversalConversation } from "./universal-types.js";
 import { MockAgentDriver } from "./drivers/mock-driver.js";
 import { DEFAULT_UNIVERSAL_CAPABILITIES } from "../engine-capabilities.js";
 import { getAppVersion } from "../pkg-info.js";
+import { createLogger } from "../logger.js";
+
+const serviceLog = createLogger("universal-service");
 
 export type DriverFactory = (cwd: string) => BaseAgentDriver;
 
@@ -68,7 +71,13 @@ export class UniversalAgentService implements EngineService {
 				let out = msg;
 				try {
 					out = this.decorateRoomFrame(clientId, msg);
-				} catch {}
+				} catch (error) {
+					serviceLog.warn("service.room.decorate_frame_failed", {
+						clientId,
+						msgType: msg.type,
+						error: error instanceof Error ? error.message : String(error),
+					});
+				}
 				send(out);
 			};
 			byClient.set(clientId, wrapped);
@@ -130,7 +139,13 @@ export class UniversalAgentService implements EngineService {
 							if (existsSync(candidateCwd)) {
 								effectiveCwd = candidateCwd;
 							}
-						} catch {}
+						} catch (error) {
+							serviceLog.debug("service.attach.cwd_exists_check_failed", {
+								clientId,
+								candidateCwd,
+								error: error instanceof Error ? error.message : String(error),
+							});
+						}
 					}
 					// 只有真的从历史恢复到别的目录才算「打开过这个项目」；启动默认目录不登记，
 					// 否则从没打开过的目录会以 lastUsed:0 出现在左栏项目列表里。
@@ -315,9 +330,19 @@ export class UniversalAgentService implements EngineService {
 			sessionId = "";
 		}
 		const fail = (text: string, textEn: string): false => {
+			serviceLog.warn("service.room.attach_failed", {
+				viewerClientId,
+				conversationId,
+				reason: text,
+			});
 			try {
 				send({ type: "notice", level: "error", text, textEn });
-			} catch {}
+			} catch (error) {
+				serviceLog.debug("service.room.fail_notice_send_failed", {
+					viewerClientId,
+					error: error instanceof Error ? error.message : String(error),
+				});
+			}
 			return false;
 		};
 		// 确保 viewer 的会话存在（未 attach 时按需建立）
@@ -404,7 +429,13 @@ export class UniversalAgentService implements EngineService {
 			let out = msg;
 			try {
 				out = hub.decorateFrame(viewerClientId, msg);
-			} catch {}
+			} catch (error) {
+				serviceLog.warn("service.room.decorate_viewer_frame_failed", {
+					viewerClientId,
+					msgType: msg.type,
+					error: error instanceof Error ? error.message : String(error),
+				});
+			}
 			send(out);
 		};
 		const attached = hub.attachViewer(
@@ -436,7 +467,13 @@ export class UniversalAgentService implements EngineService {
 		// 保证至少推送一帧带 Room 元数据的快照（已在目标会话时 switch 不会触发）
 		try {
 			viewerSession.flushSnapshot(true);
-		} catch {}
+		} catch (error) {
+			serviceLog.warn("service.room.flush_snapshot_failed", {
+				viewerClientId,
+				conversationId,
+				error: error instanceof Error ? error.message : String(error),
+			});
+		}
 		return true;
 	}
 
@@ -457,7 +494,13 @@ export class UniversalAgentService implements EngineService {
 			if (!active || active === targetRoom.meta.roomId) {
 				try {
 					session.flushSnapshot(true);
-				} catch {}
+				} catch (error) {
+					serviceLog.debug("service.room.mode_flush_snapshot_failed", {
+						viewerClientId,
+						roomId: targetRoom.meta.roomId,
+						error: error instanceof Error ? error.message : String(error),
+					});
+				}
 			}
 		}
 		return true;
@@ -546,7 +589,16 @@ export class UniversalAgentService implements EngineService {
 			if (normalizePathKey(session.currentCwd) !== targetCwdKey) continue;
 			try {
 				session.syncExternalConversation(cwd, convId, kind);
-			} catch {}
+			} catch (error) {
+				serviceLog.warn("service.notify_conversation_change_failed", {
+					sourceClientId,
+					targetClientId: otherClientId,
+					cwd,
+					convId,
+					kind,
+					error: error instanceof Error ? error.message : String(error),
+				});
+			}
 		}
 	}
 
@@ -580,12 +632,20 @@ export class UniversalAgentService implements EngineService {
 	private broadcastPlanAutoCleared(convId: string, _cwd?: string): void {
 		if (!convId) return;
 		const msg: ServerMessage = { type: "plan_updated", conversationId: convId, plan: null };
-		for (const session of this.sessions.values()) {
+		for (const [targetClientId, session] of this.sessions.entries()) {
 			if (!session || session.isDisposed) continue;
 			if (session.activeConversationId() !== convId) continue;
 			try {
 				session.forwardPeerDelta(msg);
-			} catch {}
+			} catch (error) {
+				serviceLog.warn("service.broadcast_peer_delta_failed", {
+					targetClientId,
+					cwd: session.currentCwd,
+					convId,
+					msgType: msg.type,
+					error: error instanceof Error ? error.message : String(error),
+				});
+			}
 		}
 	}
 
@@ -691,7 +751,15 @@ export class UniversalAgentService implements EngineService {
 			if (!sameCwd && !opts?.refreshSessions) continue;
 			try {
 				session.acceptPeerConversationUpdate(cwd, convId, sameCwd ? opts : { refreshSessions: true });
-			} catch {}
+			} catch (error) {
+				serviceLog.warn("service.notify_peer_viewers_failed", {
+					sourceClientId,
+					targetClientId: otherClientId,
+					cwd,
+					convId,
+					error: error instanceof Error ? error.message : String(error),
+				});
+			}
 		}
 	}
 
@@ -724,6 +792,10 @@ export class UniversalAgentService implements EngineService {
 			await this.store.flush();
 		} catch (err) {
 			console.warn("[universal] disposeAll flush 失败:", err);
+			serviceLog.error("service.dispose_all.flush_failed", {
+				engine: this.engine,
+				error: err instanceof Error ? err.message : String(err),
+			});
 		}
 	}
 
@@ -746,7 +818,13 @@ export class UniversalAgentService implements EngineService {
 					})),
 					this.engine,
 				);
-			} catch {}
+			} catch (error) {
+				serviceLog.warn("service.record_interrupted_runs_failed", {
+					clientId,
+					engine: this.engine,
+					error: error instanceof Error ? error.message : String(error),
+				});
+			}
 		}
 	}
 

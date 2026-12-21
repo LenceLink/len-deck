@@ -9,6 +9,10 @@
  *   避免孤儿任务继续在服务端内存空跑消耗算力与 token。
  */
 
+import { createLogger } from "../logger.js";
+
+const abortLog = createLogger("ws");
+
 export const MIN_ABORT_ON_DISCONNECT_MS = 1_000;
 export const MAX_ABORT_ON_DISCONNECT_MS = 120_000;
 
@@ -54,10 +58,18 @@ export function createDisconnectAbortRegistry(): DisconnectAbortRegistry {
 				if (ret && typeof (ret as Promise<unknown>).catch === "function") {
 					void (ret as Promise<unknown>).catch((err: unknown) => {
 						console.error(`[ws-disconnect-abort] abort failed for clientId=${clientId}:`, err);
+						abortLog.warn("ws_disconnect_abort_failed", {
+							clientId,
+							error: err instanceof Error ? err.message.slice(0, 500) : String(err).slice(0, 500),
+						});
 					});
 				}
 			} catch (err) {
 				console.error(`[ws-disconnect-abort] abort threw for clientId=${clientId}:`, err);
+				abortLog.warn("ws_disconnect_abort_failed", {
+					clientId,
+					error: err instanceof Error ? err.message.slice(0, 500) : String(err).slice(0, 500),
+				});
 			}
 		}, clamped);
 		timer.unref?.();

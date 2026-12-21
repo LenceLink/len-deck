@@ -4,6 +4,9 @@ import type { SchedulerTask, SchedulerExecutorResult } from "../scheduler-tasks.
 import type { CanvasOrchestrator } from "./canvas-orchestrator.js";
 import { isSafeGraphId, loadCanvasGraph } from "./canvas-store.js";
 import { assertCanvasGraph } from "./canvas-validation.js";
+import { createLogger } from "../logger.js";
+
+const log = createLogger("canvas-scheduled-task");
 
 export function loadScheduledCanvas(dataDir: string, graphId: string) {
 	if (!isSafeGraphId(graphId)) throw new Error("Invalid canvas graph id");
@@ -40,6 +43,8 @@ export async function executeScheduledCanvas(
 			...(current.status === "completed" ? {} : { error: current.run?.error || `Canvas run ${current.status}` }),
 		};
 	} catch (error) {
-		return { ok: false, graphId, ...(runId ? { runId } : {}), error: (error as Error).message };
+		const message = (error as Error).message;
+		log.error("canvas.scheduled_run_failed", { taskId: task.id, graphId, runId, error: message });
+		return { ok: false, graphId, ...(runId ? { runId } : {}), error: message };
 	}
 }

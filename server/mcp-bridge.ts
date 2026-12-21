@@ -8,6 +8,9 @@ import { getMcpAccessToken, refreshMcpAccessToken } from "./mcp-oauth.js";
 import type { PluginAgentTool } from "./plugins.js";
 import type { UiMcpToolInfo } from "./protocol.js";
 import { spawnChildPiped, type SpawnedChild } from "./spawn-child.js";
+import { createLogger } from "./logger.js";
+
+const mcpLog = createLogger("mcp");
 
 export function expandEnvVars(val: string): string {
 	return val.replace(/\$\{([^}]+)\}/g, (_, k) => process.env[k] ?? "");
@@ -203,6 +206,7 @@ export class McpClient {
 		child.stderr.on("data", (d) => this.log(`[mcp:${this.name}] stderr:`, d.toString().trimEnd()));
 		child.on("error", (err) => {
 			// spawn 失败不会有 exit 事件：留着 child 会让后续调用误以为「进程还在」，一路等到超时
+			mcpLog.error("mcp_spawn_failed", { name: this.name, error: err.message.slice(0, 500) });
 			if (this.child === child) this.child = null;
 			this.rejectAll(new Error(this.launchFailure(command, err.message)));
 		});
@@ -210,6 +214,7 @@ export class McpClient {
 			this.child = null;
 			this.buffer = "";
 			if (!this.shuttingDown) {
+				mcpLog.warn("mcp_process_exit", { name: this.name, code: code ?? null, signal: sig ?? null });
 				this.log(`[mcp:${this.name}] 进程退出 (${sig ?? code})，下次调用将自动重启`);
 				this.rejectAll(new Error(`[mcp:${this.name}] 进程退出 (${sig ?? code})`));
 			}
@@ -242,6 +247,10 @@ export class McpClient {
 				if (this.child === child) this.child = null;
 			}
 		} catch (err) {
+			mcpLog.warn("mcp_start_failed", {
+				name: this.name,
+				error: err instanceof Error ? err.message.slice(0, 500) : String(err).slice(0, 500),
+			});
 			this.stopChild();
 			if (this.child === child) this.child = null;
 			throw err;
@@ -279,6 +288,10 @@ export class McpClient {
 			this.initialized = true;
 			this.log(`[mcp:${this.name}] ready (HTTP), ${this.tools.length} tools`);
 		} catch (err) {
+			mcpLog.warn("mcp_http_start_failed", {
+				name: this.name,
+				error: err instanceof Error ? err.message.slice(0, 500) : String(err).slice(0, 500),
+			});
 			this.initialized = false;
 			this.sessionId = null;
 			throw err;
@@ -329,6 +342,7 @@ export class McpClient {
 			await this.ensureStarted(8000);
 		} catch (err) {
 			const detail = err instanceof Error ? err.message : String(err);
+			mcpLog.error("mcp_restart_failed", { name: this.name, tool: name, error: detail.slice(0, 500) });
 			throw new Error(`[mcp:${this.name}] 服务器进程已退出且自动重启失败：${detail}`);
 		}
 
@@ -480,6 +494,7 @@ export class McpClient {
 			const timer = setTimeout(() => {
 				this.pending.delete(outId);
 				signal?.removeEventListener("abort", onAbort);
+				mcpLog.warn("mcp_request_timeout", { name: this.name, method, timeoutMs, transport: "stdio" });
 				reject(new Error(`[mcp:${this.name}] ${method} 超时 (${timeoutMs}ms)`));
 			}, timeoutMs);
 
@@ -550,6 +565,7 @@ export class McpClient {
 		});
 
 		const timer = setTimeout(() => {
+			mcpLog.warn("mcp_request_timeout", { name: this.name, method, timeoutMs, transport: "http" });
 			this.pending.get(outId)?.reject(new Error(`[mcp:${this.name}] ${method} 超时 (${timeoutMs}ms)`));
 		}, timeoutMs);
 
@@ -719,6 +735,11 @@ export class McpClient {
 			const newSid = res.headers.get("mcp-session-id");
 			if (newSid) this.sessionId = newSid;
 		} catch (err) {
+			mcpLog.warn("mcp_notification_failed", {
+				name: this.name,
+				method,
+				error: err instanceof Error ? err.message.slice(0, 500) : String(err).slice(0, 500),
+			});
 			this.log(`[mcp:${this.name}] HTTP notification ${method} failed:`, err);
 		} finally {
 			clearTimeout(timer);
@@ -810,6 +831,7 @@ export class McpClient {
 	}
 
 	private killForProtocolError(err: Error): void {
+		mcpLog.warn("mcp_protocol_error", { name: this.name, error: err.message.slice(0, 500) });
 		this.log(err.message);
 		this.buffer = "";
 		const child = this.child;

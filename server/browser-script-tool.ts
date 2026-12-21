@@ -7,6 +7,9 @@ import {
 	type PageCallResult,
 } from "./browser-page-tool.js";
 import { BROWSER_SCRIPT_TOOL_NAME } from "./tool-manager.js";
+import { createLogger } from "./logger.js";
+
+const log = createLogger("browser-script-tool");
 
 /** 脚本动作：临时（会话内）/ 永久（落盘）共用同一套记录，`persist` 决定生命周期。 */
 export const BROWSER_SCRIPT_ACTIONS = [
@@ -140,7 +143,10 @@ export function makeBrowserScriptTool(
 				{ aborted: signal?.aborted },
 				ownerId,
 			);
-			if (!resolved.ok) throw new Error(formatBrowserScriptError(action, resolved.error));
+			if (!resolved.ok) {
+				log.warn("browser_script.call_failed", { action, error: resolved.error, ownerId });
+				throw new Error(formatBrowserScriptError(action, resolved.error));
+			}
 			return {
 				content: [{ type: "text", text: formatPageCallResult(resolved.result) }],
 				details: { action, args, target: p.target, result: resolved.result },

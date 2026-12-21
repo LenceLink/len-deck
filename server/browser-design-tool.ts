@@ -8,6 +8,9 @@ import {
 	type PageCallResult,
 } from "./browser-page-tool.js";
 import { BROWSER_DESIGN_TOOL_NAME } from "./tool-manager.js";
+import { createLogger } from "./logger.js";
+
+const log = createLogger("browser-design-tool");
 /**
  * `kind` 的取值。单源在 `browser/contracts.ts`（渲染层与主进程共用），但 server 的 tsconfig rootDir
  * 不包含 `browser/`，所以这里就地登记一份，由 `tests/unit/browser-design-tool.test.ts` 钉住两边一致。
@@ -121,7 +124,10 @@ export function makeBrowserDesignTool(
 				{ aborted: signal?.aborted },
 				ownerId,
 			);
-			if (!resolved.ok) throw new Error(formatBrowserDesignError(action, resolved.error));
+			if (!resolved.ok) {
+				log.warn("browser_design.call_failed", { action, error: resolved.error, ownerId });
+				throw new Error(formatBrowserDesignError(action, resolved.error));
+			}
 			const shot = extractShotImage(resolved.result);
 			if (action !== "preview" || !shot) {
 				return {

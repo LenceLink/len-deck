@@ -15,8 +15,11 @@ import { join } from "node:path";
 import { WebSocket } from "ws";
 import { confirmPluginInstall } from "../plugin-installer.js";
 import { syncPluginCatalog } from "../plugin-catalog-sync.js";
+import { createLogger } from "../logger.js";
 
 /** 插件桥接所需的依赖注入面。宿主服务用 any 承接，避免跨模块类型耦合。 */
+const bridgeLog = createLogger("plugin-bridge");
+
 export interface PluginBridgeCtx {
 	/** 插件管理器 */
 	pluginMgr: any;
@@ -339,11 +342,15 @@ export function createPluginBridge(ctx: PluginBridgeCtx): PluginBridge {
 				ctx.deviceCenter.publishMobileNotification(event),
 			]);
 			for (const result of results) {
-				if (result.status === "rejected")
+				if (result.status === "rejected") {
 					console.warn(
 						"[mobile-push] notification queue failed",
 						result.reason instanceof Error ? result.reason.message : "unknown error",
 					);
+					bridgeLog.warn("notification_queue_failed", {
+						error: result.reason instanceof Error ? result.reason.message.slice(0, 500) : "unknown error",
+					});
+				}
 			}
 		};
 		svc.onToolEvent = (ev: any) => pluginMgr.emitToolEvent(ev);
@@ -438,10 +445,20 @@ export function createPluginBridge(ctx: PluginBridgeCtx): PluginBridge {
 		).then((r) => {
 			if (!r.ok) {
 				console.warn(`[catalog] 插件目录预同步失败（不阻断启动）: ${r.error}`);
+				bridgeLog.warn("plugin_catalog_sync_failed", {
+					error: String(r.error ?? "unknown").slice(0, 500),
+				});
 				return;
 			}
 			if (autoInstall) {
 				const bad = (r.installed ?? []).filter((i) => !i.ok);
+				if (bad.length > 0) {
+					bridgeLog.warn("plugin_catalog_install_failed", {
+						failedCount: bad.length,
+						installedCount: (r.installed ?? []).length,
+						failedIds: bad.map((i) => i.id).slice(0, 20),
+					});
+				}
 				console.log(
 					`[catalog] 插件目录预同步完成：安装 ${(r.installed ?? []).length - bad.length} 成功 / ${bad.length} 失败` +
 						(bad.length ? `：${bad.map((i) => `${i.id}(${i.error ?? "?"})`).join("；")}` : ""),

@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { createLogger } from "../logger.js";
 import { samePath } from "../path-utils.js";
 import { readFileSync, statSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
@@ -45,6 +46,8 @@ import { canonicalizeJson, validateContextManifest, validateWorkContract } from 
 import { assertPublishIntentScope, validatePublishIntent } from "./publish-intent.js";
 import { readPublicationJournal, loadPublicationJournals } from "./publication-journal.js";
 import { PublicationStopUnconfirmedError } from "./local-publication.js";
+
+const runtimeLog = createLogger("device-runtime");
 
 type Config = {
 	hubUrl: string;
@@ -199,7 +202,10 @@ export function createDeviceRuntime(options: {
 			}
 			transcripts = Object.assign(Object.create(null), stored);
 		} catch (error) {
-			if ((error as NodeJS.ErrnoException).code !== "ENOENT") transcriptLoadError = error;
+			if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+				transcriptLoadError = error;
+				runtimeLog.error("runtime_transcript_registry_load_failed", { file: transcriptFile, err: error });
+			}
 		}
 	}
 	function enabled(signal?: AbortSignal) {
@@ -629,6 +635,12 @@ export function createDeviceRuntime(options: {
 				} catch (error) {
 					const failure =
 						error instanceof DeviceTaskStopUnconfirmedError ? error : new DeviceTaskStopUnconfirmedError(error);
+					runtimeLog.error("runtime_task_stop_unconfirmed", {
+						taskId: task.id,
+						attemptId: task.attemptId,
+						botId: task.botId,
+						err: failure,
+					});
 					owner.blocked = failure;
 					scheduler.markBlocked(task.id, task.attemptId, failure);
 					throw failure;
@@ -651,6 +663,12 @@ export function createDeviceRuntime(options: {
 						throw new Error("Context manifest execution policy mismatch with acquired lease");
 				} catch (error) {
 					if (taskSignal.aborted) throw error;
+					runtimeLog.warn("runtime_acquire_lease_failed", {
+						taskId: task.id,
+						attemptId: task.attemptId,
+						botId: task.botId,
+						err: error,
+					});
 					throw new DeviceTaskError("目标 Bot 不可用、配置已变更或正在忙碌。 / Target Bot unavailable or busy.");
 				}
 				executionCwd = lease.root;
@@ -948,13 +966,25 @@ export function createDeviceRuntime(options: {
 				try {
 					await confirmStop();
 					stoppedCleanly = true;
-				} catch {}
+				} catch (error) {
+					runtimeLog.warn("runtime_stop_failed_in_finally", {
+						taskId: task.id,
+						attemptId: task.attemptId,
+						err: error,
+					});
+				}
 				for (const [id, bound] of sessions)
 					if (bound.taskId === task.id && bound.roomId === task.roomId) sessions.delete(id);
 				if (stoppedCleanly && !owner.blocked && workspaceHandle && workspaceBinding) {
 					try {
 						await cleanupTaskWorkspace(workspaceHandle, workspaceBinding, { force: false });
-					} catch {}
+					} catch (error) {
+						runtimeLog.warn("runtime_workspace_cleanup_failed", {
+							taskId: task.id,
+							attemptId: task.attemptId,
+							err: error,
+						});
+					}
 				}
 				if (!owner.blocked && stoppedCleanly) {
 					lease?.release();

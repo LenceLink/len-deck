@@ -1,4 +1,7 @@
 import { setTimeout as delay } from "node:timers/promises";
+import { createLogger } from "../logger.js";
+
+const leaseWaitLog = createLogger("bot-lease-wait");
 
 /**
  * 私聊回合与群任务共用同一把 Bot 租约（「同一 Bot 不并发」的物理实现）。
@@ -27,13 +30,34 @@ export async function acquireWithBusyWait<T>(acquire: () => Promise<T>, options:
 	const waitMs = options.waitMs ?? BOT_BUSY_WAIT_MS;
 	const pollMs = options.pollMs ?? BOT_BUSY_POLL_MS;
 	const now = options.now ?? Date.now;
-	const deadline = now() + waitMs;
+	const startedAt = now();
+	const deadline = startedAt + waitMs;
+	let attempts = 0;
 	for (;;) {
 		try {
+			attempts++;
 			return await acquire();
 		} catch (error) {
-			if (!isBotBusy(error) || now() >= deadline) throw error;
-			await delay(pollMs, undefined, { signal: options.signal });
+			if (!isBotBusy(error)) throw error;
+			if (now() >= deadline) {
+				// 租约等待超时：说明 Bot 长时间被占用或释放路径卡住，需可观测告警。
+				leaseWaitLog.warn("bot_lease_wait_timeout", {
+					waitedMs: now() - startedAt,
+					attempts,
+					waitMs,
+					pollMs,
+				});
+				throw error;
+			}
+			try {
+				await delay(pollMs, undefined, { signal: options.signal });
+			} catch (abortError) {
+				leaseWaitLog.warn("bot_lease_wait_aborted", {
+					waitedMs: now() - startedAt,
+					attempts,
+				});
+				throw abortError;
+			}
 		}
 	}
 }

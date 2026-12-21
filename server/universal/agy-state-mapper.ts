@@ -10,8 +10,11 @@
 import type { UiContentBlock, UiMessage, UiThinkingBlock, UiToolCallBlock } from "../protocol.js";
 import { buildHookUiMessages, extractHookSystemMessage } from "../domains/hook-observer.js";
 import { formatStepToolLabel } from "../domains/bili-samples.js";
+import { createLogger } from "../logger.js";
 import { cleanAgyToolOutput } from "./drivers/agy.js";
 import type { AgyStateUpdateEnvelope } from "./agy-connect-client.js";
+
+const mapperLog = createLogger("agy-state-mapper");
 
 /** 单步或单轮 token 用量（由流式 generatorMetadatasUpdate / 步骤 metadata 解析） */
 export interface AgyTokenUsage {
@@ -383,7 +386,11 @@ function extractToolResultText(step: AgyRawStep): string {
 			if (serialized && serialized !== "{}") {
 				return cleanAgyToolOutput(serialized.slice(0, 8000));
 			}
-		} catch {}
+		} catch (error) {
+			mapperLog.debug("agy_mapper.tool_output.stringify_failed", {
+				error: error instanceof Error ? error.message : String(error),
+			});
+		}
 	}
 	return "";
 }
@@ -399,7 +406,12 @@ function parseToolArgs(raw: unknown): Record<string, unknown> {
 			if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
 				return parsed as Record<string, unknown>;
 			}
-		} catch {}
+		} catch (error) {
+			mapperLog.debug("agy_mapper.tool_args.parse_failed", {
+				length: raw.length,
+				error: error instanceof Error ? error.message : String(error),
+			});
+		}
 		return { raw };
 	}
 	return {};
@@ -1187,7 +1199,10 @@ export class AgyCascadeProjection {
 					} else if (rawArgs !== undefined && rawArgs !== null) {
 						try {
 							argumentsText = JSON.stringify(rawArgs);
-						} catch {
+						} catch (error) {
+							mapperLog.debug("agy_mapper.tool_args.stringify_failed", {
+								error: error instanceof Error ? error.message : String(error),
+							});
 							argumentsText = String(rawArgs);
 						}
 					}

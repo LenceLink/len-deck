@@ -9,6 +9,9 @@ import { BG_CLEANUP_FALLBACK_MIN, BgServerTracker } from "../bg-servers.js";
 import { JOB_TASK_PREFIX } from "../job-runner.js";
 import { resolveProjectScripts } from "../project-scripts.js";
 import type { BgServer, ServerMessage } from "../protocol.js";
+import { createLogger } from "../logger.js";
+
+const bgLog = createLogger("bg-tasks");
 
 export interface BgJobControl {
 	list(): BgServer[];
@@ -79,6 +82,10 @@ export class BgTaskCoordinator {
 			const found = resolveProjectScripts(cwd);
 			this.opts.emit({ type: "project_scripts", cwd: found.cwd, scripts: found.scripts });
 		} catch (err) {
+			bgLog.warn("project_scripts_resolve_failed", {
+				cwd,
+				error: err instanceof Error ? err.message.slice(0, 500) : String(err).slice(0, 500),
+			});
 			this.opts.emit({
 				type: "project_scripts",
 				cwd,
@@ -103,6 +110,11 @@ export class BgTaskCoordinator {
 		try {
 			this.opts.jobs.start({ command: `npm run ${name}`, cwd: found.cwd, label: name, origin });
 		} catch (err) {
+			bgLog.warn("bg_script_start_failed", {
+				script: name,
+				cwd: found.cwd,
+				error: err instanceof Error ? err.message.slice(0, 500) : String(err).slice(0, 500),
+			});
 			this.opts.emit({
 				type: "notice",
 				level: "warning",
@@ -126,6 +138,10 @@ export class BgTaskCoordinator {
 		try {
 			this.opts.jobs.start({ command: snap.command, cwd: snap.cwd, label: snap.label, origin });
 		} catch (err) {
+			bgLog.warn("bg_script_restart_failed", {
+				taskId: snap.id,
+				error: err instanceof Error ? err.message.slice(0, 500) : String(err).slice(0, 500),
+			});
 			this.opts.emit({
 				type: "notice",
 				level: "warning",

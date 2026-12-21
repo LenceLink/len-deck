@@ -25,6 +25,9 @@ import {
 export { clampThinkingLevelToAvailable };
 import { readModelsJson } from "./model-resolver.js";
 import { homedir } from "node:os";
+import { createLogger } from "./logger.js";
+
+const modelAdminLog = createLogger("model-admin");
 
 export interface ModelAdminHost {
 	agentDir: string;
@@ -152,6 +155,10 @@ function readAuthJsonStrict(authPath: string): Record<string, unknown> {
 function queueCredentialJson(path: string, data: unknown): void {
 	void atomicWriteCredentialJson(path, data).catch((error: unknown) => {
 		console.error(`[model-admin] 后台写入 ${path} 失败：`, error);
+		modelAdminLog.error("credential_write_failed", {
+			file: path,
+			error: error instanceof Error ? error.message.slice(0, 500) : String(error).slice(0, 500),
+		});
 	});
 }
 
@@ -810,10 +817,20 @@ export class ModelAdminService {
 
 	private quarantineCorruptFile(path: string, err: unknown): void {
 		try {
-			renameSync(path, `${path}.corrupt-${Date.now()}`);
+			const backup = `${path}.corrupt-${Date.now()}`;
+			renameSync(path, backup);
 			console.warn(`[model-admin] 配置文件解析失败，已改名留存：${path}（${(err as Error).message}）`);
-		} catch {
+			modelAdminLog.warn("config_corrupt_quarantined", {
+				file: path,
+				backup,
+				error: err instanceof Error ? err.message.slice(0, 500) : String(err).slice(0, 500),
+			});
+		} catch (backupErr) {
 			console.warn(`[model-admin] 配置文件解析失败且无法留存：${path}（${(err as Error).message}）`);
+			modelAdminLog.error("config_corrupt_unrecoverable", {
+				file: path,
+				error: backupErr instanceof Error ? backupErr.message.slice(0, 500) : String(backupErr).slice(0, 500),
+			});
 		}
 	}
 

@@ -23,6 +23,9 @@ import {
 	type WsHelloDispatch,
 } from "./ws-hello-dispatch.js";
 import { createDisconnectAbortRegistry } from "./ws-disconnect-abort.js";
+import { createLogger } from "../logger.js";
+
+const wsLog = createLogger("ws");
 
 export type WsConnectionDeps = WsHelloDeps;
 
@@ -82,14 +85,22 @@ export function createWsConnectionHandler(deps: WsHelloDeps): (ws: WebSocket) =>
 			abortOnDisconnectMs: null,
 		};
 		ctx.helloTimer = setTimeout(() => {
-			if (!ctx.clientId) ws.close(1008, "Handshake timed out");
+			if (!ctx.clientId) {
+				wsLog.warn("ws_handshake_timeout", { timeoutMs: 15_000, closeCode: 1008 });
+				ws.close(1008, "Handshake timed out");
+			}
 		}, 15_000);
 		ctx.helloTimer.unref?.();
 		let lastSnapshotBytes = 0;
 		let snapshotRetryTimer: ReturnType<typeof setTimeout> | null = null;
+		let lastSlowConsumerWarnAt = 0;
 
 		ws.on("error", (err) => {
 			console.error(`[ws] socket error${ctx.clientId ? ` (${ctx.clientId})` : ""}:`, err.message);
+			wsLog.warn("ws_socket_error", {
+				clientId: ctx.clientId ?? undefined,
+				message: String(err.message ?? "").slice(0, 500),
+			});
 			try {
 				ws.close();
 			} catch {}
@@ -110,6 +121,16 @@ export function createWsConnectionHandler(deps: WsHelloDeps): (ws: WebSocket) =>
 			) {
 				// 无论丢弃的是 snapshot 还是 snapshot_delta，底层 emittedRev 与 MessageWindowTap 都已前移，
 				// 重试必须强制全量 snapshot，避免客户端 baseRev 断链陷入反复 resync
+				const now = Date.now();
+				if (now - lastSlowConsumerWarnAt >= 10_000) {
+					lastSlowConsumerWarnAt = now;
+					wsLog.warn("ws_slow_consumer", {
+						clientId: ctx.clientId ?? undefined,
+						msgType: msg.type,
+						bufferedAmount: ws.bufferedAmount,
+						lastSnapshotBytes,
+					});
+				}
 				if (!snapshotRetryTimer) {
 					snapshotRetryTimer = setTimeout(() => {
 						snapshotRetryTimer = null;
@@ -219,6 +240,7 @@ export function createWsConnectionHandler(deps: WsHelloDeps): (ws: WebSocket) =>
 			tracked.missedPings = 0;
 			const wireBytes = Array.isArray(data) ? data.reduce((n, chunk) => n + chunk.length, 0) : data.byteLength;
 			if (!ctx.clientId && wireBytes > MAX_PRE_HELLO_WS_BYTES) {
+				wsLog.warn("ws_prehello_too_large", { wireBytes, limitBytes: MAX_PRE_HELLO_WS_BYTES });
 				ws.close(1009, "Handshake message too large");
 				return;
 			}
@@ -230,6 +252,11 @@ export function createWsConnectionHandler(deps: WsHelloDeps): (ws: WebSocket) =>
 			}
 			if (!isClientMessageEnvelope(parsed)) return;
 			if (!isClientMessageWithinByteLimit(parsed.type, wireBytes, !!ctx.clientId)) {
+				wsLog.warn("ws_message_budget_exceeded", {
+					clientId: ctx.clientId ?? undefined,
+					msgType: parsed.type,
+					wireBytes,
+				});
 				ws.close(1009, "Message budget exceeded");
 				return;
 			}
@@ -238,6 +265,9 @@ export function createWsConnectionHandler(deps: WsHelloDeps): (ws: WebSocket) =>
 		});
 
 		ws.on("close", (code) => {
+			if (code !== 1000 && code !== 1001) {
+				wsLog.warn("ws_closed_abnormal", { clientId: ctx.clientId ?? undefined, code });
+			}
 			clearTimeout(ctx.helloTimer);
 			deps.service.noteSocketClose();
 			ctx.closed = true;
@@ -290,6 +320,11 @@ export function createWsConnectionHandler(deps: WsHelloDeps): (ws: WebSocket) =>
 						(cs) => cs && !cs.disposed && typeof cs.sinkCount === "function" && cs.sinkCount() > 0,
 					);
 					if (!alreadyReattached) {
+						wsLog.info("ws_disconnect_abort_scheduled", {
+							clientId: disconnectedClientId,
+							delayMs: disconnectAbortMs,
+							code,
+						});
 						disconnectAbort.schedule(disconnectedClientId, disconnectAbortMs, async () => {
 							for (const cs of findSessions()) {
 								if (!cs || cs.disposed) continue;
@@ -298,6 +333,11 @@ export function createWsConnectionHandler(deps: WsHelloDeps): (ws: WebSocket) =>
 								console.log(
 									`[ws-disconnect-abort] clientId=${disconnectedClientId} 未在 ${disconnectAbortMs}ms 内重连（close=${code ?? "unknown"}），自动中止会话`,
 								);
+								wsLog.warn("ws_disconnect_abort_fired", {
+									clientId: disconnectedClientId,
+									delayMs: disconnectAbortMs,
+									code: code ?? null,
+								});
 								await cs.abort();
 								return;
 							}

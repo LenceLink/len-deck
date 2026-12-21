@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { openVersionedDoc, StorageBlockedError, type VersionedDoc } from "../versioned-doc.js";
 import { createTaskReportStore, MAX_TASK_FULL_REPORT_BYTES, type TaskReportMeta } from "./task-report.js";
 import { checkedUrl } from "./relay.js";
+import { createLogger } from "../logger.js";
 
 export interface ReportTaskBinding {
 	id: string;
@@ -23,6 +24,7 @@ export interface TaskReportUploadEntry extends ReportTaskBinding {
 export const REPORT_OUTBOX_MAX_ENTRIES = 128;
 export const REPORT_OUTBOX_MAX_BYTES = 64 * 1024 * 1024;
 const ACCEPTED_RETENTION = 32;
+const reportOutboxLog = createLogger("task-report-outbox");
 const errors = new Set(["Report exceeds 4 MiB quota", "Executor supplied no full report", "Report upload pending"]);
 const bindingKeys = ["id", "attemptId", "roomId", "botId"] as const;
 function binding(task: ReportTaskBinding): ReportTaskBinding {
@@ -123,8 +125,10 @@ export function createTaskReportOutbox(
 		: undefined;
 	if (doc && file) {
 		const loaded = doc.read();
-		if (doc.state === "foreign" || doc.state === "damaged")
+		if (doc.state === "foreign" || doc.state === "damaged") {
+			reportOutboxLog.error("task_report_outbox_blocked", { file, state: doc.state });
 			throw new StorageBlockedError(file, doc.state, "Invalid report outbox");
+		}
 		entries = loaded;
 	}
 	function update(entry: TaskReportUploadEntry): Promise<TaskReportUploadEntry> {
@@ -249,8 +253,14 @@ export function createTaskReportOutbox(
 				text === undefined ||
 				Buffer.byteLength(text) !== entry.totalBytes ||
 				createHash("sha256").update(text).digest("hex") !== entry.sha256
-			)
+			) {
+				reportOutboxLog.error("task_report_integrity_failed", {
+					taskId: entry.id,
+					attemptId: entry.attemptId,
+					reason: text === undefined ? "missing" : "checksum_or_size_mismatch",
+				});
 				throw new Error("Local full report is missing or failed integrity verification");
+			}
 			return text;
 		},
 		async accepted(entry: TaskReportUploadEntry): Promise<TaskReportUploadEntry> {

@@ -18,6 +18,9 @@ import {
 import { launchShell, openArgv, revealArgv, type ShellName } from "./shell-activate.js";
 import { isInsideRoots } from "./path-boundary.js";
 import { resolveDataDir } from "./data-dir.js";
+import { createLogger } from "./logger.js";
+
+const filesLog = createLogger("files");
 
 export const IS_WIN32 = process.platform === "win32";
 
@@ -311,6 +314,7 @@ export class FilesService {
 			});
 			return;
 		}
+		filesLog.warn("file_list_failed", { path, code: code ?? null, error: error.slice(0, 500) });
 		this.host.emit({
 			type: "notice",
 			level: IS_WIN32 ? "warning" : "error",
@@ -621,6 +625,10 @@ export class FilesService {
 				this.unwatchGit();
 				return;
 			}
+			filesLog.warn("scm_query_failed", {
+				kind,
+				error: err instanceof Error ? err.message.slice(0, 500) : String(err).slice(0, 500),
+			});
 			this.host.emit({
 				type: "scm_data",
 				reqId,
@@ -735,6 +743,7 @@ export class FilesService {
 	private noticeDegraded(root: string): void {
 		if (this.degradedNoticedFor === root) return;
 		this.degradedNoticedFor = root;
+		filesLog.warn("file_watch_degraded", { path: root });
 		this.host.emit({
 			type: "notice",
 			level: "info",

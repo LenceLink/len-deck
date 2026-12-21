@@ -21,6 +21,9 @@ import {
 import { addCustomCard, deleteCustomCard, listCustomCards, updateCustomCard } from "./canvas-cards.js";
 import type { CanvasEdge, CanvasGraph, CanvasNode, CanvasNodeRole, ServerMessage } from "../protocol.js";
 import { assertCanvasGraph } from "./canvas-validation.js";
+import { createLogger } from "../logger.js";
+
+const log = createLogger("canvas-agent-tool");
 
 export interface CanvasToolHost {
 	dataDir: string;
@@ -779,6 +782,10 @@ export function makeCanvasTool(host: CanvasToolHost, lang?: () => ServerLang): T
 								sanitizeNodeMaterials(p.materials),
 							)
 							.catch((error) => {
+								log.error("canvas.tool_run_all_failed", {
+									graphId,
+									error: error instanceof Error ? error.message : String(error),
+								});
 								canvasBroadcaster?.({
 									type: "canvas_error",
 									code: "execution_error",
@@ -813,6 +820,11 @@ export function makeCanvasTool(host: CanvasToolHost, lang?: () => ServerLang): T
 								sanitizeNodeMaterials(p.materials),
 							)
 							.catch((error) => {
+								log.error("canvas.tool_run_node_failed", {
+									graphId,
+									nodeId,
+									error: error instanceof Error ? error.message : String(error),
+								});
 								canvasBroadcaster?.({
 									type: "canvas_error",
 									code: "execution_error",
@@ -978,6 +990,7 @@ export function makeCanvasTool(host: CanvasToolHost, lang?: () => ServerLang): T
 				});
 			} catch (err) {
 				const msg = err instanceof Error ? err.message : String(err);
+				log.warn("canvas.tool_op_failed", { action, error: msg });
 				return text(
 					pick(getLang(), `画布操作失败：${msg}`, `Canvas op failed: ${msg}`, "canvas.failed", { msg, error: msg }),
 					{ ok: false },

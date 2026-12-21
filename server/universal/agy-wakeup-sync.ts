@@ -1,3 +1,4 @@
+import { createLogger } from "../logger.js";
 import { existsSync, watch, type FSWatcher } from "node:fs";
 import { resolveAgyGeminiRoute } from "../domains/agy-magpie-route.js";
 import type { UiMessage, UiTextBlock } from "../protocol.js";
@@ -17,6 +18,8 @@ import {
 } from "./agy-session-sync.js";
 import type { UniversalConversation } from "./universal-types.js";
 import type { AgyProjectedSnapshot } from "./agy-state-mapper.js";
+
+const wakeupLog = createLogger("agy-wakeup-sync");
 
 /** agy transcript 监听器条目 */
 export interface AgyWatcherEntry {
@@ -178,7 +181,12 @@ export function stopAgyWatcher(host: AgyWakeupHost, convId: string): void {
 	if (entry.pollTimer) clearInterval(entry.pollTimer);
 	try {
 		entry.watcher?.close();
-	} catch {}
+	} catch (error) {
+		wakeupLog.debug("agy_wakeup.watcher.close_failed", {
+			convId,
+			error: error instanceof Error ? error.message : String(error),
+		});
+	}
 }
 
 /**
@@ -776,7 +784,12 @@ export function watchAgyTranscript(
 			if (staleWatcher.pollTimer) clearInterval(staleWatcher.pollTimer);
 			try {
 				staleWatcher.watcher?.close();
-			} catch {}
+			} catch (error) {
+				wakeupLog.debug("agy_wakeup.watcher.close_stale_failed", {
+					convId: conv.id,
+					error: error instanceof Error ? error.message : String(error),
+				});
+			}
 		}
 		if (process.env.VITEST !== "true") {
 			host.driver.attachExternalSession(conv.driverSessionId);
@@ -825,8 +838,20 @@ export function watchAgyTranscript(
 	if (existsSync(logPath)) {
 		try {
 			entry.watcher = watch(logPath, { persistent: false }, () => scheduleSync());
-			entry.watcher.on?.("error", () => {});
-		} catch {}
+			entry.watcher.on?.("error", (error: unknown) => {
+				wakeupLog.warn("agy_wakeup.watcher.error", {
+					convId: conv.id,
+					file: logPath,
+					error: error instanceof Error ? error.message : String(error),
+				});
+			});
+		} catch (error) {
+			wakeupLog.warn("agy_wakeup.watcher.watch_failed", {
+				convId: conv.id,
+				file: logPath,
+				error: error instanceof Error ? error.message : String(error),
+			});
+		}
 	}
 	entry.pollTimer = setInterval(() => {
 		if (host.disposed || Date.now() > entry.expiresAt) {
@@ -836,8 +861,20 @@ export function watchAgyTranscript(
 		if (!entry.watcher && existsSync(logPath)) {
 			try {
 				entry.watcher = watch(logPath, { persistent: false }, () => scheduleSync());
-				entry.watcher.on?.("error", () => {});
-			} catch {}
+				entry.watcher.on?.("error", (error: unknown) => {
+					wakeupLog.warn("agy_wakeup.watcher.error", {
+						convId: conv.id,
+						file: logPath,
+						error: error instanceof Error ? error.message : String(error),
+					});
+				});
+			} catch (error) {
+				wakeupLog.debug("agy_wakeup.watcher.reattach_failed", {
+					convId: conv.id,
+					file: logPath,
+					error: error instanceof Error ? error.message : String(error),
+				});
+			}
 		}
 		syncAgyWakeupForConv(host, entry.conv, entry.cwd);
 	}, 2000);

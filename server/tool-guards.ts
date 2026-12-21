@@ -27,6 +27,9 @@ import {
 	parseRemoteWorkspaceUri,
 	restoreWorkspaceUriFromSessionDir,
 } from "./remote-ssh-service.js";
+import { createLogger } from "./logger.js";
+
+const guardLog = createLogger("tool-guards");
 
 export interface ToolGuardHook {
 	pre: (
@@ -271,7 +274,11 @@ export function withToolGuard(
 			if (guard) {
 				try {
 					pre = await guard.pre({ toolName, params, conversationId }, lang);
-				} catch {
+				} catch (err) {
+					guardLog.warn("tool_guard_pre_failed", {
+						toolName,
+						error: err instanceof Error ? err.message.slice(0, 500) : String(err).slice(0, 500),
+					});
 					pre = { verdict: { decision: "allow" } };
 				}
 				checkCancellation(signal);
@@ -401,7 +408,11 @@ export function withToolGuard(
 				let post: ToolPostEdit | undefined | { content?: Array<{ type: string; text?: string }>; pluginIds: string[] };
 				try {
 					post = await guard.post({ toolName, params: effectiveParams, result, conversationId }, lang);
-				} catch {
+				} catch (err) {
+					guardLog.warn("tool_guard_post_failed", {
+						toolName,
+						error: err instanceof Error ? err.message.slice(0, 500) : String(err).slice(0, 500),
+					});
 					post = undefined;
 				}
 				checkCancellation(signal);

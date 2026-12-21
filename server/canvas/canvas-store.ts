@@ -10,6 +10,9 @@ import { join } from "node:path";
 import { writeJsonAtomic } from "../atomic-file.js";
 import { MATERIAL_LIMITS } from "../material.js";
 import type { CanvasGraph, CanvasGraphSummary } from "../protocol.js";
+import { createLogger } from "../logger.js";
+
+const log = createLogger("canvas-store");
 
 export function createDefaultCanvasGraph(id = "default"): CanvasGraph {
 	const now = Date.now();
@@ -398,6 +401,10 @@ export async function markInterruptedCanvasRuns(dataDir: string): Promise<void> 
 			await writeJsonAtomic(path, graph);
 		} catch (error) {
 			console.error(`[canvas] Could not recover ${file}:`, error);
+			log.error("canvas.recover_failed", {
+				file,
+				error: error instanceof Error ? error.message : String(error),
+			});
 		}
 	}
 }

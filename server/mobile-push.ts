@@ -4,6 +4,9 @@ import { join } from "node:path";
 import type { Express, Request, Response } from "express";
 import type { MobileNotificationEvent } from "./mobile-notification-events.js";
 import { writeAtomic } from "./atomic-file.js";
+import { createLogger } from "./logger.js";
+
+const pushLog = createLogger("mobile-push");
 
 const KINDS = ["done", "error", "question", "approval", "subagentDone"] as const;
 const DAY = 86_400_000;
@@ -255,7 +258,12 @@ export function createMobilePushService(options: MobilePushOptions): MobilePushS
 			persisted = JSON.stringify(parsed) === JSON.stringify(state);
 		})
 		.catch((error) => {
-			if (error?.code !== "ENOENT") throw new Error("Mobile push storage unavailable");
+			if (error?.code !== "ENOENT") {
+				pushLog.error("push_storage_unavailable", {
+					error: error instanceof Error ? error.message.slice(0, 500) : String(error).slice(0, 500),
+				});
+				throw new Error("Mobile push storage unavailable");
+			}
 		});
 	void ready.catch(() => {});
 	function channelReady(device: Device) {
@@ -310,8 +318,11 @@ export function createMobilePushService(options: MobilePushOptions): MobilePushS
 			timer = undefined;
 			if (worker || stopped) return;
 			worker = runWorker()
-				.catch(() => {
+				.catch((err) => {
 					// Storage/network details can contain tokens. Retry without logging raw errors.
+					pushLog.warn("push_worker_failed", {
+						errorName: err instanceof Error ? err.name : typeof err,
+					});
 				})
 				.finally(() => {
 					worker = undefined;
@@ -395,8 +406,13 @@ export function createMobilePushService(options: MobilePushOptions): MobilePushS
 					if (!Number.isFinite(retryAfter)) retryAfter = 0;
 				}
 				await response.body?.cancel().catch(() => {});
-			} catch {
+			} catch (err) {
 				// Includes AbortError; the bounded outbox retries without persisting raw provider errors.
+				pushLog.warn("push_request_failed", {
+					kind: job.pending.event.kind,
+					attempts: job.pending.attempts,
+					aborted: err instanceof Error && err.name === "AbortError",
+				});
 			} finally {
 				clearTimeout(timeout);
 				controller = undefined;
@@ -410,16 +426,30 @@ export function createMobilePushService(options: MobilePushOptions): MobilePushS
 				);
 				// A token rotation during fetch has already reset the pending attempt for the new token.
 				if (!pending || !device || device.revision !== job.device.revision) return;
-				if (!retry || pending.attempts >= MAX_ATTEMPTS)
+				if (!retry || pending.attempts >= MAX_ATTEMPTS) {
+					pushLog.warn("push_delivery_dropped", {
+						kind: pending.event.kind,
+						attempts: pending.attempts,
+						retry,
+						test: pending.test,
+					});
 					draft.outbox = draft.outbox.filter((p) => p.id !== pending.id || p.scopeId !== pending.scopeId);
-				else
+				} else
 					pending.nextAttemptAt =
 						now() + Math.max(1000, Math.min(HOUR, retryAfter), Math.min(60_000, 1000 * 2 ** (pending.attempts - 1)));
 			});
 		}
 	}
 	function enqueue(draft: State, event: MobileNotificationEvent, devices: Device[], test: boolean, scopeId: string) {
-		if (draft.outbox.length + devices.length > MAX_OUTBOX) throw new PushError(503, "Mobile push queue full");
+		if (draft.outbox.length + devices.length > MAX_OUTBOX) {
+			pushLog.warn("push_queue_full", {
+				outbox: draft.outbox.length,
+				devices: devices.length,
+				max: MAX_OUTBOX,
+				kind: event.kind,
+			});
+			throw new PushError(503, "Mobile push queue full");
+		}
 		for (const device of devices)
 			draft.outbox.push({
 				scopeId,

@@ -5,6 +5,9 @@ import { isDefaultTitle } from "../domains/session-common.js";
 import type { ConversationSummary, ServerMessage, SessionSummary, UiTextBlock } from "../protocol.js";
 import { findAgyConversationWorkspaces } from "./agy-session-sync.js";
 import type { UniversalConversation } from "./universal-types.js";
+import { createLogger } from "../logger.js";
+
+const sessionListLog = createLogger("universal-session-list");
 
 /** 会话列表投影与跨目录运行中合并所需的会话宿主视图 */
 export interface UniversalSessionListHost {
@@ -314,7 +317,11 @@ export async function refreshSessions(host: UniversalSessionListHost, _opts?: { 
 		const pending = (async () => {
 			try {
 				return await listConversationSummariesForHost(host.store, cwd);
-			} catch {
+			} catch (error) {
+				sessionListLog.warn("session_list.cross_cwd.load_failed", {
+					cwd,
+					error: error instanceof Error ? error.message : String(error),
+				});
 				return [];
 			}
 		})();
@@ -493,7 +500,13 @@ export function syncExternalConversation(
 					fresh.driverSessionId &&
 					fresh.driverSessionId !== prevDriverSid
 				) {
-					void host.driver.resumeSession(fresh.driverSessionId).catch(() => {});
+					void host.driver.resumeSession(fresh.driverSessionId).catch((err) => {
+						sessionListLog.warn("session_list.resume_after_sync_failed", {
+							convId,
+							driverSessionId: fresh.driverSessionId,
+							error: err instanceof Error ? err.message : String(err),
+						});
+					});
 				}
 				if (host.sinks.size > 0) {
 					host.flushSnapshot(true);
@@ -523,7 +536,11 @@ export async function pushSessionsForCwd(
 		// 该函数被 list_sessions 处理路径 fire-and-forget 调用，且调用方/既有契约依赖首帧同步发出；
 		// 因此这里保持同步列表读取（命中缓存时零解析），异步读热路径由 refreshSessions 承担。
 		sendSessionList(host, targetCwd, sessionConversations(host, targetCwd).list);
-	} catch {
+	} catch (error) {
+		sessionListLog.warn("session_list.push_failed", {
+			cwd: targetCwd,
+			error: error instanceof Error ? error.message : String(error),
+		});
 		host.emitNotice(
 			"error",
 			"无法读取项目历史会话，请检查目录权限后重试。",

@@ -26,6 +26,9 @@ import { sleep } from "./async-utils.js";
 import { pidAlive } from "./process-utils.js";
 import { spawnChild, type SpawnedChild } from "./spawn-child.js";
 import { MAX_BACKGROUND_TIMEOUT_SEC } from "./bash-timeout.js";
+import { createLogger } from "./logger.js";
+
+const jobLog = createLogger("job");
 
 const BASH_LIKE_SHELL = /(?:^|[\\/])(?:bash|sh|zsh|dash)(?:\.exe)?$/i;
 const READ_WINDOW = 256 * 1024;
@@ -227,6 +230,7 @@ export class JobRegistry {
 		// 打一行日志即可，后续写入由 writeToLog 的 destroyed 守卫拦下。
 		stream.on("error", (error) => {
 			console.error(`[job] log stream error (${id}): ${error.message}`);
+			jobLog.error("job_log_stream_error", { jobId: id, error: error.message.slice(0, 500) });
 		});
 		stream.write(
 			`[job] ${new Date(now).toISOString()} cwd=${record.cwd} timeout=${record.timeoutSec}s idle=${record.idleTimeoutSec}s\n$ ${command}\n`,
@@ -240,6 +244,11 @@ export class JobRegistry {
 		child.stdout?.on("data", onData);
 		child.stderr?.on("data", onData);
 		child.once("error", (error) => {
+			jobLog.error("job_spawn_error", {
+				jobId: id,
+				origin: record.origin ?? null,
+				error: error.message.slice(0, 500),
+			});
 			this.writeToLog(record, `\n[job] SPAWN_ERROR ${error.message}\n`);
 			this.finish(record, null, "spawn-error");
 		});
@@ -262,11 +271,23 @@ export class JobRegistry {
 		const now = Date.now();
 		if (record.timeoutSec > 0 && now - record.since >= record.timeoutSec * 1000) {
 			record.reason = "timeout";
+			jobLog.warn("job_timeout_kill", {
+				jobId: record.id,
+				timeoutSec: record.timeoutSec,
+				elapsedMs: now - record.since,
+				origin: record.origin ?? null,
+			});
 			this.kill(record.id);
 			return;
 		}
 		if (record.idleTimeoutSec > 0 && now - record.lastOutputAt >= record.idleTimeoutSec * 1000) {
 			record.reason = "idle";
+			jobLog.warn("job_idle_timeout_kill", {
+				jobId: record.id,
+				idleTimeoutSec: record.idleTimeoutSec,
+				idleMs: now - record.lastOutputAt,
+				origin: record.origin ?? null,
+			});
 			this.kill(record.id);
 		}
 	}
@@ -374,7 +395,10 @@ export class JobRegistry {
 							if (cur.pid > 1) void cur.stop().catch(() => {});
 							setTimeout(() => {
 								const again = this.jobs.get(id);
-								if (again && again.state === "running") this.finish(again, null, "killed");
+								if (again && again.state === "running") {
+									jobLog.warn("job_kill_forced", { jobId: id, reason: again.reason ?? "killed" });
+									this.finish(again, null, "killed");
+								}
 							}, 3000);
 						}
 					}, 4000)?.unref?.();
@@ -406,6 +430,7 @@ export class JobRegistry {
 			}
 			await sleep(250);
 		}
+		jobLog.warn("job_kill_wait_timeout", { jobId: id, timeoutMs });
 		return { ok: true, exited: false, timedOut: true };
 	}
 
@@ -420,7 +445,14 @@ export class JobRegistry {
 		this.disposed = true;
 		for (const record of this.jobs.values()) {
 			if (record.timer) clearInterval(record.timer);
-			if (record.pid > 1) void record.stop().catch(() => {});
+			if (record.pid > 1) {
+				void record.stop().catch((err) => {
+					jobLog.warn("job_dispose_stop_failed", {
+						jobId: record.id,
+						error: err instanceof Error ? err.message.slice(0, 500) : String(err).slice(0, 500),
+					});
+				});
+			}
 		}
 		this.jobs.clear();
 	}

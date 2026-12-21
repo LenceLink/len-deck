@@ -2,6 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { writeAtomic } from "../../atomic-file.js";
+import { createLogger } from "../../logger.js";
 
 export interface ClaudeRevertOptions {
 	userTurnIndex: number;
@@ -21,6 +22,8 @@ export interface ClaudeRevertResult {
 
 /** 文本兜底匹配的邻近窗口：只允许在目标轮次索引 ±该值内找同名文本，避免跨很远的重复文本误删早期历史。 */
 const NEARBY_MATCH_WINDOW = 3;
+
+const claudeJsonlLog = createLogger("driver-claude-jsonl");
 
 /**
  * 将工作目录编码为 Claude Code 本地项目目录名（非字母数字字符替换为 `-`）。
@@ -61,7 +64,11 @@ export function findClaudeSessionJsonlPath(
 				return p;
 			}
 		}
-	} catch {
+	} catch (error) {
+		claudeJsonlLog.debug("claude_jsonl.scan_failed", {
+			projectsDir,
+			error: error instanceof Error ? error.message : String(error),
+		});
 		return null;
 	}
 	return null;
@@ -137,6 +144,7 @@ export async function revertClaudeSessionJsonl(
 		try {
 			parsed = JSON.parse(lines[i]!) as Record<string, unknown>;
 		} catch {
+			claudeJsonlLog.debug("claude_jsonl.line_parse_skipped", { lineIdx: i });
 			continue;
 		}
 		if (isRealUserTurnRecord(parsed)) {

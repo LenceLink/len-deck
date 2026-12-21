@@ -3,6 +3,10 @@
  * - engineIdleTimeoutMin：默认 120 分钟（2 小时）；设为 0 表示不自动超时关闭。
  * - engineKeepCount：默认 0 表示不限制保留个数；设为正整数 N 时，按最近活跃 LRU 最多保留 N 个常驻后台引擎进程。
  */
+import { createLogger } from "../logger.js";
+
+const idleLog = createLogger("engine-idle");
+
 export const DEFAULT_ENGINE_IDLE_TIMEOUT_MIN = 120;
 const MAX_ENGINE_IDLE_TIMEOUT_MIN = 7 * 24 * 60; // 7 天
 
@@ -86,9 +90,16 @@ export function evictExcessPersistentEngines(): void {
 		if (entry.isBusy()) continue;
 		persistentEnginePool.delete(owner);
 		try {
-			void Promise.resolve(entry.stop()).catch(() => undefined);
-		} catch {
-			// 忽略停止过程中的异常
+			void Promise.resolve(entry.stop()).catch((err) => {
+				idleLog.warn("engine_idle_stop_failed", {
+					error: err instanceof Error ? err.message.slice(0, 500) : String(err).slice(0, 500),
+				});
+			});
+		} catch (err) {
+			// 忽略停止过程中的异常，但留下日志便于排查
+			idleLog.warn("engine_idle_stop_failed", {
+				error: err instanceof Error ? err.message.slice(0, 500) : String(err).slice(0, 500),
+			});
 		}
 	}
 }

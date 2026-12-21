@@ -17,6 +17,9 @@ import {
 } from "./integration-verification.js";
 import { canonicalizeJson } from "./work-contract.js";
 import type { Bot, DeviceHubStore, HubState } from "./store.js";
+import { createLogger } from "../logger.js";
+
+const hubIntegrationLog = createLogger("hub-integration");
 
 function fail(status: number, message: string): never {
 	throw Object.assign(new Error(message), { status });
@@ -272,6 +275,15 @@ async function failed(
 	status: DeviceIntegration["status"],
 	error: unknown,
 ): Promise<never> {
+	hubIntegrationLog.error("integration_operation_failed", {
+		integrationId: before.id,
+		roomId: before.roomId,
+		conversationId: before.conversationId,
+		targetDeviceId: before.targetDeviceId,
+		status,
+		reason: sanitizePublicError(error),
+		stopUnconfirmed: !!(error as { stopUnconfirmed?: boolean } | undefined)?.stopUnconfirmed,
+	});
 	await store.transact((draft) => {
 		const record = draft.integrations.find((i) => i.id === before.id);
 		if (record?.publishReceipt) return;
@@ -893,7 +905,12 @@ async function runPendingRecovery(
 				}
 				try {
 					results.push(await operation);
-				} catch {
+				} catch (error) {
+					hubIntegrationLog.warn("integration_reconcile_failed", {
+						integrationId: record.id,
+						roomId: record.roomId,
+						err: error,
+					});
 				} finally {
 					if (running!.get(key) === operation) running!.delete(key);
 				}

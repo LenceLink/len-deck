@@ -8,6 +8,7 @@ import {
 	type HubTransactionDiff,
 } from "./hub-transaction-log.js";
 import { openVersionedDoc, StorageBlockedError, type VersionedDoc } from "../versioned-doc.js";
+import { createLogger } from "../logger.js";
 import type {
 	BlackboardSection,
 	DeviceConversation,
@@ -27,6 +28,8 @@ import {
 
 import type { GroupRouterConfig, RouterJob } from "./group-router.js";
 import type { WorkItem, WorkItemEvent, WorkItemOutbox } from "./work-items.js";
+
+const storeLog = createLogger("device-store");
 export type { GroupRouterConfig, RouterJob } from "./group-router.js";
 export type { WorkItem, WorkItemEvent, WorkItemOutbox } from "./work-items.js";
 
@@ -511,8 +514,14 @@ async function loadHubFiles(
 	const indexPath = join(dataDir, "device-hub.json");
 	const indexDoc = hubIndexDoc(indexPath);
 	const loaded = indexDoc.read();
-	if (indexDoc.state === "foreign" || indexDoc.state === "damaged")
+	if (indexDoc.state === "foreign" || indexDoc.state === "damaged") {
+		storeLog.error("store_index_blocked", {
+			path: indexPath,
+			state: indexDoc.state,
+			reason: indexDoc.blockedReason,
+		});
 		throw new StorageBlockedError(indexPath, indexDoc.state, indexDoc.blockedReason);
+	}
 	let state: HubState = loaded.state;
 	let checkpointSeq = loaded.checkpointSeq;
 	const wal = new HubTransactionLog({ walPath: join(dataDir, "hub-wal.jsonl") });
@@ -583,6 +592,8 @@ export class DeviceHubStore {
 	private lastSeq: number;
 	private checkpointSeq: number;
 	private projectionFailed = false;
+	private projectionErrorLogged = false;
+	private poisonLogged = false;
 	lastProjectionError?: unknown;
 
 	private constructor(
@@ -618,6 +629,10 @@ export class DeviceHubStore {
 			return true;
 		});
 		if (tasksToInterrupt.length > 0) {
+			storeLog.info("store_tasks_interrupted_on_start", {
+				count: tasksToInterrupt.length,
+				retainUnleasedQueued: options.retainUnleasedQueued === true,
+			});
 			await store.transact((draft) => {
 				for (const task of draft.tasks) {
 					if (isTerminal(task.status)) continue;
@@ -660,6 +675,10 @@ export class DeviceHubStore {
 	async transact<T>(update: (draft: HubState) => T extends PromiseLike<unknown> ? never : T): Promise<T> {
 		const operation = this.tail.then(async () => {
 			if (this.wal.isPoisoned()) {
+				if (!this.poisonLogged) {
+					this.poisonLogged = true;
+					storeLog.error("store_wal_poisoned", { path: this.path });
+				}
 				throw new Error("Store is poisoned due to previous WAL rollback failure; operations halted");
 			}
 			const draft = structuredClone(this.state);
@@ -687,7 +706,9 @@ export class DeviceHubStore {
 			for (const listener of this.listeners) {
 				try {
 					listener();
-				} catch {}
+				} catch (error) {
+					storeLog.warn("store_listener_failed", { err: error });
+				}
 			}
 			return detachedResult;
 		});
@@ -714,10 +735,20 @@ export class DeviceHubStore {
 			await this.wal.checkpoint(checkpointSeq);
 			this.checkpointSeq = checkpointSeq;
 			this.projectionFailed = false;
+			this.projectionErrorLogged = false;
 			this.lastProjectionError = undefined;
 		} catch (projectionError) {
 			this.projectionFailed = true;
 			this.lastProjectionError = projectionError;
+			if (!this.projectionErrorLogged) {
+				this.projectionErrorLogged = true;
+				storeLog.error("store_projection_failed", {
+					path: this.path,
+					checkpointSeq,
+					hasWalDiff: !!diff,
+					err: projectionError,
+				});
+			}
 			if (!diff) throw projectionError;
 		}
 	}

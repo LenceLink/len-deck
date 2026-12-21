@@ -1,4 +1,5 @@
 import type { DeviceTaskEventFrame, DeviceTaskProgress, DeviceTaskToolLifecycleFrame } from "../protocol.js";
+import { createLogger } from "../logger.js";
 import type { DeviceTaskCallbacks, DeviceExecutorTask } from "./executor.js";
 import type { HubTaskEvent } from "./hub.js";
 import { reportUploadMetadata } from "./report-metadata.js";
@@ -90,6 +91,7 @@ export interface LocalTaskBridge {
 
 const DEFAULT_PROGRESS_INTERVAL_MS = 250;
 const DEFAULT_RENEW_INTERVAL_MS = 15_000;
+const bridgeLog = createLogger("local-task-bridge");
 
 type Lease = {
 	taskId: string;
@@ -108,6 +110,8 @@ export function createLocalTaskBridge(options: LocalTaskBridgeOptions): LocalTas
 	const renewIntervalMs = options.renewIntervalMs ?? DEFAULT_RENEW_INTERVAL_MS;
 	const owns = (target: string) => target === deviceId;
 	const leases = new Map<string, Lease>();
+	// 续期失败日志节流：避免 Hub 短暂不可达时每 15s 刷屏。
+	const renewWarnAt = new Map<string, number>();
 	let renewTimer: NodeJS.Timeout | undefined;
 
 	const leaseKey = (taskId: string, attemptId: string) => `${taskId}:${attemptId}`;
@@ -136,7 +140,19 @@ export function createLocalTaskBridge(options: LocalTaskBridgeOptions): LocalTas
 						activitySequence: lease.activitySequence,
 						hasActivity,
 					}),
-				).catch(() => undefined);
+				).catch((error: unknown) => {
+					// 续期失败会让 Hub 的租约看门狗误杀任务：节流记录后保持原有吞错行为。
+					const key = leaseKey(lease.taskId, lease.attemptId);
+					const now = Date.now();
+					if (now - (renewWarnAt.get(key) ?? 0) < 60_000) return;
+					renewWarnAt.set(key, now);
+					bridgeLog.warn("local_task_lease_renew_failed", {
+						deviceId,
+						taskId: lease.taskId,
+						attemptId: lease.attemptId,
+						err: error,
+					});
+				});
 			}
 		}, renewIntervalMs);
 		renewTimer.unref?.();
@@ -154,6 +170,7 @@ export function createLocalTaskBridge(options: LocalTaskBridgeOptions): LocalTas
 		report: string | undefined,
 	): Promise<void> {
 		leases.delete(leaseKey(task.id, task.attemptId));
+		renewWarnAt.delete(leaseKey(task.id, task.attemptId));
 		const entry = runtime.reportOutbox?.get(task) ?? (await runtime.reportOutbox?.markMissing(task));
 		if (entry) await uploadReport(entry).catch(() => undefined);
 		const metadata = entry ? reportUploadMetadata(entry) : undefined;
@@ -169,6 +186,13 @@ export function createLocalTaskBridge(options: LocalTaskBridgeOptions): LocalTas
 			...(metadata ? { reportMetadata: metadata } : {}),
 		} as HubTaskEvent;
 		await Promise.resolve(hub.acceptTaskEvent(deviceId, event)).catch((error: unknown) => {
+			bridgeLog.error("local_task_settle_failed", {
+				deviceId,
+				taskId: task.id,
+				attemptId: task.attemptId,
+				status,
+				err: error,
+			});
 			console.warn(
 				`[LocalTaskBridge] 终态写回失败 task=${task.id} status=${status}:`,
 				error instanceof Error ? error.message : error,
@@ -193,6 +217,7 @@ export function createLocalTaskBridge(options: LocalTaskBridgeOptions): LocalTas
 			})
 			.catch((error: unknown) => {
 				outbox.failed(entry, error);
+				bridgeLog.warn("local_task_report_upload_failed", { deviceId, taskId: entry.id, err: error });
 				console.warn(
 					`[LocalTaskBridge] 报告上传未完成 task=${entry.id}，报告仍留在 outbox：`,
 					error instanceof Error ? error.message : error,
@@ -207,7 +232,10 @@ export function createLocalTaskBridge(options: LocalTaskBridgeOptions): LocalTas
 		close() {
 			if (renewTimer) clearInterval(renewTimer);
 			renewTimer = undefined;
+			const pending = leases.size;
 			leases.clear();
+			renewWarnAt.clear();
+			if (pending > 0) bridgeLog.info("local_task_bridge_closed", { deviceId, pending });
 		},
 		async onTask(target, task) {
 			if (!owns(target)) return false;
@@ -229,6 +257,12 @@ export function createLocalTaskBridge(options: LocalTaskBridgeOptions): LocalTas
 					} as HubTaskEvent),
 				);
 			} catch (error) {
+				bridgeLog.warn("local_task_claim_rejected", {
+					deviceId,
+					taskId: task.id,
+					attemptId: task.attemptId,
+					err: error,
+				});
 				console.warn(`[LocalTaskBridge] 认领被拒绝 task=${task.id}:`, error instanceof Error ? error.message : error);
 				return false;
 			}
@@ -316,7 +350,20 @@ export function createLocalTaskBridge(options: LocalTaskBridgeOptions): LocalTas
 				});
 			} catch (error) {
 				// 运行时同步抛错（例如准入校验失败）也要落成终态，别让 Hub 只看到"投递失败"。
+				bridgeLog.error("local_task_start_failed", {
+					deviceId,
+					taskId: task.id,
+					attemptId: task.attemptId,
+					err: error,
+				});
 				void settle(task, "failed", deviceTaskFailure(error)).catch((settleError: unknown) => {
+					bridgeLog.error("local_task_settle_failed", {
+						deviceId,
+						taskId: task.id,
+						attemptId: task.attemptId,
+						status: "failed",
+						err: settleError,
+					});
 					console.warn(
 						`[LocalTaskBridge] 终态写回异常 task=${task.id}:`,
 						settleError instanceof Error ? settleError.message : settleError,
@@ -330,6 +377,12 @@ export function createLocalTaskBridge(options: LocalTaskBridgeOptions): LocalTas
 					(error) => settle(task, "failed", deviceTaskFailure(error)),
 				)
 				.catch((error: unknown) => {
+					bridgeLog.error("local_task_settle_failed", {
+						deviceId,
+						taskId: task.id,
+						attemptId: task.attemptId,
+						err: error,
+					});
 					console.warn(
 						`[LocalTaskBridge] 终态写回异常 task=${task.id}:`,
 						error instanceof Error ? error.message : error,
@@ -341,7 +394,8 @@ export function createLocalTaskBridge(options: LocalTaskBridgeOptions): LocalTas
 			if (!owns(target)) return { stopped: false };
 			try {
 				return { stopped: runtime.cancelScheduledTask(taskId, attemptId) === true };
-			} catch {
+			} catch (error) {
+				bridgeLog.warn("local_task_cancel_failed", { deviceId, taskId, attemptId, err: error });
 				return { stopped: false };
 			}
 		},
@@ -349,7 +403,8 @@ export function createLocalTaskBridge(options: LocalTaskBridgeOptions): LocalTas
 			if (!owns(target)) return { steered: false };
 			try {
 				return { steered: (await runtime.steerTask(taskId, text, attemptId)) === true };
-			} catch {
+			} catch (error) {
+				bridgeLog.warn("local_task_steer_failed", { deviceId, taskId, attemptId, err: error });
 				return { steered: false };
 			}
 		},
@@ -357,7 +412,13 @@ export function createLocalTaskBridge(options: LocalTaskBridgeOptions): LocalTas
 			if (!owns(target)) return false;
 			try {
 				return runtime.answerTaskInteraction(answer.taskId, answer.attemptId, answer) === true;
-			} catch {
+			} catch (error) {
+				bridgeLog.warn("local_task_interaction_answer_failed", {
+					deviceId,
+					taskId: answer.taskId,
+					attemptId: answer.attemptId,
+					err: error,
+				});
 				return false;
 			}
 		},

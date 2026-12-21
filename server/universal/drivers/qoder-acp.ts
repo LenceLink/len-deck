@@ -4,6 +4,7 @@ import { getEngineIdleTimeoutMs } from "../../domains/engine-idle-timeout.js";
 import { probeEngineCliVersion, resolveEngineCliLaunch } from "../../engine-cli.js";
 import { isInsideRoots, realPathOrNearest } from "../../path-boundary.js";
 import { runProcess } from "../../run-process.js";
+import { createLogger } from "../../logger.js";
 import { discoverDiskSkills } from "../../skill-discovery.js";
 import { THINKING_LEVELS } from "../../subagent-templates.js";
 import type { AgentCapabilities, AgentEventSink, DriverModelInfo } from "../driver-base.js";
@@ -18,6 +19,8 @@ import {
 	type AcpServerRequest,
 	type AcpUpdateContext,
 } from "../acp/index.js";
+
+const qoderLog = createLogger("driver-qoder-acp");
 
 const AUTOPICK_MODE = "autoPick";
 const QODER_DEFAULT_PERMISSION_MODES = ["default", "bypassPermissions"] as const;
@@ -445,7 +448,13 @@ export class QoderAcpDriver extends AcpAgentDriver {
 		// 若已有活跃或空闲保活连接，尽量即时下发 session/set_mode（失败忽略，下一轮 configureSession 仍会同步）
 		const target = this.getActiveAcpRun() ?? this.getPersistentAcpConnection();
 		if (target && target.sessionId && target.connection.isAlive()) {
-			void this.trySetSessionMode(target.connection, target.sessionId, engineModeFor(mode)).catch(() => undefined);
+			void this.trySetSessionMode(target.connection, target.sessionId, engineModeFor(mode)).catch((err) => {
+				qoderLog.warn("qoder.set_permission_mode_failed", {
+					sessionId: target.sessionId,
+					mode,
+					error: err instanceof Error ? err.message : String(err),
+				});
+			});
 		}
 	}
 
@@ -470,9 +479,17 @@ export class QoderAcpDriver extends AcpAgentDriver {
 					return this.cliModels;
 				}
 			}
+			qoderLog.warn("qoder.list_models.cli_failed", {
+				code: result.code,
+				timedOut: result.timedOut,
+				spawnError: result.spawnError ? String(result.spawnError) : undefined,
+			});
 			this.lastRefreshFailedAt = Date.now();
-		} catch {
+		} catch (error) {
 			// 未登录、CLI 缺失或进程异常时静默降级为已缓存模型
+			qoderLog.warn("qoder.list_models.failed", {
+				error: error instanceof Error ? error.message : String(error),
+			});
 			this.lastRefreshFailedAt = Date.now();
 		}
 		return this.cliModels;
@@ -529,7 +546,12 @@ export class QoderAcpDriver extends AcpAgentDriver {
 		let res: Record<string, any> | undefined;
 		try {
 			res = await this.trySetConfigOption(persistent.connection, persistent.sessionId, "model", this.model);
-		} catch {
+		} catch (error) {
+			qoderLog.warn("qoder.set_model.config_option_failed", {
+				sessionId: persistent.sessionId,
+				model: this.model,
+				error: error instanceof Error ? error.message : String(error),
+			});
 			res = undefined;
 		}
 		if (res) {
@@ -540,7 +562,14 @@ export class QoderAcpDriver extends AcpAgentDriver {
 		}
 		// trySetConfigOption 未返回时兜底尝试 session/set_model
 		const fallback = await this.trySetSessionModel(persistent.connection, persistent.sessionId, this.model).catch(
-			() => undefined,
+			(error) => {
+				qoderLog.warn("qoder.set_model.fallback_failed", {
+					sessionId: persistent.sessionId,
+					model: this.model,
+					error: error instanceof Error ? error.message : String(error),
+				});
+				return undefined;
+			},
 		);
 		if (Array.isArray(fallback?.configOptions)) {
 			this.applyConfigOptions(fallback.configOptions, undefined, this.model);
@@ -563,7 +592,13 @@ export class QoderAcpDriver extends AcpAgentDriver {
 			persistent.sessionId,
 			"reasoning_effort",
 			this.engineThinkingValueFor(level),
-		).catch(() => undefined);
+		).catch((err) => {
+			qoderLog.warn("qoder.set_thinking_level_failed", {
+				sessionId: persistent.sessionId,
+				level,
+				error: err instanceof Error ? err.message : String(err),
+			});
+		});
 	}
 
 	getDefaultThinkingLevel(): string {
@@ -698,7 +733,12 @@ export class QoderAcpDriver extends AcpAgentDriver {
 		// best-effort 通知引擎关闭会话（短超时等待发出，避免立刻杀进程导致报文丢失）
 		const target = this.getActiveAcpRun() ?? this.getPersistentAcpConnection();
 		if (target && target.sessionId && !target.connection.isClosed) {
-			await target.connection.request("session/close", { sessionId: target.sessionId }, 300).catch(() => undefined);
+			await target.connection.request("session/close", { sessionId: target.sessionId }, 300).catch((err) => {
+				qoderLog.debug("qoder.dispose.session_close_failed", {
+					sessionId: target.sessionId,
+					error: err instanceof Error ? err.message : String(err),
+				});
+			});
 		}
 		await super.dispose();
 	}

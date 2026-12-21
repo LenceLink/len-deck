@@ -15,6 +15,9 @@ import type { LocalBot } from "./bots.js";
 import { registerBotExecution } from "./bot-execution.js";
 import { DeviceExecutionError, executionFailure, type ExecutionPhase } from "./execution-failure.js";
 import { projectToolLifecycle, type SanitizedToolLifecycle } from "./task-progress.js";
+import { createLogger } from "../logger.js";
+
+const executorLog = createLogger("device-executor");
 
 export interface DeviceExecutorTask {
 	botId: string;
@@ -274,6 +277,11 @@ export function createDeviceTaskExecutor(options: DeviceTaskExecutorOptions) {
 				void stopped.catch(() => {});
 				const uncertain = () => {
 					stopUnconfirmed = true;
+					executorLog.error("executor_stop_unconfirmed", {
+						taskId: task.id,
+						attemptId: task.attemptId,
+						botId: task.botId,
+					});
 					clearTimeout(stopTimer);
 					rejectStopped(
 						new DeviceTaskError(
@@ -313,6 +321,15 @@ export function createDeviceTaskExecutor(options: DeviceTaskExecutorOptions) {
 				const finish = (error?: string, body = "", failurePhase?: ExecutionPhase) => {
 					if (settled) return;
 					settled = true;
+					if (error)
+						executorLog.warn("executor_task_finished_with_error", {
+							taskId: task.id,
+							attemptId: task.attemptId,
+							botId: task.botId,
+							phase,
+							failurePhase,
+							error,
+						});
 					interactions?.close();
 					options.registerInteractionAnswer?.(undefined);
 					activeSend = undefined;
@@ -320,7 +337,12 @@ export function createDeviceTaskExecutor(options: DeviceTaskExecutorOptions) {
 					busyExecutions.delete(lock);
 					try {
 						if (sessionBound) options.onSession?.(task.id, undefined);
-					} catch {
+					} catch (cleanupError) {
+						executorLog.error("executor_session_cleanup_failed", {
+							taskId: task.id,
+							attemptId: task.attemptId,
+							err: cleanupError,
+						});
 						error = "Task session ownership cleanup failed";
 					} finally {
 						sessionBound = false;
@@ -365,7 +387,15 @@ export function createDeviceTaskExecutor(options: DeviceTaskExecutorOptions) {
 				let timer: ReturnType<typeof setTimeout> | undefined;
 				const armTimeout = () => {
 					clearTimeout(timer);
-					timer = setTimeout(() => finish("20 minute timeout; no automatic retry"), TIMEOUT_MS);
+					timer = setTimeout(() => {
+						executorLog.warn("executor_task_timeout", {
+							taskId: task.id,
+							attemptId: task.attemptId,
+							botId: task.botId,
+							timeoutMs: TIMEOUT_MS,
+						});
+						finish("20 minute timeout; no automatic retry");
+					}, TIMEOUT_MS);
 					timer.unref();
 				};
 				let contentFingerprint: string | undefined;
@@ -399,8 +429,21 @@ export function createDeviceTaskExecutor(options: DeviceTaskExecutorOptions) {
 					return;
 				}
 				ws.on("open", () => send({ type: "hello", clientId }));
-				ws.on("error", () => finish("Local WebSocket error; no automatic retry"));
+				ws.on("error", (error) => {
+					executorLog.warn("executor_local_ws_error", {
+						taskId: task.id,
+						attemptId: task.attemptId,
+						err: error,
+					});
+					finish("Local WebSocket error; no automatic retry");
+				});
 				ws.on("close", (code, reason) => {
+					executorLog.warn("executor_local_ws_closed", {
+						taskId: task.id,
+						attemptId: task.attemptId,
+						code,
+						reason: reason.toString().slice(0, 200),
+					});
 					finish(
 						`Local WebSocket disconnected (${code}); execution outcome uncertain; no automatic retry. ${reason.toString()}`,
 					);
@@ -775,6 +818,11 @@ export function createDeviceTaskExecutor(options: DeviceTaskExecutorOptions) {
 								if (!body.trim()) finish("Execution ended without assistant text");
 								else finish(undefined, body);
 							} catch (error) {
+								executorLog.error("executor_plan_delivery_failed", {
+									taskId: task.id,
+									attemptId: task.attemptId,
+									err: error,
+								});
 								finish(error instanceof Error ? error.message : "Plan delivery failed");
 							}
 						})();

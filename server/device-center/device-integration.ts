@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { lstat, mkdir, readdir, readFile, realpath, rm, unlink, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { runGit } from "../git-run.js";
+import { createLogger } from "../logger.js";
 import type {
 	DeviceArtifact,
 	DevicePublishIntent,
@@ -43,6 +44,7 @@ import {
 
 /** 隔离 git 的输出上限（与旧 exec 的 maxBuffer 一致）。 */
 const ISOLATED_GIT_MAX_BYTES = 8 * 1024 * 1024;
+const integrationLog = createLogger("device-integration");
 const MAX_DIFF_BYTES = 64 * 1024;
 
 export interface DeviceIntegrationSession {
@@ -91,7 +93,10 @@ export async function loadPersistentSessions(dataDir: string): Promise<Map<strin
 				}
 			}
 		}
-	} catch {}
+	} catch (error) {
+		// 会话持久化文件损坏/不可读：原先静默吞掉会丢失工作树绑定，必须留痕。
+		integrationLog.error("integration_sessions_load_failed", { file: filePath, err: error });
+	}
 	return map;
 }
 
@@ -125,6 +130,13 @@ function persistSession(dataDir: string, integrationId: string, session?: Device
 			if (sessionWrites.get(key) === operation) sessionWrites.delete(key);
 		})
 		.catch(() => {});
+	void operation.catch((error) => {
+		integrationLog.error("integration_session_persist_failed", {
+			dataDir,
+			integrationId,
+			err: error,
+		});
+	});
 	return operation;
 }
 
@@ -172,6 +184,10 @@ function localOperation<T>(
 		.catch(async (error) => {
 			if (error instanceof VerificationStopUnconfirmedError || error instanceof PublicationStopUnconfirmedError) {
 				operation.blocked = error;
+				integrationLog.error("integration_stop_unconfirmed", {
+					integrationId: params.integrationId,
+					err: error,
+				});
 				const session = memorySessions.get(key);
 				if (session) {
 					session.stopUnconfirmed = true;
@@ -451,7 +467,8 @@ export async function recoverOrphanWorktrees(
 				await safeRemoveWorktree(repoRoot, dataDir, fullPath);
 				await persistSession(dataDir, id);
 				recoveredCount++;
-			} catch {
+			} catch (error) {
+				integrationLog.warn("integration_orphan_worktree_cleanup_failed", { integrationId: id, err: error });
 				pendingCount++;
 			}
 		} else {
@@ -868,6 +885,10 @@ async function verifyIntegration(
 		}
 		await persistSession(params.dataDir, params.integrationId, session).catch((error) => {
 			if (stopConfirmed) throw error;
+			integrationLog.warn("integration_verification_session_persist_failed", {
+				integrationId: params.integrationId,
+				err: error,
+			});
 		});
 	}
 }
@@ -977,7 +998,11 @@ async function confirmIntegration(
 		try {
 			await persistSession(params.dataDir, params.integrationId, session);
 			await cancelIntegration(params, { stopConfirmed: true });
-		} catch {
+		} catch (error) {
+			integrationLog.error("integration_cleanup_pending", {
+				integrationId: params.integrationId,
+				err: error,
+			});
 			return { ...result, newCommitSha: intent.candidateSha, cleanupPending: true };
 		}
 		return { ...result, newCommitSha: intent.candidateSha };
@@ -1008,7 +1033,12 @@ async function cancelIntegration(
 	) {
 		if (stored) {
 			stored.stopUnconfirmed = true;
-			await persistSession(params.dataDir, params.integrationId, stored).catch(() => {});
+			await persistSession(params.dataDir, params.integrationId, stored).catch((error) => {
+				integrationLog.error("integration_stop_state_persist_failed", {
+					integrationId: params.integrationId,
+					err: error,
+				});
+			});
 		}
 		throw new VerificationStopUnconfirmedError();
 	}

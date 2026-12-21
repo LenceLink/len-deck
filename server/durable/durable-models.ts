@@ -13,7 +13,10 @@ import {
 import { loadDurablePeerModule } from "./durable-loader.js";
 import { wrapModelRuntimeWithProviderGuard } from "../model-provider-guard.js";
 import { calculateSupportedThinkingLevels } from "../domains/thinking-levels.js";
+import { createLogger } from "../logger.js";
 export { calculateSupportedThinkingLevels };
+
+const durableModelsLog = createLogger("durable-models");
 
 function mergeProviderHeaders(...sources: Array<Record<string, string> | undefined>): Record<string, string> {
 	const headers = new Map<string, [string, string]>();
@@ -161,7 +164,11 @@ export async function setupDurableModels(agentDir?: string): Promise<any> {
 				}
 			}
 		}
-	} catch {}
+	} catch (err) {
+		durableModelsLog.warn("durable_models_store_load_failed", {
+			error: err instanceof Error ? err.message.slice(0, 500) : String(err).slice(0, 500),
+		});
+	}
 
 	try {
 		const { providers: customProviders } = readModelsJson(agentDir);
@@ -259,7 +266,11 @@ export async function setupDurableModels(agentDir?: string): Promise<any> {
 				}
 			}
 		}
-	} catch {}
+	} catch (err) {
+		durableModelsLog.warn("durable_custom_providers_setup_failed", {
+			error: err instanceof Error ? err.message.slice(0, 500) : String(err).slice(0, 500),
+		});
+	}
 
 	try {
 		const { providers } = readModelsJson(agentDir);
@@ -306,7 +317,11 @@ export async function setupDurableModels(agentDir?: string): Promise<any> {
 				}
 			}
 		}
-	} catch {}
+	} catch (err) {
+		durableModelsLog.warn("durable_provider_credentials_failed", {
+			error: err instanceof Error ? err.message.slice(0, 500) : String(err).slice(0, 500),
+		});
+	}
 
 	// 已关闭服务商的模型一律不许连出去：pi-durable 直接用这个 models 容器发请求。
 	wrapModelRuntimeWithProviderGuard(models, agentDir);

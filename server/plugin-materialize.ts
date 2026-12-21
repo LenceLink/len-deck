@@ -2,6 +2,9 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync } 
 import { dirname, join } from "node:path";
 import { openVersionedDoc, type VersionedDoc } from "./versioned-doc.js";
 import { copyTree, listTreeFiles, pruneTreeFiles, SKIP_VCS_AND_DEPS } from "./fs-copy.js";
+import { createLogger } from "./logger.js";
+
+const log = createLogger("plugin-materialize");
 
 /**
  * 把「一份插件代码目录」从包内（或任何来源）物化到数据目录，并留下一份可校验的回执。
@@ -150,7 +153,10 @@ export async function materializePlugin(opts: MaterializeOptions): Promise<Mater
 	const { id, sourceDir, targetDir } = opts;
 	const skip = opts.skip ?? SKIP_VCS_AND_DEPS;
 	const sourceVersion = readSourceVersion(sourceDir, id);
-	if (sourceVersion === null) return { status: "source-invalid", id, files: 0 };
+	if (sourceVersion === null) {
+		log.warn("plugin.materialize_source_invalid", { pluginId: id, sourceDir });
+		return { status: "source-invalid", id, files: 0 };
+	}
 
 	const exists = existsSync(targetDir);
 	const hasTargetManifest = exists && existsSync(join(targetDir, "manifest.json"));
@@ -176,6 +182,7 @@ export async function materializePlugin(opts: MaterializeOptions): Promise<Mater
 			} finally {
 				rmSync(staging, { recursive: true, force: true });
 			}
+			log.info("plugin.materialize_created", { pluginId: id, version: sourceVersion, files: count });
 			return { status: "created", id, files: count };
 		}
 
@@ -188,6 +195,12 @@ export async function materializePlugin(opts: MaterializeOptions): Promise<Mater
 			const files = listTreeFiles(targetDir, { skip });
 			await writeReceipt(targetDir, { version: 1, id, installedVersion: sourceVersion, files, at: stamp });
 			pruneStale(targetDir, previous, files, id);
+			log.info("plugin.materialize_upgraded", {
+				pluginId: id,
+				fromVersion: previous?.installedVersion,
+				toVersion: sourceVersion,
+				files: files.length,
+			});
 			return { status: "upgraded", id, files: files.length };
 		}
 
@@ -206,9 +219,12 @@ export async function materializePlugin(opts: MaterializeOptions): Promise<Mater
 			at: stamp,
 		});
 		pruneStale(targetDir, previous, files, id);
+		log.info("plugin.materialize_repaired", { pluginId: id, files: files.length });
 		return { status: "repaired", id, files: files.length };
 	} catch (err) {
-		return { status: "failed", id, files: 0, error: err instanceof Error ? err.message : String(err) };
+		const error = err instanceof Error ? err.message : String(err);
+		log.error("plugin.materialize_failed", { pluginId: id, sourceDir, targetDir, upgrade: !!opts.upgrade, error });
+		return { status: "failed", id, files: 0, error };
 	}
 }
 

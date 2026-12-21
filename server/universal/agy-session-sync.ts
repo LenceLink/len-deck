@@ -3,6 +3,7 @@ import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { normalizePathKey } from "../client-state.js";
+import { createLogger } from "../logger.js";
 import { getAgyCliDataDirs, resolveAgyTranscriptPath } from "../domains/agy-magpie-route.js";
 import type { UiContentBlock, UiMessage, UiThinkingBlock } from "../protocol.js";
 import { buildHookUiMessages, extractHookSystemMessage } from "../domains/hook-observer.js";
@@ -29,6 +30,8 @@ export {
 };
 
 const SYNC_TTL_MS = 5000;
+
+const agySyncLog = createLogger("agy-session-sync");
 const SYNC_SCHEMA_VERSION = 12;
 const lastSyncAt = new Map<string, number>();
 
@@ -263,13 +266,20 @@ function parseWorkspacePath(workspaceUrisRaw: string | undefined): string[] {
 				if (u.startsWith("file://")) {
 					try {
 						return fileURLToPath(u);
-					} catch {
+					} catch (error) {
+						agySyncLog.debug("agy_sync.workspace_uri_decode_fallback", {
+							uri: u.slice(0, 200),
+							error: error instanceof Error ? error.message : String(error),
+						});
 						return decodeURIComponent(u.slice("file://".length));
 					}
 				}
 				return u;
 			});
-	} catch {
+	} catch (error) {
+		agySyncLog.debug("agy_sync.workspace_uri_parse_failed", {
+			error: error instanceof Error ? error.message : String(error),
+		});
 		return [];
 	}
 }
@@ -649,7 +659,12 @@ export function getAgyTranscriptFingerprint(convId: string): AgyTranscriptFinger
 			fullMtimeMs = fullSt.mtimeMs;
 			fullSize = fullSt.size;
 		}
-	} catch {}
+	} catch (error) {
+		agySyncLog.debug("agy_sync.transcript_full_stat_failed", {
+			file: fullPath,
+			error: error instanceof Error ? error.message : String(error),
+		});
+	}
 	return {
 		fingerprint: `${st.mtimeMs}:${st.size}|${fullMtimeMs}:${fullSize}`,
 		logPath,
@@ -815,13 +830,22 @@ export function readJsonlIncremental(
 			carryBuf: nextCarryBuf,
 			lines: parts,
 		};
-	} catch {
+	} catch (error) {
+		agySyncLog.warn("agy_sync.jsonl.read_failed", {
+			file: filePath,
+			error: error instanceof Error ? error.message : String(error),
+		});
 		return null;
 	} finally {
 		if (fd !== null) {
 			try {
 				closeSync(fd);
-			} catch {}
+			} catch (closeErr) {
+				agySyncLog.debug("agy_sync.jsonl.close_failed", {
+					file: filePath,
+					error: closeErr instanceof Error ? closeErr.message : String(closeErr),
+				});
+			}
 		}
 	}
 }
@@ -840,6 +864,7 @@ function applyTranscriptLines(
 		try {
 			step = JSON.parse(trimmed) as AgyTranscriptStep;
 		} catch {
+			agySyncLog.debug("agy_sync.transcript.line_parse_skipped", { length: trimmed.length });
 			continue;
 		}
 		const truncated = Array.isArray(step.truncated_fields) && step.truncated_fields.length > 0;
@@ -920,6 +945,7 @@ function readAgyTranscriptSteps(convId: string): AgyTranscriptStep[] {
 			try {
 				fullStep = JSON.parse(trimmed) as AgyTranscriptStep;
 			} catch {
+				agySyncLog.debug("agy_sync.transcript_full.line_parse_skipped", { length: trimmed.length });
 				continue;
 			}
 			if (typeof fullStep.step_index === "number" && pendingTruncated.has(fullStep.step_index)) {
@@ -1328,12 +1354,22 @@ export function findAgyConversationWorkspaces(convId: string): string[] {
 			// 仅当主工作区（首项）为 pi-quick-ask 时判定为随手问；预挂载场景下主会话的附加工作区需过滤掉
 			if (workspaces.length > 0 && isQuickAskWorkspace(workspaces[0])) return [];
 			return workspaces.filter((ws) => !isQuickAskWorkspace(ws));
-		} catch {
+		} catch (error) {
 			// 单个索引库不可读时继续尝试其余目录
+			agySyncLog.warn("agy_sync.workspace_lookup.db_failed", {
+				dbPath,
+				convId,
+				error: error instanceof Error ? error.message : String(error),
+			});
 		} finally {
 			try {
 				db?.close();
-			} catch {}
+			} catch (closeErr) {
+				agySyncLog.debug("agy_sync.db.close_failed", {
+					dbPath,
+					error: closeErr instanceof Error ? closeErr.message : String(closeErr),
+				});
+			}
 		}
 	}
 	return [];
@@ -1651,12 +1687,22 @@ export function syncAgyCliSessions(
 					.all(...parentIds) as ConversationSummaryRow[];
 				appendRows(parentRows);
 			}
-		} catch {
+		} catch (error) {
 			// 单个索引库不可读时跳过，避免阻塞另一目录同步
+			agySyncLog.warn("agy_sync.db_query_failed", {
+				dbPath,
+				cwd,
+				error: error instanceof Error ? error.message : String(error),
+			});
 		} finally {
 			try {
 				db?.close();
-			} catch {}
+			} catch (closeErr) {
+				agySyncLog.debug("agy_sync.db.close_failed", {
+					dbPath,
+					error: closeErr instanceof Error ? closeErr.message : String(closeErr),
+				});
+			}
 		}
 	}
 	if (rows.length === 0) return false;
@@ -1688,7 +1734,13 @@ export function syncAgyCliSessions(
 		let logMtime = 0;
 		try {
 			if (existsSync(logPath)) logMtime = Math.floor(statSync(logPath).mtimeMs);
-		} catch {}
+		} catch (error) {
+			agySyncLog.debug("agy_sync.transcript.stat_failed", {
+				convId,
+				file: logPath,
+				error: error instanceof Error ? error.message : String(error),
+			});
+		}
 		const updatedAt = Math.max(row.last_modified_time ? Date.parse(row.last_modified_time) || 0 : 0, logMtime) || now;
 		const existing = store.loadConversation(cwd, targetId);
 		if (existing && existing.syncVersion === SYNC_SCHEMA_VERSION && existing.updatedAt >= updatedAt) {
@@ -1996,6 +2048,11 @@ function scheduleAgyBiliEnrich(cwd: string, targetId: string, convId: string, st
 	})()
 		.catch((error) => {
 			console.error("[universal] agy bili 样本补全失败：", cwd, targetId, error);
+			agySyncLog.warn("agy_sync.bili_enrich.failed", {
+				cwd,
+				convId: targetId,
+				error: error instanceof Error ? error.message : String(error),
+			});
 		})
 		.finally(() => {
 			biliEnrichInFlight.delete(key);

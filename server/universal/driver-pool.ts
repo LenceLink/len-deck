@@ -1,4 +1,7 @@
 import type { BaseAgentDriver } from "./driver-base.js";
+import { createLogger } from "../logger.js";
+
+const poolLog = createLogger("driver-pool");
 
 /**
  * 服务端全局闲置常驻 Driver 池。
@@ -44,15 +47,27 @@ export function parkIdleDriver(poolKey: string, driver: BaseAgentDriver): boolea
 	for (const [k, entry] of idleDriverPool) {
 		if (!isPoolableDriver(entry.driver)) {
 			idleDriverPool.delete(k);
+			poolLog.info("pool.park.drop_dead_entry", { poolKey: k, driverId: entry.driver.id });
 		}
 	}
 
 	const existing = idleDriverPool.get(poolKey);
 	if (existing && existing.driver !== driver) {
 		idleDriverPool.delete(poolKey);
+		poolLog.info("pool.park.replace_existing", {
+			poolKey,
+			oldDriverId: existing.driver.id,
+			newDriverId: driver.id,
+		});
 		try {
 			void existing.driver.dispose();
-		} catch {}
+		} catch (error) {
+			poolLog.warn("pool.park.dispose_failed", {
+				poolKey,
+				driverId: existing.driver.id,
+				error: error instanceof Error ? error.message : String(error),
+			});
+		}
 	}
 
 	idleDriverPool.set(poolKey, {
@@ -60,6 +75,7 @@ export function parkIdleDriver(poolKey: string, driver: BaseAgentDriver): boolea
 		driver,
 		parkedAt: Date.now(),
 	});
+	poolLog.info("pool.park.ok", { poolKey, driverId: driver.id, poolSize: idleDriverPool.size });
 	return true;
 }
 
@@ -72,9 +88,16 @@ export function checkoutIdleDriver(poolKey: string): BaseAgentDriver | null {
 	if (!entry) return null;
 	idleDriverPool.delete(poolKey);
 	if (!isPoolableDriver(entry.driver)) {
+		poolLog.warn("pool.checkout.stale_entry", { poolKey, driverId: entry.driver.id });
 		try {
 			void entry.driver.dispose();
-		} catch {}
+		} catch (error) {
+			poolLog.warn("pool.checkout.dispose_failed", {
+				poolKey,
+				driverId: entry.driver.id,
+				error: error instanceof Error ? error.message : String(error),
+			});
+		}
 		return null;
 	}
 	return entry.driver;
@@ -87,8 +110,15 @@ export function disposeAllIdleDrivers(): void {
 	for (const entry of entries) {
 		try {
 			void entry.driver.dispose();
-		} catch {}
+		} catch (error) {
+			poolLog.warn("pool.dispose_all.dispose_failed", {
+				poolKey: entry.key,
+				driverId: entry.driver.id,
+				error: error instanceof Error ? error.message : String(error),
+			});
+		}
 	}
+	poolLog.info("pool.dispose_all", { count: entries.length });
 }
 
 /** 仅用于监控/测试：返回当前全局闲置池中存活 driver 数量 */

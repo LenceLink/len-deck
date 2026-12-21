@@ -10,6 +10,9 @@ import {
 import { hashSecret, type DeviceHubStore } from "./store.js";
 import type { MobilePushService } from "../mobile-push.js";
 import type { MobileNotificationEvent } from "../mobile-notification-events.js";
+import { createLogger } from "../logger.js";
+
+const mobileLog = createLogger("hub-mobile");
 
 export type NativeCapabilityRequest = {
 	deviceId: string;
@@ -68,20 +71,27 @@ export function createHubMobileApp(options: HubMobileOptions) {
 	});
 	app.use(express.json({ limit: "32kb", strict: true }));
 	app.post("/api/mobile-hub/login", async (req, res) => {
-		if (!options.loginLimit.allow(req.socket.remoteAddress ?? "unknown")) fail(429, "Too many attempts");
+		if (!options.loginLimit.allow(req.socket.remoteAddress ?? "unknown")) {
+			mobileLog.warn("hub_mobile_login_rate_limited", { reason: "too_many_attempts" });
+			fail(429, "Too many attempts");
+		}
 		const username = text(req.body?.username, 64).trim().toLowerCase();
 		const password = text(req.body?.["pass" + "word"], 1024);
 		const entry = options.store.snapshot().accounts.find((account) => account.username === username);
 		if (
 			!(await verifyPassword(password, entry?.passwordHash ?? `scrypt:${"0".repeat(32)}:${"0".repeat(128)}`)) ||
 			!entry
-		)
+		) {
+			mobileLog.warn("hub_mobile_login_failed", { reason: "invalid_credentials" });
 			fail(401, "Invalid credentials");
+		}
 		const token = auth.createToken();
 		await options.store.transact((draft) => {
 			draft.sessions = draft.sessions.filter((session) => session.expiresAt > Date.now());
-			if (draft.sessions.filter((session) => session.accountId === entry.id).length >= 100)
+			if (draft.sessions.filter((session) => session.accountId === entry.id).length >= 100) {
+				mobileLog.warn("hub_mobile_login_rejected", { reason: "session_capacity" });
 				fail(429, "Session capacity reached");
+			}
 			draft.sessions.push({ accountId: entry.id, hash: hashSecret(token), expiresAt: Date.now() + SESSION_TTL });
 		});
 		res.json({ token, account: { id: entry.id, username: entry.username } });
@@ -127,6 +137,7 @@ export function createHubMobileApp(options: HubMobileOptions) {
 	app.use((_req, res) => res.status(404).json({ error: "Mobile route missing" }));
 	app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
 		const status = error instanceof MobileError ? error.status : ((error as { status?: number })?.status ?? 500);
+		if (status >= 500) mobileLog.error("hub_mobile_request_failed", { status, err: error });
 		res
 			.status(status)
 			.json({ error: status < 500 && error instanceof Error ? error.message : "Mobile request failed" });

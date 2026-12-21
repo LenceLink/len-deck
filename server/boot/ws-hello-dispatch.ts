@@ -60,6 +60,9 @@ import { validateClientId } from "../ws-client-id.js";
 import type { PendingCommandQueue } from "../ws-pending-queue.js";
 import { refuse } from "../ws-refusal.js";
 import { clampAbortOnDisconnectMs, type DisconnectAbortRegistry } from "./ws-disconnect-abort.js";
+import { createLogger } from "../logger.js";
+
+const helloLog = createLogger("ws");
 
 const ATTACH_SLOW_NOTICE_MS = 8_000;
 const UNBIND_SHARED_MSG_TYPES = new Set(
@@ -139,7 +142,15 @@ export function createWsHelloDispatch(
 
 	const dispatch = (msg: ClientMessage, wireBytes?: number): void => {
 		if (!ctx.clientId) {
-			if (!pending.push(msg, wireBytes)) ws.close(1009, "Pending command budget exceeded");
+			if (!pending.push(msg, wireBytes)) {
+				helloLog.warn("ws_pending_overflow", {
+					phase: "pre_hello",
+					msgType: msg.type,
+					pendingSize: pending.size,
+					wireBytes: wireBytes ?? null,
+				});
+				ws.close(1009, "Pending command budget exceeded");
+			}
 			return;
 		}
 		const clientId = ctx.clientId;
@@ -193,7 +204,16 @@ export function createWsHelloDispatch(
 
 		const cs = ctx.broker?.getActiveSession() ?? service.get(ctx.clientId);
 		if (!cs || !ctx.attachDone) {
-			if (!pending.push(msg, wireBytes)) ws.close(1009, "Pending command budget exceeded");
+			if (!pending.push(msg, wireBytes)) {
+				helloLog.warn("ws_pending_overflow", {
+					phase: "attach_pending",
+					clientId: ctx.clientId,
+					msgType: msg.type,
+					pendingSize: pending.size,
+					wireBytes: wireBytes ?? null,
+				});
+				ws.close(1009, "Pending command budget exceeded");
+			}
 			return;
 		}
 		if (msg.type === "load_earlier_messages") {
@@ -260,6 +280,11 @@ export function createWsHelloDispatch(
 				.catch((err) => {
 					if (ctx.closed) return;
 					const message = err instanceof Error ? err.message : String(err);
+					helloLog.warn("ws_broker_route_failed", {
+						clientId: ctx.clientId ?? undefined,
+						msgType: msg.type,
+						error: message.slice(0, 500),
+					});
 					ctx.send({
 						type: "notice",
 						level: "error",
@@ -365,6 +390,11 @@ export function createWsHelloDispatch(
 			);
 		} catch (err) {
 			console.error(`[dispatch error on "${msg.type}"]:`, err);
+			helloLog.error("ws_dispatch_error", {
+				clientId: ctx.clientId ?? undefined,
+				msgType: msg.type,
+				error: err instanceof Error ? err.message.slice(0, 500) : String(err).slice(0, 500),
+			});
 			if (!ctx.closed) {
 				ctx.send({
 					type: "notice",

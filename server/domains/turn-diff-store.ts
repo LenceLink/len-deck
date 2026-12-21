@@ -3,6 +3,9 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createSerializedJsonWriter, type SerializedJsonWriter } from "../serialized-json-writer.js";
 import type { UiTurnDiff } from "../protocol.js";
+import { createLogger } from "../logger.js";
+
+const turnDiffLog = createLogger("turn-diff");
 
 const MAX_STORED_TURNS = 40;
 
@@ -46,7 +49,11 @@ export function loadTurnDiffs(dataDir: string, sessionKey: string): UiTurnDiff[]
 				typeof (item as UiTurnDiff).turnId === "string" &&
 				Array.isArray((item as UiTurnDiff).files),
 		);
-	} catch {
+	} catch (err) {
+		turnDiffLog.warn("turn_diff_load_failed", {
+			filePath,
+			error: err instanceof Error ? err.message.slice(0, 500) : String(err).slice(0, 500),
+		});
 		return [];
 	}
 }
@@ -69,8 +76,12 @@ export function saveTurnDiffs(dataDir: string, sessionKey: string, diffs: UiTurn
 	const trimmed = diffs.length > MAX_STORED_TURNS ? diffs.slice(-MAX_STORED_TURNS) : diffs;
 	try {
 		writerFor(filePath).write(trimmed);
-	} catch {
+	} catch (err) {
 		// 持久化失败不影响主对话运行（序列化失败也只丢这一笔缓存）
+		turnDiffLog.warn("turn_diff_save_failed", {
+			filePath,
+			error: err instanceof Error ? err.message.slice(0, 500) : String(err).slice(0, 500),
+		});
 	}
 }
 

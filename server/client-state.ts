@@ -17,6 +17,7 @@ import { normalizeUploadMaxMb } from "./payload-limits.js";
 import * as fsPromises from "node:fs/promises";
 import { dirname, isAbsolute, resolve } from "node:path";
 import { readFileRetry, writeAtomic } from "./atomic-file.js";
+import { createLogger } from "./logger.js";
 import { normalizeAutoCompactionInstructions, normalizeSoftCapByModel, normalizeSoftCapTokens } from "./soft-cap.js";
 import {
 	deriveLegacy,
@@ -36,6 +37,8 @@ import {
 	type QuickAskSettings,
 } from "./quick-ask-settings.js";
 import { mergeBotDraftSettings, normalizeBotDraftSettings, type BotDraftSettings } from "./bot-draft-settings.js";
+
+const stateLog = createLogger("client-state");
 
 export type PromptMode = "append" | "replace";
 
@@ -1091,6 +1094,10 @@ export class ClientStateStore {
 				`[client-state] 读取 ${this.filePath} 失败，本次以空设置启动并停止写盘（原文件保持不动）`,
 				readError,
 			);
+			stateLog.error("state_read_failed", {
+				filePath: this.filePath,
+				error: readError instanceof Error ? readError.message.slice(0, 500) : String(readError).slice(0, 500),
+			});
 		} else {
 			this.writeBlocked = false;
 			this.loadedFromReadError = false;
@@ -1113,6 +1120,10 @@ export class ClientStateStore {
 				this.writeBlocked = true;
 				this.loadedFromReadError = true;
 				console.error(`[client-state] 读取 ${this.filePath} 失败，本次以空设置启动并停止写盘（原文件保持不动）`, error);
+				stateLog.error("state_read_failed", {
+					filePath: this.filePath,
+					error: error instanceof Error ? error.message.slice(0, 500) : String(error).slice(0, 500),
+				});
 			}
 			raw = undefined;
 		}
@@ -1223,10 +1234,19 @@ export class ClientStateStore {
 		try {
 			renameSync(this.filePath, backup);
 			console.error(`[client-state] ${this.filePath} 无法解析，已改名留存到 ${backup}，本次以空设置启动`, error);
+			stateLog.warn("state_corrupt_quarantined", {
+				filePath: this.filePath,
+				backup,
+				error: error instanceof Error ? error.message.slice(0, 500) : String(error).slice(0, 500),
+			});
 		} catch (backupError) {
 			// 无法备份时严禁继续覆盖原损坏文件：停写并保留现场
 			this.writeBlocked = true;
 			console.error(`[client-state] ${this.filePath} 无法解析且无法留存，本次运行停止写盘以保护原文件`, backupError);
+			stateLog.error("state_corrupt_unrecoverable", {
+				filePath: this.filePath,
+				error: backupError instanceof Error ? backupError.message.slice(0, 500) : String(backupError).slice(0, 500),
+			});
 		}
 	}
 
@@ -1262,6 +1282,10 @@ export class ClientStateStore {
 				this.lastPersistError = error;
 				if (this.pendingRaw === null) this.lastFailedRaw = raw;
 				console.error(`[client-state] 异步写盘失败（${this.filePath}）:`, error);
+				stateLog.error("state_persist_failed", {
+					filePath: this.filePath,
+					error: error instanceof Error ? error.message.slice(0, 500) : String(error).slice(0, 500),
+				});
 			}
 		}
 		this.persistScheduled = false;
@@ -1939,9 +1963,17 @@ export class ClientStateStore {
 			try {
 				const result = listener(change);
 				if (result)
-					void Promise.resolve(result).catch((error) => console.error("[settings] subscriber failed:", error));
+					void Promise.resolve(result).catch((error) => {
+						console.error("[settings] subscriber failed:", error);
+						stateLog.warn("settings_subscriber_failed", {
+							error: error instanceof Error ? error.message.slice(0, 500) : String(error).slice(0, 500),
+						});
+					});
 			} catch (error) {
 				console.error("[settings] subscriber failed:", error);
+				stateLog.warn("settings_subscriber_failed", {
+					error: error instanceof Error ? error.message.slice(0, 500) : String(error).slice(0, 500),
+				});
 			}
 		}
 		return structuredClone(committed);

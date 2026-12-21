@@ -1,4 +1,5 @@
 import { execFile, type ChildProcess } from "node:child_process";
+import { createLogger } from "../../logger.js";
 import { killPidTree } from "../../process-utils.js";
 import { spawnChild } from "../../spawn-child.js";
 import { closeSync, existsSync, openSync, readFileSync, readSync, statSync } from "node:fs";
@@ -57,6 +58,8 @@ import {
 } from "../agy-quick-ask-prompt.js";
 
 const execFileAsync = promisify(execFile);
+
+const agyAcpLog = createLogger("driver-agy-acp");
 
 /**
  * AGY ACP 权限模式：官方 3 项（default / acceptEdits->accept-edits / plan）
@@ -428,7 +431,11 @@ export function flushPendingAgyHookEvents(turn: {
 	try {
 		fd = openSync(turn.transcriptPath, "r");
 		bytesRead = readSync(fd, buf, 0, readLen, readStart);
-	} catch {
+	} catch (error) {
+		agyAcpLog.debug("agy_acp.hook.read_failed", {
+			file: turn.transcriptPath,
+			error: error instanceof Error ? error.message : String(error),
+		});
 		return 0;
 	} finally {
 		if (fd !== null) {
@@ -456,6 +463,7 @@ export function flushPendingAgyHookEvents(turn: {
 		try {
 			step = JSON.parse(line);
 		} catch {
+			agyAcpLog.debug("agy_acp.hook.line_parse_skipped", { file: turn.transcriptPath });
 			continue;
 		}
 		if (step.type !== "SYSTEM_MESSAGE") continue;
@@ -896,7 +904,12 @@ export class AgyAcpDriver extends BaseAgentDriver {
 		let raw = "";
 		try {
 			raw = readFileSync(transcriptPath, "utf8");
-		} catch {
+		} catch (error) {
+			agyAcpLog.warn("agy_acp.revert.transcript_read_failed", {
+				sid: sessionId,
+				file: transcriptPath,
+				error: error instanceof Error ? error.message : String(error),
+			});
 			return null;
 		}
 		const extractUserRequestBody = (content: string): string => {
@@ -1027,7 +1040,12 @@ export class AgyAcpDriver extends BaseAgentDriver {
 						if (port > 0 && port <= 65535) ports.add(port);
 					}
 				}
-			} catch {}
+			} catch (error) {
+				agyAcpLog.debug("agy_acp.ports.ss_failed", {
+					pid,
+					error: error instanceof Error ? error.message : String(error),
+				});
+			}
 			// 若 ss 不可用或未命中，兜底读取 /proc/<pid>/fd socket inode 并匹配 /proc/<pid>/net/tcp
 			if (ports.size === 0) {
 				try {
@@ -1052,7 +1070,12 @@ export class AgyAcpDriver extends BaseAgentDriver {
 							if (port > 0 && port <= 65535) ports.add(port);
 						}
 					}
-				} catch {}
+				} catch (error) {
+					agyAcpLog.debug("agy_acp.ports.proc_failed", {
+						pid,
+						error: error instanceof Error ? error.message : String(error),
+					});
+				}
 			}
 		} else if (process.platform === "win32") {
 			try {
@@ -1071,7 +1094,12 @@ export class AgyAcpDriver extends BaseAgentDriver {
 						if (port > 0 && port <= 65535) ports.add(port);
 					}
 				}
-			} catch {}
+			} catch (error) {
+				agyAcpLog.debug("agy_acp.ports.netstat_failed", {
+					pid,
+					error: error instanceof Error ? error.message : String(error),
+				});
+			}
 		}
 		return Array.from(ports);
 	}
@@ -1120,10 +1148,16 @@ export class AgyAcpDriver extends BaseAgentDriver {
 					const body = await res.text().catch(() => "");
 					if (/csrf|unauthenticated/i.test(body)) {
 						this.connectRpcCsrfBlockedPid = pid;
+						agyAcpLog.warn("agy_acp.connect_rpc.csrf_blocked", { pid, port });
 					}
 				}
-			} catch {
+			} catch (error) {
 				// 忽略 TLS 端口重置连接或其他非明文 HTTP 端口错误
+				agyAcpLog.debug("agy_acp.connect_rpc.probe_failed", {
+					pid,
+					port,
+					error: error instanceof Error ? error.message : String(error),
+				});
 			}
 		}
 		return null;
@@ -1778,7 +1812,12 @@ export class AgyAcpDriver extends BaseAgentDriver {
 			if (proc.stdin && !proc.stdin.destroyed) {
 				proc.stdin.end();
 			}
-		} catch {}
+		} catch (error) {
+			agyAcpLog.debug("agy_acp.process.stdin_end_failed", {
+				pid: proc.pid,
+				error: error instanceof Error ? error.message : String(error),
+			});
+		}
 
 		const killTimer = setTimeout(() => {
 			try {
@@ -1797,6 +1836,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 					} else {
 						proc.kill("SIGTERM");
 					}
+					agyAcpLog.info("agy_acp.process.kill_term", { pid: proc.pid });
 					if (process.platform !== "win32") {
 						const forceKillTimer = setTimeout(() => {
 							try {
@@ -1810,8 +1850,14 @@ export class AgyAcpDriver extends BaseAgentDriver {
 									} else {
 										proc.kill("SIGKILL");
 									}
+									agyAcpLog.warn("agy_acp.process.kill_force", { pid: proc.pid });
 								}
-							} catch {}
+							} catch (error) {
+								agyAcpLog.warn("agy_acp.process.kill_failed", {
+									pid: proc.pid,
+									error: error instanceof Error ? error.message : String(error),
+								});
+							}
 						}, 1500);
 						forceKillTimer.unref?.();
 					}
@@ -1917,6 +1963,10 @@ export class AgyAcpDriver extends BaseAgentDriver {
 				try {
 					msg = JSON.parse(trimmed) as AcpJsonRpcMessage;
 				} catch {
+					agyAcpLog.debug("agy_acp.stdout.line_parse_skipped", {
+						pid: proc.pid,
+						length: trimmed.length,
+					});
 					return;
 				}
 				try {
@@ -1955,6 +2005,14 @@ export class AgyAcpDriver extends BaseAgentDriver {
 			console.warn(
 				`[agy-acp] process close pid=${proc.pid ?? "?"} code=${code ?? "null"} signal=${signal ?? "none"} activeTurns=${activeSids.length}${activeSids.length ? ` sids=${activeSids.join(",")}` : ""}${stderrHint ? ` stderr=${stderrHint.slice(-300)}` : ""}`,
 			);
+			agyAcpLog.warn("agy_acp.process.closed", {
+				pid: proc.pid,
+				exitCode: code,
+				signal: signal ?? null,
+				activeTurns: activeSids.length,
+				activeSids: activeSids.slice(0, 5),
+				stderrTail: stderrHint.slice(-500),
+			});
 			if (code !== 0 && code !== null) {
 				for (const turn of this.activeTurns.values()) {
 					if (!turn.aborted && !turn.completed) {
@@ -2607,13 +2665,23 @@ export class AgyAcpDriver extends BaseAgentDriver {
 					await this.sendRpc(activeProc, "session/resume", resumePayload);
 				} catch (firstErr) {
 					// 禁止静默降级为 session/new（会覆盖原会话并彻底丢失上下文与缓存）；仅尝试重试一次
+					agyAcpLog.warn("agy_acp.session.resume_failed_retrying", {
+						sid,
+						error: firstErr instanceof Error ? firstErr.message : String(firstErr),
+					});
 					try {
 						const retryProc =
 							activeProc.exitCode === null && !activeProc.killed ? activeProc : await this.ensureAcpReady();
 						await this.sendRpc(retryProc, "session/resume", resumePayload);
 						activeProc = retryProc;
+						agyAcpLog.info("agy_acp.session.resume_recovered", { sid });
 					} catch (retryErr) {
 						const reason = retryErr instanceof Error ? retryErr.message : String(firstErr);
+						agyAcpLog.error("agy_acp.session.resume_failed", {
+							sid,
+							firstError: firstErr instanceof Error ? firstErr.message : String(firstErr),
+							retryError: reason,
+						});
 						throw new Error(`恢复历史会话失败（${sid}）：${reason}`);
 					}
 				}
@@ -2658,11 +2726,17 @@ export class AgyAcpDriver extends BaseAgentDriver {
 				// 网关目录模型（如 magpie）可能已在外部增删勾选，常驻 agy 进程仍缓存旧目录；
 				// 无活跃轮次时重启一次常驻进程刷新目录后重试，禁止静默吞掉切模型失败（否则会沿用旧默认模型发请求）。
 				if (allowModelRefreshRetry && !this.hasActiveTurn() && isMagpieGatewayModelId(bareModel)) {
+					agyAcpLog.warn("agy_acp.model.set_failed_refreshing", {
+						sid,
+						model: bareModel,
+						error: err instanceof Error ? err.message : String(err),
+					});
 					this.stopPersistentProcess();
 					const refreshedProc = await this.ensureAcpReady(bareModel);
 					return await this.prepareSession(refreshedProc, sink, false);
 				}
 				const reason = err instanceof Error ? err.message : String(err);
+				agyAcpLog.warn("agy_acp.model.set_failed", { sid, model: bareModel, error: reason });
 				throw new Error(`切换模型失败（${bareModel}）：${reason}`);
 			}
 		}
@@ -2680,7 +2754,13 @@ export class AgyAcpDriver extends BaseAgentDriver {
 						value: effort,
 					});
 					entry.effort = effort;
-				} catch {}
+				} catch (err) {
+					agyAcpLog.warn("agy_acp.effort.set_failed", {
+						sid,
+						effort,
+						error: err instanceof Error ? err.message : String(err),
+					});
+				}
 			}
 		}
 
@@ -2909,6 +2989,13 @@ export class AgyAcpDriver extends BaseAgentDriver {
 				console.warn(
 					`[agy-acp] prompt error sid=${sid} rpcId=${promptRpcId} elapsedMs=${elapsedMs} aborted=${Boolean(turn.aborted)}: ${errMsg}`,
 				);
+				agyAcpLog.warn("agy_acp.prompt.failed", {
+					sid,
+					rpcId: promptRpcId,
+					elapsedMs,
+					aborted: Boolean(turn.aborted),
+					error: errMsg,
+				});
 				if (isEarlyRejected?.()) {
 					return;
 				}
@@ -2946,9 +3033,20 @@ export class AgyAcpDriver extends BaseAgentDriver {
 							content: obj.content.trim(),
 						};
 					}
-				} catch {}
+				} catch (error) {
+					agyAcpLog.debug("agy_acp.checkpoint.line_parse_skipped", {
+						sid: sessionId,
+						error: error instanceof Error ? error.message : String(error),
+					});
+				}
 			}
-		} catch {}
+		} catch (error) {
+			agyAcpLog.warn("agy_acp.checkpoint.read_failed", {
+				sid: sessionId,
+				file: transcriptPath,
+				error: error instanceof Error ? error.message : String(error),
+			});
+		}
 		return { stepIndex: -1, content: "" };
 	}
 
@@ -2999,6 +3097,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 				({ sid, proc } = await this.prepareSession(proc, compactSink));
 			} catch (err) {
 				const msg = err instanceof Error ? err.message : String(err);
+				agyAcpLog.warn("agy_acp.compact.prepare_failed", { sid: sessionId, error: msg });
 				return { ok: false, error: `启动或恢复 Antigravity ACP 失败: ${msg}` };
 			}
 
@@ -3070,6 +3169,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 				};
 			} catch (err) {
 				const msg = err instanceof Error ? err.message : String(err);
+				agyAcpLog.warn("agy_acp.compact.failed", { sid, error: msg });
 				return { ok: false, error: `ACP /compact 执行失败: ${msg}` };
 			} finally {
 				if (this.activeTurns.get(sid) === compactTurn) {
@@ -3197,7 +3297,13 @@ export class AgyAcpDriver extends BaseAgentDriver {
 						sessionId: sid,
 						configId: "thought_level",
 						value: mapped,
-					}).catch(() => {});
+					}).catch((err) => {
+						agyAcpLog.debug("agy_acp.ephemeral.effort_set_failed", {
+							sid,
+							effort: mapped,
+							error: err instanceof Error ? err.message : String(err),
+						});
+					});
 				}
 			}
 
@@ -3303,7 +3409,12 @@ export class AgyAcpDriver extends BaseAgentDriver {
 			if (onAbort) signal?.removeEventListener?.("abort", onAbort);
 			if (sid) {
 				this.activeTurns.delete(sid);
-				void this.sendRpc(proc, "session/close", { sessionId: sid }, 5000).catch(() => {});
+				void this.sendRpc(proc, "session/close", { sessionId: sid }, 5000).catch((err) => {
+					agyAcpLog.debug("agy_acp.ephemeral.close_failed", {
+						sid,
+						error: err instanceof Error ? err.message : String(err),
+					});
+				});
 			}
 			if (this.activeTurns.size === 0 && this.activeProcess && this.activeProcess.exitCode === null) {
 				this.scheduleIdleTimer();

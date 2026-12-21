@@ -9,6 +9,7 @@ import { INTEGRATION_RPC_TIMEOUT_MS, VERIFICATION_RPC_TIMEOUT_MS } from "./verif
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import type { Duplex } from "node:stream";
 import { WebSocket, WebSocketServer } from "ws";
+import { createLogger } from "../logger.js";
 import { DEVICE_P2P_SIGNAL_TIMEOUT_MS, validDeviceP2PSignal } from "./device-p2p-protocol.js";
 import { desktopDownloadLimit } from "./desktop-files-protocol.js";
 import { desktopDeviceChoices } from "./desktop-device-choices.js";
@@ -23,6 +24,8 @@ import {
 } from "./path-portal.js";
 import { nativeOrigin, type NativeOrigin } from "./hub-auth.js";
 import type { NativeCapabilityRequest } from "./hub-mobile.js";
+
+const relayLog = createLogger("device-relay");
 
 export const RELAY_LIMITS = {
 	frame: 512 * 1024,
@@ -69,6 +72,12 @@ export function sendFrame(ws: WebSocket, frame: RelayFrame): boolean {
 		Buffer.byteLength(data) > RELAY_LIMITS.frame ||
 		ws.bufferedAmount + Buffer.byteLength(data) > RELAY_LIMITS.queue
 	) {
+		relayLog.warn("relay_send_frame_overflow", {
+			transport: "device",
+			frameType: frame.type,
+			bytes: Buffer.byteLength(data),
+			bufferedAmount: ws.bufferedAmount,
+		});
 		ws.terminate();
 		return false;
 	}
@@ -717,6 +726,7 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 		for (const pending of interactionAcks.values()) if (pending.ws === entry.ws) pending.finish(false);
 		for (const pending of entry.cancellations.values()) pending.finish(false);
 		for (const pending of entry.steerings.values()) pending.finish(false);
+		const pendingTasks = entry.tasks.size;
 		entry.rpc.close();
 		entry.messages.close();
 		for (const [taskId, { attemptId, botId, hasLease, leaseToken, leaseGeneration }] of entry.tasks) {
@@ -750,6 +760,11 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 		}
 		entry.streams.clear();
 		if (devices.get(id) === entry) devices.delete(id);
+		relayLog.warn(optionsDrop?.isRevoke ? "relay_device_revoked" : "relay_device_disconnected", {
+			deviceId: id,
+			pendingTasks,
+			generation: entry.generation,
+		});
 	}
 	function addStream(
 		entry: typeof devices extends Map<string, infer T> ? T : never,
@@ -1100,7 +1115,8 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 						expiresAt: sessionExpiresAt,
 					}),
 				);
-			} catch {
+			} catch (error) {
+				relayLog.warn("relay_browser_p2p_failed", { deviceId: id, err: error });
 				if (!res.headersSent && !res.destroyed) res.writeHead(503).end();
 			} finally {
 				grant.browserPending = false;
@@ -1372,12 +1388,25 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 				generation !== revision ||
 				closed
 			) {
+				// 握手/鉴权拒绝：只记录设备 ID 与布尔原因，绝不记录凭据。
+				relayLog.warn("relay_connect_rejected", {
+					deviceId: /^[a-z0-9][a-z0-9-]{0,62}$/.test(device) ? device : undefined,
+					hostOk: req.headers.host === hub.host || legacyHosts.has(req.headers.host ?? ""),
+					originPresent: !!req.headers.origin,
+					hasCredential: !!credential,
+					closed,
+					generationChanged: generation !== revision,
+				});
 				socket.destroy();
 				return;
 			}
 			wss.handleUpgrade(req, socket, head, (ws) => {
 				const old = devices.get(device);
 				if (old) {
+					relayLog.warn("relay_device_replaced", {
+						deviceId: device,
+						oldGeneration: old.generation,
+					});
 					drop(device, old);
 					old.ws.terminate();
 				}
@@ -1701,10 +1730,20 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 				ws.on("close", () => drop(device, entry));
 				void Promise.resolve()
 					.then(() => options.onDeviceConnect?.(device))
-					.catch((cause) => console.warn("[DeviceRelay] Queued task recovery failed", cause));
-				ws.on("error", () => ws.terminate());
+					.catch((cause) => {
+						relayLog.warn("relay_device_connect_hook_failed", { deviceId: device, err: cause });
+						console.warn("[DeviceRelay] Queued task recovery failed", cause);
+					});
+				ws.on("error", (error) => {
+					relayLog.warn("relay_device_socket_error", { deviceId: device, generation: gen, err: error });
+					ws.terminate();
+				});
 			});
-		} catch {
+		} catch (error) {
+			relayLog.warn("relay_upgrade_failed", {
+				deviceId: /^[a-z0-9][a-z0-9-]{0,62}$/.test(device) ? device : undefined,
+				err: error,
+			});
 			socket.destroy();
 		} finally {
 			authenticating--;
@@ -1719,14 +1758,21 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 		for (const [ws, valid] of nativeSockets)
 			void valid().then(
 				(ok) => {
-					if (!ok) ws.terminate();
+					if (!ok) {
+						relayLog.warn("relay_native_session_rejected", { reason: "session_invalid" });
+						ws.terminate();
+					}
 				},
-				() => ws.terminate(),
+				(error) => {
+					relayLog.warn("relay_native_session_check_failed", { err: error });
+					ws.terminate();
+				},
 			);
 		for (const map of [tickets, sessions, capabilities])
 			for (const [key, value] of map) if (value.expiresAt <= now) map.delete(key);
-		for (const entry of devices.values()) {
+		for (const [deviceId, entry] of devices) {
 			if (!alive.has(entry.ws)) {
+				relayLog.warn("relay_heartbeat_timeout", { deviceId, generation: entry.generation });
 				entry.ws.terminate();
 				continue;
 			}

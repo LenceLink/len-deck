@@ -1,6 +1,9 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { DshMarketPlugin } from "../protocol.js";
+import { createLogger } from "../logger.js";
+
+const log = createLogger("dsh-market");
 
 const DSH_MARKET_URL = "https://awesome-dsh-plugin.com/plugins.json";
 const CACHE_TTL_MS = 12 * 60 * 60 * 1000;
@@ -152,7 +155,9 @@ export async function loadDshMarketData(dataDir: string, force = false): Promise
 					plugins: cached.plugins,
 				};
 			}
-		} catch {}
+		} catch (err) {
+			log.debug("dsh.market_cache_read_failed", { error: (err as Error).message });
+		}
 	}
 
 	try {
@@ -206,12 +211,15 @@ export async function loadDshMarketData(dataDir: string, force = false): Promise
 
 			try {
 				writeFileSync(cachePath, JSON.stringify({ ...result, savedAt: Date.now() }), "utf8");
-			} catch {}
+			} catch (err) {
+				log.warn("dsh.market_cache_write_failed", { cachePath, error: (err as Error).message });
+			}
 
 			return result;
 		}
 	} catch (err) {
 		console.warn(`[dsh-market] 拉取远程市场失败: ${(err as Error).message}，使用缓存或种子数据`);
+		log.warn("dsh.market_fetch_failed", { error: (err as Error).message });
 	}
 
 	if (existsSync(cachePath)) {
@@ -225,7 +233,9 @@ export async function loadDshMarketData(dataDir: string, force = false): Promise
 					plugins: cached.plugins,
 				};
 			}
-		} catch {}
+		} catch (err) {
+			log.debug("dsh.market_cache_parse_failed", { error: (err as Error).message });
+		}
 	}
 
 	return {

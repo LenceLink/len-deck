@@ -1,4 +1,5 @@
 import http, { type ClientRequest } from "node:http";
+import { createLogger } from "../logger.js";
 import { sleep } from "../async-utils.js";
 import { desktopDownloadLimit } from "./desktop-files-protocol.js";
 import type { DeviceTaskActivity, DeviceTaskClaim } from "../protocol.js";
@@ -49,6 +50,7 @@ export interface DeviceConnectorOptions {
 	reportOutbox?: TaskReportOutbox;
 }
 export function createDeviceConnector(options: DeviceConnectorOptions) {
+	const connectorLog = createLogger("device-connector");
 	const hub = checkedUrl(options.hubUrl);
 	const local = new URL(options.localOrigin);
 	if (
@@ -260,6 +262,11 @@ export function createDeviceConnector(options: DeviceConnectorOptions) {
 				ws.terminate();
 				return;
 			}
+			connectorLog.info("connector_connected", {
+				hubUrl: hub.origin,
+				deviceId: options.deviceId,
+				attempts,
+			});
 			attempts = 0;
 			tasksDisabled = false;
 			lastPong = Date.now();
@@ -293,12 +300,26 @@ export function createDeviceConnector(options: DeviceConnectorOptions) {
 				});
 			}
 			if (options.recovery) {
-				void pushPendingOutbox(ws).catch(() => ws.close(1011, "Outbox sync failed"));
+				void pushPendingOutbox(ws).catch((error: unknown) => {
+					connectorLog.warn("connector_outbox_sync_failed", {
+						hubUrl: hub.origin,
+						deviceId: options.deviceId,
+						err: error,
+					});
+					ws.close(1011, "Outbox sync failed");
+				});
 			}
 
 			void Promise.resolve()
 				.then(() => options.onConnect?.())
-				.catch(() => ws.close(1011, "Bot sync failed"));
+				.catch((error: unknown) => {
+					connectorLog.warn("connector_bot_sync_failed", {
+						hubUrl: hub.origin,
+						deviceId: options.deviceId,
+						err: error,
+					});
+					ws.close(1011, "Bot sync failed");
+				});
 		});
 		ws.on("pong", () => {
 			lastPong = Date.now();
@@ -312,6 +333,11 @@ export function createDeviceConnector(options: DeviceConnectorOptions) {
 					if (typeof frame.taskId === "string" && typeof frame.attemptId === "string" && frame.accepted === false) {
 						const task = runningTasks.get(frame.taskId);
 						if (task && task.attemptId === frame.attemptId) {
+							connectorLog.warn("connector_task_claim_rejected", {
+								taskId: frame.taskId,
+								attemptId: frame.attemptId,
+								reason: typeof frame.reason === "string" ? frame.reason : undefined,
+							});
 							task.controller.abort();
 						}
 					}
@@ -321,6 +347,10 @@ export function createDeviceConnector(options: DeviceConnectorOptions) {
 					if (typeof frame.taskId === "string" && typeof frame.attemptId === "string" && frame.accepted === false) {
 						const task = runningTasks.get(frame.taskId);
 						if (task && task.attemptId === frame.attemptId) {
+							connectorLog.warn("connector_task_lease_rejected", {
+								taskId: frame.taskId,
+								attemptId: frame.attemptId,
+							});
 							task.controller.abort();
 						}
 					}
@@ -597,7 +627,13 @@ export function createDeviceConnector(options: DeviceConnectorOptions) {
 											resolve(accepted);
 										};
 										const abort = () => settle(false);
-										const timer = setTimeout(abort, 15_000);
+										const timer = setTimeout(() => {
+											connectorLog.warn("connector_plan_ack_timeout", {
+												taskId: task.id,
+												attemptId: task.attemptId,
+											});
+											abort();
+										}, 15_000);
 										planAcks.set(task.id, { ws: activeWs, botId: task.botId, attemptId: task.attemptId, settle });
 										controller.signal.addEventListener("abort", abort, { once: true });
 										sendFrame(activeWs, {
@@ -819,8 +855,15 @@ export function createDeviceConnector(options: DeviceConnectorOptions) {
 				ws.terminate();
 			}
 		});
-		ws.on("error", () => ws.terminate());
-		ws.on("close", () => {
+		ws.on("error", (error) => {
+			connectorLog.warn("connector_socket_error", {
+				hubUrl: hub.origin,
+				deviceId: options.deviceId,
+				err: error,
+			});
+			ws.terminate();
+		});
+		ws.on("close", (code, reason) => {
 			rpc.close();
 			messages.close();
 			if (socket !== ws) return;
@@ -832,6 +875,14 @@ export function createDeviceConnector(options: DeviceConnectorOptions) {
 			for (const id of streams.keys()) dispose(id);
 			if (!closed) {
 				const delay = Math.min(30_000, 500 * 2 ** Math.min(attempts++, 6)) + Math.floor(Math.random() * 250);
+				connectorLog.warn("connector_disconnected", {
+					hubUrl: hub.origin,
+					deviceId: options.deviceId,
+					code,
+					reason: reason?.toString().slice(0, 200),
+					attempts,
+					retryInMs: delay,
+				});
 				retry = setTimeout(connect, delay);
 				retry.unref();
 			}
@@ -839,8 +890,14 @@ export function createDeviceConnector(options: DeviceConnectorOptions) {
 	}
 	const heartbeat = setInterval(() => {
 		if (socket?.readyState === WebSocket.OPEN) {
-			if (Date.now() - lastPong > 45_000) socket.terminate();
-			else socket.ping();
+			if (Date.now() - lastPong > 45_000) {
+				connectorLog.warn("connector_heartbeat_timeout", {
+					hubUrl: hub.origin,
+					deviceId: options.deviceId,
+					lastPongAgeMs: Date.now() - lastPong,
+				});
+				socket.terminate();
+			} else socket.ping();
 			retryReports();
 
 			if (options.recovery) {
@@ -855,6 +912,10 @@ export function createDeviceConnector(options: DeviceConnectorOptions) {
 						waitingForHumanTaskIds.has(taskId),
 					);
 					if (check.expired) {
+						connectorLog.warn("connector_task_timeout_abort", {
+							taskId,
+							attemptId: running.attemptId,
+						});
 						running.controller.abort();
 					}
 				}

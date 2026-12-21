@@ -3,8 +3,10 @@ import { access, mkdtemp, open, realpath, rename, rm, stat } from "node:fs/promi
 import { constants } from "node:fs";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
+import { createLogger } from "./logger.js";
 
 const run = promisify(execFile);
+const log = createLogger("file-save");
 const timeout = 30_000;
 const attributes = "--preserve=mode,ownership,timestamps,xattr";
 
@@ -75,13 +77,16 @@ export async function saveFilePreservingMetadata(path: string, text: string): Pr
 		} else await rename(staged, target);
 		committed = true;
 	} catch (error) {
-		if (
-			await stat(backup).then(
-				() => true,
-				() => false,
-			)
-		)
-			throw new Error(`Save failed; recovery file retained at ${backup}`, { cause: error });
+		const hasBackup = await stat(backup).then(
+			() => true,
+			() => false,
+		);
+		log.error("file.save_failed", {
+			target,
+			recoveryRetained: hasBackup,
+			error: error instanceof Error ? error.message : String(error),
+		});
+		if (hasBackup) throw new Error(`Save failed; recovery file retained at ${backup}`, { cause: error });
 		throw error;
 	} finally {
 		const hasBackup = await stat(backup).then(

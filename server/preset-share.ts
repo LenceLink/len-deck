@@ -26,6 +26,9 @@ import { FetchUrlError, readBeforeAbort, safeFetch, validateFetchUrl, type Looku
 import { PRESET_FIELD_NAMES, normalizePresetFieldSelection } from "./preset-fields.js";
 import { defaultFetcher } from "./update-check.js";
 import { normalizePresetPlugins } from "./preset-plugin-dependencies.js";
+import { createLogger } from "./logger.js";
+
+const log = createLogger("preset-share");
 
 const execFileAsync = promisify(execFile);
 
@@ -498,6 +501,7 @@ export function parseShareDoc(raw: string, lang: ServerLang = "en"): PresetParse
 	try {
 		parsed = JSON.parse(text);
 	} catch (err) {
+		log.warn("preset.import_parse_failed", { error: err instanceof Error ? err.message : String(err) });
 		return fail(
 			lang,
 			"presets.import.parse",
@@ -716,7 +720,8 @@ export function parseCatalog(
 	let parsed: unknown;
 	try {
 		parsed = JSON.parse(text);
-	} catch {
+	} catch (err) {
+		log.debug("preset.catalog_parse_failed", { error: (err as Error).message });
 		return { ok: false, errorKey: "presets.catalog.parse", error: "Catalog JSON is invalid" };
 	}
 	if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
@@ -810,6 +815,7 @@ export async function fetchPresetCatalog(
 		return { ok: true, entries: parsed.entries, source: valid.url, cached: false, fetchedAt: now };
 	} catch (err) {
 		const message = err instanceof Error ? err.message : String(err);
+		log.warn("preset.catalog_fetch_failed", { url: valid.url, error: message });
 		return {
 			ok: false,
 			entries: hit?.entries ?? [],
@@ -913,6 +919,10 @@ export async function createPresetIssueViaApi(opts: {
 		if (!url) return { ok: false, errorKey: "presets.share.noUrl", error: "GitHub API returned no issue URL" };
 		return { ok: true, url };
 	} catch (err) {
+		log.warn("preset.api_issue_failed", {
+			repo: opts.repo,
+			error: (err instanceof Error ? err.message : String(err)).slice(0, 500),
+		});
 		return {
 			ok: false,
 			errorKey: "presets.share.apiFailed",
@@ -948,6 +958,9 @@ export async function createPresetIssue(opts: {
 	} catch (err) {
 		const e = err as { stderr?: string; message?: string; code?: string };
 		const message = (e.stderr || e.message || String(err)).trim().slice(0, 500);
+		if (e.code !== "ENOENT") {
+			log.warn("preset.gh_issue_failed", { repo: opts.repo, error: message });
+		}
 		return {
 			ok: false,
 			errorKey: e.code === "ENOENT" ? "presets.share.ghMissing" : "presets.share.ghFailed",
@@ -1076,6 +1089,7 @@ async function applyImport(
 	try {
 		port.upsertPreset({ ...toSettingsPreset(name, settings), ...(plugins.length ? { plugins } : {}) });
 	} catch (error) {
+		log.warn("preset.import_save_failed", { error: error instanceof Error ? error.message : String(error) });
 		port.emit({
 			type: "preset_import_result",
 			requestId: opts.requestId,

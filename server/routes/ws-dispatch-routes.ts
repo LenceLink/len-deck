@@ -5,7 +5,7 @@
  * open_shared_conversation / restart_service / mark_session_read 与 unknown type 统计全部原样保留。
  */
 import { resolve } from "node:path";
-import { withLogContext } from "../logger.js";
+import { createLogger, withLogContext } from "../logger.js";
 import type { ClientMessage, ServerMessage } from "../protocol.js";
 import type { DispatchSession, EngineService } from "../engine-service.js";
 import { handleSessionLifecycleMessage } from "../dispatch-domain-handlers.js";
@@ -13,6 +13,9 @@ import { probeAllEngines } from "../engine-probe.js";
 import { recordUnknownWsType } from "../ws-unknown-types.js";
 import type { SchedulerStore } from "../scheduler-tasks.js";
 import type { UnifiedSessionIndex } from "../unified-sessions.js";
+
+const dispatchLog = createLogger("ws-dispatch");
+const SLOW_DISPATCH_THRESHOLD_MS = 2_000;
 
 export interface WsDispatchRoutesDeps {
 	send: (msg: ServerMessage) => void;
@@ -42,7 +45,23 @@ export function dispatchInlineMessage(ctx: WsDispatchRoutesContext, deps: WsDisp
 			clientId,
 			...(activeConvId ? { convId: activeConvId } : {}),
 		},
-		() => dispatchInlineMessageInner(ctx, deps),
+		() => {
+			const t0 = performance.now();
+			try {
+				dispatchInlineMessageInner(ctx, deps);
+			} finally {
+				const durMs = Math.round(performance.now() - t0);
+				if (durMs > SLOW_DISPATCH_THRESHOLD_MS) {
+					dispatchLog.warn("ws_dispatch_slow", {
+						clientId,
+						msgType: msg.type,
+						convId: activeConvId,
+						durMs,
+						thresholdMs: SLOW_DISPATCH_THRESHOLD_MS,
+					});
+				}
+			}
+		},
 	);
 }
 
@@ -85,6 +104,12 @@ function dispatchInlineMessageInner(ctx: WsDispatchRoutesContext, deps: WsDispat
 			void cs.prompt(msg.text, msg.attachments, msg.queue, clientTurnId).catch((err: unknown) => {
 				// `prompt()` 的前置门禁是直接抛的：不接住就只剩一条 Unhandled Rejection，
 				// 用户那边看起来就是「点了发送什么都没发生」。
+				dispatchLog.warn("ws_prompt_failed", {
+					clientId,
+					convId: cs.activeConversationId?.() ?? undefined,
+					clientTurnId: clientTurnId ?? null,
+					error: err instanceof Error ? err.message.slice(0, 500) : String(err).slice(0, 500),
+				});
 				if (clientTurnId) {
 					send({
 						type: "prompt_rejected",
@@ -173,6 +198,11 @@ function dispatchInlineMessageInner(ctx: WsDispatchRoutesContext, deps: WsDispat
 				void Promise.resolve(service.attachConversation(clientId, target, deps.sendShared)).catch((err: unknown) => {
 					if (deps.isClosed()) return;
 					const message = err instanceof Error ? err.message : String(err);
+					dispatchLog.warn("ws_attach_conversation_failed", {
+						clientId,
+						conversationId: convId,
+						error: message.slice(0, 500),
+					});
 					send({
 						type: "notice",
 						level: "error",
@@ -227,6 +257,13 @@ function dispatchInlineMessageInner(ctx: WsDispatchRoutesContext, deps: WsDispat
 			void Promise.resolve(service.attachConversation(clientId, target, deps.sendShared)).catch((err: unknown) => {
 				if (deps.isClosed()) return;
 				const message = err instanceof Error ? err.message : String(err);
+				dispatchLog.warn("ws_attach_conversation_failed", {
+					clientId,
+					conversationId: msg.conversationId,
+					sessionFile: msg.sessionFile,
+					sessionId: msg.sessionId,
+					error: message.slice(0, 500),
+				});
 				send({
 					type: "notice",
 					level: "error",

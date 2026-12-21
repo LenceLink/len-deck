@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { isIP } from "node:net";
 import { spawnChildPiped } from "../spawn-child.js";
 import { toUnpackedPath } from "../asar-paths.js";
+import { createLogger } from "../logger.js";
 import { probeDeviceTunnel, type DeviceLanConnection, type createDeviceLanServer } from "./device-lan.js";
 import { createBrowserPeerGateway } from "./browser-peer-gateway.js";
 import {
@@ -59,6 +60,7 @@ export const DEVICE_P2P_DEFAULT_STUN =
 	"stun:stun.l.google.com:19302,stun:stun.miwifi.com:3478,stun:stun.cloudflare.com:3478";
 const running = new Set<() => void>();
 const verified = new Map<string, Promise<string | undefined>>();
+const p2pLog = createLogger("device-p2p");
 
 async function binaryPath(): Promise<string | undefined> {
 	if (process.env.PI_DEVICE_P2P === "0") return undefined;
@@ -252,24 +254,39 @@ async function startHelper() {
 		void stop({ graceMs: 2000, timeoutMs: 5000 });
 	};
 	running.add(close);
-	child.once("error", close);
+	child.once("error", (err) => {
+		p2pLog.warn("device_p2p_helper_error", { err });
+		close();
+	});
 	child.once("exit", (code) => {
-		if (!stopped && stderr.trim()) console.warn("[device-p2p] helper exit", code, stderr.trim().slice(0, 500));
+		if (!stopped) {
+			p2pLog.warn("device_p2p_helper_exit", { code, stderrBytes: stderr.length });
+			if (stderr.trim()) console.warn("[device-p2p] helper exit", code, stderr.trim().slice(0, 500));
+		}
 		close();
 	});
 	child.stdin.on("error", close);
 	child.stdout.setEncoding("utf8");
 	child.stdout.on("data", (data: string) => {
 		buffer += data;
-		if (buffer.length > 64 * 1024) return close();
+		if (buffer.length > 64 * 1024) {
+			p2pLog.warn("device_p2p_helper_protocol_error", { reason: "buffer_overflow" });
+			return close();
+		}
 		let end: number;
 		while ((end = buffer.indexOf("\n")) >= 0) {
 			const line = buffer.slice(0, end);
 			buffer = buffer.slice(end + 1);
 			try {
 				const event = JSON.parse(line) as Event;
-				if (!["sdp", "ready"].includes(event.type) || events.has(event.type)) return close();
-				if (event.type === "sdp" && !validDeviceP2PSignal({ version: 1, sdp: event.sdp })) return close();
+				if (!["sdp", "ready"].includes(event.type) || events.has(event.type)) {
+					p2pLog.warn("device_p2p_helper_protocol_error", { reason: "invalid_event_type" });
+					return close();
+				}
+				if (event.type === "sdp" && !validDeviceP2PSignal({ version: 1, sdp: event.sdp })) {
+					p2pLog.warn("device_p2p_helper_protocol_error", { reason: "invalid_sdp" });
+					return close();
+				}
 				if (
 					event.type === "ready" &&
 					(!Number.isInteger(event.port) ||
@@ -278,11 +295,14 @@ async function startHelper() {
 						!["host", "srflx", "prflx", "relay"].includes(event.localCandidate ?? "") ||
 						!["host", "srflx", "prflx", "relay"].includes(event.remoteCandidate ?? "") ||
 						(event.relayed !== undefined && typeof event.relayed !== "boolean"))
-				)
+				) {
+					p2pLog.warn("device_p2p_helper_protocol_error", { reason: "invalid_ready" });
 					return close();
+				}
 				events.set(event.type, event);
 				for (const waiter of waiters) if (waiter.type === event.type) waiter.resolve(event);
 			} catch {
+				p2pLog.warn("device_p2p_helper_protocol_error", { reason: "invalid_json" });
 				close();
 			}
 		}
@@ -397,7 +417,8 @@ export async function connectDeviceP2P(
 	try {
 		try {
 			helper = await startHelper();
-		} catch {
+		} catch (err) {
+			p2pLog.warn("device_p2p_helper_start_failed", { role: "source", err });
 			return fail("helper-missing");
 		}
 		helper.send({ type: "start", role: "source", ...config });
@@ -442,7 +463,8 @@ export async function connectDeviceP2P(
 			transport: "p2p",
 			...(ready.relayed === true ? { relayed: true } : {}),
 		};
-	} catch {
+	} catch (error) {
+		p2pLog.error("device_p2p_unexpected_error", { err: error });
 		return failure("unexpected");
 	} finally {
 		if (!retained) {
@@ -472,7 +494,8 @@ export function createDeviceP2PTarget(lan: ReturnType<typeof createDeviceLanServ
 			let helper: Awaited<ReturnType<typeof startHelper>>;
 			try {
 				helper = await startHelper();
-			} catch {
+			} catch (err) {
+				p2pLog.warn("device_p2p_helper_start_failed", { role: "target", err });
 				return fail("target-helper-missing");
 			}
 			let grant: Awaited<ReturnType<typeof lan.issueGrant>> = null;

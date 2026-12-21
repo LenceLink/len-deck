@@ -21,6 +21,9 @@ import {
 	parseRemoteWorkspaceUri,
 	resolveRemoteWorkspacePath,
 } from "./remote-ssh-service.js";
+import { createLogger } from "./logger.js";
+
+const attachLog = createLogger("attachments");
 
 export function getCanvasReference(graphId: string): { id: string; title: string } {
 	const dataDir = resolveDataDir();
@@ -574,6 +577,12 @@ The user referenced this terminal tab — a live PTY, not a transcript. Do not g
 			try {
 				saved = saveUpload(ctx.clientId, att.name ?? "file", buf);
 			} catch (err) {
+				attachLog.warn("attachment_save_failed", {
+					clientId: ctx.clientId,
+					name: att.name ?? "file",
+					bytes: buf.length,
+					error: err instanceof Error ? err.message.slice(0, 500) : String(err).slice(0, 500),
+				});
 				ctx.emit({
 					type: "notice",
 					level: "error",
@@ -622,7 +631,12 @@ The user referenced this terminal tab — a live PTY, not a transcript. Do not g
 			let buf: Buffer;
 			try {
 				buf = await fs.readFile(abs);
-			} catch {
+			} catch (err) {
+				attachLog.warn("attachment_restore_read_failed", {
+					clientId: ctx.clientId,
+					name: att.name ?? att.uploadPath,
+					error: err instanceof Error ? err.message.slice(0, 500) : String(err).slice(0, 500),
+				});
 				ctx.emit({
 					type: "notice",
 					level: "warning",

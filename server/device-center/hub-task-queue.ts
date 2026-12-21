@@ -1,6 +1,9 @@
 import type { GroupTaskContext } from "./group-context.js";
 import { activeTaskForBot, estimateQueueWaitMs, queuePositionOf, queuedReasonText, rankBotQueue } from "./bot-queue.js";
 import type { DeviceHubStore, HubState, HubTask, Room } from "./store.js";
+import { createLogger } from "../logger.js";
+
+const queueLog = createLogger("hub-task-queue");
 
 /**
  * Hub 侧的「派发顺序」仲裁，单独成模块以便与设备侧的「执行并发」区分清楚。
@@ -93,6 +96,12 @@ export function createBotQueueDispatcher(options: BotQueueDispatcherOptions): Bo
 						// 单个 bot 派发失败不阻断其余 bot，留给后续 drain 重试。
 						failedKeys.add(key);
 						drainAgain = true;
+						queueLog.error("hub_task_dispatch_failed", {
+							botId,
+							taskId: next.id,
+							attemptId: next.attemptId,
+							err: error,
+						});
 						console.error(`[hub-task-queue] 派发任务失败 bot=${botId} task=${next.id}:`, error);
 					}
 				}
@@ -107,6 +116,7 @@ export function createBotQueueDispatcher(options: BotQueueDispatcherOptions): Bo
 		drainTimer = setTimeout(() => {
 			drainTimer = undefined;
 			void drain().catch((error) => {
+				queueLog.error("hub_task_queue_drain_failed", { err: error });
 				console.error("[hub-task-queue] 定时派发失败:", error);
 			});
 		}, 0);

@@ -18,6 +18,9 @@ import {
 	QUICK_ASK_CONTEXT_TIMEOUT_MS,
 	type QuickAskContextDependencies,
 } from "./quick-ask-context.js";
+import { createLogger } from "./logger.js";
+
+const quickAskLog = createLogger("quick-ask");
 
 export const MAX_QUICK_ASK_TEXT_LENGTH = 65_536;
 export const MAX_QUICK_ASK_MESSAGES = 100;
@@ -268,11 +271,18 @@ async function respondWithCancellation(
 			else res.json(result);
 		}
 	} catch (error) {
+		const status = error instanceof QuickAskError ? error.status : 502;
+		if (status >= 500) {
+			quickAskLog.warn("quick_ask_failed", {
+				status,
+				error: error instanceof Error ? error.message.slice(0, 500) : String(error).slice(0, 500),
+			});
+		}
 		if (!res.destroyed && !res.writableEnded) {
 			const message = error instanceof Error ? error.message : "Quick ask failed";
 			if (res.headersSent)
 				res.end(`${JSON.stringify({ type: "error", error: message } satisfies QuickAskStreamEvent)}\n`);
-			else res.status(error instanceof QuickAskError ? error.status : 502).json({ error: message });
+			else res.status(status).json({ error: message });
 		}
 	} finally {
 		clearTimeout(timer);
@@ -337,7 +347,14 @@ export function registerQuickAskRoutes(app: Express, deps: Dependencies): void {
 	});
 	app.get("/api/quick-ask/models", async (req, res) => {
 		await respondWithCancellation(req, res, deps, async (signal) => {
-			const acpModels = deps.listAgyAcpModels ? await deps.listAgyAcpModels(signal).catch(() => []) : [];
+			const acpModels = deps.listAgyAcpModels
+				? await deps.listAgyAcpModels(signal).catch((err) => {
+						quickAskLog.warn("quick_ask_agy_models_failed", {
+							error: err instanceof Error ? err.message.slice(0, 500) : String(err).slice(0, 500),
+						});
+						return [];
+					})
+				: [];
 			signal.throwIfAborted();
 			const runtime = await deps.getRuntime(signal);
 			signal.throwIfAborted();

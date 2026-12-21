@@ -3,6 +3,7 @@ import { access, readdir, readFile, stat, unlink } from "node:fs/promises";
 import { basename, join, relative, sep } from "node:path";
 import { createHash } from "node:crypto";
 import { writeJsonAtomic } from "../atomic-file.js";
+import { createLogger } from "../logger.js";
 import { isInsideRoots } from "../path-boundary.js";
 import { normalizePathKey } from "../client-state.js";
 import { syncAgyCliSessions } from "./agy-session-sync.js";
@@ -18,6 +19,8 @@ const SUMMARY_INDEX_FORMAT = "pi-universal-summary-v1";
 const SUMMARY_INDEX_FLUSH_DEBOUNCE_MS = 500;
 /** 全局 driverSessionId 扫描结果短缓存 TTL：写入/删除会立即失效，未失效时最多复用 3 秒 */
 const GLOBAL_DRIVER_SESSION_IDS_TTL_MS = 3000;
+
+const storeLog = createLogger("universal-store");
 
 interface SummaryCacheEntry {
 	mtimeMs: number;
@@ -166,8 +169,12 @@ function hydrateSummaryCacheFromDisk(cache: SharedStoreCache): void {
 			}
 			loaded += 1;
 		}
-	} catch {
+	} catch (error) {
 		// 衍生缓存损坏时忽略，不阻塞启动，按需重新解析并覆写
+		storeLog.warn("store.summary_index.hydrate_failed", {
+			file: indexFile,
+			error: error instanceof Error ? error.message : String(error),
+		});
 	}
 }
 
@@ -196,8 +203,12 @@ function writeSummaryIndexNow(cache: SharedStoreCache): Promise<void> {
 			if (!existsSync(cache.baseDir)) return;
 			await writeJsonAtomic(indexFile, payload);
 		})
-		.catch(() => {
+		.catch((error) => {
 			// 衍生缓存落盘失败不影响主链路，下次变更会重新落盘
+			storeLog.warn("store.summary_index.write_failed", {
+				file: indexFile,
+				error: error instanceof Error ? error.message : String(error),
+			});
 		});
 	cache.summaryWriteChain = next;
 	return next;
@@ -337,7 +348,12 @@ export class UniversalSessionStore {
 		this.sharedCache = getSharedCache(this.baseDir);
 		try {
 			mkdirSync(this.baseDir, { recursive: true });
-		} catch {}
+		} catch (error) {
+			storeLog.warn("store.basedir.mkdir_failed", {
+				baseDir: this.baseDir,
+				error: error instanceof Error ? error.message : String(error),
+			});
+		}
 	}
 
 	private matchesEngine(storedEngine: string | undefined, convId?: string): boolean {
@@ -492,8 +508,12 @@ export class UniversalSessionStore {
 				return null;
 			}
 			return { ...data, messages: data.messages.slice() };
-		} catch {
+		} catch (error) {
 			this.cacheDelete(full);
+			storeLog.warn("store.conversation.read_failed", {
+				file: full,
+				error: error instanceof Error ? error.message : String(error),
+			});
 			return null;
 		}
 	}
@@ -534,8 +554,13 @@ export class UniversalSessionStore {
 				return null;
 			}
 			return { ...data, messages: data.messages.slice() };
-		} catch {
+		} catch (error) {
 			this.cacheDelete(full);
+			storeLog.warn("store.conversation.read_failed", {
+				file: full,
+				async: true,
+				error: error instanceof Error ? error.message : String(error),
+			});
 			return null;
 		}
 	}
@@ -708,8 +733,12 @@ export class UniversalSessionStore {
 			putSummaryCache(this.sharedCache, full, { mtimeMs: st.mtimeMs, size: st.size, conv: summary });
 			if (!opts?.ignoreEngineFilter && !this.matchesEngine(summary.engine, summary.id)) return null;
 			return { ...summary, messages: [] };
-		} catch {
+		} catch (error) {
 			deleteSummaryCache(this.sharedCache, full);
+			storeLog.warn("store.summary.read_failed", {
+				file: full,
+				error: error instanceof Error ? error.message : String(error),
+			});
 			return null;
 		}
 	}
@@ -741,8 +770,13 @@ export class UniversalSessionStore {
 			putSummaryCache(this.sharedCache, full, { mtimeMs: st.mtimeMs, size: st.size, conv: summary });
 			if (!opts?.ignoreEngineFilter && !this.matchesEngine(summary.engine, summary.id)) return null;
 			return { ...summary, messages: [] };
-		} catch {
+		} catch (error) {
 			deleteSummaryCache(this.sharedCache, full);
+			storeLog.warn("store.summary.read_failed", {
+				file: full,
+				async: true,
+				error: error instanceof Error ? error.message : String(error),
+			});
 			return null;
 		}
 	}
@@ -792,8 +826,12 @@ export class UniversalSessionStore {
 					const summary = toConversationSummary(data);
 					putSummaryCache(this.sharedCache, full, { mtimeMs: st.mtimeMs, size: st.size, conv: summary });
 					results.push({ dirName, conv: { ...summary, messages: [] } });
-				} catch {
+				} catch (error) {
 					deleteSummaryCache(this.sharedCache, full);
+					storeLog.warn("store.bootstrap.scan_file_failed", {
+						file: full,
+						error: error instanceof Error ? error.message : String(error),
+					});
 				}
 			}
 		}
@@ -873,8 +911,12 @@ export class UniversalSessionStore {
 							driverSessionId: dsid,
 						});
 						if (dsid) ids.add(dsid);
-					} catch {
+					} catch (error) {
 						this.sharedCache.driverSessionIdCache.delete(full);
+						storeLog.warn("store.global_ids.read_failed", {
+							file: full,
+							error: error instanceof Error ? error.message : String(error),
+						});
 					}
 				}
 			}
@@ -951,8 +993,13 @@ export class UniversalSessionStore {
 						driverSessionId: dsid,
 					});
 					if (dsid) ids.add(dsid);
-				} catch {
+				} catch (error) {
 					this.sharedCache.driverSessionIdCache.delete(full);
+					storeLog.warn("store.global_ids.read_failed", {
+						file: full,
+						async: true,
+						error: error instanceof Error ? error.message : String(error),
+					});
 				}
 			}
 		}
@@ -1052,6 +1099,12 @@ export class UniversalSessionStore {
 			.catch((err) => {
 				this.cacheDelete(file);
 				this.invalidateGlobalDriverSessionIdsCache();
+				storeLog.error("store.conversation.write_failed", {
+					file,
+					convId: snapshot.id,
+					messageCount: snapshot.messages.length,
+					error: err instanceof Error ? err.message : String(err),
+				});
 				throw err;
 			});
 		const tail = next.catch(() => {});
@@ -1186,9 +1239,19 @@ export class UniversalSessionStore {
 							// 目标已存在，旧源是重复数据，直接清理（与旧逻辑一致）
 							try {
 								unlinkSync(sourcePath);
-							} catch {}
+							} catch (error) {
+								storeLog.warn("store.legacy.duplicate_cleanup_failed", {
+									file: sourcePath,
+									error: error instanceof Error ? error.message : String(error),
+								});
+							}
 						}
-					} catch {}
+					} catch (error) {
+						storeLog.warn("store.legacy.parse_failed", {
+							file: sourcePath,
+							error: error instanceof Error ? error.message : String(error),
+						});
+					}
 				}
 			}
 		}
@@ -1214,8 +1277,12 @@ export class UniversalSessionStore {
 				if (Array.isArray(arr)) {
 					for (const x of arr) if (typeof x === "string") ids.add(x);
 				}
-			} catch {
+			} catch (error) {
 				// 磁盘记录损坏时以内存集合为准，后续写入会覆盖修复
+				storeLog.warn("store.deleted_agy_list.read_failed", {
+					file: p,
+					error: error instanceof Error ? error.message : String(error),
+				});
 			}
 		}
 		return ids;

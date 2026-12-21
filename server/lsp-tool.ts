@@ -11,6 +11,9 @@ import { runProcess } from "./run-process.js";
 import { spawnChildPiped, type SpawnedChild } from "./spawn-child.js";
 import { sleep } from "./async-utils.js";
 import { resolveDataDir } from "./data-dir.js";
+import { createLogger } from "./logger.js";
+
+const log = createLogger("lsp");
 
 export const LSP_TOOL_NAME = "lsp";
 /** 单个文档同步给 LSP 的最大字节上限（10MB），避免超大文件异步读取和 JSON-RPC 序列化撑爆内存（I-04）。 */
@@ -301,6 +304,7 @@ export async function autoInstallLanguageServer(pkg: string): Promise<boolean> {
 			installFailedAt.delete(pkg);
 			return true;
 		} catch (err) {
+			log.error("lsp.auto_install_failed", { pkg, error: (err as Error).message });
 			console.warn(`[LSP] Auto-install failed for ${pkg}: ${(err as Error).message}`);
 			installFailedAt.set(pkg, Date.now());
 			return false;
@@ -365,18 +369,39 @@ export class LspClient {
 		child.stderr.on("data", (_d: Buffer) => {});
 
 		child.on("error", (err: Error) => {
+			log.error("lsp.spawn_error", {
+				bin: this.binPath,
+				lang: this.langKey,
+				projectCwd: this.projectCwd,
+				error: err.message,
+			});
 			this.proc = null;
 			this.rejectAllPending(new Error(`Language server failed to start: ${err.message}`));
 			this.onEvict();
 		});
 
 		child.stdin.on("error", (err: Error) => {
+			log.error("lsp.stdin_error", {
+				bin: this.binPath,
+				lang: this.langKey,
+				projectCwd: this.projectCwd,
+				error: err.message,
+			});
 			this.proc = null;
 			this.rejectAllPending(new Error(`Language server stdin error: ${err.message}`));
 			this.onEvict();
 		});
 
 		child.on("exit", (code) => {
+			if (!this.isShuttingDown) {
+				log.warn("lsp.process_exited", {
+					bin: this.binPath,
+					lang: this.langKey,
+					projectCwd: this.projectCwd,
+					code,
+					pending: this.pendingRequests.size,
+				});
+			}
 			this.proc = null;
 			this.rejectAllPending(new Error(`Language server exited with code ${code}`));
 			this.onEvict();
@@ -469,7 +494,13 @@ export class LspClient {
 			try {
 				const msg = JSON.parse(bodyBuf.toString("utf8"));
 				this.handleMessage(msg);
-			} catch {}
+			} catch (err) {
+				log.debug("lsp.decode_error", {
+					bin: this.binPath,
+					lang: this.langKey,
+					error: (err as Error).message,
+				});
+			}
 		}
 	}
 
@@ -478,6 +509,7 @@ export class LspClient {
 	 */
 	private dropOversizedOutput(reason: string): void {
 		console.warn(`[LSP] Dropping language server ${this.binPath}: ${reason}`);
+		log.error("lsp.output_oversized", { bin: this.binPath, lang: this.langKey, projectCwd: this.projectCwd, reason });
 		this.buffer = Buffer.alloc(0);
 		this.rejectAllPending(new Error(`Language server output exceeded the buffer limit (${reason})`));
 		this.stopLanguageServer();
@@ -527,6 +559,13 @@ export class LspClient {
 		return new Promise((res, rej) => {
 			const timer = setTimeout(() => {
 				this.pendingRequests.delete(id);
+				log.warn("lsp.request_timeout", {
+					bin: this.binPath,
+					lang: this.langKey,
+					method,
+					timeoutMs,
+					projectCwd: this.projectCwd,
+				});
 				rej(new Error(`LSP request ${method} timed out after ${timeoutMs}ms`));
 			}, timeoutMs);
 
@@ -536,6 +575,12 @@ export class LspClient {
 			} catch (err) {
 				clearTimeout(timer);
 				this.pendingRequests.delete(id);
+				log.warn("lsp.stdin_write_failed", {
+					bin: this.binPath,
+					lang: this.langKey,
+					method,
+					error: (err as Error).message,
+				});
 				rej(new Error(`Language server stdin write failed: ${(err as Error).message}`));
 			}
 		});
@@ -747,6 +792,12 @@ class LspServerPool {
 						return { client: newClient };
 					} catch (err) {
 						lastError = (err as Error).message;
+						log.warn("lsp.start_attempt_failed", {
+							bin: attempt.bin,
+							lang: langInfo.langKey,
+							projectCwd,
+							error: lastError,
+						});
 					}
 				}
 				return { error: `Failed to start ${langInfo.config.languageId} language server: ${lastError}` };
@@ -1654,6 +1705,7 @@ export function makeLspTool(options: LspToolOptions) {
 					details: { ok: false, error: "Unsupported action" },
 				};
 			} catch (err) {
+				log.warn("lsp.tool_failed", { action, cwd, error: (err as Error).message });
 				return {
 					content: [{ type: "text", text: `LSP request failed: ${(err as Error).message}` }],
 					details: { ok: false, error: (err as Error).message },

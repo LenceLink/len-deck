@@ -1,5 +1,8 @@
 import type { EngineService } from "../engine-service.js";
 import { INTERRUPTED_RESUME_TTL_MS, type ClientStateStore, type InterruptedRunEntry } from "../client-state.js";
+import { createLogger } from "../logger.js";
+
+const resumeLog = createLogger("restart-resume");
 
 /** 默认中断续跑有效期：2 小时（超过则不自动续跑，避免重跑陈旧任务） */
 export const DEFAULT_INTERRUPTED_RESUME_TTL_MS = INTERRUPTED_RESUME_TTL_MS;
@@ -209,6 +212,11 @@ export async function runEngineInterruptedResume(options: RunEngineInterruptedRe
 					await restoreAndContinue(entry);
 				} catch (error) {
 					logger.warn(`[resume:${normEngine}] 无法恢复被中断的「${entry.title}」`, error);
+					resumeLog.warn("interrupted_run_resume_failed", {
+						engine: normEngine,
+						clientId: clientId ?? undefined,
+						error: error instanceof Error ? error.message.slice(0, 500) : String(error).slice(0, 500),
+					});
 					continue;
 				}
 				if (clientId) stateStore?.dropInterrupted(clientId, [interruptedEntryKey(entry)], normEngine);
@@ -278,6 +286,11 @@ export async function scheduleBackgroundRestartResume(options: BackgroundRestart
 				`[restart-resume] 后台续跑失败 engine=${engineId} client=${group.clientId}:`,
 				error instanceof Error ? error.message : String(error),
 			);
+			resumeLog.warn("background_resume_failed", {
+				engine: engineId,
+				clientId: group.clientId,
+				error: error instanceof Error ? error.message.slice(0, 500) : String(error).slice(0, 500),
+			});
 		}
 	}
 }

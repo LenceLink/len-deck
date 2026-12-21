@@ -1,6 +1,9 @@
 import { existsSync } from "node:fs";
 import type { ClientStateStore } from "../client-state.js";
 import { RESTART_RESUME_PROMPT, runEngineInterruptedResume } from "../domains/restart-resume.js";
+import { createLogger } from "../logger.js";
+
+const log = createLogger("dsh-restart-resume");
 
 export interface DshRestartResumeClient {
 	cwd: string;
@@ -33,7 +36,12 @@ export function recordDshInterruptedRuns(
 				})),
 				"dsh",
 			);
-		} catch {}
+		} catch (err) {
+			log.warn("dsh.record_interrupted_failed", {
+				clientId,
+				error: err instanceof Error ? err.message : String(err),
+			});
+		}
 	}
 }
 
@@ -58,6 +66,7 @@ export async function resumeDshInterruptedRuns(options: {
 			await client.switchSession(entry.sessionFile ?? "", entry.sessionId);
 			void client.prompt(RESTART_RESUME_PROMPT).catch((err) => {
 				const msg = err instanceof Error ? err.message : String(err);
+				log.warn("dsh.resume_prompt_failed", { clientId, title: entry.title, error: msg });
 				console.warn(`[resume:dsh] 自动续跑发送失败「${entry.title}」:`, msg);
 				client.emitNotice(
 					"warning",
@@ -128,7 +137,12 @@ export function pokeDshExternalRunning(
 		if (clientId === excludeClientId) continue;
 		try {
 			cs.refreshExternalRunning();
-		} catch {}
+		} catch (err) {
+			log.warn("dsh.external_running_refresh_failed", {
+				clientId,
+				error: err instanceof Error ? err.message : String(err),
+			});
+		}
 	}
 }
 
@@ -155,6 +169,11 @@ export async function completeDshForPlugins(opts: {
 		console.log(`[plugin:${opts.pluginId}] dsh llm.complete ok（模型 ${r.model}，输出 ${r.text.length} 字）`);
 		return r;
 	} catch (err) {
+		log.error("dsh.plugin_llm_failed", {
+			pluginId: opts.pluginId,
+			cwd: opts.cwd,
+			error: err instanceof Error ? err.message : String(err),
+		});
 		return { ok: false, error: (err as Error).message };
 	}
 }

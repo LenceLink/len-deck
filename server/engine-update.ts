@@ -17,6 +17,9 @@ import { fileURLToPath } from "node:url";
 import { VERSION } from "@earendil-works/pi-coding-agent";
 import { runProcess, type RunProcessResult } from "./run-process.js";
 import { compareVersions } from "./sdk-origin.js";
+import { createLogger } from "./logger.js";
+
+const log = createLogger("engine-update");
 
 const PKG = "@earendil-works/pi-coding-agent";
 const PKG_AT_LATEST = "@earendil-works/pi-coding-agent@latest";
@@ -77,7 +80,8 @@ async function fetchLatestDefault(signal: AbortSignal): Promise<string | null> {
 		if (!res.ok) return null;
 		const info = (await res.json()) as { version?: unknown };
 		return typeof info?.version === "string" && info.version ? info.version : null;
-	} catch {
+	} catch (err) {
+		log.warn("engine.latest_fetch_failed", { error: (err as Error).message });
 		return null;
 	}
 }
@@ -178,16 +182,25 @@ export function registerEngineUpdateRoutes(app: Express, deps: EngineUpdateDeps 
 			return;
 		}
 		busy = true;
+		log.info("engine.update_started");
 		try {
 			const result = await runUpdate();
 			if (result.code !== 0) {
+				log.error("engine.update_failed", {
+					code: result.code,
+					timedOut: result.timedOut,
+					spawnError: result.spawnError,
+					stderr: (result.stderr ?? "").slice(-500),
+				});
 				res.status(500).json({ ok: false, error: classifyEngineUpdateError(result) } satisfies EngineUpdateFail);
 				return;
 			}
 			// 全局副本刚换新，当前进程仍跑旧 inUse（需重启跟随）—— version 取线上最新即本次目标版本。
 			const latest = await queryLatestVersion(fetchLatest);
+			log.info("engine.update_succeeded", { version: latest ?? "latest" });
 			res.json({ ok: true, version: latest ?? "latest" } satisfies EngineUpdateOk);
 		} catch (err) {
+			log.error("engine.update_failed", { error: (err as Error).message });
 			res.status(500).json({
 				ok: false,
 				error: err instanceof Error ? `更新失败：${err.message.slice(0, 200)}` : "更新失败，请稍后重试",

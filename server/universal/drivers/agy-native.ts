@@ -456,6 +456,10 @@ export class AgyNativeDriver extends BaseAgentDriver {
 			console.warn(
 				`[agy-native] GetAgentScripts 解析自定义 Agent 失败（agentPath=${agentSource.agentPath}），回退默认配置: ${messageOf(err)}`,
 			);
+			agyNativeLog.warn("agy_native.agent_scripts.failed", {
+				agentPath: agentSource.agentPath,
+				error: messageOf(err),
+			});
 		}
 		return undefined;
 	}
@@ -885,8 +889,12 @@ export class AgyNativeDriver extends BaseAgentDriver {
 		this.markStreamBaselineReady(entry);
 		try {
 			entry.abortController.abort();
-		} catch {
+		} catch (error) {
 			// 已中止时重复 abort 无副作用
+			agyNativeLog.debug("agy_native.stream.abort_failed", {
+				cascadeId,
+				error: messageOf(error),
+			});
 		}
 	}
 
@@ -1781,8 +1789,12 @@ export class AgyNativeDriver extends BaseAgentDriver {
 					this.cacheModelConfigs(data, configs);
 					cap = findCaps().cap;
 				}
-			} catch {
+			} catch (error) {
 				// 静默降级：能力未知时仅保守允许常见图片内联
+				agyNativeLog.warn("agy_native.model_config.fallback_failed", {
+					sessionId: this.activeSessionId,
+					error: messageOf(error),
+				});
 			}
 		}
 		if (!cap) return { known: false };
@@ -2130,8 +2142,12 @@ export class AgyNativeDriver extends BaseAgentDriver {
 				if (rebuilt?.messages?.length) {
 					collectUserSteps(rebuilt.messages);
 				}
-			} catch {
+			} catch (error) {
 				// 读盘失败时保持 fail-closed
+				agyNativeLog.warn("agy_native.revert.transcript_rebuild_failed", {
+					sessionId,
+					error: messageOf(error),
+				});
 			}
 		}
 
@@ -2225,8 +2241,12 @@ export class AgyNativeDriver extends BaseAgentDriver {
 			const traj = readRecord(resp?.trajectory);
 			const tid = typeof traj?.trajectoryId === "string" && traj.trajectoryId ? traj.trajectoryId : "";
 			if (tid) return tid;
-		} catch {
+		} catch (error) {
 			// 回退使用 cascadeId
+			agyNativeLog.warn("agy_native.interaction.trajectory_id_failed", {
+				cascadeId: entry.cascadeId,
+				error: messageOf(error),
+			});
 		}
 		return entry.cascadeId;
 	}

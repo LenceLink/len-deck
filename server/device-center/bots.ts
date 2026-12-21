@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { createLogger } from "../logger.js";
 import { DeviceWorkspaceError, validateDeviceProject } from "./workspaces.js";
 import { isBotToolHighPrivilege } from "./bot-execution.js";
 
@@ -176,6 +177,8 @@ async function adoptLegacyScope(directory: string, target: string): Promise<void
 	}
 }
 
+const botRegistryLog = createLogger("device-bots");
+
 export async function createLocalBotRegistry(dataDir: string): Promise<LocalBotRegistry> {
 	await mkdir(dataDir, { recursive: true });
 	const directory = join(dataDir, "device-bots");
@@ -203,7 +206,11 @@ export async function createLocalBotRegistry(dataDir: string): Promise<LocalBotR
 				loaded.set(bot.id, bot);
 			}
 		} catch (error) {
-			if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+			if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+				// Bot 注册表损坏或不可读：记录现场后再抛出，避免静默丢失 Bot。
+				botRegistryLog.error("bot_registry_load_failed", { file: path, err: error });
+				throw error;
+			}
 		}
 		return loaded;
 	}
@@ -213,7 +220,8 @@ export async function createLocalBotRegistry(dataDir: string): Promise<LocalBotR
 		try {
 			await writeFile(temporary, JSON.stringify([...next.values()]), { mode: 0o600, flag: "wx" });
 			await rename(temporary, file);
-		} catch {
+		} catch (error) {
+			botRegistryLog.error("bot_registry_save_failed", { file, err: error });
 			fail(500, "BOT_SAVE_FAILED", "Could not save Bot registry");
 		} finally {
 			await rm(temporary, { force: true }).catch(() => {});

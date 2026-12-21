@@ -224,6 +224,9 @@ import {
 	dshRoomIsConvStreaming,
 	dshRoomListConversations,
 } from "./dsh-room-helpers.js";
+import { createLogger } from "../logger.js";
+
+const log = createLogger("dsh-agent");
 
 const PERMISSION_DEFAULT_PRESET = "workspace-write-never";
 const PERMISSION_OFFERED = ["read-only", "workspace-write-never", "danger-full-access"];
@@ -537,6 +540,7 @@ export class DshClientSession implements DispatchSession {
 		cs.wireRuntime();
 		void cs.startWithRetry().catch((err) => {
 			console.error(`[dsh] runtime.start 失败 (client=${clientId}): ${(err as Error).message}`);
+			log.error("dsh.runtime_start_failed", { clientId, cwd, error: (err as Error).message });
 			const errMsg = (err as Error).message || "";
 			// 已关闭的服务商：原文就是给人看的双语说明，不要再加「检查 API key」这种误导提示。
 			if (err instanceof ProviderDisabledError) {
@@ -596,6 +600,12 @@ export class DshClientSession implements DispatchSession {
 		this.runtimeRestarting = true;
 		dshClearPendingQuestion(this);
 		console.error(`[dsh] runtime 意外退出 (client=${this.clientId}) code=${code} signal=${signal}`);
+		log.error("dsh.runtime_unexpected_exit", {
+			clientId: this.clientId,
+			code,
+			signal,
+			stderr: this.runtime.getStderrTail().trim().slice(-500),
+		});
 		for (const conv of this.convs.values()) {
 			finishTurnTiming(conv);
 			conv.isStreaming = false;
@@ -615,6 +625,13 @@ export class DshClientSession implements DispatchSession {
 		this.runtimeRestart.count += 1;
 		if (this.runtimeRestart.count > DshClientSession.RUNTIME_MAX_RESTARTS) {
 			console.error(`[dsh] runtime 反复崩溃 (code=${code} signal=${signal})，停止自动重启`);
+			log.error("dsh.runtime_crash_loop", {
+				clientId: this.clientId,
+				code,
+				signal,
+				restarts: this.runtimeRestart.count,
+				stderr: this.runtime.getStderrTail().trim().slice(-500),
+			});
 			this.runtimeRestarting = false;
 			const tail = this.runtime.getStderrTail();
 			const isDepOrRuntimeIssue = /找不到 DSH 运行时树|版本族不匹配|version mismatch|dsh-base|typert|codec/i.test(tail);
@@ -651,6 +668,7 @@ export class DshClientSession implements DispatchSession {
 		this.wireRuntime();
 		void this.startWithRetry().catch((err) => {
 			this.runtimeRestarting = false;
+			log.error("dsh.auto_restart_failed", { clientId: this.clientId, error: (err as Error).message });
 			this.emit({
 				type: "notice",
 				level: "error",
@@ -711,6 +729,7 @@ export class DshClientSession implements DispatchSession {
 			}
 		} catch (err) {
 			console.error(`[dsh] preset clone 生成失败，回落 legacy: ${(err as Error).message}`);
+			log.error("dsh.preset_clone_failed", { clientId: this.clientId, error: (err as Error).message });
 			this.presetCloneIds = [];
 		}
 		this.runtime = new DshRuntime({
@@ -829,6 +848,10 @@ export class DshClientSession implements DispatchSession {
 				}
 			} catch (err) {
 				console.error("[dsh] event handler error:", err);
+				log.error("dsh.event_handler_error", {
+					clientId: this.clientId,
+					error: err instanceof Error ? err.message : String(err),
+				});
 			}
 		});
 	}
@@ -901,6 +924,10 @@ export class DshClientSession implements DispatchSession {
 			await this.runtime.syncTools(defs);
 		} catch (err) {
 			console.error(`[dsh] syncPluginTools 失败 (client=${this.clientId}):`, err);
+			log.error("dsh.sync_plugin_tools_failed", {
+				clientId: this.clientId,
+				error: err instanceof Error ? err.message : String(err),
+			});
 		}
 	}
 
@@ -915,6 +942,11 @@ export class DshClientSession implements DispatchSession {
 			this.emit({ type: "tool_info", ...normalizeToolInfo(name, found) });
 		} catch (err) {
 			console.error(`[dsh] listTools 失败 (client=${this.clientId}):`, err);
+			log.error("dsh.list_tools_failed", {
+				clientId: this.clientId,
+				tool: name,
+				error: err instanceof Error ? err.message : String(err),
+			});
 			this.emit({ type: "tool_info", ...unsupportedToolInfo(name) });
 		}
 	}
@@ -931,6 +963,10 @@ export class DshClientSession implements DispatchSession {
 			}));
 		} catch (err) {
 			console.error(`[dsh] listSkills 失败 (client=${this.clientId}):`, err);
+			log.error("dsh.list_skills_failed", {
+				clientId: this.clientId,
+				error: err instanceof Error ? err.message : String(err),
+			});
 			return;
 		}
 		try {
@@ -944,6 +980,10 @@ export class DshClientSession implements DispatchSession {
 			await this.runtime.setDisabledSkills(this.settings.disabledSkills);
 		} catch (err) {
 			console.error(`[dsh] setDisabledSkills 失败 (client=${this.clientId}):`, err);
+			log.error("dsh.set_disabled_skills_failed", {
+				clientId: this.clientId,
+				error: err instanceof Error ? err.message : String(err),
+			});
 		}
 	}
 
@@ -2131,6 +2171,12 @@ export class DshClientSession implements DispatchSession {
 			onDropped: (intent, reason, error) => this.reportDroppedIntent(conv, intent, reason, error),
 			onRetryable: (intent, error) => {
 				console.warn(`[dsh-delivery] ${intent.tag} 提交点副作用失败`, error);
+				log.warn("dsh.delivery_retryable", {
+					clientId: this.clientId,
+					convId: conv.id,
+					tag: intent.tag,
+					error: error instanceof Error ? error.message : String(error),
+				});
 			},
 		};
 	}
@@ -2482,6 +2528,11 @@ export class DshClientSession implements DispatchSession {
 				if (!this.runtime.alive) this.runtimeRestarting = false;
 			} catch (err) {
 				this.runtimeRestarting = false;
+				log.error("dsh.restart_after_abort_failed", {
+					clientId: this.clientId,
+					convId: conv.id,
+					error: (err as Error).message,
+				});
 				this.emit({
 					type: "notice",
 					level: "error",
@@ -2546,6 +2597,7 @@ export class DshClientSession implements DispatchSession {
 			const lang = this.getLang();
 			await this.prompt(lastUser || pick(lang, "请继续", "Please continue", "dsh.prompt.continue"));
 		} catch (err) {
+			log.warn("dsh.retry_failed", { clientId: this.clientId, convId: conv.id, error: (err as Error).message });
 			this.emit({
 				type: "notice",
 				level: "error",
@@ -2761,6 +2813,7 @@ export class DshClientSession implements DispatchSession {
 			await this.pushSessions();
 			this.emit({ type: "notice", level: "info", text: "会话已删除", textEn: "Session deleted" });
 		} catch (err) {
+			log.error("dsh.session_delete_failed", { clientId: this.clientId, path, error: (err as Error).message });
 			this.emit({
 				type: "notice",
 				level: "error",
@@ -2915,6 +2968,7 @@ export class DshClientSession implements DispatchSession {
 				textEn: "Session loaded",
 			});
 		} catch (err) {
+			log.error("dsh.switch_session_failed", { clientId: this.clientId, path, error: (err as Error).message });
 			this.emit({
 				type: "transition_progress",
 				kind: "session",
@@ -2977,6 +3031,7 @@ export class DshClientSession implements DispatchSession {
 				textEn: "Rescanned user patches and restarted the runtime",
 			});
 		} catch (err) {
+			log.error("dsh.rescan_patches_failed", { clientId: this.clientId, error: (err as Error).message });
 			this.emit({
 				type: "notice",
 				level: "error",
@@ -3028,6 +3083,7 @@ export class DshClientSession implements DispatchSession {
 				textEn: `Added patch ${id}, restarting DSH runtime...`,
 			});
 		} catch (err) {
+			log.error("dsh.patch_write_failed", { clientId: this.clientId, patchId: id, error: (err as Error).message });
 			this.emit({
 				type: "notice",
 				level: "error",
@@ -3061,6 +3117,11 @@ export class DshClientSession implements DispatchSession {
 				renameSync(currentPath, join(dir, `${safeName}.disabled`));
 			}
 		} catch (err) {
+			log.error("dsh.patch_toggle_failed", {
+				clientId: this.clientId,
+				patchName: safeName,
+				error: (err as Error).message,
+			});
 			this.emit({
 				type: "notice",
 				level: "error",
@@ -3095,6 +3156,11 @@ export class DshClientSession implements DispatchSession {
 				textEn: `Deleted patch ${safeName}, reloading...`,
 			});
 		} catch (err) {
+			log.error("dsh.patch_delete_failed", {
+				clientId: this.clientId,
+				patchName: safeName,
+				error: (err as Error).message,
+			});
 			this.emit({
 				type: "notice",
 				level: "error",
@@ -3118,6 +3184,7 @@ export class DshClientSession implements DispatchSession {
 				plugins: data.plugins,
 			});
 		} catch (err) {
+			log.warn("dsh.market_fetch_failed", { clientId: this.clientId, error: (err as Error).message });
 			this.emit({
 				type: "notice",
 				level: "warning",
@@ -3476,6 +3543,7 @@ export class DshClientSession implements DispatchSession {
 			void this.refreshPromptInfo().catch(() => {});
 			this.flushSnapshot();
 		} catch (err) {
+			log.error("dsh.preset_switch_failed", { clientId: this.clientId, target, error: (err as Error).message });
 			this.emit({
 				type: "notice",
 				level: "error",
@@ -3590,6 +3658,7 @@ export class DshClientSession implements DispatchSession {
 			this.emitConversations();
 			this.flushSnapshot();
 		} catch (err) {
+			log.error("dsh.permission_switch_failed", { clientId: this.clientId, error: (err as Error).message });
 			this.emit({
 				type: "notice",
 				level: "error",
@@ -4334,6 +4403,11 @@ export class DshClientSession implements DispatchSession {
 			this.emitConversations();
 			this.flushSnapshot(true);
 		} catch (err) {
+			log.error("dsh.edit_reask_failed", {
+				clientId: this.clientId,
+				convId: this.conv.id,
+				error: (err as Error).message,
+			});
 			if (clientTurnId)
 				this.emit({
 					type: "prompt_rejected",
@@ -4351,6 +4425,7 @@ export class DshClientSession implements DispatchSession {
 			try {
 				await recoverRuntime?.();
 			} catch (err) {
+				log.error("dsh.runtime_recover_failed", { clientId: this.clientId, error: (err as Error).message });
 				this.emit({
 					type: "notice",
 					level: "error",
@@ -4520,6 +4595,7 @@ export class DshClientSession implements DispatchSession {
 				this.flushSnapshot(true);
 			}
 		} catch (err) {
+			log.error("dsh.switch_cwd_failed", { clientId: this.clientId, cwd: newCwd, error: (err as Error).message });
 			this.emit({
 				type: "transition_progress",
 				kind: "cwd",

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import type { MobileNotificationEvent } from "../mobile-notification-events.js";
 import type { LocalDeviceConfig } from "./local.js";
 import { noteStorageIssue, openVersionedDoc, StorageBlockedError } from "../versioned-doc.js";
+import { createLogger } from "../logger.js";
 
 type Binding = Pick<LocalDeviceConfig, "hubUrl" | "deviceId" | "credential" | "uiCredential" | "accountId">;
 type WireEvent = Pick<
@@ -34,6 +35,7 @@ const CAPACITY = 256;
 const MAX_ATTEMPTS = 32;
 const REQUEST_TIMEOUT = 15_000;
 const MAX_FILE_BYTES = 1024 * 1024;
+const mobileNotificationLog = createLogger("mobile-notification-forwarder");
 const kinds = new Set(["done", "error", "question", "approval", "subagentDone"]);
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
 const text = (value: unknown): value is string => typeof value === "string" && value.length > 0 && value.length <= 256;
@@ -191,6 +193,7 @@ export function createMobileNotificationForwarder(options: Options): {
 	const ready = transaction(async () => {
 		try {
 			if ((await stat(file)).size > MAX_FILE_BYTES) {
+				mobileNotificationLog.error("mobile_notification_outbox_too_large", { file });
 				noteStorageIssue({
 					file,
 					label: "device-mobile-notifications",
@@ -203,8 +206,13 @@ export function createMobileNotificationForwarder(options: Options): {
 			if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
 		}
 		const loaded = doc.read();
-		if (doc.state === "foreign" || doc.state === "damaged")
+		if (doc.state === "foreign" || doc.state === "damaged") {
+			mobileNotificationLog.error("mobile_notification_outbox_blocked", {
+				file,
+				state: doc.state,
+			});
 			throw new StorageBlockedError(file, doc.state, doc.blockedReason);
+		}
 		if (doc.state === "absent") return;
 		state = loaded;
 		await commit(prune());
@@ -217,8 +225,9 @@ export function createMobileNotificationForwarder(options: Options): {
 			() => {
 				timer = undefined;
 				running = pump()
-					.catch(() => {
+					.catch((err) => {
 						// Keep the durable entry if local I/O fails; do not expose transport secrets.
+						mobileNotificationLog.warn("mobile_notification_pump_failed", { err });
 					})
 					.finally(() => {
 						running = undefined;
@@ -307,8 +316,15 @@ export function createMobileNotificationForwarder(options: Options): {
 						timeout.unref?.();
 					}),
 				]);
-			} catch {
+			} catch (err) {
 				// Network failures and timeouts retain the pre-written bounded retry.
+				// 传输层错误文本可能携带请求细节，只记录错误类型名，避免任何凭据进入日志
+				mobileNotificationLog.warn("mobile_notification_request_failed", {
+					eventId: selection.entry.event.eventId,
+					attempts: selection.entry.attempts,
+					deviceId: selection.config.deviceId,
+					errorName: err instanceof Error ? err.name : typeof err,
+				});
 			} finally {
 				clearTimeout(timeout);
 				controller = undefined;
@@ -316,6 +332,10 @@ export function createMobileNotificationForwarder(options: Options): {
 			await transaction(async () => {
 				let next = prune();
 				if (status === 401 || status === 403) {
+					mobileNotificationLog.warn("mobile_notification_binding_rejected", {
+						status,
+						deviceId: selection.config.deviceId,
+					});
 					if (binding()?.identity === selection.identity) next.blocked = selection.identity;
 					next.entries = next.entries.filter((entry) => entry.binding !== selection.identity);
 				} else if (status !== undefined && ((status >= 200 && status < 300) || (status !== 429 && status < 500))) {
@@ -328,7 +348,7 @@ export function createMobileNotificationForwarder(options: Options): {
 
 	void ready.then(
 		() => wake(),
-		() => {},
+		(err) => mobileNotificationLog.error("mobile_notification_outbox_init_failed", { file, err }),
 	);
 	return {
 		async enqueue(event) {

@@ -5,6 +5,9 @@ import type { CanvasOrchestrator } from "./canvas-orchestrator.js";
 import { assertCanvasGraph } from "./canvas-validation.js";
 import { validateDeviceProject } from "../device-center/workspaces.js";
 import { canvasErrorMessage, canvasRuntimeMessage } from "./canvas-runtime-messages.js";
+import { createLogger } from "../logger.js";
+
+const log = createLogger("canvas-dispatch");
 
 export function handleCanvasMessage(
 	msg: ClientMessage,
@@ -13,7 +16,12 @@ export function handleCanvasMessage(
 	send: (msg: ServerMessage) => void,
 	opts?: { runBase?: string },
 ): boolean {
-	const fail = (error: unknown, graphId?: string, requestId?: string) =>
+	const fail = (error: unknown, graphId?: string, requestId?: string) => {
+		log.warn("canvas.dispatch_failed", {
+			graphId,
+			requestId,
+			error: error instanceof Error ? error.message : String(error),
+		});
 		send({
 			type: "canvas_error",
 			code: "execution_error",
@@ -22,6 +30,7 @@ export function handleCanvasMessage(
 			graphId,
 			requestId,
 		});
+	};
 	/**
 	 * canvas 保存的落盘已改异步（issue #966）：分支本身必须让出事件循环，
 	 * 结果仍按原协议异步回推（先 `canvas_graph_state`、再 `canvas_list_result`）。
@@ -58,6 +67,11 @@ export function handleCanvasMessage(
 					expectedRev: saveMsg.baseRev ?? saveMsg.graph.rev ?? 0,
 				});
 			} catch (error) {
+				log.warn("canvas.save_failed", {
+					graphId: saveMsg.graph.id,
+					requestId: saveMsg.requestId,
+					error: (error as Error).message,
+				});
 				send({
 					type: "canvas_error",
 					code: "save_failed",

@@ -4,6 +4,9 @@ import { readFileRetry, writeAtomic } from "../atomic-file.js";
 import { runProcess } from "../run-process.js";
 import { pathToFileURL } from "node:url";
 import { dirname, join, resolve } from "node:path";
+import { createLogger } from "../logger.js";
+
+const upgradeLog = createLogger("hub-upgrade");
 
 export interface HubUpgradeJob {
 	schemaVersion: 1;
@@ -81,18 +84,25 @@ export function createHubUpgradeManager(options: {
 			job = JSON.parse(await readFileRetry(path)) as StoredHubUpgradeJob;
 		} catch (error) {
 			if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+			upgradeLog.error("hub_upgrade_status_read_failed", { path, err: error });
 			throw error;
 		}
 		if (job.schemaVersion !== 1 || !["queued", "running", "succeeded", "failed"].includes(job.state))
 			throw new HubUpgradeError(500, "Invalid Hub upgrade state");
 		if (id && job.id !== id) return undefined;
-		if ((job.state === "queued" || job.state === "running") && Date.now() - job.createdAt > MAX_AGE)
+		if ((job.state === "queued" || job.state === "running") && Date.now() - job.createdAt > MAX_AGE) {
+			upgradeLog.warn("hub_upgrade_timeout", {
+				jobId: job.id,
+				phase: job.phase,
+				ageMs: Date.now() - job.createdAt,
+			});
 			return {
 				...publicJob(job),
 				state: "failed" as const,
 				phase: "failed",
 				error: "Hub upgrade timed out; inspect hub-upgrade.log and hub status --json",
 			};
+		}
 		return publicJob(job);
 	}
 	const launch =
@@ -156,9 +166,18 @@ export function createHubUpgradeManager(options: {
 					...(settings.PI_DEVICE_HUB_SERVICE_NAME ? { serviceName: settings.PI_DEVICE_HUB_SERVICE_NAME } : {}),
 				};
 				await write(job);
+				upgradeLog.info("hub_upgrade_queued", {
+					jobId: job.id,
+					fromVersion: options.version,
+				});
 				try {
 					await launch(path);
 				} catch (error) {
+					upgradeLog.error("hub_upgrade_submission_failed", {
+						jobId: job.id,
+						fromVersion: options.version,
+						err: error,
+					});
 					await write({
 						...job,
 						state: "failed",

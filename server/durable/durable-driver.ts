@@ -12,6 +12,9 @@ import {
 import { loadDurableModule, loadDurablePeerModule } from "./durable-loader.js";
 import { DurableEventProjector } from "./durable-event-projector.js";
 import { DEFAULT_DURABLE_CAPABILITIES, mapDriverCapabilitiesToEngine } from "../engine-capabilities.js";
+import { createLogger } from "../logger.js";
+
+const driverLog = createLogger("durable-driver");
 
 export class DurableAgentDriver extends BaseAgentDriver {
 	readonly id = "durable";
@@ -94,6 +97,7 @@ export class DurableAgentDriver extends BaseAgentDriver {
 
 				if (!this.durableModule || typeof this.durableModule.Harness?.open !== "function") {
 					this.initError = "@earendil-works/pi-durable 尚未安装或入口未找到";
+					driverLog.warn("durable_module_missing", { cwd: this.cwd });
 					return;
 				}
 
@@ -135,6 +139,10 @@ export class DurableAgentDriver extends BaseAgentDriver {
 				}
 			} catch (err: any) {
 				this.initError = err?.message || String(err);
+				driverLog.error("durable_init_failed", {
+					cwd: this.cwd,
+					error: String(this.initError).slice(0, 500),
+				});
 			}
 		})();
 		return this.initPromise;
@@ -161,7 +169,11 @@ export class DurableAgentDriver extends BaseAgentDriver {
 				const sid = String(conv?.id ?? `durable-${Date.now()}`);
 				this.currentConversationId = sid;
 				return sid;
-			} catch {}
+			} catch (err) {
+				driverLog.warn("durable_create_session_failed", {
+					error: err instanceof Error ? err.message.slice(0, 500) : String(err).slice(0, 500),
+				});
+			}
 		}
 		const fallbackId = `durable-${Date.now()}`;
 		this.currentConversationId = fallbackId;
@@ -228,6 +240,10 @@ export class DurableAgentDriver extends BaseAgentDriver {
 			return forkedId;
 		} catch (err) {
 			console.warn("[durable] forkSession failed:", err instanceof Error ? err.message : err);
+			driverLog.warn("durable_fork_failed", {
+				sessionId,
+				error: err instanceof Error ? err.message.slice(0, 500) : String(err).slice(0, 500),
+			});
 			return "";
 		}
 	}
@@ -315,7 +331,12 @@ export class DurableAgentDriver extends BaseAgentDriver {
 						if (this.aborted) return;
 						projector.project(events, sink);
 					});
-				} catch {}
+				} catch (err) {
+					driverLog.warn("durable_watch_failed", {
+						conversationId: numericConvId,
+						error: err instanceof Error ? err.message.slice(0, 500) : String(err).slice(0, 500),
+					});
+				}
 			}
 
 			const submission = await targetConv.submit(
@@ -366,6 +387,11 @@ export class DurableAgentDriver extends BaseAgentDriver {
 		} catch (err: any) {
 			if (this.aborted) return;
 			const causeMsg = err?.cause?.message ? ` (${err.cause.message})` : "";
+			driverLog.error("durable_turn_failed", {
+				model: this.currentModelId ?? null,
+				name: err?.name ? String(err.name) : null,
+				error: String(err?.message || err).slice(0, 500),
+			});
 			sink.onTextDelta(`[Pi Durable 运行时执行错误]: ${err?.message || String(err)}${causeMsg}`);
 			if (err?.name === "SessionFailed" || String(err?.message).includes("Session failed")) {
 				this.harness = null;

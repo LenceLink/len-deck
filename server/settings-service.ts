@@ -16,6 +16,7 @@ import { discoverAgySkills, getAgySkillsDir, toAgyUiSkills } from "./domains/eng
 import { normalizeNativeCliInheritModel, type NativeCliInheritModel } from "./engine-catalog.js";
 import { normalizeStoredEngineId } from "./client-state.js";
 import { basename, dirname, join } from "node:path";
+import { createLogger } from "./logger.js";
 import { fileURLToPath } from "node:url";
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import { mergeQuickAskSettings, normalizeQuickAskSettings, type QuickAskSettings } from "./quick-ask-settings.js";
@@ -83,6 +84,8 @@ import {
 	sharePresetVia,
 	type PresetSharePort,
 } from "./preset-share.js";
+
+const settingsLog = createLogger("settings");
 
 export interface MarkerStateForSettings {
 	disabledMarkers: string[];
@@ -223,6 +226,10 @@ export class SettingsService {
 			.catch((error) => {
 				if (this.disposed || this.host.isDisposed()) return;
 				console.error("[settings] shared settings apply failed:", error);
+				settingsLog.error("shared_settings_apply_failed", {
+					clientId: this.host.clientId,
+					error: error instanceof Error ? error.message.slice(0, 500) : String(error).slice(0, 500),
+				});
 				this.host.emit({
 					type: "notice",
 					level: "error",
@@ -278,6 +285,10 @@ export class SettingsService {
 			this.settings = this.host.stateStore.getSettings(this.host.clientId);
 		} catch (error) {
 			this.settings = this.host.stateStore.getSettings(this.host.clientId);
+			settingsLog.error("settings_save_failed", {
+				clientId: this.host.clientId,
+				error: error instanceof Error ? error.message.slice(0, 500) : String(error).slice(0, 500),
+			});
 			this.host.emit({
 				type: "notice",
 				level: "error",
@@ -1431,6 +1442,10 @@ export class SettingsService {
 			this.host.emit({ type: "notice", level: "info", text: "设置已应用", textEn: "Settings applied" });
 		} catch (err) {
 			console.error(`[settings] apply reload failed (client ${this.host.clientId}):`, err);
+			settingsLog.error("settings_apply_failed", {
+				clientId: this.host.clientId,
+				error: err instanceof Error ? err.message.slice(0, 500) : String(err).slice(0, 500),
+			});
 			this.host.emit({
 				type: "notice",
 				level: "error",

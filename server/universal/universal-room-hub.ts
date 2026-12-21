@@ -21,6 +21,9 @@ import {
 import { isPseudoClientId } from "../client-id-utils.js";
 import type { ConversationOrigin, EngineId, RoomAttachMode, ServerMessage } from "../protocol.js";
 import type { UniversalConversation } from "./universal-types.js";
+import { createLogger } from "../logger.js";
+
+const roomHubLog = createLogger("universal-room-hub");
 
 /** Universal 引擎 Room 私有载荷：指向持有该会话内存态的客户端会话与对话 ID。 */
 export interface UniversalRoomPayload {
@@ -168,8 +171,13 @@ export class UniversalRoomHub {
 					driverSessionId: driverSessionId ?? undefined,
 					creatorClientId: existing.meta.creatorClientId ?? ownerClientId,
 				});
-			} catch {
+			} catch (error) {
 				// driverSessionId 已被其他活跃 Room 占用：保留原值，避免同一底层会话双写
+				roomHubLog.warn("room_hub.update_meta_failed", {
+					roomId: convId,
+					driverSessionId: driverSessionId ?? undefined,
+					error: error instanceof Error ? error.message : String(error),
+				});
 			}
 			// 持有方切换：若原持有方已不再持有该会话，或新持有方正在本端流式生成，则更新归属
 			const prevOwnerId = existing.payload?.ownerClientId;
@@ -208,7 +216,12 @@ export class UniversalRoomHub {
 				driverSessionId,
 				payload: { ownerClientId, convId },
 			});
-		} catch {
+		} catch (error) {
+			roomHubLog.warn("room_hub.create_room_failed", {
+				roomId: convId,
+				driverSessionId: driverSessionId ?? undefined,
+				error: error instanceof Error ? error.message : String(error),
+			});
 			return (
 				this.registry.getRoom(convId) ??
 				(driverSessionId ? this.registry.findByDriverSessionId(driverSessionId) : undefined)
@@ -326,7 +339,13 @@ export class UniversalRoomHub {
 				: prev.viewSeq + 1;
 		try {
 			this.registry.attach(roomId, { clientId, mode, viewSeq: nextSeq, send });
-		} catch {
+		} catch (error) {
+			roomHubLog.warn("room_hub.attach_viewer_failed", {
+				roomId,
+				clientId,
+				mode,
+				error: error instanceof Error ? error.message : String(error),
+			});
 			return false;
 		}
 		this.viewers.set(clientId, {

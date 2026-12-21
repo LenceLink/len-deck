@@ -19,6 +19,7 @@ import { conversationIdentity } from "./conversation-identity.js";
 import { filterEnabledModels } from "./model-resolver.js";
 import { wrapModelRuntimeWithProviderGuard } from "./model-provider-guard.js";
 import { armDelay } from "./plugin-schedule.js";
+import { createLogger } from "./logger.js";
 import type { ToolGuardHook } from "./tool-guards.js";
 import type {
 	ServerMessage,
@@ -96,6 +97,8 @@ import {
 	releaseSchedulerClient as releaseSchedulerClientImpl,
 	type SchedulerHost,
 } from "./daemon-scheduler.js";
+
+const agentLog = createLogger("agent-service");
 
 export class AgentService implements EngineService {
 	static isPseudoClientId = isPseudoClientId;
@@ -364,6 +367,11 @@ export class AgentService implements EngineService {
 						}
 					} catch (err) {
 						hub.registry.detach(viewerClientId);
+						agentLog.warn("attach_switch_failed", {
+							clientId: viewerClientId,
+							convId,
+							error: err instanceof Error ? err.message.slice(0, 500) : String(err).slice(0, 500),
+						});
 						return fail(
 							`切换对话失败：${(err as Error).message}`,
 							`Failed to switch conversation: ${(err as Error).message}`,
@@ -381,6 +389,11 @@ export class AgentService implements EngineService {
 				return true;
 			}
 			// 持有方已不存在：清掉陈旧 Room，继续走历史降级
+			agentLog.warn("stale_room_evicted", {
+				roomId: room.meta.roomId,
+				conversationId: convId,
+				ownerId,
+			});
 			hub.registry.evictRoom(room.meta.roomId);
 			room = undefined;
 		}
@@ -392,6 +405,12 @@ export class AgentService implements EngineService {
 					await viewerCs.switchSession(sessionFile, sessionId || undefined);
 					return true;
 				} catch (err) {
+					agentLog.warn("attach_session_open_failed", {
+						clientId: viewerClientId,
+						sessionFile: sessionFile || undefined,
+						sessionId: sessionId || undefined,
+						error: err instanceof Error ? err.message.slice(0, 500) : String(err).slice(0, 500),
+					});
 					return fail(`打开会话失败：${(err as Error).message}`, `Failed to open session: ${(err as Error).message}`);
 				}
 			}
@@ -528,7 +547,12 @@ export class AgentService implements EngineService {
 			await owner.dismissConversation(conv.id, msg.withFinishedSubagents, msg.force);
 			if (heldBefore <= 1) {
 				this.clients.delete(ownerId);
-				await owner.dispose().catch(() => {});
+				await owner.dispose().catch((err) => {
+					agentLog.warn("dismiss_owner_dispose_failed", {
+						ownerId,
+						error: err instanceof Error ? err.message.slice(0, 500) : String(err).slice(0, 500),
+					});
+				});
 			}
 			this.pokeExternalRunning(ownerId);
 			requester?.sendNotice({
@@ -968,7 +992,13 @@ export class AgentService implements EngineService {
 				clearTimeout(rowTimer);
 				this.offlineTimers.delete(clientId);
 			}
-			void cs.dispose().catch(() => {});
+			agentLog.info("offline_session_evicted", { clientId });
+			void cs.dispose().catch((err) => {
+				agentLog.warn("offline_session_dispose_failed", {
+					clientId,
+					error: err instanceof Error ? err.message.slice(0, 500) : String(err).slice(0, 500),
+				});
+			});
 			this.onEngineClientDisposed?.(clientId);
 			this.notifyExternalRunning(clientId);
 		}, chunkMs);

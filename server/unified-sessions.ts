@@ -11,6 +11,9 @@ import {
 } from "./domains/session-identity.js";
 import type { GlobalRunningRegistry, RunningSessionEvent } from "./domains/running-registry.js";
 import type { ConversationSummary, EngineId, ProjectSummary, SessionSearchResult, SessionSummary } from "./protocol.js";
+import { createLogger } from "./logger.js";
+
+const indexLog = createLogger("unified-sessions");
 
 export interface UnifiedSessionEntry extends SessionSummary {
 	engine: EngineId;
@@ -129,8 +132,12 @@ export class UnifiedSessionIndex {
 					}
 				}
 			}
-		} catch {
+		} catch (err) {
 			// 索引文件损坏时忽略，等待各引擎下次推帧重建
+			indexLog.warn("session_index_load_failed", {
+				filePath: this.indexFile,
+				error: err instanceof Error ? err.message.slice(0, 500) : String(err).slice(0, 500),
+			});
 		}
 	}
 
@@ -196,7 +203,11 @@ export class UnifiedSessionIndex {
 		for (const listener of this.sessionChangeListeners) {
 			try {
 				listener(cwdKey, cwd, sourceClientId);
-			} catch {}
+			} catch (err) {
+				indexLog.warn("session_listener_failed", {
+					error: err instanceof Error ? err.message.slice(0, 500) : String(err).slice(0, 500),
+				});
+			}
 		}
 	}
 
@@ -305,7 +316,12 @@ export class UnifiedSessionIndex {
 					mkdirSync(dirname(this.indexFile), { recursive: true });
 					await writeJsonAtomic(this.indexFile, snapshot);
 				})
-				.catch(() => {});
+				.catch((err) => {
+					indexLog.error("session_index_persist_failed", {
+						filePath: this.indexFile,
+						error: err instanceof Error ? err.message.slice(0, 500) : String(err).slice(0, 500),
+					});
+				});
 		});
 	}
 
@@ -320,7 +336,12 @@ export class UnifiedSessionIndex {
 					mkdirSync(dirname(this.indexFile), { recursive: true });
 					await writeJsonAtomic(this.indexFile, snapshot);
 				})
-				.catch(() => {});
+				.catch((err) => {
+					indexLog.error("session_index_persist_failed", {
+						filePath: this.indexFile,
+						error: err instanceof Error ? err.message.slice(0, 500) : String(err).slice(0, 500),
+					});
+				});
 		}
 		await this.writeChain;
 	}

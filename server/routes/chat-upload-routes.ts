@@ -13,11 +13,14 @@ import { join } from "node:path";
 import { publishFileExclusiveSync } from "../atomic-file.js";
 import { resolveDataDir } from "../data-dir.js";
 import { CLIENT_ID_PATTERN, resolveClientUploadPath, uploadsRoot } from "../uploads.js";
+import { createLogger } from "../logger.js";
 
 export { resolveClientUploadPath };
 
 const MAX_CONCURRENT_CHAT_UPLOADS = 4;
 const MAX_INFLIGHT_CHAT_UPLOAD_BYTES = 200 * 1024 * 1024;
+
+const uploadLog = createLogger("chat-upload");
 
 export interface ChatUploadRouteOptions {
 	dataDir?: string;
@@ -158,6 +161,12 @@ export function registerChatUploadRoutes(app: Express, opts: ChatUploadRouteOpti
 			if (ws && !ws.destroyed) ws.destroy();
 			await cleanupTemp();
 			console.error("[chat-upload] failed to save uploaded file:", err);
+			uploadLog.error("chat_upload_failed", {
+				clientId,
+				name: displayName,
+				bytes: totalBytes,
+				error: err instanceof Error ? err.message.slice(0, 500) : String(err).slice(0, 500),
+			});
 			if (!res.headersSent) {
 				res.status(500).json({ error: "Upload failed on server", code: "UPLOAD_FAILED" });
 			}

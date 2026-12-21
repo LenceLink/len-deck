@@ -14,6 +14,7 @@ import {
 	type TransferChunkPayload,
 	type TransferProgressState,
 } from "./transfer-stream.js";
+import { createLogger } from "../logger.js";
 
 export {
 	CHUNKED_TRANSFER_LIMITS,
@@ -89,6 +90,9 @@ import {
 	checkChain,
 	type FileSnapshot,
 } from "./file-sync-paths.js";
+
+const fileSyncLog = createLogger("device-file-sync");
+
 type Snapshot = FileSnapshot;
 const run = promisify(execFile);
 
@@ -367,7 +371,10 @@ export function createDeviceFileSync(config: {
 					throw e;
 				},
 			);
-			if (hasBackup) throw new Error(`Replacement failed; recovery retained at ${backup}`, { cause: error });
+			if (hasBackup) {
+				fileSyncLog.error("file_sync_overwrite_failed", { backup, err: error });
+				throw new Error(`Replacement failed; recovery retained at ${backup}`, { cause: error });
+			}
 			throw error;
 		} finally {
 			const hasBackup = await lstat(backup).then(
@@ -610,6 +617,7 @@ export function createDeviceFileSync(config: {
 								await rm(created.full);
 							} catch (e) {
 								reason += `; cleanup failed: ${e instanceof Error ? e.message : String(e)}`;
+								fileSyncLog.warn("file_sync_created_cleanup_failed", { transferId: id, err: e });
 							}
 						}
 						report.rejected.push({ path: file.path, reason });
@@ -620,6 +628,7 @@ export function createDeviceFileSync(config: {
 						await drop(id);
 					} catch (e) {
 						report.cleanupError = e instanceof Error ? e.message : String(e);
+						fileSyncLog.warn("file_sync_drop_cleanup_failed", { transferId: id, err: e });
 					}
 				}
 				return report;

@@ -20,6 +20,9 @@
  * 本模块不 import SDK、不碰 Conversation，纯数据 + 纯函数，便于单测。
  */
 import type { PendingCompaction } from "./compact-context-tool.js";
+import { createLogger } from "./logger.js";
+
+const deliveryLog = createLogger("delivery");
 
 /** 一次投递的四种形态。`live` 覆盖「正在跑」与「刚要开始跑」两种情况。 */
 export type DeliveryMode = "live" | "gated" | "idle" | "closed";
@@ -154,6 +157,7 @@ export class ConversationDelivery {
 	private drainRequested = false;
 	private closed = false;
 	private activeIntent: DeliveryIntent | null = null;
+	private lastBacklogWarnAt = 0;
 
 	get size(): number {
 		return this.queue.length;
@@ -184,7 +188,15 @@ export class ConversationDelivery {
 		} else if (this.queue.some((queued) => queued.tag === intent.tag)) {
 			return true;
 		}
-		if (this.queue.length >= MAX_DELIVERY_INTENTS) return false;
+		if (this.queue.length >= MAX_DELIVERY_INTENTS) {
+			deliveryLog.warn("delivery_queue_full", {
+				kind: intent.kind,
+				tag: intent.tag,
+				size: this.queue.length,
+				max: MAX_DELIVERY_INTENTS,
+			});
+			return false;
+		}
 		this.queue.push(intent);
 		return true;
 	}
@@ -208,6 +220,9 @@ export class ConversationDelivery {
 			else dropped.push(intent);
 		}
 		this.queue = remaining;
+		if (dropped.length > 0) {
+			deliveryLog.warn("delivery_closed_dropped", { droppedCount: dropped.length, kinds: dropped.map((d) => d.kind) });
+		}
 		for (const intent of dropped) host.onDropped(intent, "closed");
 		return dropped;
 	}
@@ -242,10 +257,28 @@ export class ConversationDelivery {
 						this.closed = true;
 						const rest = this.queue;
 						this.queue = [];
+						if (rest.length > 0) {
+							deliveryLog.warn("delivery_closed_dropped", {
+								droppedCount: rest.length,
+								kinds: rest.map((d) => d.kind),
+							});
+						}
 						for (const intent of rest) host.onDropped(intent, "closed");
 						return;
 					}
-					if (mode === "gated") return;
+					if (mode === "gated") {
+						if (this.queue.length >= 8) {
+							const now = Date.now();
+							if (now - this.lastBacklogWarnAt >= 30_000) {
+								this.lastBacklogWarnAt = now;
+								deliveryLog.warn("delivery_gated_backlog", {
+									size: this.queue.length,
+									kinds: [...new Set(this.queue.map((intent) => intent.kind))],
+								});
+							}
+						}
+						return;
+					}
 
 					const intent = this.queue[0];
 					this.activeIntent = intent;
@@ -255,6 +288,11 @@ export class ConversationDelivery {
 							try {
 								ready = await intent.prepare();
 							} catch (error) {
+								deliveryLog.warn("delivery_prepare_failed", {
+									kind: intent.kind,
+									tag: intent.tag,
+									error: error instanceof Error ? error.message.slice(0, 500) : String(error).slice(0, 500),
+								});
 								this.removeIntent(intent);
 								if (this.closed) host.onDropped(intent, "closed");
 								else host.onDropped(intent, "failed", error);
@@ -282,6 +320,11 @@ export class ConversationDelivery {
 								continue;
 							}
 							if (isCompactionRejection(error)) return;
+							deliveryLog.warn("delivery_failed", {
+								kind: intent.kind,
+								tag: intent.tag,
+								error: error instanceof Error ? error.message.slice(0, 500) : String(error).slice(0, 500),
+							});
 							this.removeIntent(intent);
 							host.onDropped(intent, "failed", error);
 							continue;

@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { createLogger } from "../logger.js";
 import { constants } from "node:fs";
 import { appendFile, lstat, mkdir, open, opendir, readdir, realpath, rename, rm, unlink } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
@@ -31,6 +32,7 @@ export {
 };
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const transferStreamLog = createLogger("transfer-stream");
 export function isUuid(id: unknown): id is string {
 	return typeof id === "string" && UUID_REGEX.test(id);
 }
@@ -177,7 +179,10 @@ export function validateChunkedManifest(manifest: unknown): ChunkedTransferManif
 		throw new Error(`Invalid totalChunks: manifest says ${m.totalChunks}, computed ${computedTotalChunks}`);
 
 	const computedHash = computeManifestHash(m.files);
-	if (computedHash !== m.manifestHash) throw new Error("Manifest hash verification failed");
+	if (computedHash !== m.manifestHash) {
+		transferStreamLog.error("transfer_stream_manifest_hash_mismatch", { transferId: m.transferId });
+		throw new Error("Manifest hash verification failed");
+	}
 
 	return m;
 }
@@ -434,6 +439,13 @@ export async function readChunkFromSource({
 		const fileStat = await handle.stat();
 		if (!fileStat.isFile()) throw new Error("Target must be a regular file");
 		if (Number.isSafeInteger(expectedFileSize) && fileStat.size !== expectedFileSize) {
+			transferStreamLog.error("transfer_stream_source_modified", {
+				reason: "size_mismatch",
+				offset,
+				size,
+				expectedFileSize,
+				actualSize: fileStat.size,
+			});
 			throw new Error("Source file modified during transfer: size mismatch");
 		}
 
@@ -448,6 +460,11 @@ export async function readChunkFromSource({
 		const actualBuf = bytesRead === size ? buf : buf.subarray(0, bytesRead);
 		const actualHash = hash(actualBuf);
 		if (typeof expectedChunkSha256 === "string" && actualHash !== expectedChunkSha256) {
+			transferStreamLog.error("transfer_stream_source_modified", {
+				reason: "chunk_checksum_mismatch",
+				offset,
+				size,
+			});
 			throw new Error("Source file modified during transfer: chunk checksum mismatch");
 		}
 		return { buffer: actualBuf, sha256: actualHash };
@@ -776,14 +793,17 @@ export function createChunkedTransferReceiver(config: { root: string; dataDir: s
 				} catch (err) {
 					// 仅确定性格式/结构损坏才清理目录；EACCES/EMFILE/EIO 等瞬时或权限异常保留现场不误删
 					if (err instanceof CorruptTransferError || err instanceof SyntaxError) {
+						transferStreamLog.error("transfer_stream_staged_corrupt", { dir, err });
 						await rm(dir, { recursive: true, force: true }).catch(() => {});
 					} else {
+						transferStreamLog.error("transfer_stream_staged_recovery_failed", { dir, err });
 						console.error(`[transfer-stream] 恢复暂存目录失败（已保留现场）${dir}:`, err);
 					}
 				}
 			}
 		} catch (err) {
 			initError = err;
+			transferStreamLog.error("transfer_stream_init_failed", { storage, err });
 			console.error(`[transfer-stream] 初始化暂存存储失败 ${storage}:`, err);
 		}
 	})();
@@ -807,8 +827,12 @@ export function createChunkedTransferReceiver(config: { root: string; dataDir: s
 
 				const existing = sessions.get(manifest.transferId);
 				if (existing) {
-					if (existing.manifest.manifestHash !== manifest.manifestHash)
+					if (existing.manifest.manifestHash !== manifest.manifestHash) {
+						transferStreamLog.warn("transfer_stream_resume_manifest_mismatch", {
+							transferId: manifest.transferId,
+						});
 						throw new Error("Transfer manifest hash mismatch on resume");
+					}
 					return {
 						transferId: existing.manifest.transferId,
 						status: existing.status,
@@ -929,7 +953,13 @@ export function createChunkedTransferReceiver(config: { root: string; dataDir: s
 
 				if (session.receivedChunks.has(chunk.chunkIndex)) {
 					const existingHash = session.chunkHashes.get(chunk.chunkIndex);
-					if (existingHash !== chunk.sha256) throw new Error("Duplicate chunk with mismatched checksum");
+					if (existingHash !== chunk.sha256) {
+						transferStreamLog.warn("transfer_stream_chunk_conflict", {
+							transferId: session.manifest.transferId,
+							chunkIndex: chunk.chunkIndex,
+						});
+						throw new Error("Duplicate chunk with mismatched checksum");
+					}
 
 					return {
 						transferId: session.manifest.transferId,
@@ -951,9 +981,23 @@ export function createChunkedTransferReceiver(config: { root: string; dataDir: s
 				}
 
 				const dataBytes = Buffer.from(chunk.data, "base64");
-				if (dataBytes.length !== expectedSize) throw new Error("Decoded chunk size mismatch");
+				if (dataBytes.length !== expectedSize) {
+					transferStreamLog.warn("transfer_stream_chunk_size_mismatch", {
+						transferId: session.manifest.transferId,
+						chunkIndex: chunk.chunkIndex,
+						expectedSize,
+						actualSize: dataBytes.length,
+					});
+					throw new Error("Decoded chunk size mismatch");
+				}
 				const computedHash = hash(dataBytes);
-				if (computedHash !== chunk.sha256) throw new Error("Chunk sha256 checksum mismatch");
+				if (computedHash !== chunk.sha256) {
+					transferStreamLog.error("transfer_stream_chunk_checksum_mismatch", {
+						transferId: session.manifest.transferId,
+						chunkIndex: chunk.chunkIndex,
+					});
+					throw new Error("Chunk sha256 checksum mismatch");
+				}
 
 				const stagedFilePath = join(session.dir, "files", ...fileEntry.path.split("/"));
 				await mkdir(dirname(stagedFilePath), { recursive: true, mode: 0o700 });
@@ -987,9 +1031,23 @@ export function createChunkedTransferReceiver(config: { root: string; dataDir: s
 							fileHasher.update(buf.subarray(0, bytesRead));
 							totalRead += bytesRead;
 						}
-						if (totalRead !== fileEntry.size) throw new Error("Staged file size mismatch");
+						if (totalRead !== fileEntry.size) {
+							transferStreamLog.error("transfer_stream_staged_file_integrity_failed", {
+								transferId: session.manifest.transferId,
+								chunkIndex: chunk.chunkIndex,
+								reason: "size_mismatch",
+							});
+							throw new Error("Staged file size mismatch");
+						}
 						const fileHash = fileHasher.digest("hex");
-						if (fileHash !== fileEntry.sha256) throw new Error("Staged file sha256 checksum mismatch");
+						if (fileHash !== fileEntry.sha256) {
+							transferStreamLog.error("transfer_stream_staged_file_integrity_failed", {
+								transferId: session.manifest.transferId,
+								chunkIndex: chunk.chunkIndex,
+								reason: "checksum_mismatch",
+							});
+							throw new Error("Staged file sha256 checksum mismatch");
+						}
 					} finally {
 						await checkHandle.close();
 					}
@@ -1133,7 +1191,8 @@ export function createChunkedTransferReceiver(config: { root: string; dataDir: s
 					try {
 						await checkChain(session.dir);
 						await rm(session.dir, { recursive: true, force: true });
-					} catch {
+					} catch (err) {
+						transferStreamLog.warn("transfer_stream_abort_cleanup_failed", { transferId, err });
 					} finally {
 						totalStagedBytes = Math.max(0, totalStagedBytes - session.reservedBytes);
 						sessions.delete(transferId);
@@ -1268,6 +1327,7 @@ export function createChunkedTransferReceiver(config: { root: string; dataDir: s
 					await rm(session.dir, { recursive: true, force: true });
 				} catch (e) {
 					report.cleanupError = (e as Error).message;
+					transferStreamLog.warn("transfer_stream_apply_cleanup_failed", { transferId, err: e });
 				} finally {
 					totalStagedBytes = Math.max(0, totalStagedBytes - session.reservedBytes);
 					sessions.delete(transferId);

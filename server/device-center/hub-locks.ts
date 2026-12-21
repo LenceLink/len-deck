@@ -1,6 +1,9 @@
 import { readFileSync } from "node:fs";
 import { type RoomActiveLock, type RoomLockInfo, type RoomLockWaiter } from "../protocol.js";
 import { createSerializedJsonWriter, type SerializedJsonWriter } from "../serialized-json-writer.js";
+import { createLogger } from "../logger.js";
+
+const lockLog = createLogger("hub-locks");
 
 export const RESOURCE_LOCK_KEY_PATTERN = /^[a-zA-Z0-9_.:/-]+$/;
 export const MAX_RESOURCE_LOCKS_PER_TASK = 10;
@@ -93,6 +96,7 @@ export class HubLockManager {
 		if (options.autoCleanupIntervalMs && options.autoCleanupIntervalMs > 0) {
 			this.timer = setInterval(() => {
 				void this.cleanupExpiredLocks().catch((error: unknown) => {
+					lockLog.error("hub_locks_cleanup_failed", { err: error });
 					console.error("[device-center] 房间锁过期清理落盘失败：", error);
 				});
 			}, options.autoCleanupIntervalMs);
@@ -133,6 +137,7 @@ export class HubLockManager {
 			}
 		} catch (error) {
 			if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+				lockLog.error("hub_locks_load_failed", { path: this.persistPath, err: error });
 			}
 		}
 	}
@@ -221,6 +226,12 @@ export class HubLockManager {
 				}
 				await this.persist(new Map([[options.roomId, roomState]]));
 				this.rooms.set(options.roomId, roomState);
+				lockLog.info("hub_lock_conflict", {
+					roomId: options.roomId,
+					taskId: options.taskId,
+					conflictingLocks,
+					holderTaskIds: Array.from(holderTaskIds),
+				});
 				return {
 					success: false,
 					conflictingLocks,

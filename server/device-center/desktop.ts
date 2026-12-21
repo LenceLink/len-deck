@@ -22,6 +22,9 @@ import {
 	type NativeDesktopInput,
 } from "./desktop-native.js";
 import { linuxDesktopStatus, startLinuxDesktop } from "./desktop-linux.js";
+import { createLogger } from "../logger.js";
+
+const desktopLog = createLogger("device-desktop");
 
 export const DESKTOP_LIMITS = Object.freeze({
 	frame: 4 * 1024 * 1024,
@@ -263,6 +266,7 @@ export function createDeviceDesktop({
 					if (!controller.signal.aborted) res.type("image/jpeg").send(jpeg);
 				})
 				.catch((error: Error) => {
+					desktopLog.warn("desktop_preview_failed", { display, err: error });
 					if (!controller.signal.aborted) res.status(502).json({ error: error.message.slice(0, 2048) });
 				})
 				.finally(() => res.off("close", abort));
@@ -324,6 +328,7 @@ export function createDeviceDesktop({
 				const permissions = await requestPermissions(req.body.kind, controller.signal);
 				if (!controller.signal.aborted && !closed) res.json(permissions);
 			} catch (error) {
+				desktopLog.warn("desktop_permission_request_failed", { kind: req.body.kind, err: error });
 				if (!controller.signal.aborted && !closed)
 					res
 						.status(500)
@@ -353,7 +358,8 @@ export function createDeviceDesktop({
 				}
 				if (!setup.enabled) for (const cleanup of bridges) cleanup();
 				res.json(status());
-			} catch {
+			} catch (error) {
+				desktopLog.error("desktop_settings_save_failed", { err: error });
 				res.status(500).json({ error: "Could not save desktop settings" });
 			}
 		},
@@ -373,7 +379,8 @@ export function createDeviceDesktop({
 			}
 			if (!setup.enabled) for (const cleanup of bridges) cleanup();
 			res.json(status());
-		} catch {
+		} catch (error) {
+			desktopLog.error("desktop_settings_save_failed", { err: error });
 			res.status(500).json({ error: "Could not save desktop settings" });
 		}
 	});
@@ -574,6 +581,7 @@ export function createDeviceDesktop({
 		const fail = (message: string) => {
 			if (ended || failing) return;
 			failing = true;
+			desktopLog.warn("desktop_capture_failed", { message, readOnly, display, videoRequested });
 			clearTimeout(ackTimer);
 			clearTimeout(videoStall);
 			latestFrame = undefined;
@@ -859,8 +867,10 @@ export function createDeviceDesktop({
 			}
 			if (url.pathname !== "/desktop-ws") return false;
 			const cursor = url.searchParams.get("cursor");
-			const reject = (code: number, reason: string) =>
+			const reject = (code: number, reason: string) => {
+				desktopLog.warn("desktop_ws_rejected", { code, reason });
 				socket.end(`HTTP/1.1 ${code} ${reason}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
+			};
 			if (!allowed(req)) reject(403, "Forbidden");
 			else if (!setup.enabled || !backend.status().supported) reject(503, "Unavailable");
 			else if (bridges.size >= DESKTOP_LIMITS.connections) reject(429, "Too Many Requests");

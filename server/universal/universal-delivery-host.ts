@@ -26,6 +26,9 @@ import type { AgentEventSink, BaseAgentDriver } from "./driver-base.js";
 import type { UniversalConversation } from "./universal-types.js";
 import { normalizePathKey } from "../client-state.js";
 import { randomUUID } from "node:crypto";
+import { createLogger } from "../logger.js";
+
+const deliveryLog = createLogger("universal-delivery");
 
 /** 一次投递的受理票据：被后续门禁挡回时置 false，宿主据此把意图留在队列里。 */
 export interface DeliveryTicket {
@@ -89,6 +92,11 @@ export function sendTurnPrompt(
 	try {
 		assertTargetTurnable(driver, "prompt");
 	} catch (err) {
+		deliveryLog.warn("delivery.prompt.guard_rejected", {
+			convId: startingConv?.id,
+			driverId: driver.id,
+			error: err instanceof Error ? err.message : String(err),
+		});
 		return Promise.reject(err);
 	}
 	if (!startingConv) return driver.sendPrompt(text, attachments, sink);
@@ -274,7 +282,12 @@ export function applyPeerConversationUpdate(
 			if (cloned.driverSessionId) {
 				session.driver.invalidateSession?.(cloned.driverSessionId);
 			}
-		} catch {}
+		} catch (error) {
+			deliveryLog.warn("delivery.peer_update.clone_failed", {
+				convId,
+				error: error instanceof Error ? error.message : String(error),
+			});
+		}
 	}
 	if (session.sinks.size > 0) {
 		if (session.activeConvId === convId) {
@@ -481,6 +494,11 @@ export class UniversalDeliveryGate {
 			onDropped: (intent, reason, error) => this.dropIntent(conv, intent, reason, error),
 			onRetryable: (intent, error) => {
 				console.warn(`[universal-delivery] ${intent.kind} 提交点副作用失败`, error);
+				deliveryLog.warn("delivery.intent.retryable_side_effect_failed", {
+					convId: conv.id,
+					kind: intent.kind,
+					error: error instanceof Error ? error.message : String(error),
+				});
 			},
 		};
 	}
@@ -512,7 +530,12 @@ export class UniversalDeliveryGate {
 			if (conv.delivery) conv.delivery.close(this.hostFor(conv));
 			this.tracked.delete(conv);
 		}
-		void this.drain(activeConv).catch(() => {});
+		void this.drain(activeConv).catch((error) => {
+			deliveryLog.warn("delivery.drain.after_project_switch_failed", {
+				convId: activeConv.id,
+				error: error instanceof Error ? error.message : String(error),
+			});
+		});
 	}
 
 	/** abort 收尾等统一关门点：排空所有有停泊消息的会话（可按 convId 额外补查目标）。 */
@@ -524,7 +547,14 @@ export class UniversalDeliveryGate {
 			if (conv) targets.add(conv);
 		}
 		for (const conv of targets) {
-			if (conv.delivery && conv.delivery.size > 0) void this.drain(conv).catch(() => {});
+			if (conv.delivery && conv.delivery.size > 0) {
+				void this.drain(conv).catch((error) => {
+					deliveryLog.warn("delivery.drain.all_failed", {
+						convId: conv.id,
+						error: error instanceof Error ? error.message : String(error),
+					});
+				});
+			}
 		}
 	}
 
@@ -555,13 +585,23 @@ export class UniversalDeliveryGate {
 		if (this.compactionTokens.get(conv) !== token) return;
 		this.compactionTokens.delete(conv);
 		conv.compaction = null;
-		void this.drain(conv).catch(() => {});
+		void this.drain(conv).catch((error) => {
+			deliveryLog.warn("delivery.drain.after_compaction_failed", {
+				convId: conv.id,
+				error: error instanceof Error ? error.message : String(error),
+			});
+		});
 	}
 
 	/** 回合收尾：清 starting 窗口并排空停泊意图。 */
 	onTurnFinalized(conv: UniversalConversation): void {
 		conv.promptInFlight = false;
-		void this.drain(conv).catch(() => {});
+		void this.drain(conv).catch((error) => {
+			deliveryLog.warn("delivery.drain.on_turn_finalized_failed", {
+				convId: conv.id,
+				error: error instanceof Error ? error.message : String(error),
+			});
+		});
 	}
 }
 

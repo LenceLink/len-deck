@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { mkdir, open } from "node:fs/promises";
 import { dirname } from "node:path";
 import { forgetStorageIssue, noteStorageIssue, StorageBlockedError } from "../versioned-doc.js";
+import { createLogger } from "../logger.js";
 import type { ConversationMessage, HubState, HubTask, RoomMessage } from "./store.js";
 
 export interface CollectionDiff<T> {
@@ -47,6 +48,7 @@ export function computeTransactionChecksum(
 
 export class HubTransactionLog {
 	readonly walPath: string;
+	private readonly log = createLogger("hub-transaction-log");
 	private poisoned = false;
 	/** 认不出的版本 / 损坏内容：原文件不重写、不追加，并登记到 storageIntegrity。 */
 	private blocked: { state: "foreign" | "damaged"; reason: string } | undefined;
@@ -68,6 +70,7 @@ export class HubTransactionLog {
 	private block(state: "foreign" | "damaged", reason: string, foundVersion?: unknown): never {
 		this.blocked = { state, reason };
 		this.inspected = true;
+		this.log.error("hub_transaction_log_blocked", { walPath: this.walPath, state, reason });
 		noteStorageIssue({
 			file: this.walPath,
 			label: "device-hub-wal",

@@ -3,6 +3,7 @@ import { lstat, mkdir, open, opendir, readFile, rename, unlink } from "node:fs/p
 import { join, resolve } from "node:path";
 import { publishFileExclusive } from "../atomic-file.js";
 import { forgetStorageIssue, noteStorageIssue, StorageBlockedError } from "../versioned-doc.js";
+import { createLogger } from "../logger.js";
 import type { DevicePublishIntent, DevicePublishReceipt, DevicePublishStop } from "../protocol.js";
 import { validatePublishIntent } from "./publish-intent.js";
 import { canonicalizeJson } from "./work-contract.js";
@@ -47,6 +48,7 @@ interface JournalEvent {
 	hash: string;
 }
 const JOURNAL_LABEL = "device-publication-journal";
+const publicationLog = createLogger("publication-journal");
 class PublicationVersionError extends Error {
 	constructor(
 		message: string,
@@ -56,6 +58,7 @@ class PublicationVersionError extends Error {
 	}
 }
 function blockJournal(path: string, state: "foreign" | "damaged", reason: string, foundVersion?: unknown): never {
+	publicationLog.error("publication_journal_blocked", { path, state, reason });
 	noteStorageIssue({
 		file: path,
 		label: JOURNAL_LABEL,

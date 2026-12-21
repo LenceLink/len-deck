@@ -1,6 +1,10 @@
 import { existsSync, realpathSync } from "node:fs";
 import http from "node:http";
 import path from "node:path";
+import { createLogger } from "../logger.js";
+
+const biliLog = createLogger("bili-proxy");
+let lastUnavailableWarnAt = 0;
 
 export const DEFAULT_CLOUD_CODE_UPSTREAM = "https://daily-cloudcode-pa.googleapis.com";
 const DEFAULT_BILI_HOST = "127.0.0.1";
@@ -219,6 +223,7 @@ async function probeBiliInstance(
 	if (first.ok) return true;
 	// 仅在探活超时的情况下退避重试一次（应对 bili 主线程短暂事件循环阻塞）；连接拒绝或 401/404 直接返回
 	if (!first.timedOut) return false;
+	biliLog.warn("bili_probe_timeout_retry", { host, port, timeoutMs, retryDelayMs });
 	if (retryDelayMs > 0) {
 		await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
 	}
@@ -256,7 +261,10 @@ async function resolveExternalBili(options?: ProbeExternalBiliOptions): Promise<
 				}
 			}
 			return { endpoint: { port, cloudCodeUrl }, checkedTargets: [`${u.hostname}:${port}`] };
-		} catch {
+		} catch (err) {
+			biliLog.warn("bili_url_invalid", {
+				error: err instanceof Error ? err.message.slice(0, 500) : String(err).slice(0, 500),
+			});
 			return { endpoint: null, checkedTargets: [rawUrl] };
 		}
 	}
@@ -322,6 +330,23 @@ export async function ensureBillionContextProxyReady(
 	}
 	setExternalPort(0);
 	const targetList = checkedTargets.length > 0 ? checkedTargets.join(", ") : "无";
+	const now = Date.now();
+	if (now - lastUnavailableWarnAt >= 60_000) {
+		lastUnavailableWarnAt = now;
+		// 显式 URL 可能带凭据，日志里只保留主机与端口，避免凭据落盘
+		const safeTargets = checkedTargets
+			.map((target) => {
+				if (!target.includes("://")) return target;
+				try {
+					const u = new URL(target);
+					return u.port ? `${u.hostname}:${u.port}` : u.hostname;
+				} catch {
+					return "invalid-url";
+				}
+			})
+			.join(", ");
+		biliLog.warn("bili_proxy_unavailable", { checkedTargets: safeTargets });
+	}
 	throw new Error(
 		`未探测到运行中的外部 bili 代理（已探测: ${targetList}）。请先启动外部 bili 服务，或在 pi-web-ui 设置中关闭 billion-context 开关。`,
 	);
@@ -467,6 +492,9 @@ export async function buildClaudeBillionContextEnv(baseEnv: NodeJS.ProcessEnv): 
 		};
 	} catch (err) {
 		console.warn(`[claude-bili] 探测 bili 代理失败，已回退直连：${err instanceof Error ? err.message : String(err)}`);
+		biliLog.warn("bili_claude_fallback_direct", {
+			error: err instanceof Error ? err.message.slice(0, 500) : String(err).slice(0, 500),
+		});
 		return { enabled: false, port: 0, env: baseEnv };
 	}
 }

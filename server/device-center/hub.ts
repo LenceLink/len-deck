@@ -122,6 +122,9 @@ import { createBlackboardRouteHandlers } from "./hub-blackboard-routes.js";
 import { createPostRoomMessageHandler } from "./hub-room-message-route.js";
 import { createHubTaskLifecycleHandlers } from "./hub-task-lifecycle.js";
 import { queueRouterJob, type RouterJob } from "./group-router.js";
+import { createLogger } from "../logger.js";
+
+const hubLog = createLogger("device-hub");
 
 export interface HubTaskEvent extends Omit<DeviceTaskEventFrame, "type"> {}
 
@@ -582,7 +585,10 @@ export async function createDeviceHub(options: DeviceHubOptions) {
 			res.setHeader("Cache-Control", "no-store");
 			res.status(202).json({ ok: true, job });
 		} catch (error) {
-			if (error instanceof HubUpgradeError) return res.status(error.status).json({ error: error.message });
+			if (error instanceof HubUpgradeError) {
+				hubLog.warn("hub_upgrade_start_rejected", { status: error.status, reason: error.message });
+				return res.status(error.status).json({ error: error.message });
+			}
 			throw error;
 		}
 	});
@@ -2859,7 +2865,10 @@ export async function createDeviceHub(options: DeviceHubOptions) {
 					},
 					{ roomId: task.roomId, accountId: task.accountId },
 				)
-				.catch((cause) => console.warn(`[TaskJournal] Journal append failed for task ${task.id}:`, cause));
+				.catch((cause) => {
+					hubLog.error("hub_task_journal_append_failed", { taskId: task.id, err: cause });
+					console.warn(`[TaskJournal] Journal append failed for task ${task.id}:`, cause);
+				});
 			dispatchGroupWebhook(store, task.roomId, task.status === "completed" ? "task_completed" : "task_failed", {
 				taskId: task.id,
 				botId: task.botId,
@@ -3026,6 +3035,12 @@ export async function createDeviceHub(options: DeviceHubOptions) {
 				throw new HttpError(413, `Task payload exceeds relay frame size of ${RELAY_LIMITS.frame} bytes`);
 			if (!deliver || (await deliver(task.deviceId, wire)) === false) throw new Error("Delivery rejected");
 		} catch (error) {
+			hubLog.error("hub_task_delivery_failed", {
+				taskId: task.id,
+				attemptId: task.attemptId,
+				deviceId: task.deviceId,
+				err: error,
+			});
 			const failure = await store.transact((draft) => {
 				const current = draft.tasks.find((entry) => entry.id === task.id && entry.attemptId === task.attemptId);
 				if (!current || isTerminal(current.status) || current.cancelRequested) return;
@@ -3165,7 +3180,10 @@ export async function createDeviceHub(options: DeviceHubOptions) {
 					{ botId: task.botId, attemptId: task.attemptId, type: "status", phase: "running", summary: "Task running" },
 					{ roomId: task.roomId, accountId: task.accountId },
 				)
-				.catch((cause) => console.warn(`[TaskJournal] Journal append failed for task ${task.id}:`, cause));
+				.catch((cause) => {
+					hubLog.error("hub_task_journal_append_failed", { taskId: task.id, err: cause });
+					console.warn(`[TaskJournal] Journal append failed for task ${task.id}:`, cause);
+				});
 		}
 		return result.task!;
 	}
@@ -3204,6 +3222,7 @@ export async function createDeviceHub(options: DeviceHubOptions) {
 				{ limit: 16, deviceId },
 			);
 		} catch (cause) {
+			hubLog.error("hub_publication_query_failed", { deviceId, err: cause });
 			console.warn("[HubRecovery] Publication query failed", cause);
 			return [];
 		}
@@ -3235,6 +3254,7 @@ export async function createDeviceHub(options: DeviceHubOptions) {
 					if (task) await handlePromotedTasks(task.roomId, [taskId]);
 				}
 			} catch (cause) {
+				hubLog.error("hub_recovery_sweep_failed", { err: cause });
 				console.warn("[HubRecovery] Sweep transaction failed", cause);
 			} finally {
 				sweepInflight = false;

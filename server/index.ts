@@ -45,6 +45,7 @@ import { delimiter, join, resolve } from "node:path";
 import { homedir } from "node:os";
 import { resolveDataDir, setConfiguredDataDir } from "./data-dir.js";
 import { createLogger, getLogFilePath, initLogger, installConsoleCapture } from "./logger.js";
+import { startRuntimeHealthMonitor } from "./runtime-health-log.js";
 import { randomBytes, randomUUID } from "node:crypto";
 import express from "express";
 import { createMobilePushService } from "./mobile-push.js";
@@ -155,6 +156,7 @@ try {
 initLogger({ dataDir: DATA_DIR });
 installConsoleCapture();
 const serverLog = createLogger("server");
+let stopRuntimeHealthMonitor: (() => void) | null = null;
 try {
 	mkdirSync(CWD, { recursive: true });
 } catch (err) {
@@ -1020,6 +1022,9 @@ httpServer.listen(PORT, HOST, () => {
 		kernelLock: KERNEL_LOCK.state,
 		buildId: buildId(),
 	});
+	stopRuntimeHealthMonitor = startRuntimeHealthMonitor({
+		getStats: () => ({ sockets: wss.clients.size }),
+	});
 	const bannerLines = formatStartupBannerLines({
 		port: PORT,
 		host: HOST,
@@ -1147,6 +1152,10 @@ async function shutdown(signal: "SIGINT" | "SIGTERM" = "SIGINT"): Promise<void> 
 		}
 		await runStage("heartbeat", () => {
 			clearInterval(heartbeatTimer);
+		});
+		await runStage("runtime_health", () => {
+			stopRuntimeHealthMonitor?.();
+			stopRuntimeHealthMonitor = null;
 		});
 		await runStage("device_center", () => deviceCenter.close());
 		await runStage("device_desktop", () => deviceDesktop.close());
