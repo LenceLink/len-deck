@@ -1,7 +1,5 @@
-import { finishTurnTiming } from "../turn-timing.js";
 import { defaultHiddenEngines } from "../../shared/hidden-engines.js";
 import { isUniversalMessagesLastTurnCompleted } from "../domains/restart-resume.js";
-import { capEntries, MAX_MARKER_ORIGINS } from "../domains/session-common.js";
 import {
 	SettingsPresetHost,
 	SnapshotSchedulerHost,
@@ -13,8 +11,7 @@ import { getQuickAskAcpDriver } from "./drivers/agy-acp.js";
 import { buildIdleDriverPoolKey, checkoutIdleDriver, parkIdleDriver } from "./driver-pool.js";
 import { getEngineKeepCount } from "../domains/engine-idle-timeout.js";
 import { normalizeAgySteerDelaySec } from "../client-state.js";
-import { finalizeTurnDiff, revertTurnFiles as revertTurnFilesSnapshot } from "../domains/turn-diff.js";
-import { upsertTurnDiff } from "../domains/turn-diff-store.js";
+import { revertTurnFiles as revertTurnFilesSnapshot } from "../domains/turn-diff.js";
 import { normalizeQuickAskSettings } from "../quick-ask-settings.js";
 import { normalizeBotDraftSettings } from "../bot-draft-settings.js";
 import { resolveQuickAskConversation, runQuickAskStatelessPrompt } from "../domains/quick-ask.js";
@@ -69,13 +66,6 @@ import { TERMINAL_TOOL_NAMES } from "../tool-manager.js";
 import { ApprovalCoordinator } from "../domains/approval-coordinator.js";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { BgTaskCoordinator } from "../domains/bg-tasks.js";
-import {
-	applyTokenBillingDelta,
-	computeNormalizedContextUsage,
-	matchesTurnReceipt,
-	normalizeTurnUsage,
-	reconcileHangingToolCallsOnTurnEnd,
-} from "../domains/turn-normalizer.js";
 import { ModelAdminService, resolveCatalogThinkingLevels, clampThinkingLevelToAvailable } from "../model-admin.js";
 import { WebUIContext } from "../webui-context.js";
 import type { BaseAgentDriver, AgentEventSink, AgentTurnMeta } from "./driver-base.js";
@@ -86,45 +76,30 @@ import {
 	probeClaudeCode,
 } from "./drivers/claude-code.js";
 import { CodexDriver, probeCodex } from "./drivers/codex.js";
-import { findAgyTurnLiveUsage, findCodebuddyTurnUsage, prefetchBiliCacheSamples } from "./agy-session-sync.js";
+import { findAgyTurnLiveUsage } from "./agy-session-sync.js";
 import {
-	bindAgyNativeDriverListeners,
-	appendAgyDiscoveredSkills,
 	ensureAgyThinkingTimestamps,
 	hasActiveAgyNativeSessionStream,
-	isAgyCodingEngineId,
-	isAgyDriverId,
-	isAgyEngineId,
-	isAgyMirrorConversationId,
 	maybeStartAgyBgPollForTool,
-	notifyAgyAvailability,
 	onAgyExternalInteractionResolved,
 	onAgyExternalModelChanged,
 	onAgyToolEndBackgroundTask,
 	onAgyToolUpdateBackgroundTask,
 	onAgyUserMessageChunkBgCleanup,
 	resetAgyRollbackSyncState,
-	resolveAgyDriverRouteKey,
-	resolveAgySteerSettings,
 	resolveEngineRuleEngineId,
 	retireSupersededAgyDriverSession,
 	refreshLiveRequestUsage,
-	scheduleAgySessionTitleSync,
-	scheduleAgyTurnFinalizeRefresh,
-	syncAgyTurnWatermark,
-	watchAgyTurnEnd,
-	seedDefaultAgyModels,
-	shouldAdoptAgyConversationEngine,
-	shouldWatchAgyTranscript,
 	syncAgyBackgroundTasks,
 	syncAgyPlanSteps,
-	type AgySessionAdapterHost,
 } from "./agy-session-adapter.js";
+import { appendSubagentThinkingDelta } from "./agy-session-helpers.js";
 import {
-	appendSubagentThinkingDelta,
-	findAgyMirrorConversationInWorkspaces,
-	findAgyMirrorWorkspacePath,
-} from "./agy-session-helpers.js";
+	createDriverSessionHooks,
+	type DriverSessionHooks,
+	type TurnFinalizeSyncHost,
+} from "./driver-session-hooks.js";
+import { clearTurnSteeringTimers, finalizeUniversalTurn } from "./universal-turn-finalizer.js";
 import {
 	agyBgTaskState,
 	collectAgyBgTasks,
@@ -132,7 +107,6 @@ import {
 	ensureAgyBgPoll,
 	pushLocalBgTasksChanged,
 	stopAgyBgPoll,
-	type AgyBgTasksHost,
 } from "./agy-bg-tasks.js";
 import type { AgyProjectedSnapshot } from "./agy-state-mapper.js";
 import {
@@ -148,7 +122,6 @@ import {
 	syncAgyWakeupForConv,
 	watchAgyTranscript,
 	type AgyWatcherEntry,
-	type AgyWakeupHost,
 } from "./agy-wakeup-sync.js";
 import {
 	pushSessionsForCwd,
@@ -173,7 +146,7 @@ import {
 	resolveModelInfoById as resolveModelInfoByIdPure,
 	type UniversalModelInfo,
 } from "./universal-model-stats.js";
-import { isBillionContextEnabled, syncBillionContextProxyState } from "../domains/billion-context-proxy.js";
+import { syncBillionContextProxyState } from "../domains/billion-context-proxy.js";
 import type { UniversalSessionStore } from "./session-store.js";
 import type { UniversalConversation } from "./universal-types.js";
 import * as universalDelivery from "./universal-delivery-host.js";
@@ -306,13 +279,13 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 	driver: BaseAgentDriver;
 	readonly deliveryGate = universalDelivery.createDeliveryGate(this);
 	readonly sandboxes: SandboxManager;
-	private readonly markerSvc: MarkerService;
+	readonly markerSvc: MarkerService;
 	private worktreeInfo: WorktreeInfo | null = null;
 	readonly dataDir: string;
 
 	private readonly files: WorkspaceFilesHost;
 	private readonly terminals: TerminalManager;
-	private readonly bg: BgTaskCoordinator;
+	readonly bg: BgTaskCoordinator;
 	private readonly modelAdmin: ModelAdminService;
 	private readonly agentDir: string;
 
@@ -327,7 +300,7 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 	private rev = 1;
 	private version = 1;
 	activeConvId!: string;
-	private conversations = new Map<string, UniversalConversation>();
+	readonly conversations = new Map<string, UniversalConversation>();
 
 	public isStreaming = false;
 	turnConvId: string | null = null;
@@ -344,7 +317,7 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 	projectGeneration = 0;
 	switchingProject = false;
 	abortPromise: Promise<void> | null = null;
-	private markerOrigins = new Map<string, { conv: UniversalConversation; cwd: string }>();
+	readonly markerOrigins = new Map<string, { conv: UniversalConversation; cwd: string }>();
 	streamingMessage: UiMessage | null = null;
 	streamingThinking = "";
 	streamingText = "";
@@ -364,10 +337,10 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 		}));
 	}
 	/** agy 后台任务状态存于 agy-bg-tasks 切片模块，此处暴露只读视图保持内部调用与单测兼容 */
-	private get agyBgTasks(): Map<string, BgServer> {
+	get agyBgTasks(): Map<string, BgServer> {
 		return agyBgTaskState(this).tasks;
 	}
-	private get agyOneShotTimers(): Set<string> {
+	get agyOneShotTimers(): Set<string> {
 		return agyBgTaskState(this).oneShotTimers;
 	}
 	private emittedMessages: UiMessage[] | null = null;
@@ -383,7 +356,7 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 	}
 	pendingToolResults: UiMessage[] = [];
 	/** Engine permission requests awaiting a human answer, managed by ApprovalCoordinator. */
-	private readonly approvalCoordinator = new ApprovalCoordinator<BaseAgentDriver | undefined>({
+	readonly approvalCoordinator = new ApprovalCoordinator<BaseAgentDriver | undefined>({
 		getClientId: () => this.clientId,
 		hasAttachedClients: () => this.sinks.size > 0,
 		send: (msg) => {
@@ -419,7 +392,7 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 	readonly sessionDrafts = new SessionDraftCache();
 	private followUpQueues = new Map<string, QueuedMessageEntry[]>();
 	/** 未满缓冲窗的 steer 在本轮提前结束转入 followUp 后，保留剩余撤回窗口的延迟发送定时器 */
-	private deferredFollowUpTimers = new Map<string, ReturnType<typeof setTimeout>>();
+	readonly deferredFollowUpTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
 	clearDeferredFollowUpTimer(convId: string): void {
 		const timer = this.deferredFollowUpTimers.get(convId);
@@ -446,7 +419,7 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 		else this.followUpQueues.set(convId, [...entries]);
 	}
 
-	private shiftFollowUpQueue(convId: string): QueuedMessageEntry | undefined {
+	shiftFollowUpQueue(convId: string): QueuedMessageEntry | undefined {
 		const list = this.followUpQueues.get(convId);
 		if (!list || list.length === 0) return undefined;
 		const next = list.shift();
@@ -459,6 +432,15 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 	}
 
 	readonly engine: string;
+	private driverHooksCache?: DriverSessionHooks;
+	/** 按会话引擎惰性创建的驱动会话钩子（兼容单测原型假体未跑构造器的场景） */
+	get driverHooks(): DriverSessionHooks {
+		return (this.driverHooksCache ??= createDriverSessionHooks(this.engine ?? this.driver?.id ?? ""));
+	}
+	/** 显式暴露给收尾与钩子适配层的宿主视图（本类结构上满足 AgySessionAdapterHost / AgyWakeupHost） */
+	get agyHost(): TurnFinalizeSyncHost {
+		return this;
+	}
 	currentModel = "default";
 	thinkingLevel = "medium";
 	private lang = "zh";
@@ -476,10 +458,10 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 	/** 标记是否已通过 driver.listModels() 拉取过真实模型列表（区分静态种子列表与完整列表） */
 	dynamicModelsLoaded = false;
 	/** 防止冷启动补拉 listModels() 并发重入 */
-	private refreshingModels = false;
+	refreshingModels = false;
 	private unsubModelPricing?: () => void;
 	/** agy transcript 监听器表存于 agy-wakeup-sync 切片模块，此处暴露只读视图保持兼容 */
-	private get agyWatchers(): Map<string, AgyWatcherEntry> {
+	get agyWatchers(): Map<string, AgyWatcherEntry> {
 		return agyWakeupState(this).watchers;
 	}
 	/**
@@ -487,7 +469,7 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 	 * 回滚刚结束时 transcript.jsonl 的旧尾部仍在磁盘上，此时任何后台同步都会把刚回退的消息重新拉回来；
 	 * 抑制持续到该会话下一轮收尾（新回合已用新尾部覆盖 transcript）为止。
 	 */
-	private readonly agyRollbackSyncSuppressed = new Set<string>();
+	readonly agyRollbackSyncSuppressed = new Set<string>();
 
 	get isDisposed(): boolean {
 		return this.disposed;
@@ -585,9 +567,9 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 		opts?: { conv?: UniversalConversation; refreshSessions?: boolean },
 	) => void;
 	private readonly broadcastPeerDelta?: (cwd: string, convId: string, msg: ServerMessage) => void;
-	private readonly listPeerBgTasks?: () => BgServer[];
-	private readonly listSiblingEngineBgTasks?: () => BgServer[];
-	private readonly onBgTasksChanged?: () => void;
+	readonly listPeerBgTasks?: () => BgServer[];
+	readonly listSiblingEngineBgTasks?: () => BgServer[];
+	readonly onBgTasksChanged?: () => void;
 	private readonly onLocalConversations?: (conversations: ConversationSummary[]) => void;
 	private readonly onDisposed?: () => void;
 	private readonly onConversationSwitched?: (convId: string) => void;
@@ -915,10 +897,10 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 		} else if (opts.driver.id === "codex") {
 			this.currentModel = "default";
 			this.thinkingLevel = "medium";
-		} else if (isAgyCodingEngineId(opts.driver.id)) {
+		} else if (this.driverHooks.isAgyCodingEngine(opts.driver.id)) {
 			this.currentModel = "default";
 			this.thinkingLevel = "off";
-			seedDefaultAgyModels(this.modelsMap, this.driver.id);
+			this.driverHooks.seedDefaultModels(this.driver.id, this.modelsMap);
 		} else if (opts.driver.id === "dsh") {
 			this.currentModel = "deepseek/deepseek-v4-flash";
 			this.thinkingLevel = "high";
@@ -1020,9 +1002,8 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 
 		// 项目登记由服务层负责：只有真的从历史恢复到别的目录、或用户主动切目录（setCwd）时才 remember，
 		// 这里不再无条件登记启动 cwd，避免「从没打开过的默认目录」出现在左栏项目列表。
-		if (isAgyCodingEngineId(this.driver.id) && this.activeConv?.driverSessionId && !this.activeConv.isEphemeral) {
-			this.syncAgyWakeupForConv(this.activeConv, this.cwd);
-			this.watchAgyTranscript(this.activeConv, this.cwd);
+		if (this.activeConv?.driverSessionId && !this.activeConv.isEphemeral) {
+			this.driverHooks.syncConversationTranscript(this, this.activeConv, this.cwd, { codingOnly: true });
 		}
 
 		if (this.driver instanceof CodexDriver) {
@@ -1050,7 +1031,7 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 			});
 		}
 
-		if (this.driver.id === "agy") notifyAgyAvailability(this as unknown as AgySessionAdapterHost);
+		this.driverHooks.notifyAvailability(this);
 	}
 
 	private seedDefaultClaudeModels(): void {
@@ -1459,7 +1440,7 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 		universalDelivery.applyPeerConversationUpdate(this, cwd, convId, opts);
 	}
 
-	private clearSnapshotTimer(): void {
+	clearSnapshotTimer(): void {
 		this.snapshotScheduler.cancel();
 	}
 
@@ -1632,7 +1613,7 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 
 	/** 供 prompt 执行流调用：读取 agy 插队设置。 */
 	resolveAgySteerSettings(): { steerOnSend: boolean; delayMs: number } {
-		return resolveAgySteerSettings(this as unknown as AgySessionAdapterHost);
+		return this.driverHooks.resolveSteerSettings(this);
 	}
 
 	maybeStartAgyBgPollForTool(
@@ -1641,13 +1622,7 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 		conv: UniversalConversation,
 		turnDriverSessionId?: string | null,
 	): void {
-		maybeStartAgyBgPollForTool(
-			this as unknown as AgySessionAdapterHost,
-			turnDriver,
-			toolName,
-			conv,
-			turnDriverSessionId,
-		);
+		maybeStartAgyBgPollForTool(this, turnDriver, toolName, conv, turnDriverSessionId);
 	}
 
 	onAgyToolUpdateBackgroundTask(
@@ -1657,22 +1632,15 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 		safeText: string,
 		meta: UniversalToolCallMeta | undefined,
 	): boolean {
-		return onAgyToolUpdateBackgroundTask(
-			this as unknown as AgySessionAdapterHost,
-			conv,
-			toolName,
-			callId,
-			safeText,
-			meta,
-		);
+		return onAgyToolUpdateBackgroundTask(this, conv, toolName, callId, safeText, meta);
 	}
 
 	onAgyToolEndBackgroundTask(conv: UniversalConversation, text: string, meta: UniversalToolCallMeta): void {
-		onAgyToolEndBackgroundTask(this as unknown as AgySessionAdapterHost, conv, text, meta);
+		onAgyToolEndBackgroundTask(this, conv, text, meta);
 	}
 
 	onAgyUserMessageChunkBgCleanup(conv: UniversalConversation, chunkText: string): void {
-		onAgyUserMessageChunkBgCleanup(this as unknown as AgySessionAdapterHost, conv, chunkText);
+		onAgyUserMessageChunkBgCleanup(this, conv, chunkText);
 	}
 
 	private updateStreamingContent(): void {
@@ -1768,7 +1736,7 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 
 	/** 历史 agy 合并消息缺少块级时间时，从 transcript 精确回填并落盘（委托 agy-session-adapter） */
 	private ensureAgyThinkingTimestamps(conv: UniversalConversation | undefined | null, cwd = this.cwd): void {
-		ensureAgyThinkingTimestamps(this as unknown as AgySessionAdapterHost, conv, cwd);
+		ensureAgyThinkingTimestamps(this, conv, cwd);
 	}
 
 	/**
@@ -1820,7 +1788,7 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 		conv: UniversalConversation,
 		force = false,
 	): boolean {
-		return refreshLiveRequestUsage(this as unknown as AgySessionAdapterHost, turn, conv, force);
+		return refreshLiveRequestUsage(this, turn, conv, force);
 	}
 
 	/** 判断指定会话是否正在本客户端前台或后台流式生成 */
@@ -1853,12 +1821,12 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 	}
 
 	/** 判断指定会话是否正在本端或同工作区其他客户端流式生成 */
-	private isConvStreaming(convId: string): boolean {
+	isConvStreaming(convId: string): boolean {
 		return this.isConvStreamingLocal(convId) || Boolean(this.findStreamingPeer?.(this.cwd, convId));
 	}
 
 	/** 按底层 driverSessionId 查找会话（优先当前激活会话；按需允许原生 agy-* 子代理走实时副作用同步） */
-	private findConversationByDriverSessionId(
+	findConversationByDriverSessionId(
 		driverSessionId: string,
 		options?: { includeAgySubagent?: boolean },
 	): UniversalConversation | undefined {
@@ -1866,7 +1834,8 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 		if (!sid) return undefined;
 		const allowSubagent = options?.includeAgySubagent === true;
 		const matches = (conv: UniversalConversation) =>
-			conv.driverSessionId === sid && (!conv.isSubagent || (allowSubagent && isAgyMirrorConversationId(conv.id)));
+			conv.driverSessionId === sid &&
+			(!conv.isSubagent || (allowSubagent && this.driverHooks.isMirrorConversationId(conv.id)));
 		if (this.activeConv && matches(this.activeConv)) {
 			return this.activeConv;
 		}
@@ -1883,7 +1852,7 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 		driver.onSessionTitleUpdate?.((sessionId, title) => {
 			this.handleDriverSessionTitleUpdate(sessionId, title);
 		});
-		bindAgyNativeDriverListeners(this as unknown as AgySessionAdapterHost, driver);
+		this.driverHooks.bindNativeListeners(this, driver);
 	}
 
 	/** 切换当前活跃 driver 并统一绑定会话级监听，避免复用池化/缓存 driver 时漏绑导致事件串到旧会话 */
@@ -1950,7 +1919,7 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 	/** 计算 `(cwd, model)` 对应的常驻 driver 槽位键；`agy-acp`/`agy` 额外区分官方与 Magpie 路线。 */
 	resolveDriverSlotKey(cwd: string, modelId?: string): string {
 		const cwdKey = normalizePathKey(cwd);
-		const routeKey = resolveAgyDriverRouteKey(this.engine, this.driver.id, modelId ?? this.currentModel);
+		const routeKey = this.driverHooks.resolveRouteKey(this.driver.id, modelId ?? this.currentModel);
 		return `${cwdKey}::${routeKey}`;
 	}
 
@@ -2194,644 +2163,7 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 		targetTurn?: NonNullable<UniversalSession["turn"]>,
 		opts?: { errorMessage?: string; stopReason?: string; aborted?: boolean },
 	): void {
-		const turn = targetTurn ?? this.turn;
-		if (!turn) return;
-		this.finishActiveThinking(turn);
-		const isFg = this.turn === turn;
-		if (isFg) {
-			this.clearSnapshotTimer();
-			this.turn = null;
-			this.turnConvId = null;
-		} else {
-			if (this.bgTurns.get(turn.conv.id) === turn) {
-				this.bgTurns.delete(turn.conv.id);
-			}
-		}
-		// 正常结束时，steeringQueue 中所有尚未收到 user_message_chunk 落气泡的条目（含已提交但刚好撞上本轮结束未被消费的插话）
-		// 一律按原序转入 followUp 队列自动续跑，避免静默丢失；停止或异常结束时，已提交条目落为孤儿 user 气泡，不自动重跑。
-		const pendingUncommittedSteers = !opts?.aborted
-			? opts?.errorMessage
-				? turn.steeringQueue.filter((item) => !item.committed)
-				: [...turn.steeringQueue]
-			: [];
-		// 停止或异常结束时，保留已提交但尚未收到 user_message_chunk 落气泡的插话，避免静默丢失
-		const orphanCommittedSteers =
-			opts?.aborted || opts?.errorMessage ? turn.steeringQueue.filter((item) => item.committed) : [];
-		this.clearTurnSteeringTimers(turn);
-		turn.steeringQueue = [];
-		const conv = turn.conv;
-		this.cancelPendingQuestions(opts?.aborted ? "aborted" : "turn_finished", conv.id);
-		this.denyPendingApprovals(opts?.aborted ? "aborted" : "turn_finished", conv.id);
-		const turnDriver = turn.driver;
-		const turnModel = meta?.model ?? turn.model ?? this.currentModel;
-		if (meta?.model && turn.model && meta.model !== turn.model) {
-			sessionLog.warn("model_drift", {
-				convId: conv.id,
-				sid: conv.driverSessionId || undefined,
-				expected: turn.model,
-				actual: meta.model,
-			});
-		}
-		const turnWin =
-			meta?.contextWindow ??
-			meta?.usage?.contextWindow ??
-			turn.contextWindow ??
-			this.resolveCurrentModelContextWindow();
-		const streamMsg = turn.streamingMessage;
-
-		if (streamMsg) {
-			// 记录本轮助手回复实际总耗时（毫秒）、TTFT 与纯活跃生成速率（OTPS），供前端持久化展示
-			const nowTs = Date.now();
-			if (turn.segStartAt != null) {
-				turn.activeGenMs += Math.max(0, nowTs - turn.segStartAt);
-				turn.segStartAt = null;
-				turn.segLastAt = null;
-			}
-			const startTs = conv.turnTiming?.startedAt ?? streamMsg.timestamp ?? nowTs;
-			if (typeof streamMsg.durationMs !== "number") {
-				streamMsg.durationMs = Math.max(0, nowTs - startTs);
-			}
-			const firstTokenAt = conv.turnTiming?.firstTokenAt ?? turn.firstTokenAt ?? streamMsg.firstTokenAt ?? null;
-			if (typeof turn.driverTtftMs === "number") {
-				streamMsg.ttftMs = turn.driverTtftMs;
-			} else if (firstTokenAt) {
-				streamMsg.ttftMs = Math.max(0, firstTokenAt - startTs);
-			}
-			const genDurationMs =
-				typeof turn.driverGenDurationMs === "number"
-					? turn.driverGenDurationMs
-					: firstTokenAt
-						? turn.activeGenMs > 0
-							? turn.activeGenMs
-							: Math.max(0, nowTs - firstTokenAt)
-						: 0;
-			if (genDurationMs > 0) {
-				streamMsg.genDurationMs = genDurationMs;
-			}
-			const isReliableGenSpan = (genMs: number) =>
-				typeof turn.driverGenDurationMs === "number"
-					? genMs >= 250
-					: genMs >= 250 && (turn.streamChunkCount >= 2 || genMs >= 500);
-			if (meta?.usage) {
-				const u = meta.usage;
-				const turnCostUSD = meta.costUSD ?? u.costUSD;
-				const outTok = u.outputTokens ?? 0;
-				streamMsg.usage = {
-					inputTokens: u.inputTokens ?? 0,
-					outputTokens: outTok,
-					cacheReadTokens: u.cacheReadTokens ?? 0,
-					cacheWriteTokens: u.cacheWriteTokens ?? 0,
-					...(typeof turnCostUSD === "number" ? { costUSD: turnCostUSD } : {}),
-				};
-				const genMs = streamMsg.genDurationMs ?? 0;
-				// 仅当活跃流式跨度可靠（>=250ms 且有增量跨度或存在服务端原生 genDurationMs）时计算 tok/s
-				if (outTok > 0 && isReliableGenSpan(genMs)) {
-					streamMsg.tokensPerSec = Number((outTok / (genMs / 1000)).toFixed(1));
-				} else {
-					delete streamMsg.tokensPerSec;
-				}
-				if (conv.turnTiming) {
-					conv.turnTiming.outputTokens = outTok;
-					conv.turnTiming.inToolWait = false;
-					if (typeof streamMsg.ttftMs === "number") conv.turnTiming.ttftMs = streamMsg.ttftMs;
-					if (genMs > 0) {
-						conv.turnTiming.genDurationMs = genMs;
-						conv.turnTiming.activeGenMs = genMs;
-					}
-					if (typeof streamMsg.tokensPerSec === "number") conv.turnTiming.tokensPerSec = streamMsg.tokensPerSec;
-					else delete conv.turnTiming.tokensPerSec;
-				}
-				// 以本轮实际执行模型为准，避免 streamMsg.model 残留旧值而 conv.lastModel 被覆盖造成分裂
-				streamMsg.model = formatMessageModelForEngine(turnModel || streamMsg.model, this.engine);
-			} else if (conv.turnTiming) {
-				conv.turnTiming.inToolWait = false;
-				if (typeof streamMsg.ttftMs === "number") conv.turnTiming.ttftMs = streamMsg.ttftMs;
-				if (typeof streamMsg.genDurationMs === "number") {
-					conv.turnTiming.genDurationMs = streamMsg.genDurationMs;
-					conv.turnTiming.activeGenMs = streamMsg.genDurationMs;
-				}
-			}
-			if (conv.turnTiming) {
-				this.refreshLiveRequestUsage(turn, conv, true);
-				if (Array.isArray(conv.turnTiming.stepUsages) && conv.turnTiming.stepUsages.length > 0) {
-					streamMsg.stepUsages = conv.turnTiming.stepUsages;
-				}
-				if (conv.turnTiming.turnUsage) {
-					const tu = conv.turnTiming.turnUsage;
-					const totalTuIn = (tu.inputTokens ?? 0) + (tu.cacheReadTokens ?? 0) + (tu.cacheWriteTokens ?? 0);
-					if (totalTuIn > 0) {
-						streamMsg.usage = {
-							inputTokens: tu.inputTokens ?? 0,
-							outputTokens: tu.outputTokens ?? 0,
-							cacheReadTokens: tu.cacheReadTokens ?? 0,
-							cacheWriteTokens: tu.cacheWriteTokens ?? 0,
-							...(streamMsg.usage?.costUSD !== undefined ? { costUSD: streamMsg.usage.costUSD } : {}),
-						};
-						const genMs = streamMsg.genDurationMs ?? 0;
-						const outTok = tu.outputTokens ?? 0;
-						if (outTok > 0 && isReliableGenSpan(genMs)) {
-							streamMsg.tokensPerSec = Number((outTok / (genMs / 1000)).toFixed(1));
-							conv.turnTiming.tokensPerSec = streamMsg.tokensPerSec;
-						}
-					}
-				}
-				if (!conv.turnTiming.lastRequestUsage && meta?.usage) {
-					const u = meta.usage;
-					const totalIn = (u.inputTokens ?? 0) + (u.cacheReadTokens ?? 0) + (u.cacheWriteTokens ?? 0);
-					if (totalIn > 0) {
-						conv.turnTiming.lastRequestUsage = {
-							inputTokens: u.inputTokens ?? 0,
-							outputTokens: u.outputTokens ?? 0,
-							cacheReadTokens: u.cacheReadTokens ?? 0,
-							cacheWriteTokens: u.cacheWriteTokens ?? 0,
-						};
-					}
-				}
-			}
-			let skipEmptyPlaceholder = false;
-			if (opts?.aborted) {
-				streamMsg.stopReason = opts.stopReason ?? "aborted";
-			} else if (opts?.errorMessage) {
-				streamMsg.stopReason = opts.stopReason ?? "error";
-				streamMsg.errorMessage = opts.errorMessage;
-			} else {
-				// 兜底检测“0 实质内容异常结束”（例如上游首字节超时断连但底层驱动未抛错），持久化可见错误提示与重试入口；
-				// 若本轮前段（steer 落位前）已有实质回复，只是末尾落位用户插话后正常结束，则跳过空占位不误报零输出
-				const hasSubstantive =
-					turn.pendingToolResults.length > 0 ||
-					streamMsg.content.some((b) => {
-						if (!b || typeof b !== "object") return false;
-						if (b.type === "text") return typeof b.text === "string" && b.text.trim().length > 0;
-						if (b.type === "thinking") return typeof b.thinking === "string" && b.thinking.trim().length > 0;
-						return true;
-					});
-				if (!hasSubstantive) {
-					if (turn.hadPriorSegmentOutput) {
-						skipEmptyPlaceholder = true;
-					} else {
-						const durSec = Math.max(1, Math.round((streamMsg.durationMs ?? 0) / 1000));
-						const reason = meta?.stopReason && meta.stopReason !== "end_turn" ? meta.stopReason : "";
-						const errZh = reason
-							? `本轮异常结束（${reason}，耗时 ${durSec}s），未收到模型任何输出，请点击重试或切换模型`
-							: `本轮未收到模型任何输出（可能因上游超时、连接中断或空响应，耗时 ${durSec}s），请点击重试或切换模型`;
-						const errEn = reason
-							? `Turn ended abnormally (${reason}, ${durSec}s) with no model output. Please retry or switch models.`
-							: `No model output received (upstream timeout, dropped connection, or empty response after ${durSec}s). Please retry or switch models.`;
-						streamMsg.stopReason = "error";
-						streamMsg.errorMessage = errZh;
-						if (isFg) {
-							this.emitNotice("error", errZh, errEn);
-						}
-					}
-				}
-			}
-			if (!skipEmptyPlaceholder) {
-				reconcileHangingToolCallsOnTurnEnd(streamMsg, turn.pendingToolResults, {
-					aborted: opts?.aborted,
-					errorMessage: opts?.errorMessage,
-				});
-				conv.messages.push(streamMsg);
-			}
-			turn.streamingMessage = null;
-			if (isFg) this.streamingMessage = null;
-		}
-
-		if (turn.pendingToolResults && turn.pendingToolResults.length > 0) {
-			conv.messages.push(...turn.pendingToolResults);
-			turn.pendingToolResults = [];
-			if (isFg) this.pendingToolResults = [];
-		}
-
-		if (!conv.stats) {
-			conv.stats = {
-				tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-				cost: 0,
-				contextUsage: { tokens: null, contextWindow: turnWin, percent: null },
-			};
-		}
-
-		if (meta?.usage) {
-			const nu = normalizeTurnUsage({
-				...meta.usage,
-				contextTokens: meta.contextTokens ?? meta.usage.contextTokens,
-				costUSD: meta.costUSD ?? meta.usage.costUSD,
-			});
-			if (nu) {
-				conv.stats.tokens.input += nu.input;
-				conv.stats.tokens.output += nu.output;
-				conv.stats.tokens.cacheRead += nu.cachedRead;
-				conv.stats.tokens.cacheWrite += nu.cacheWrite;
-				conv.stats.tokens.total =
-					conv.stats.tokens.input +
-					conv.stats.tokens.output +
-					conv.stats.tokens.cacheRead +
-					conv.stats.tokens.cacheWrite;
-				if (nu.costUSD !== undefined) {
-					// 流式阶段已按 costSummary 增量写入实时费用，收尾时先扣回再按最终费用入账，避免重复累加
-					conv.stats.cost = Math.max(0, conv.stats.cost - (turn.liveCostUSD ?? 0)) + nu.costUSD;
-				}
-				conv.stats.contextUsage = computeNormalizedContextUsage(nu.contextUsed, turnWin);
-			}
-		}
-
-		// 使用本轮锁定的 driverSessionId（或回调显式返回的 sessionId），禁止读取可能已被 switchConversation 切换掉的全局 activeSessionId
-		const turnSid = meta?.sessionId || turn.driverSessionId;
-		if (turnSid && conv.driverSessionId !== turnSid) {
-			this.setDriverSessionId(conv, turnSid);
-		}
-		if (isFg && turnDriver.consumeSlashCommandsChanged?.()) void this.pushSlashCommands();
-
-		finishTurnTiming(conv);
-		// 本轮结束时同步刷新一次后台任务列表，确保已完成的 agy 后台任务自动从输入框上方状态条消失
-		this.bg.push();
-		// 本轮结束时，若进度看板已全部完成，或跨轮未被任何端更新且无运行中后台任务，自动关闭看板
-		const currentPlan = this.convPlans.get(conv.id);
-		if (currentPlan) {
-			const allDone = currentPlan.steps.length > 0 && currentPlan.steps.every((s) => s.status === "done");
-			const planUntouchedGlobally =
-				!turn.planTouched &&
-				(turn.planVersionAtStart === undefined ||
-					this.convStateStore.getPlanVersion(conv.id) === turn.planVersionAtStart);
-			const staleAcrossTurn = planUntouchedGlobally && !this.hasRunningBgTaskForConv(conv);
-			if (allDone || staleAcrossTurn) {
-				this.clearPlanClearTimer(conv.id);
-				this.convStateStore.deletePlan(conv.id);
-				this.emitPlanUpdated(conv.id, null, turn.cwd);
-			}
-		}
-		const convEngine = conv.engine || this.engine || turnDriver.id;
-		const applyStatsTokenDelta = (
-			billed: { input: number; output: number; cacheRead: number; cacheWrite: number },
-			next: { input: number; output: number; cacheRead: number; cacheWrite: number },
-		) => {
-			applyTokenBillingDelta(conv.stats?.tokens, billed, next);
-		};
-		// 锁定本轮收尾时算出的 agySyncedStep 作为异步补刷上界，防止 350ms 内新触发的后台唤醒步被误并入旧消息 stepUsages
-		const turnMaxStepRef = { value: -1 };
-		if (isAgyEngineId(convEngine) && streamMsg) {
-			scheduleAgyTurnFinalizeRefresh(
-				this as unknown as AgySessionAdapterHost,
-				conv,
-				streamMsg,
-				turn.cwd,
-				turnSid,
-				turnMaxStepRef,
-			);
-		}
-		const turnEvent = opts?.aborted ? "turn_aborted" : opts?.errorMessage ? "turn_error" : "turn_complete";
-		const startedUserMsg = turn.userMessageId ? conv.messages.find((m) => m.id === turn.userMessageId) : null;
-		const turnDurMs =
-			typeof startedUserMsg?.timestamp === "number" ? Math.max(0, Date.now() - startedUserMsg.timestamp) : undefined;
-		const turnLogFields = {
-			convId: conv.id,
-			sid: turnSid || conv.driverSessionId || undefined,
-			engine: convEngine,
-			cwd: turn.cwd,
-			model: turnModel,
-			isFg,
-			isFirstTurn: Boolean(turn.isFirstTurn),
-			...(turnDurMs !== undefined ? { durMs: turnDurMs } : {}),
-			...(opts?.stopReason ? { stopReason: opts.stopReason } : {}),
-			...(opts?.errorMessage ? { err: opts.errorMessage } : {}),
-		};
-		if (turnEvent === "turn_error") {
-			sessionLog.warn(turnEvent, turnLogFields);
-		} else {
-			sessionLog.info(turnEvent, turnLogFields);
-		}
-		// 首轮中止或出错时清理提前注册的摘要推送订阅，避免无意义等待
-		if (opts?.aborted || opts?.errorMessage) {
-			turn.cancelTitleWatch?.();
-			turn.cancelTitleWatch = undefined;
-		}
-		// 新建会话首轮正常结束后若尚未发起标题同步（如未走 onSessionStarted 或仅支持轮询），兜底同步底层自动标题
-		if (
-			turn.isFirstTurn &&
-			!turn.titleSyncStarted &&
-			!opts?.aborted &&
-			!opts?.errorMessage &&
-			turnSid &&
-			(typeof turnDriver.watchSessionTitle === "function" || typeof turnDriver.fetchSessionTitle === "function")
-		) {
-			turn.titleSyncStarted = true;
-			const watchTitle =
-				typeof turnDriver.watchSessionTitle === "function" ? turnDriver.watchSessionTitle.bind(turnDriver) : undefined;
-			const fetchTitle =
-				typeof turnDriver.fetchSessionTitle === "function" ? turnDriver.fetchSessionTitle.bind(turnDriver) : undefined;
-			scheduleAgySessionTitleSync(this as unknown as AgySessionAdapterHost, {
-				conv,
-				turnCwd: turn.cwd,
-				sessionId: turnSid,
-				watchTitle,
-				fetchTitle,
-			});
-		}
-		if (
-			(convEngine === "codebuddy-acp" ||
-				((convEngine === "claude-code" || convEngine === "claude") && isBillionContextEnabled())) &&
-			streamMsg
-		) {
-			// cb 与启用 bili 的 claude/claude-code 的 ACP 只上报回合聚合 usage，改用 bili samples 重建逐次调用与代理内部重发
-			const sid = turnSid || conv.driverSessionId;
-			const userMsg = turn.userMessageId ? conv.messages.find((m) => m.id === turn.userMessageId) : null;
-			const turnStartMs = typeof userMsg?.timestamp === "number" ? userMsg.timestamp : null;
-			if (sid && turnStartMs !== null) {
-				const finalizedMsgId = streamMsg.id;
-				const cbCurSteps = streamMsg.stepUsages?.length ?? 0;
-				const cbCurOut = streamMsg.usage?.outputTokens ?? 0;
-				const billedCb = {
-					input: streamMsg.usage?.inputTokens ?? 0,
-					output: cbCurOut,
-					cacheRead: streamMsg.usage?.cacheReadTokens ?? 0,
-					cacheWrite: streamMsg.usage?.cacheWriteTokens ?? 0,
-				};
-				const retryDelays = [350, 1000, 2500];
-				const scheduleCbRefresh = (attempt: number) => {
-					setTimeout(() => {
-						void (async () => {
-							if (this.disposed || this.isConvStreaming(conv.id)) return;
-							await prefetchBiliCacheSamples(sid, true);
-							if (this.disposed || this.isConvStreaming(conv.id)) return;
-							if (!matchesTurnReceipt({ sessionId: sid }, { sessionId: conv.driverSessionId })) return;
-							const targetIdx = conv.messages.findIndex((m) => m.id === finalizedMsgId);
-							if (targetIdx < 0) return;
-							// 用下一条 user 消息时间戳作为本轮样本上界，防止把后续轮次并入本轮；
-							// 不能因用户已发新消息就跳过回写——历史轮同样需要在点开时展示逐步缓存明细。
-							let endMs: number | undefined;
-							for (let i = targetIdx + 1; i < conv.messages.length; i++) {
-								const ts = conv.messages[i]?.timestamp;
-								if (conv.messages[i]?.role === "user" && typeof ts === "number") {
-									endMs = ts;
-									break;
-								}
-							}
-							const live = findCodebuddyTurnUsage(sid, turnStartMs, endMs);
-							if (
-								!live ||
-								live.stepUsages.length < cbCurSteps ||
-								(live.stepUsages.length === cbCurSteps && live.turnOutputTokens <= cbCurOut)
-							) {
-								if (attempt + 1 < retryDelays.length) scheduleCbRefresh(attempt + 1);
-								return;
-							}
-							const targetMsg = conv.messages[targetIdx];
-							if (targetMsg) {
-								targetMsg.stepUsages = live.stepUsages;
-								targetMsg.usage = {
-									...live.turnUsage,
-									...(targetMsg.usage?.costUSD !== undefined ? { costUSD: targetMsg.usage.costUSD } : {}),
-								};
-								const genMs = targetMsg.genDurationMs ?? 0;
-								if (live.turnOutputTokens > 0 && genMs >= 250) {
-									targetMsg.tokensPerSec = Number((live.turnOutputTokens / (genMs / 1000)).toFixed(1));
-								}
-							}
-							applyStatsTokenDelta(billedCb, {
-								input: live.turnUsage.inputTokens ?? 0,
-								output: live.turnUsage.outputTokens ?? 0,
-								cacheRead: live.turnUsage.cacheReadTokens ?? 0,
-								cacheWrite: live.turnUsage.cacheWriteTokens ?? 0,
-							});
-							// 若本轮仍是最新轮，同步用最后一次真实请求的上下文占用刷新 contextUsage，避免首轮展示旧值或估算偏差
-							if (endMs === undefined) {
-								const latestPrompt =
-									(live.latest.inputTokens ?? 0) +
-									(live.latest.cacheReadTokens ?? 0) +
-									(live.latest.cacheWriteTokens ?? 0);
-								if (latestPrompt > 0) {
-									this.applyContextUsageUpdate(conv, {
-										contextTokens: latestPrompt + (live.latest.outputTokens ?? 0),
-									});
-								}
-							}
-							// 仅当本轮仍是最新轮时更新 turnTiming，避免污染新一轮的实时指标
-							if (endMs === undefined && conv.turnTiming && !this.isConvStreaming(conv.id)) {
-								conv.turnTiming.stepUsages = live.stepUsages;
-								conv.turnTiming.lastRequestUsage = live.latest;
-								conv.turnTiming.turnUsage = live.turnUsage;
-								if (live.turnOutputTokens > 0) conv.turnTiming.outputTokens = live.turnOutputTokens;
-								if (typeof targetMsg?.tokensPerSec === "number") {
-									conv.turnTiming.tokensPerSec = targetMsg.tokensPerSec;
-								}
-							}
-							if (!conv.isEphemeral) this.store.saveConversation(turn.cwd, conv);
-							if (this.activeConvId === conv.id) this.flushSnapshot(true);
-							this.notifyPeerViewers?.(turn.cwd, conv.id, { conv });
-						})().catch(() => {});
-					}, retryDelays[attempt]);
-				};
-				scheduleCbRefresh(0);
-			}
-		}
-		if (turn.turnDiffCapture) {
-			const diffCapture = turn.turnDiffCapture;
-			const userMessageId = turn.userMessageId;
-			const anchorUserMessageId = turn.turnDiffAnchorUserMessageId ?? userMessageId;
-			const userPreview = turn.userPreview;
-			turn.turnDiffCapture = null;
-			void finalizeTurnDiff(diffCapture, { userMessageId, anchorUserMessageId, userPreview })
-				.then((finalizedDiff) => {
-					if (this.disposed) return;
-					const nextList = upsertTurnDiff(conv.turnDiffs, finalizedDiff, diffCapture.turnId);
-					if (nextList === conv.turnDiffs) return;
-					conv.turnDiffs = nextList;
-					if (!conv.isEphemeral) {
-						this.store.saveConversation(turn.cwd, conv);
-					}
-					if (this.activeConvId === conv.id) {
-						this.flushSnapshot();
-					}
-					this.notifyPeerViewers?.(turn.cwd, conv.id, { conv });
-				})
-				.catch(() => {});
-		}
-		const finalText = turn.streamingText;
-		turn.streamingThinking = "";
-		turn.streamingText = "";
-		if (isFg) {
-			this.isStreaming = false;
-			this.streamingThinking = "";
-			this.streamingText = "";
-		}
-		conv.updatedAt = Date.now();
-		conv.lastModel = turnModel;
-		conv.lastThinking = turn.thinking;
-		const turnPermMode = turnDriver.currentPermissionMode?.();
-		if (turnPermMode) conv.lastPermissionMode = turnPermMode;
-		const isAgyEngine = isAgyEngineId(turnDriver.id);
-		syncAgyTurnWatermark(
-			conv,
-			turnDriver,
-			finalText,
-			this.extractLastStreamingAssistantStepUsage?.(conv),
-			turnMaxStepRef,
-		);
-		// 新回合已用新尾部覆盖 transcript：解除回滚期的一次性同步抑制，恢复正常后台同步
-		this.agyRollbackSyncSuppressed.delete(conv.id);
-		if (!conv.isEphemeral) {
-			// 收尾是同步契约（sink 的 onTurnComplete 不 await）：排队落盘，顺序由 store 写链保证。
-			this.store.queueWrite(turn.cwd, conv);
-		}
-		if (!isFg) {
-			// 后台轮次虽已切走，仍需监听其 transcript.jsonl 以捕获后台任务完成后的自动唤醒回复
-			watchAgyTurnEnd(this as unknown as AgySessionAdapterHost, conv, turnDriver.id, turn.cwd);
-			// 若后台轮次结束时用户正好停留在同工作区的该会话视图上，立即同步内存副本与前端快照
-			if (!this.disposed && normalizePathKey(turn.cwd) === normalizePathKey(this.cwd)) {
-				this.conversations.set(conv.id, conv);
-				if (this.activeConvId === conv.id) {
-					this.flushSnapshot(true);
-				}
-			}
-			// 跨工作区后台轮次结束时也必须刷新会话列表与引擎运行态上报，避免漏报 finished
-			if (!this.disposed) {
-				void this.refreshSessions();
-			}
-			this.notifyPeerViewers?.(turn.cwd, conv.id, { conv, refreshSessions: true });
-			// 后台轮次已落盘完成，释放不再使用的后台 driver 进程
-			sessionLog.info("bg_driver_dispose", {
-				convId: conv.id,
-				sid: turnSid || conv.driverSessionId || undefined,
-				engine: convEngine,
-				driverId: turnDriver.id,
-				reason: "bg_turn_complete",
-			});
-			try {
-				void turnDriver.dispose();
-			} catch {}
-		} else {
-			watchAgyTurnEnd(this as unknown as AgySessionAdapterHost, conv, turnDriver.id, turn.cwd);
-			if (finalText && finalText.includes("[[")) {
-				this.markerOrigins.set(conv.id, turn);
-				// 只增不减会逐会话累积并吊住整份 conv/turn 对象：超限按插入序汰最老
-				capEntries(this.markerOrigins, MAX_MARKER_ORIGINS);
-				void this.markerSvc.handleAssistantText(conv.id, finalText);
-			}
-			// 若流式期间用户曾切走并在浏览其他会话，后台完成后静默把底层 driver/model 同步到当前查看会话
-			if (this.activeConvId && this.activeConvId !== conv.id && !this.disposed) {
-				const viewed = this.activeConv;
-				if (this.pendingResumeConvId === viewed.id) {
-					this.pendingResumeConvId = null;
-					// 用户正停留在仍在后台运行的会话上：前台轮次结束后把它接回前台，避免 activeConvId 指向后台会话但 isStreaming=false
-					if (this.bgTurns.has(viewed.id) && this.driverFactory) {
-						this.attachBgTurnToForeground(viewed.id);
-					} else if (viewed.driverSessionId) {
-						void this.driver.resumeSession(viewed.driverSessionId).catch(() => {});
-						if (isAgyEngine && !viewed.isEphemeral) {
-							this.syncAgyWakeupForConv(viewed, this.cwd);
-							this.watchAgyTranscript(viewed, this.cwd);
-						}
-					}
-				}
-				if (this.pendingModelRestoreConvId === viewed.id) {
-					this.pendingModelRestoreConvId = null;
-					void this.restoreConversationModel(viewed, { flushAfter: true }).catch(() => {});
-				}
-			}
-		}
-		if (orphanCommittedSteers.length > 0) {
-			const fallbackTs = Date.now();
-			for (const item of orphanCommittedSteers) {
-				const content: UiMessage["content"] = [];
-				if (item.text) {
-					content.push({ type: "text", text: item.text });
-				}
-				if (Array.isArray(item.attachments)) {
-					for (const att of item.attachments) {
-						if (att.imageData) {
-							content.push({ type: "image", data: att.imageData, mimeType: att.mimeType || "image/png" });
-						}
-					}
-				}
-				if (content.length === 0) {
-					content.push({ type: "text", text: "" });
-				}
-				conv.messages.push({
-					id: `u-${fallbackTs}-${randomUUID().slice(0, 6)}`,
-					role: "user",
-					content,
-					timestamp: item.createdAt || fallbackTs,
-				});
-			}
-		}
-		if (pendingUncommittedSteers.length > 0 && !this.disposed) {
-			const converted = pendingUncommittedSteers.map((item) =>
-				createQueuedEntry(item.text, { id: item.id, attachments: item.attachments, createdAt: item.createdAt }),
-			);
-			this.unshiftFollowUpQueue(conv.id, converted);
-		}
-		if (isFg) {
-			this.flushSnapshot();
-			void this.refreshSessions();
-			this.notifyPeerViewers?.(turn.cwd, conv.id, { conv, refreshSessions: true });
-		} else if (pendingUncommittedSteers.length > 0 && !this.disposed) {
-			if (this.activeConvId === conv.id && normalizePathKey(turn.cwd) === normalizePathKey(this.cwd)) {
-				this.flushSnapshot();
-			}
-			void this.refreshSessions();
-			this.notifyPeerViewers?.(turn.cwd, conv.id, { conv, refreshSessions: true });
-		}
-
-		// 若连接初期仅拿到了静态兜底表，首轮正常完成后底层服务已就绪，异步补拉一次真实在线模型列表
-		if (
-			!this.disposed &&
-			!opts?.aborted &&
-			!opts?.errorMessage &&
-			!this.dynamicModelsLoaded &&
-			!this.refreshingModels &&
-			this.driver.listModels
-		) {
-			void this.listModels().catch(() => {});
-		}
-
-		if (!this.disposed && !opts?.aborted && !this.switchingProject && !this.abortPromise) {
-			const dispatchNextFollowUp = () => {
-				if (this.disposed || this.switchingProject || this.abortPromise || this.isConvStreaming(conv.id)) return;
-				const next = this.shiftFollowUpQueue(conv.id);
-				if (!next) return;
-				const shouldRunBg = this.activeConvId !== conv.id || normalizePathKey(turn.cwd) !== normalizePathKey(this.cwd);
-				if (!shouldRunBg) {
-					this.flushSnapshot(true);
-				} else {
-					this.notifyPeerViewers?.(turn.cwd, conv.id, { conv });
-				}
-				void this.prompt(next.text, next.attachments, undefined, conv, "", {
-					background: shouldRunBg,
-					cwd: turn.cwd,
-					requeueEntry: next,
-				});
-			};
-			// 若队首是刚发不久、尚未过缓冲窗的 !committed 插话，保留剩余缓冲时间供用户撤回/删除；
-			// 已 committed 的插话或原本就在 followUpQueue 中的排队消息仍立即续跑。
-			const firstPending = pendingUncommittedSteers[0];
-			const steerDelayMs = resolveAgySteerSettings(this as unknown as AgySessionAdapterHost).delayMs;
-			const remainingGraceMs =
-				firstPending && !firstPending.committed && steerDelayMs > 0
-					? Math.max(0, (firstPending.createdAt ?? Date.now()) + steerDelayMs - Date.now())
-					: 0;
-			if (remainingGraceMs > 0) {
-				if (isFg) this.flushSnapshot(true);
-				this.clearDeferredFollowUpTimer(conv.id);
-				const timer = setTimeout(() => {
-					this.deferredFollowUpTimers.delete(conv.id);
-					dispatchNextFollowUp();
-				}, remainingGraceMs);
-				timer.unref?.();
-				this.deferredFollowUpTimers.set(conv.id, timer);
-			} else {
-				dispatchNextFollowUp();
-			}
-		}
-		this.deliveryGate.onTurnFinalized(conv);
-	}
-
-	private clearTurnSteeringTimers(turn: NonNullable<UniversalSession["turn"]> | null | undefined): void {
-		if (!turn) return;
-		for (const item of turn.steeringQueue) {
-			if (item.timer) {
-				clearTimeout(item.timer);
-				item.timer = null;
-			}
-		}
+		finalizeUniversalTurn(this, meta, targetTurn, opts);
 	}
 
 	/** 1.5s 缓冲窗到期后，正式将 steer 消息通过 SendUserCascadeMessage 注入底层引擎 */
@@ -2968,7 +2300,8 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 			}
 			const convEngine = conv.engine || this.engine || turn.driver.id;
 			const sid = turn.driverSessionId ?? conv.driverSessionId;
-			const preSteerLive = isAgyEngineId(convEngine) && sid ? findAgyTurnLiveUsage(sid, { preSteer: true }) : null;
+			const preSteerLive =
+				this.driverHooks.isAgyEngine(convEngine) && sid ? findAgyTurnLiveUsage(sid, { preSteer: true }) : null;
 			const segUsage = preSteerLive?.turnUsage ?? conv.turnTiming?.turnUsage ?? conv.turnTiming?.lastRequestUsage;
 			if (segUsage) {
 				streamMsg.usage = {
@@ -2995,8 +2328,8 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 			}
 			// 插队分段封口时同步读取的 bili 样本缓存可能尚未包含刚结束的最后一步（如收尾 compress 内部循环），
 			// 锁定本段 lastStepIndex 后挂载短退避补刷，安全回写该历史分段消息自身
-			if (isAgyEngineId(convEngine) && sid && preSteerLive && preSteerLive.lastStepIndex >= 0) {
-				scheduleAgyTurnFinalizeRefresh(this as unknown as AgySessionAdapterHost, conv, streamMsg, turn.cwd, sid, {
+			if (this.driverHooks.isAgyEngine(convEngine) && sid && preSteerLive && preSteerLive.lastStepIndex >= 0) {
+				this.driverHooks.scheduleTurnFinalizeRefresh(this, conv, streamMsg, turn.cwd, sid, {
 					value: preSteerLive.lastStepIndex,
 				});
 			}
@@ -3008,7 +2341,7 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 				if (firstText && "text" in firstText && typeof firstText.text === "string") {
 					firstText.text += chunkText;
 					// 仅当会话未记录 engine，或在同属编码模式 agy / agy-acp 之间时更新归属
-					if (shouldAdoptAgyConversationEngine(this.engine, conv.engine)) {
+					if (this.driverHooks.shouldAdoptConversationEngine(conv.engine)) {
 						conv.engine = this.engine;
 					}
 					conv.updatedAt = now;
@@ -3254,7 +2587,7 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 	}
 
 	/** Deny every outstanding approval (turn aborted/ended) so the engine never hangs. */
-	private denyPendingApprovals(reason: string, convId?: string): void {
+	denyPendingApprovals(reason: string, convId?: string): void {
 		this.approvalCoordinator.denyAll(reason, convId);
 	}
 
@@ -3374,7 +2707,7 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 	}
 
 	/** 回合结束或中止时自动撤回未回答的问卷，避免驱动或前端弹窗悬空 */
-	private cancelPendingQuestions(reason: string, convId?: string): void {
+	cancelPendingQuestions(reason: string, convId?: string): void {
 		if (this.pendingQuestions.size === 0) return;
 		const notifiedConvs = new Set<string>();
 		let removed = false;
@@ -3473,10 +2806,13 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 			return "abort_and_prompt";
 		}
 		const driver = activeTurn.driver;
-		const agySteer = resolveAgySteerSettings(this as unknown as AgySessionAdapterHost);
+		const agySteer = this.driverHooks.resolveSteerSettings(this);
 		const steerAsQueueByCapability = driver?.capabilities?.steerAsQueue === true;
-		const forceFollowUp =
-			queue === true || (isAgyEngineId(this.engine) && !agySteer.steerOnSend) || steerAsQueueByCapability;
+		const forceFollowUp = this.driverHooks.shouldForceFollowUp({
+			queue,
+			steerOnSend: agySteer.steerOnSend,
+			capabilityQueue: steerAsQueueByCapability,
+		});
 		if (forceFollowUp) {
 			this.sessionDrafts.delete(convId);
 			const entry = createQueuedEntry(text, { attachments });
@@ -3934,8 +3270,8 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 				}
 			}
 			// 原生 agy-* 会话若未在磁盘命中，直接从 agy 索引精准反查所属工作区，避免盲扫其他项目
-			if (!conv && isAgyMirrorConversationId(id)) {
-				const hit = findAgyMirrorConversationInWorkspaces(id, this.cwd, this.store);
+			if (!conv && this.driverHooks.isMirrorConversationId(id)) {
+				const hit = this.driverHooks.findMirrorConversation(id, this.cwd, this.store);
 				if (hit) {
 					await this.setCwd(hit.ws, { targetConv: hit.conv, deferSnapshot: true });
 					conv = this.conversations.get(id) ?? hit.conv;
@@ -3955,9 +3291,9 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 					}
 				}
 			}
-		} else if (!conv && isAgyMirrorConversationId(id)) {
+		} else if (!conv && this.driverHooks.isMirrorConversationId(id)) {
 			// 无 recentProjects 时，直接从 agy 索引反查工作区路径并同步切换
-			const hit = findAgyMirrorConversationInWorkspaces(id, this.cwd, this.store);
+			const hit = this.driverHooks.findMirrorConversation(id, this.cwd, this.store);
 			if (hit) {
 				await this.setCwd(hit.ws, { targetConv: hit.conv, deferSnapshot: true });
 				conv = this.conversations.get(id) ?? hit.conv;
@@ -4000,7 +3336,7 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 				await this.restoreConversationModel(conv);
 				if (conv.driverSessionId) {
 					await this.driver.resumeSession(conv.driverSessionId).catch(() => {});
-					if (shouldWatchAgyTranscript(this.driver.id, conv, this.disposed)) {
+					if (this.driverHooks.shouldWatchTranscript(this.driver.id, conv, this.disposed)) {
 						this.watchAgyTranscript(conv, this.cwd);
 					}
 				}
@@ -4024,7 +3360,7 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 		const shouldAsyncAgySync = Boolean(
 			conv &&
 			conv.driverSessionId &&
-			isAgyCodingEngineId(this.driver.id) &&
+			this.driverHooks.isAgyCodingEngine(this.driver.id) &&
 			!conv.isEphemeral &&
 			!this.disposed &&
 			!this.isConvStreamingLocal(conv.id) &&
@@ -4119,7 +3455,7 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 					// 失效同进程旧游标，确保在新引擎发消息时重新加载上一个引擎写入的最新轨迹
 					this.driver.invalidateSession?.(fresh.driverSessionId);
 					await this.driver.resumeSession(fresh.driverSessionId).catch(() => {});
-					if (shouldWatchAgyTranscript(this.driver.id, fresh, this.disposed)) {
+					if (this.driverHooks.shouldWatchTranscript(this.driver.id, fresh, this.disposed)) {
 						this.watchAgyTranscript(fresh, this.cwd);
 						// 同族引擎接管外部原生 agy-* 会话时，下一事件循环立即校准工作中状态，避免首帧不展开工作小窗
 						setImmediate(() => {
@@ -4301,8 +3637,8 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 			}
 		}
 		// 原生 agy-* 会话可能尚未在本地 universal-sessions 落盘，从全局索引反查所属工作区
-		if (isAgyMirrorConversationId(id)) {
-			const ws = findAgyMirrorWorkspacePath(id, this.store);
+		if (this.driverHooks.isMirrorConversationId(id)) {
+			const ws = this.driverHooks.findMirrorWorkspacePath(id, this.store);
 			if (ws) return ws;
 		}
 		// 若调用方明确传入了有效目录（例如跨项目列表项自带的 cwd，或尚未落盘的原生会话），直接以该目录为准
@@ -4543,9 +3879,7 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 			await this.retireSupersededAgyDriverSession(conv, oldDriverSid);
 		}
 		// 回滚成功后重置 transcript 水位并停止 watcher，防止旧投影把已回滚的消息回写
-		resetAgyRollbackSyncState(this as unknown as AgySessionAdapterHost, conv, switchedSession, (id) =>
-			this.stopAgyWatcher(id),
-		);
+		resetAgyRollbackSyncState(this, conv, switchedSession, (id) => this.stopAgyWatcher(id));
 		return true;
 	}
 
@@ -5091,8 +4425,8 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 		this.bg.push();
 	}
 
-	private pushLocalBgTasksChanged(): void {
-		pushLocalBgTasksChanged(this as unknown as AgyBgTasksHost);
+	pushLocalBgTasksChanged(): void {
+		pushLocalBgTasksChanged(this);
 	}
 
 	/**
@@ -5101,42 +4435,42 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 	 * 会把主线程 CPU 吃满并阻塞事件循环；现在重复调用只续期已有轮询。
 	 */
 	/** 判断指定 driverSessionId 是否已由当前原生 agy 驱动的长驻流实时接管 */
-	private hasActiveNativeSessionStream(sessionId: string): boolean {
+	hasActiveNativeSessionStream(sessionId: string): boolean {
 		return hasActiveAgyNativeSessionStream(this.driver, sessionId);
 	}
 
-	private ensureAgyBgPoll(): void {
-		ensureAgyBgPoll(this as unknown as AgyBgTasksHost);
+	ensureAgyBgPoll(): void {
+		ensureAgyBgPoll(this);
 	}
 
-	private stopAgyBgPoll(): void {
-		stopAgyBgPoll(this as unknown as AgyBgTasksHost);
+	stopAgyBgPoll(): void {
+		stopAgyBgPoll(this);
 	}
 
 	/**
 	 * 汇总本 UniversalSession 内的 agy 后台任务（内存实时态 + 活跃/当前会话 transcript 兜底）
 	 */
 	public collectLocalAgyBgTasks(): BgServer[] {
-		return collectLocalAgyBgTasks(this as unknown as AgyBgTasksHost);
+		return collectLocalAgyBgTasks(this);
 	}
 
 	/** 聚合本会话、同引擎其他客户端及同底层 CLI 引擎实例的 agy 后台任务 */
 	private collectAgyBgTasks(): BgServer[] {
-		return collectAgyBgTasks(this as unknown as AgyBgTasksHost);
+		return collectAgyBgTasks(this);
 	}
 
-	private clearPlanClearTimer(convId: string): void {
+	clearPlanClearTimer(convId: string): void {
 		this.convStateStore.clearPlanClearTimer(convId);
 	}
 
-	private emitPlanUpdated(convId: string, plan: PlanState | null, cwd?: string): void {
+	emitPlanUpdated(convId: string, plan: PlanState | null, cwd?: string): void {
 		const msg: ServerMessage = { type: "plan_updated", conversationId: convId, plan };
 		this.emitConvEvent(cwd || this.cwd, convId, msg, { local: convId === this.activeConvId });
 	}
 
 	/** 外部原生会话/后台唤醒流推送 update_steps 时同步任务面板 */
-	private syncAgyPlanSteps(convId: string, rawSteps: unknown): void {
-		syncAgyPlanSteps(this as unknown as AgySessionAdapterHost, convId, rawSteps);
+	syncAgyPlanSteps(convId: string, rawSteps: unknown): void {
+		syncAgyPlanSteps(this, convId, rawSteps);
 	}
 
 	applyPlanStepsToBoard(convId: string, turn: { planTouched?: boolean; cwd: string }, steps: PlanStep[]): void {
@@ -5162,7 +4496,7 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 		this.convStateStore.schedulePlanClear(convId, cwd, 1500);
 	}
 
-	private hasRunningBgTaskForConv(conv: UniversalConversation): boolean {
+	hasRunningBgTaskForConv(conv: UniversalConversation): boolean {
 		for (const [taskId, item] of this.agyBgTasks.entries()) {
 			if (item.origin === conv.id) return true;
 			if (conv.driverSessionId && taskId.startsWith(`${conv.driverSessionId}/task-`)) return true;
@@ -5533,7 +4867,7 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 				return;
 			}
 			const activeSnapshotConv = this.activeConv;
-			if (shouldWatchAgyTranscript(this.driver.id, activeSnapshotConv, this.disposed)) {
+			if (this.driverHooks.shouldWatchTranscript(this.driver.id, activeSnapshotConv, this.disposed)) {
 				this.watchAgyTranscript(activeSnapshotConv!, this.cwd);
 			}
 			this.flushSnapshot(true);
@@ -5542,7 +4876,11 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 			const targetCwd = this.cwd;
 			setImmediate(() => {
 				if (this.disposed || this.projectGeneration !== currentGen) return;
-				if (isAgyCodingEngineId(this.driver.id) && targetConvId && this.activeConv?.id === targetConvId) {
+				if (
+					this.driverHooks.isAgyCodingEngine(this.driver.id) &&
+					targetConvId &&
+					this.activeConv?.id === targetConvId
+				) {
 					const current = this.conversations.get(targetConvId);
 					if (current && current.driverSessionId && !current.isEphemeral) {
 						this.syncAgyWakeupForConv(current, targetCwd, false);
@@ -5797,9 +5135,7 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 	async collectUniversalSkills(): Promise<DiscoveredSkill[]> {
 		const disk = discoverDiskSkills({ cwd: this.cwd, agentDir: this.agentDir });
 		const out = [...disk];
-		if (isAgyDriverId(this.driver.id)) {
-			appendAgyDiscoveredSkills(out, this.cwd);
-		}
+		this.driverHooks.appendDiscoveredSkills(out, this.cwd, this.driver.id);
 		if (this.driver.getSkills) {
 			try {
 				const extra = await this.driver.getSkills();
@@ -6867,7 +6203,7 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 		conv.messages.push(assistantMsg);
 
 		// 子代理思考块同样记录块级起止（仅 agy 族，与主对话保持一致）
-		const isAgySubDriver = isAgyEngineId(subDriver.id);
+		const isAgySubDriver = this.driverHooks.isAgyEngine(subDriver.id);
 		let activeSubThinking: UiThinkingBlock | null = null;
 		const finishSubThinking = () => {
 			if (
@@ -7286,14 +6622,14 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 		conv: UniversalConversation,
 		oldDriverSessionId: string | undefined,
 	): Promise<void> {
-		await retireSupersededAgyDriverSession(this as unknown as AgySessionAdapterHost, conv, oldDriverSessionId);
+		await retireSupersededAgyDriverSession(this, conv, oldDriverSessionId);
 	}
 
 	setDriverSessionId(conv: UniversalConversation | null | undefined, sessionId: string | undefined): void {
-		setDriverSessionId(this as unknown as AgyWakeupHost, conv, sessionId);
+		setDriverSessionId(this, conv, sessionId);
 	}
 
-	private extractLastAssistantText(conv: UniversalConversation | null | undefined): string {
+	extractLastAssistantText(conv: UniversalConversation | null | undefined): string {
 		return extractLastAssistantText(conv);
 	}
 
@@ -7301,7 +6637,7 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 	 * 提取最后一轮流式助手消息（排除 agy-wakeup-*）中最后一条原生 stepUsages 的 token 签名，
 	 * 用于流式跨越定时唤醒或被中断时精确对齐 transcript 的 step_index 水位线。
 	 */
-	private extractLastStreamingAssistantStepUsage(
+	extractLastStreamingAssistantStepUsage(
 		conv: UniversalConversation | null | undefined,
 	): { inputTokens?: number; outputTokens?: number; cacheReadTokens?: number; cacheWriteTokens?: number } | undefined {
 		return extractLastStreamingAssistantStepUsage(conv);
@@ -7311,20 +6647,20 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 	 * 停止单个对话的 Antigravity transcript 文件监听与定时轮询
 	 */
 	private stopAgyWatcher(convId: string): void {
-		stopAgyWatcher(this as unknown as AgyWakeupHost, convId);
+		stopAgyWatcher(this, convId);
 	}
 
 	/**
 	 * 停止当前会话内全部 Antigravity transcript 监听器
 	 */
 	private stopAllAgyWatchers(): void {
-		stopAllAgyWatchers(this as unknown as AgyWakeupHost);
+		stopAllAgyWatchers(this);
 	}
 
 	/**
 	 * 比较两组 agy 重建消息是否存在实质变化（覆盖中间历史消息被改写的场景）
 	 */
-	private hasAgyMessagesChanged(prevMsgs: UiMessage[], nextMsgs: UiMessage[]): boolean {
+	hasAgyMessagesChanged(prevMsgs: UiMessage[], nextMsgs: UiMessage[]): boolean {
 		return hasAgyMessagesChanged(prevMsgs, nextMsgs);
 	}
 
@@ -7333,39 +6669,39 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 	 * 对外部原生 agy-* 会话在非流式状态下直接以 transcript.jsonl 为唯一真值全量对齐，避免跨轮跳步丢消息
 	 */
 	syncAgyWakeupForConv(conv: UniversalConversation | null | undefined, cwd: string, force = false): boolean {
-		return syncAgyWakeupForConv(this as unknown as AgyWakeupHost, conv, cwd, force);
+		return syncAgyWakeupForConv(this, conv, cwd, force);
 	}
 
 	/** 外部原生会话/transcript 同步导致活跃会话 lastModel 变化时，同步当前模型与思考强度 */
-	private onAgyExternalModelChanged(conv: UniversalConversation): void {
-		onAgyExternalModelChanged(this as unknown as AgySessionAdapterHost, conv);
+	onAgyExternalModelChanged(conv: UniversalConversation): void {
+		onAgyExternalModelChanged(this, conv);
 	}
 
 	/** 根据会话消息明细全量重算 agy 会话累计 token 统计，修复重启或唤醒同步导致的增量漏计 */
-	private reconcileAgyStatsFromMessages(conv: UniversalConversation | null | undefined): boolean {
-		return reconcileAgyStatsFromMessages(this as unknown as AgyWakeupHost, conv);
+	reconcileAgyStatsFromMessages(conv: UniversalConversation | null | undefined): boolean {
+		return reconcileAgyStatsFromMessages(this, conv);
 	}
 	/** 应用原生 agy 外部旁观/后台唤醒推送的投影快照 */
-	private applyAgyNativeExternalSnapshot(cascadeId: string, snapshot: AgyProjectedSnapshot): void {
-		applyAgyNativeExternalSnapshot(this as unknown as AgyWakeupHost, cascadeId, snapshot);
+	applyAgyNativeExternalSnapshot(cascadeId: string, snapshot: AgyProjectedSnapshot): void {
+		applyAgyNativeExternalSnapshot(this, cascadeId, snapshot);
 	}
 	/** 监听 Antigravity 对话对应的 transcript.jsonl，在后台唤醒产出新步骤时自动推入聊天区 */
-	private watchAgyTranscript(
+	watchAgyTranscript(
 		conv: UniversalConversation | null | undefined,
 		cwd: string,
 		opts?: { forceTranscriptFallback?: boolean },
 	): void {
-		watchAgyTranscript(this as unknown as AgyWakeupHost, conv, cwd, opts);
+		watchAgyTranscript(this, conv, cwd, opts);
 	}
 
 	/** 同步原生引擎与外部旁观流推送的后台任务快照 */
 	syncAgyBackgroundTasks(convId: string, tasks: Parameters<typeof syncAgyBackgroundTasks>[2]): void {
-		syncAgyBackgroundTasks(this as unknown as AgySessionAdapterHost, convId, tasks);
+		syncAgyBackgroundTasks(this, convId, tasks);
 	}
 
 	/** 外部原生会话交互已在终端侧处理或旁观结束时同步消框 */
-	private onAgyExternalInteractionResolved(convId: string, requestId: string, kind: "approval" | "question"): void {
-		onAgyExternalInteractionResolved(this as unknown as AgySessionAdapterHost, convId, requestId, kind);
+	onAgyExternalInteractionResolved(convId: string, requestId: string, kind: "approval" | "question"): void {
+		onAgyExternalInteractionResolved(this, convId, requestId, kind);
 	}
 
 	dispose(): void {
@@ -7375,7 +6711,7 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 		this.stopAllAgyWatchers();
 		this.agyRollbackSyncSuppressed.clear();
 		this.stopAgyBgPoll();
-		this.clearTurnSteeringTimers(this.turn);
+		clearTurnSteeringTimers(this.turn);
 		for (const timer of this.deferredFollowUpTimers.values()) {
 			clearTimeout(timer);
 		}
@@ -7393,7 +6729,7 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 		// 避免发起端提前关闭页签导致其他端计划卡死不消
 		if (this.ownsConvStateStore) this.convStateStore.dispose();
 		for (const bgTurn of [...this.bgTurns.values()]) {
-			this.clearTurnSteeringTimers(bgTurn);
+			clearTurnSteeringTimers(bgTurn);
 			this.finalizeTurn(undefined, bgTurn, { aborted: true, stopReason: "aborted" });
 			try {
 				void bgTurn.driver.abort();
