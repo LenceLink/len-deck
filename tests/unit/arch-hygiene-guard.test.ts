@@ -27,6 +27,7 @@ const STRICT_NO_EMPTY_CATCH_FILES = [
 	"server/data-dir.ts",
 	"server/domains/session-core/index.ts",
 	"server/domains/session-core/snapshot-scheduler-host.ts",
+	"server/domains/session-core/snapshot-emitter.ts",
 	"server/domains/session-core/settings-preset-host.ts",
 	"server/domains/session-core/workspace-files-host.ts",
 ];

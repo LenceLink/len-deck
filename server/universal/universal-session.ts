@@ -2,6 +2,7 @@ import { defaultHiddenEngines } from "../../shared/hidden-engines.js";
 import { isUniversalMessagesLastTurnCompleted } from "../domains/restart-resume.js";
 import {
 	SettingsPresetHost,
+	SnapshotEmitter,
 	SnapshotSchedulerHost,
 	WorkspaceFilesHost,
 	installWorkspaceFilesMethods,
@@ -343,11 +344,12 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 	get agyOneShotTimers(): Set<string> {
 		return agyBgTaskState(this).oneShotTimers;
 	}
-	private emittedMessages: UiMessage[] | null = null;
-	private emittedRev = 0;
-	private emittedConvId: string | null = null;
+	private snapshotEmitterCache: SnapshotEmitter | null = null;
+	/** 快照增量状态机（session-core 域单源）；getter 惰性创建以兼容 `Object.create(原型)` 测试假体 */
+	private get snapshotEmitter(): SnapshotEmitter {
+		return (this.snapshotEmitterCache ??= new SnapshotEmitter());
+	}
 	private convMutationSeq = 0;
-	private emittedMutationSeq = 0;
 	/** switchConversation 并发序号保护：跨 await 后若已有更新的切换请求则放弃旧落地 */
 	private switchSeq = 0;
 
@@ -1452,7 +1454,6 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 
 	/** 真正产出一次快照（销毁拦截与定时器撤销由 SnapshotSchedulerHost 负责）。 */
 	private emitSnapshotNow(forceFull = false): void {
-		const baseRev = this.emittedRev;
 		const rev = ++this.rev;
 		this.version++;
 
@@ -1487,7 +1488,7 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 			rev,
 			streamingMessage: slice.streamingMessage,
 			isStreaming: slice.isStreaming,
-			...(conv.externalWorking ? { externalWorking: true } : {}),
+			externalWorking: Boolean(conv.externalWorking),
 			turnTiming: slice.turnTiming,
 			turnDiffs: slice.turnDiffs ?? [],
 			pendingQuestion: slice.pendingQuestion,
@@ -1514,44 +1515,27 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 			stats: slice.stats,
 		};
 
-		const prev = this.emittedMessages;
-		const incremental =
-			!forceFull &&
-			!peerLive &&
-			this.emittedMutationSeq === this.convMutationSeq &&
-			this.emittedConvId === conv.id &&
-			prev !== null &&
-			baseRev > 0 &&
-			prev.length <= curMessages.length &&
-			prev.every((m, i) => m === curMessages[i]);
-		this.emittedMutationSeq = this.convMutationSeq;
-		this.emittedConvId = conv.id;
-		this.emittedMessages = curMessages;
-		this.emittedRev = rev;
-		if (incremental && prev) {
-			this.send({
-				type: "snapshot_delta",
-				conversationId: conv.id,
-				rev,
-				baseRev,
-				appended: curMessages.slice(prev.length),
-				state: lightState,
-			});
-		} else {
-			const claudeModes = this.driver.permissionModeOptions?.();
-			this.send({
-				type: "snapshot",
-				state: { ...lightState, messages: curMessages },
-				engineChrome: buildEngineChromeSnapshot({
+		const frame = this.snapshotEmitter.buildFrame({
+			conversationId: conv.id,
+			rev,
+			messages: curMessages,
+			forceFull,
+			allowIncremental: !peerLive,
+			mutationSeq: this.convMutationSeq,
+			buildLightState: () => lightState,
+			buildEngineChrome: () => {
+				const claudeModes = this.driver.permissionModeOptions?.();
+				return buildEngineChromeSnapshot({
 					goalModeEnabled: false,
 					claudePermission:
 						claudeModes && claudeModes.length > 0
 							? { modes: claudeModes, current: this.driver.currentPermissionMode?.() ?? "" }
 							: null,
-				}),
-			});
-			this.emitQuestionQueue();
-		}
+				});
+			},
+		});
+		this.send(frame);
+		if (frame.type === "snapshot") this.emitQuestionQueue();
 		if (localStreaming && !this.notifyingPeers) {
 			this.notifyingPeers = true;
 			try {

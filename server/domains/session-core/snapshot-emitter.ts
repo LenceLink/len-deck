@@ -1,0 +1,97 @@
+/**
+ * 快照增量判定与发送状态机（session-core 域单源）。
+ *
+ * 背景：Pi / Universal / DSH 三套引擎此前各自手写 `snapshot` / `snapshot_delta` 的增量判定
+ * 与 `emittedMessages` / `emittedConvId` / `emittedRev` / `emittedMutationSeq` 状态更新，
+ * 导致 DSH 漏检会话切换且用 `emittedRev - 1` 错推 baseRev、Universal 漏发 externalWorking=false。
+ *
+ * 本域只依赖协议类型（`server/protocol.ts`），不 import 任何引擎实现或其它 domain：
+ * - `isAppendOnlyMessages`：纯判定 helper，每 viewer 独立状态（如 `subscribeConversation`）也可复用；
+ * - `SnapshotEmitter`：每个引擎会话持有一个实例，负责增量判定、状态推进与帧构造。
+ */
+import type { EngineChromeSnapshot, ServerMessage, UiMessage, UiState } from "../../protocol.js";
+
+/** 帧构造返回类型：仅可能是全量 `snapshot` 或增量 `snapshot_delta`。 */
+export type SnapshotFrame = Extract<ServerMessage, { type: "snapshot" | "snapshot_delta" }>;
+
+/**
+ * 判定新消息列表是否只是在旧列表末尾追加（逐项引用相等且长度不减）。
+ * `prev` 为 null 表示尚未发过任何帧，不能走增量。
+ */
+export function isAppendOnlyMessages(prev: readonly UiMessage[] | null, cur: readonly UiMessage[]): boolean {
+	return prev !== null && prev.length <= cur.length && prev.every((m, i) => m === cur[i]);
+}
+
+/** `SnapshotEmitter.buildFrame` 的入参（由各引擎按自身状态提供）。 */
+export interface SnapshotFrameOptions {
+	/** 当前帧所属会话 ID；与上一帧不一致时强制全量。 */
+	conversationId: string;
+	/** 当前帧的 rev（单调递增，由引擎生成）。 */
+	rev: number;
+	/** 当前帧的完整消息列表。 */
+	messages: UiMessage[];
+	/** 强制全量快照（如 attachSink / rollback / 外部显式刷新）。 */
+	forceFull?: boolean;
+	/** 是否允许走增量（默认 true；如 universal 对端流式时传 false）。 */
+	allowIncremental?: boolean;
+	/** 消息原地变更序号；与上一帧不一致时强制全量（缺省不参与判定）。 */
+	mutationSeq?: number;
+	/** 构造轻量状态（不含 messages；rev 由引擎闭包写入）；incremental 表示是否为增量帧。 */
+	buildLightState: (incremental: boolean) => Omit<UiState, "messages" | "rev"> & { rev: number };
+	/** 仅在全量帧时调用，构造随 snapshot 下发的引擎首屏元数据。 */
+	buildEngineChrome?: () => EngineChromeSnapshot | undefined;
+}
+
+/** 三引擎共享的快照增量状态机（每引擎会话持有一个实例）。 */
+export class SnapshotEmitter {
+	private emittedMessages: UiMessage[] | null = null;
+	private emittedConvId: string | null = null;
+	private emittedRev = 0;
+	private emittedMutationSeq = 0;
+
+	/**
+	 * 判定是否增量并推进内部状态，返回可直接发送的 `snapshot` / `snapshot_delta` 帧。
+	 * 无论最终走增量还是全量，都会把状态推进到本帧，保证下一帧的 baseRev 与会话 ID 正确。
+	 */
+	buildFrame(opts: SnapshotFrameOptions): SnapshotFrame {
+		const baseRev = this.emittedRev;
+		const prev = this.emittedMessages;
+		const seqMatch = opts.mutationSeq === undefined || this.emittedMutationSeq === opts.mutationSeq;
+		const incremental =
+			!opts.forceFull &&
+			opts.allowIncremental !== false &&
+			seqMatch &&
+			prev !== null &&
+			baseRev > 0 &&
+			this.emittedConvId === opts.conversationId &&
+			isAppendOnlyMessages(prev, opts.messages);
+		this.emittedMessages = opts.messages;
+		this.emittedConvId = opts.conversationId;
+		this.emittedRev = opts.rev;
+		if (opts.mutationSeq !== undefined) this.emittedMutationSeq = opts.mutationSeq;
+		if (incremental && prev !== null) {
+			return {
+				type: "snapshot_delta",
+				conversationId: opts.conversationId,
+				rev: opts.rev,
+				baseRev,
+				appended: opts.messages.slice(prev.length),
+				state: opts.buildLightState(true),
+			};
+		}
+		const engineChrome = opts.buildEngineChrome?.();
+		return {
+			type: "snapshot",
+			state: { ...opts.buildLightState(false), messages: opts.messages },
+			...(engineChrome ? { engineChrome } : {}),
+		};
+	}
+
+	/** 清空已发射状态（如 Pi rollback 后强制下一帧全量）。 */
+	reset(): void {
+		this.emittedMessages = null;
+		this.emittedConvId = null;
+		this.emittedRev = 0;
+		this.emittedMutationSeq = 0;
+	}
+}

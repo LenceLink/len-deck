@@ -8,6 +8,7 @@ import { resolveQuickAskConversation } from "../domains/quick-ask.js";
 import { isDefaultTitle, SNAPSHOT_INTERVAL_MS } from "../domains/session-common.js";
 import {
 	SettingsPresetHost,
+	SnapshotEmitter,
 	SnapshotSchedulerHost,
 	WorkspaceFilesHost,
 	installWorkspaceFilesMethods,
@@ -277,8 +278,11 @@ export class DshClientSession implements DispatchSession {
 	}
 	snapRev = 0;
 	version = 0;
-	private emittedMessages: UiMessage[] | null = null;
-	private emittedRev = 0;
+	private snapshotEmitterCache: SnapshotEmitter | null = null;
+	/** 快照增量状态机（session-core 域单源）；getter 惰性创建以兼容 `Object.create(原型)` 测试假体 */
+	private get snapshotEmitter(): SnapshotEmitter {
+		return (this.snapshotEmitterCache ??= new SnapshotEmitter());
+	}
 	disposed = false;
 	switchingWorkspace = false;
 	workspaceGeneration = 0;
@@ -1526,39 +1530,24 @@ export class DshClientSession implements DispatchSession {
 		// 测试假体（Object.create）不执行构造器，惰性调度器可能缺少完整依赖；未初始化时跳过快照，避免定时器回调抛异常
 		if (!this.sandboxes || !this.markerSvc || !this.turnDiffsBySession || !this.sessionDrafts || !conv.queue) return;
 		const cur = [...conv.messages];
-		const prev = this.emittedMessages ?? null;
 		const rev = ++this.snapRev;
-		const incremental =
-			!forceFull &&
-			prev !== null &&
-			this.emittedRev > 0 &&
-			prev.length <= cur.length &&
-			prev.every((m, i) => m === cur[i]);
-		this.emittedMessages = cur;
-		this.emittedRev = rev;
-		if (incremental && prev) {
-			this.emit({
-				type: "snapshot_delta",
+		this.emit(
+			this.snapshotEmitter.buildFrame({
 				conversationId: this.activeId,
 				rev,
-				baseRev: this.emittedRev - 1,
-				appended: cur.slice(prev.length),
-				state: this.buildLightState(rev),
-			});
-		} else {
-			const { settings, agentPresetsAvailable, agentPresets, agentPresetDefault, permissionOptions } = this;
-			this.emit({
-				type: "snapshot",
-				state: { ...this.buildLightState(rev), messages: cur },
-				engineChrome: buildDshEngineChrome({
-					settings,
-					agentPresetsAvailable,
-					agentPresets,
-					agentPresetDefault,
-					permissionOptions,
-				}),
-			});
-		}
+				messages: cur,
+				forceFull,
+				buildLightState: () => this.buildLightState(rev),
+				buildEngineChrome: () =>
+					buildDshEngineChrome({
+						settings: this.settings,
+						agentPresetsAvailable: this.agentPresetsAvailable,
+						agentPresets: this.agentPresets,
+						agentPresetDefault: this.agentPresetDefault,
+						permissionOptions: this.permissionOptions,
+					}),
+			}),
+		);
 	}
 
 	/** 为指定会话构造一份全量快照（供 Room 附着 / 权限切换时推送给观战端）。 */

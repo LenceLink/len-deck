@@ -12,6 +12,12 @@ export {
 	type SnapshotSchedulerHostOptions,
 } from "./snapshot-scheduler-host.js";
 export {
+	SnapshotEmitter,
+	isAppendOnlyMessages,
+	type SnapshotFrame,
+	type SnapshotFrameOptions,
+} from "./snapshot-emitter.js";
+export {
 	SettingsPresetHost,
 	type SettingsPresetHostDeps,
 	type SettingsPresetLike,

@@ -82,9 +82,11 @@ import {
 	SNAPSHOT_INTERVAL_MS,
 } from "./domains/session-common.js";
 import {
+	SnapshotEmitter,
 	SnapshotSchedulerHost,
 	WorkspaceFilesHost,
 	installWorkspaceFilesMethods,
+	isAppendOnlyMessages,
 	type WorkspaceFilesSessionApi,
 } from "./domains/session-core/index.js";
 import type {
@@ -3795,9 +3797,11 @@ export class ClientSession implements DispatchSession {
 	private sessionsTimer: ReturnType<typeof setTimeout> | null = null;
 	private version = 0;
 	private snapRev = 0;
-	private emittedMessages: UiMessage[] | null = null;
-	private emittedConvId: string | null = null;
-	private emittedRev = 0;
+	private snapshotEmitterCache: SnapshotEmitter | null = null;
+	/** 快照增量状态机（session-core 域单源）；getter 惰性创建以兼容 `Object.create(原型)` 测试假体 */
+	private get snapshotEmitter(): SnapshotEmitter {
+		return (this.snapshotEmitterCache ??= new SnapshotEmitter());
+	}
 	private disposed = false;
 	private piCheckCache: { at: number; configured: boolean } | null = null;
 
@@ -5269,10 +5273,7 @@ export class ClientSession implements DispatchSession {
 			const prior = previous;
 			previous = state;
 			const appendOnly =
-				prior &&
-				state.sessionId === prior.sessionId &&
-				state.messages.length >= prior.messages.length &&
-				prior.messages.every((message, index) => state.messages[index] === message);
+				prior && state.sessionId === prior.sessionId && isAppendOnlyMessages(prior.messages, state.messages);
 			if (appendOnly) {
 				const { messages, ...light } = state;
 				send({
@@ -7466,40 +7467,17 @@ export class ClientSession implements DispatchSession {
 		}
 		this.emitQuestionQueue();
 		const cur = this.currentMessages();
-		const prev = this.emittedMessages;
-		let incremental = !forceFull && prev !== null && this.emittedConvId === this.activeId && prev.length <= cur.length;
-		if (incremental && prev) {
-			for (let i = 0; i < prev.length; i++) {
-				if (prev[i] !== cur[i]) {
-					incremental = false;
-					break;
-				}
-			}
-		}
 		const rev = ++this.snapRev;
-		if (incremental && prev) {
-			const baseRev = this.emittedRev;
-			this.emittedMessages = cur;
-			this.emittedConvId = this.activeId;
-			this.emittedRev = rev;
-			this.emit({
-				type: "snapshot_delta",
+		this.emit(
+			this.snapshotEmitter.buildFrame({
 				conversationId: this.activeId,
 				rev,
-				baseRev,
-				appended: cur.slice(prev.length),
-				state: this.buildLightState(rev, false),
-			});
-		} else {
-			this.emittedMessages = cur;
-			this.emittedConvId = this.activeId;
-			this.emittedRev = rev;
-			this.emit({
-				type: "snapshot",
-				state: { ...this.buildLightState(rev, true), messages: cur },
-				engineChrome: buildPiEngineChrome(this.settingsSvc.current, PI_AGENT_PRESETS, PI_PERMISSION_OPTIONS),
-			});
-		}
+				messages: cur,
+				forceFull,
+				buildLightState: (incremental) => this.buildLightState(rev, !incremental),
+				buildEngineChrome: () => buildPiEngineChrome(this.settingsSvc.current, PI_AGENT_PRESETS, PI_PERMISSION_OPTIONS),
+			}),
+		);
 	}
 
 	resolveDialog(id: number, value: string | boolean | null): void {
@@ -16271,7 +16249,7 @@ export class ClientSession implements DispatchSession {
 						? "Rolled back to selected message; later compactions and content discarded, ready to continue."
 						: "Rolled back to selected message; subsequent content discarded, ready to continue.",
 			});
-			this.emittedMessages = null;
+			this.snapshotEmitter.reset();
 			agentLog.info("session_rollback", { convId: targetConv.id, messageId, workspaceRestored });
 			this.emitConversations();
 			this.flushSnapshot(true);
