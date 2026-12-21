@@ -73,6 +73,8 @@ export type UniversalTurn = {
 	userMessageId?: string;
 	turnDiffAnchorUserMessageId?: string;
 	userPreview?: string;
+	/** 本轮是否为新建会话的首轮对话（用于在首轮收尾后异步拉取原生自动标题） */
+	isFirstTurn?: boolean;
 	/** 本轮是否调用过 update_steps（用于回合结束时清理跨轮僵尸任务看板） */
 	planTouched?: boolean;
 	planVersionAtStart?: number;

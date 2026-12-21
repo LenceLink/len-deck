@@ -316,6 +316,7 @@ export async function runUniversalPrompt(
 	if (!isBgStart && turnThinking && host.thinkingLevel !== turnThinking) {
 		host.thinkingLevel = turnThinking;
 	}
+	const hasNoUserMessagesAtStart = !conv.messages.some((m) => m.role === "user");
 	const turn: UniversalTurn = {
 		conv,
 		cwd: effectiveCwd,
@@ -323,6 +324,7 @@ export async function runUniversalPrompt(
 		thinking: turnThinking,
 		driver: turnDriver,
 		driverSessionId: conv.driverSessionId ?? null,
+		isFirstTurn: hasNoUserMessagesAtStart,
 		contextWindow: host.resolveCurrentModelContextWindow(),
 		firstTokenAt: null,
 		segStartAt: null,

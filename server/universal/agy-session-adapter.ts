@@ -1,4 +1,5 @@
 import type { BaseAgentDriver } from "./driver-base.js";
+import { normalizePathKey } from "../client-state.js";
 import type { BgServer, PlanStep, PlanStepStatus, ServerMessage, UiQuestion } from "../protocol.js";
 import { applyTokenBillingDelta, matchesTurnReceipt } from "../domains/turn-normalizer.js";
 import { isBillionContextEnabled } from "../domains/billion-context-proxy.js";
@@ -68,6 +69,7 @@ export interface AgySessionAdapterHost {
 	agyRollbackSyncSuppressed: Set<string>;
 	stateStore?: {
 		getSettingsSnapshot(clientId: string): { agySteerOnSend?: boolean; agySteerDelaySec?: number } | undefined;
+		saveSessionTitle?(cwd: string, convId: string, title: string): void;
 	};
 	store: {
 		queueWrite(cwd: string, conv: UniversalConversation): void;
@@ -122,6 +124,7 @@ export interface AgySessionAdapterHost {
 	restoreConversationModel(conv: UniversalConversation, opts?: { silent?: boolean }): Promise<void>;
 	reconcileAgyStatsFromMessages(conv: UniversalConversation | null | undefined): boolean;
 	flushSnapshot(forceFull?: boolean): void;
+	refreshSessions?(): Promise<void> | void;
 	emitNotice(level: "info" | "warning" | "error", text: string, textEn: string): void;
 }
 
@@ -374,6 +377,63 @@ export function scheduleAgyTurnFinalizeRefresh(
 		}, retryDelays[attempt]);
 	};
 	scheduleRefresh(0);
+}
+
+/**
+ * 新建会话首轮收尾后异步拉取底层自动标题（首次为空时延迟 3s 补查一次）。
+ * 调度与落盘挂在会话层而非 driver 实例，不受后台轮次 turnDriver.dispose() 影响，
+ * 且固定按 turnCwd 写回原会话文件与标题索引，兼容跨会话与跨工作区切换。
+ */
+export function scheduleAgySessionTitleSync(
+	host: AgySessionAdapterHost,
+	params: {
+		conv: UniversalConversation;
+		turnCwd: string;
+		sessionId: string;
+		fetchTitle: (sessionId: string) => Promise<string | null>;
+	},
+): void {
+	const { conv, turnCwd, fetchTitle } = params;
+	const sessionId = params.sessionId.trim();
+	if (!sessionId || host.disposed || conv.titleManual || conv.isSubagent || !conv.id.startsWith("uconv-")) return;
+
+	const attempt = async (allowRetry: boolean): Promise<void> => {
+		if (host.disposed || conv.titleManual) return;
+		if (conv.driverSessionId && conv.driverSessionId !== sessionId) return;
+		let rawTitle: string | null = null;
+		try {
+			rawTitle = await fetchTitle(sessionId);
+		} catch (err) {
+			console.warn(`[universal] 拉取会话自动标题失败（conv=${conv.id}, sid=${sessionId}）:`, err);
+			return;
+		}
+		if (host.disposed || conv.titleManual) return;
+		if (conv.driverSessionId && conv.driverSessionId !== sessionId) return;
+		const title = typeof rawTitle === "string" ? rawTitle.trim() : "";
+		if (title) {
+			if (conv.title !== title) {
+				conv.title = title;
+				if (!conv.isEphemeral) {
+					host.store.queueWrite(turnCwd, conv);
+				}
+				host.stateStore?.saveSessionTitle?.(turnCwd, conv.id, title);
+				if (host.activeConvId === conv.id && normalizePathKey(turnCwd) === normalizePathKey(host.cwd)) {
+					host.flushSnapshot();
+				}
+				void host.refreshSessions?.();
+				host.notifyPeerViewers?.(turnCwd, conv.id, { conv, refreshSessions: true });
+			}
+			return;
+		}
+		if (allowRetry) {
+			const timer = setTimeout(() => {
+				void attempt(false);
+			}, 3000);
+			timer.unref?.();
+		}
+	};
+
+	void attempt(true);
 }
 
 /** 为原生 agy 驱动绑定单流外部状态与副作用监听（后台任务/计划/审批/提问/旁观兜底） */

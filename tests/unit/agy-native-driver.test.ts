@@ -3237,114 +3237,113 @@ describe("AgyNativeDriver", () => {
 		}
 	});
 
-	it("回合结束异步拉取 GetAllCascadeTrajectories.summary 回写会话标题（首次为空时 3s 补查），且后台任务名优先取 toolSummary", async () => {
-		vi.useFakeTimers();
+	it("fetchSessionTitle 无状态拉取 GetAllCascadeTrajectories.summary（dispose 后仍可用、失败打告警），且后台任务名优先取 toolSummary", async () => {
+		let emitUpdate: ((env: AgyStateUpdateEnvelope) => void) | null = null;
+		const unary = vi
+			.fn()
+			.mockResolvedValueOnce({
+				trajectorySummaries: {
+					"cas-title-1": { summary: "" },
+					"cas-title-other": { summary: "历史老会话标题" },
+				},
+			})
+			.mockResolvedValueOnce({
+				trajectorySummaries: {
+					"cas-title-1": { summary: "Server Universal 局部重构评估" },
+					"cas-title-other": { summary: "历史老会话标题" },
+				},
+			})
+			.mockRejectedValueOnce(new Error("rpc unavailable"));
+		const client = {
+			startCascade: vi.fn().mockResolvedValue("cas-title-1"),
+			streamAgentState: vi.fn(
+				(_cid: string, onUpdate: (env: AgyStateUpdateEnvelope) => void, opts?: { signal?: AbortSignal }) => {
+					emitUpdate = onUpdate;
+					return new Promise<void>((resolve) => {
+						opts?.signal?.addEventListener("abort", () => resolve(), { once: true });
+					});
+				},
+			),
+			sendCascadeUserMessage: vi.fn().mockResolvedValue(undefined),
+			getModelConfigData: vi.fn().mockResolvedValue({ clientModelConfigs: [] }),
+			unary,
+		} as unknown as AgyConnectClient;
+
+		const driver = new AgyNativeDriver("/tmp/proj", { client });
+		const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+		const bgUpdates: unknown[] = [];
+		const sink: AgentEventSink = {
+			onTextDelta: vi.fn(),
+			onThinkingDelta: vi.fn(),
+			onToolStart: vi.fn(),
+			onToolEnd: vi.fn(),
+			onBackgroundTasksUpdate: (tasks) => bgUpdates.push(tasks),
+			onTurnComplete: vi.fn(),
+			onError: vi.fn(),
+		};
+
 		try {
-			let emitUpdate: ((env: AgyStateUpdateEnvelope) => void) | null = null;
-			const unary = vi
-				.fn()
-				.mockResolvedValueOnce({
-					trajectorySummaries: {
-						"cas-title-1": { summary: "" },
-						"cas-title-other": { summary: "历史老会话标题" },
+			const turnPromise = driver.sendPrompt("你好", undefined, sink);
+			await vi.waitFor(() => {
+				expect(client.sendCascadeUserMessage).toHaveBeenCalledTimes(1);
+			});
+			emitUpdate!({
+				update: {
+					conversationId: "cas-title-1",
+					status: "CASCADE_RUN_STATUS_IDLE",
+					fullyIdle: true,
+					backgroundTasksUpdate: {
+						totalLength: 1,
+						indices: [0],
+						backgroundTasks: [
+							{
+								taskSnapshot: {
+									taskId: "cas-title-1/task-1",
+									toolSummary: "Commit and build server",
+									description: "set -e && git commit ... very long command line",
+								},
+								step: { status: "CORTEX_STEP_STATUS_RUNNING" },
+							},
+						],
 					},
-				})
-				.mockResolvedValueOnce({
-					trajectorySummaries: {
-						"cas-title-1": { summary: "Server Universal 局部重构评估" },
-						"cas-title-other": { summary: "历史老会话标题" },
-					},
-				});
-			const client = {
-				startCascade: vi.fn().mockResolvedValue("cas-title-1"),
-				streamAgentState: vi.fn(
-					(_cid: string, onUpdate: (env: AgyStateUpdateEnvelope) => void, opts?: { signal?: AbortSignal }) => {
-						emitUpdate = onUpdate;
-						return new Promise<void>((resolve) => {
-							opts?.signal?.addEventListener("abort", () => resolve(), { once: true });
-						});
-					},
-				),
-				sendCascadeUserMessage: vi.fn().mockResolvedValue(undefined),
-				getModelConfigData: vi.fn().mockResolvedValue({ clientModelConfigs: [] }),
-				unary,
-			} as unknown as AgyConnectClient;
-
-			const driver = new AgyNativeDriver("/tmp/proj", { client });
-			const titles: Array<{ sid: string; title: string }> = [];
-			driver.onSessionTitleUpdate((sid, title) => titles.push({ sid, title }));
-
-			const bgUpdates: unknown[] = [];
-			const sink: AgentEventSink = {
-				onTextDelta: vi.fn(),
-				onThinkingDelta: vi.fn(),
-				onToolStart: vi.fn(),
-				onToolEnd: vi.fn(),
-				onBackgroundTasksUpdate: (tasks) => bgUpdates.push(tasks),
-				onTurnComplete: vi.fn(),
-				onError: vi.fn(),
-			};
-
-			try {
-				const turnPromise = driver.sendPrompt("你好", undefined, sink);
-				await vi.waitFor(() => {
-					expect(client.sendCascadeUserMessage).toHaveBeenCalledTimes(1);
-				});
-				emitUpdate!({
-					update: {
-						conversationId: "cas-title-1",
-						status: "CASCADE_RUN_STATUS_IDLE",
-						fullyIdle: true,
-						backgroundTasksUpdate: {
+					mainTrajectoryUpdate: {
+						stepsUpdate: {
 							totalLength: 1,
 							indices: [0],
-							backgroundTasks: [
-								{
-									taskSnapshot: {
-										taskId: "cas-title-1/task-1",
-										toolSummary: "Commit and build server",
-										description: "set -e && git commit ... very long command line",
-									},
-									step: { status: "CORTEX_STEP_STATUS_RUNNING" },
-								},
-							],
-						},
-						mainTrajectoryUpdate: {
-							stepsUpdate: {
-								totalLength: 1,
-								indices: [0],
-								steps: [{ type: "CORTEX_STEP_TYPE_PLANNER_RESPONSE", plannerResponse: { response: "ok" } }],
-							},
+							steps: [{ type: "CORTEX_STEP_TYPE_PLANNER_RESPONSE", plannerResponse: { response: "ok" } }],
 						},
 					},
-				});
-				await turnPromise;
+				},
+			});
+			await turnPromise;
 
-				// 后台任务标题优先使用简短的 toolSummary，同时保留 description 作为命令展示
-				expect(bgUpdates).toEqual([
-					[
-						{
-							taskId: "cas-title-1/task-1",
-							name: "Commit and build server",
-							command: "set -e && git commit ... very long command line",
-						},
-					],
-				]);
-				// 新会话首次查询为空，3s 后自动补查仅回写当前新会话标题，不触碰其他老会话
-				await Promise.resolve();
-				expect(titles).toEqual([]);
-				await vi.advanceTimersByTimeAsync(3000);
-				await Promise.resolve();
-				expect(titles).toEqual([{ sid: "cas-title-1", title: "Server Universal 局部重构评估" }]);
-				// 打开老会话（attachExternalSession）不触发任何标题查询
-				const callsBeforeAttach = unary.mock.calls.length;
-				driver.attachExternalSession("cas-title-other");
-				expect(unary.mock.calls.length).toBe(callsBeforeAttach);
-			} finally {
-				driver.dispose();
-			}
+			// 后台任务标题优先使用简短的 toolSummary，同时保留 description 作为命令展示
+			expect(bgUpdates).toEqual([
+				[
+					{
+						taskId: "cas-title-1/task-1",
+						name: "Commit and build server",
+						command: "set -e && git commit ... very long command line",
+					},
+				],
+			]);
+			// driver 本身不再自动发标题 RPC，打开老会话（attachExternalSession）同样不触发查询
+			expect(unary).not.toHaveBeenCalled();
+			driver.attachExternalSession("cas-title-other");
+			expect(unary).not.toHaveBeenCalled();
+
+			// 即使 driver 已被 dispose（后台轮次收尾场景），无状态 fetchSessionTitle 仍可通过共享 client 查出标题
+			driver.dispose();
+			await expect(driver.fetchSessionTitle("cas-title-1")).resolves.toBeNull();
+			await expect(driver.fetchSessionTitle("cas-title-1")).resolves.toBe("Server Universal 局部重构评估");
+			// 查询失败时不静默吞错：打印带 cascadeId 与错误信息的告警日志并返回 null
+			await expect(driver.fetchSessionTitle("cas-title-1")).resolves.toBeNull();
+			expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining("cas-title-1"));
+			expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining("rpc unavailable"));
 		} finally {
-			vi.useRealTimers();
+			warnSpy.mockRestore();
+			driver.dispose();
 		}
 	});
 

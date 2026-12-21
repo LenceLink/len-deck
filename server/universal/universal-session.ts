@@ -106,6 +106,7 @@ import {
 	resolveEngineRuleEngineId,
 	retireSupersededAgyDriverSession,
 	refreshLiveRequestUsage,
+	scheduleAgySessionTitleSync,
 	scheduleAgyTurnFinalizeRefresh,
 	syncAgyTurnWatermark,
 	watchAgyTurnEnd,
@@ -1878,6 +1879,12 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 		bindAgyNativeDriverListeners(this as unknown as AgySessionAdapterHost, driver);
 	}
 
+	/** 切换当前活跃 driver 并统一绑定会话级监听，避免复用池化/缓存 driver 时漏绑导致事件串到旧会话 */
+	private setActiveDriver(nextDriver: BaseAgentDriver): void {
+		this.driver = nextDriver;
+		this.bindDriverListeners(nextDriver);
+	}
+
 	/** 接收底层引擎异步推送的会话标题，回写未手动改名的 uconv-* 会话 */
 	private handleDriverSessionTitleUpdate(driverSessionId: string, rawTitle: string): void {
 		if (this.disposed) return;
@@ -1970,8 +1977,7 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 					try {
 						void prevDriver.dispose();
 					} catch {}
-					this.driver = pooled;
-					this.bindDriverListeners(pooled);
+					this.setActiveDriver(pooled);
 					const conv = targetConv ?? this.activeConv;
 					restoreConversationPermissionMode(this.permModeCtx(pooled), conv);
 					const syncModel = targetModel || this.currentModel;
@@ -2021,7 +2027,7 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 					void prevDriver.dispose();
 				} catch {}
 			}
-			this.driver = reused;
+			this.setActiveDriver(reused);
 			const conv = targetConv ?? this.activeConv;
 			restoreConversationPermissionMode(this.permModeCtx(reused), conv);
 			const syncModel = targetModel || this.currentModel;
@@ -2404,6 +2410,22 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 				turnSid,
 				turnMaxStepRef,
 			);
+		}
+		// 新建会话首轮正常结束后异步拉取底层自动标题（挂在会话层，不受后台 turnDriver.dispose() 或跨工作区切换影响）
+		if (
+			turn.isFirstTurn &&
+			!opts?.aborted &&
+			!opts?.errorMessage &&
+			turnSid &&
+			typeof turnDriver.fetchSessionTitle === "function"
+		) {
+			const fetchTitle = turnDriver.fetchSessionTitle.bind(turnDriver);
+			scheduleAgySessionTitleSync(this as unknown as AgySessionAdapterHost, {
+				conv,
+				turnCwd: turn.cwd,
+				sessionId: turnSid,
+				fetchTitle,
+			});
 		}
 		if (
 			(convEngine === "codebuddy-acp" ||
