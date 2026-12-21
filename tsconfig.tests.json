@@ -20,6 +20,8 @@
 	},
 	"include": [
 		"tests/unit/**/*.ts",
+		"tests/browser/**/*.browser.test.tsx",
+		"vitest.browser.config.ts",
 		"tests/types/**/*.d.ts",
 		"server/**/*.ts",
 		"shared/**/*.ts",

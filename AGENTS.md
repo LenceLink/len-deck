@@ -66,7 +66,7 @@ pi 编码智能体（`@earendil-works/pi-coding-agent` SDK）的 Web 聊天界�
 
 | 主题 | 文档 | 常用入口 |
 | --- | --- | --- |
-| 开发工作流 / CI | [`development.md`](docs/development.md) | `npm run dev` · `typecheck` · `lint` · `npm test` · `test:smoke` · `ci:local` |
+| 开发工作流 / CI | [`development.md`](docs/development.md) | `npm run dev` · `typecheck` · `lint` · `npm test` · `test:browser` · `test:smoke` · `ci:local` |
 | 测试规范 | [`development.md`](docs/development.md) | 端口 ≥8900、data-dir `mkdtemp`、禁 `pkill -f`、走 `tests/lib/ensure-build.mjs` |
 | 发布 | [`release.md`](docs/release.md) | `npm run changelog:i18n` → commit → tag `vX.Y.Z`（自动出说明/桌面/扩展/手机 APK）→ `npm run release:npm` → `npm run release:check` |
 | 部署 | [`deployment.md`](docs/deployment.md) | `len-deck server install` · `docker compose up -d` |
