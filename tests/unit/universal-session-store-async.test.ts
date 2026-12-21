@@ -6,6 +6,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { normalizePathKey } from "../../server/client-state.js";
 import type { ServerMessage } from "../../server/protocol.js";
 import { UniversalSessionStore, resetUniversalStoreCacheForTests } from "../../server/universal/session-store.js";
+import { UniversalSession } from "../../server/universal/universal-session.js";
+import { MockAgentDriver } from "../../server/universal/drivers/mock-driver.js";
 import { refreshSessions, type UniversalSessionListHost } from "../../server/universal/universal-session-list.js";
 import type { UniversalConversation } from "../../server/universal/universal-types.js";
 
@@ -390,5 +392,165 @@ describe("UniversalSessionStore 异步只读热路径", () => {
 		await slowRefresh;
 		expect(sent.length).toBe(sentCountAfterFast);
 		expect(host.conversations.get("uconv-seq")?.title).toBe("磁盘新标题");
+	});
+
+	it("renameConversation / pinConversation 改走异步读取且缺失会话与写失败边界可控", async () => {
+		const dataDir = await createTempDir();
+		const cwd = "/tmp/universal-store-rename-async";
+		const store = new UniversalSessionStore(dataDir, "claude");
+		const conv = makeConv({ id: "uconv-rename-store", title: "原标题", engine: "claude" });
+		await store.saveConversation(cwd, conv);
+		await store.flush();
+
+		const syncLoad = vi.spyOn(store, "loadConversation");
+		const asyncLoad = vi.spyOn(store, "loadConversationAsync");
+		await store.renameConversation(cwd, "uconv-rename-store", "新标题");
+		expect(syncLoad).not.toHaveBeenCalled();
+		expect(asyncLoad).toHaveBeenCalled();
+		expect((await store.loadConversationAsync(cwd, "uconv-rename-store"))?.title).toBe("新标题");
+
+		await store.pinConversation(cwd, "uconv-rename-store", true);
+		expect(syncLoad).not.toHaveBeenCalled();
+		expect((await store.loadConversationAsync(cwd, "uconv-rename-store"))?.pinned).toBe(true);
+
+		// 缺失文件边界：不抛错且不写回任何文件
+		await expect(store.renameConversation(cwd, "uconv-missing", "x")).resolves.toBeUndefined();
+		await expect(store.pinConversation(cwd, "uconv-missing", true)).resolves.toBeUndefined();
+
+		// 写失败边界：错误必须向上抛出，不得吞掉
+		const saveSpy = vi.spyOn(store, "saveConversation").mockRejectedValueOnce(new Error("write failed"));
+		await expect(store.renameConversation(cwd, "uconv-rename-store", "失败标题")).rejects.toThrow("write failed");
+		saveSpy.mockRestore();
+	});
+});
+
+describe("UniversalSession 异步入口读写路径", () => {
+	it("switchConversation / searchSessions / forkSession / renameSession / deleteSession 优先走异步 store 并保持失败边界", async () => {
+		const root = await createTempDir();
+		const dataDir = join(root, "data");
+		const agentDir = join(root, "agent");
+		const cwd = join(root, "ws");
+		const otherCwd = join(root, "other");
+		await mkdir(cwd, { recursive: true });
+		await mkdir(otherCwd, { recursive: true });
+
+		const store = new UniversalSessionStore(dataDir, "claude");
+		const now = Date.now();
+		await store.saveConversation(
+			cwd,
+			makeConv({ id: "uconv-switch", title: "磁盘标题", engine: "claude", updatedAt: now + 10 }),
+		);
+		await store.saveConversation(
+			cwd,
+			makeConv({ id: "uconv-search", title: "可搜索会话", engine: "claude", updatedAt: now + 5 }),
+		);
+		await store.saveConversation(
+			otherCwd,
+			makeConv({ id: "uconv-other", title: "外部会话", engine: "claude", updatedAt: now + 7 }),
+		);
+		await store.flush();
+
+		const sent: ServerMessage[] = [];
+		const session = new UniversalSession({
+			clientId: "async-entry-test",
+			cwd,
+			dataDir,
+			agentDir,
+			engine: "claude",
+			send: (m) => sent.push(m),
+			store,
+			driver: new MockAgentDriver(cwd),
+		});
+		try {
+			const syncLoad = vi.spyOn(store, "loadConversation");
+			const syncList = vi.spyOn(store, "listConversations");
+			const syncSummary = vi.spyOn(store, "listConversationSummaries");
+			const asyncLoad = vi.spyOn(store, "loadConversationAsync");
+			const asyncList = vi.spyOn(store, "listConversationsAsync");
+			const asyncSummary = vi.spyOn(store, "listConversationSummariesAsync");
+			// 构造器会同步预热当前目录；这里只统计进入异步入口后的调用
+			syncLoad.mockClear();
+			syncList.mockClear();
+			syncSummary.mockClear();
+
+			await session.switchConversation("uconv-switch");
+			expect(session.activeConvId).toBe("uconv-switch");
+			const snapshotAfterSwitch = [...sent]
+				.reverse()
+				.find((m): m is Extract<ServerMessage, { type: "snapshot" }> => m.type === "snapshot");
+			expect(snapshotAfterSwitch?.state.conversationId).toBe("uconv-switch");
+			expect((await store.loadConversationAsync(cwd, "uconv-switch"))?.title).toBe("磁盘标题");
+			expect(asyncLoad).toHaveBeenCalled();
+			expect(syncLoad).not.toHaveBeenCalled();
+
+			// 缺失会话边界：保持当前对话并发出告警，不抛错
+			await session.switchConversation("uconv-missing");
+			expect(session.activeConvId).toBe("uconv-switch");
+			expect(syncLoad).not.toHaveBeenCalled();
+			expect(sent.some((m) => m.type === "notice" && m.level === "warning")).toBe(true);
+
+			// 读取失败边界：异步 I/O 错误不得被吞掉
+			asyncLoad.mockRejectedValueOnce(new Error("read failed"));
+			await expect(session.switchConversation("uconv-switch")).rejects.toThrow("read failed");
+
+			// 搜索走 listConversationsAsync
+			sent.length = 0;
+			await session.searchSessions("可搜索", 101);
+			expect(asyncList).toHaveBeenCalled();
+			expect(syncList).not.toHaveBeenCalled();
+			const searchMsg = sent.find(
+				(m): m is Extract<ServerMessage, { type: "session_search_results" }> => m.type === "session_search_results",
+			);
+			expect(searchMsg?.ok).toBe(true);
+			expect(searchMsg?.results.some((r) => r.sessionId === "uconv-search")).toBe(true);
+
+			// 构造后新落盘的会话不在内存中：forkSession / renameSession 必须走异步读取
+			await store.saveConversation(
+				cwd,
+				makeConv({ id: "uconv-late", title: "后建会话", engine: "claude", updatedAt: now + 20 }),
+			);
+			await store.saveConversation(
+				cwd,
+				makeConv({ id: "uconv-rename", title: "待改名", engine: "claude", updatedAt: now + 21 }),
+			);
+			await store.flush();
+
+			await session.forkSession("uconv-late-m1", "at", "uconv-late");
+			await store.flush();
+			const forked = await store.loadConversationAsync(cwd, session.activeConvId);
+			expect(forked?.parentSessionPath).toBe("uconv-late");
+			expect(forked?.title).toBe("后建会话 (分支)");
+			expect(forked?.messages).toHaveLength(1);
+
+			await session.renameSession("uconv-rename", "异步改名");
+			expect((await store.loadConversationAsync(cwd, "uconv-rename"))?.title).toBe("异步改名");
+			expect(syncLoad).not.toHaveBeenCalled();
+
+			// renameSession 的写入失败必须向上抛出
+			const renameSpy = vi.spyOn(store, "renameConversation").mockRejectedValueOnce(new Error("disk full"));
+			await expect(session.renameSession("uconv-rename", "失败标题")).rejects.toThrow("disk full");
+			renameSpy.mockRestore();
+
+			// 跨目录删除后推送会话列表走 sessionConversationsAsync（摘要读走异步）
+			sent.length = 0;
+			await session.deleteSession("uconv-other", otherCwd);
+			expect(asyncSummary).toHaveBeenCalled();
+			expect(syncSummary).not.toHaveBeenCalled();
+			expect(await store.loadConversationAsync(otherCwd, "uconv-other")).toBeNull();
+			expect(
+				sent.some(
+					(m) => m.type === "sessions" && m.cwd === otherCwd && m.sessions.every((s) => s.sessionId !== "uconv-other"),
+				),
+			).toBe(true);
+
+			// 无目录提示且磁盘缺失的会话：不触发删除、发告警
+			const deleteSpy = vi.spyOn(store, "deleteConversation");
+			sent.length = 0;
+			await session.deleteSession("uconv-nowhere");
+			expect(deleteSpy).not.toHaveBeenCalled();
+			expect(sent.some((m) => m.type === "notice" && m.level === "warning")).toBe(true);
+		} finally {
+			session.dispose();
+		}
 	});
 });

@@ -156,6 +156,7 @@ import {
 	resolveSessionDisplayName,
 	sendSessionList,
 	sessionConversations,
+	sessionConversationsAsync,
 	sessionListState,
 	setSessionListLimit,
 	syncExternalConversation,
@@ -3885,19 +3886,34 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 		let conv = this.conversations.get(id);
 		if (!(this.turnConvId === id && this.isStreaming)) {
 			// 单会话切换直接按 id 加载，不再先全目录扫 listConversations；原生 agy-* 会在下方 syncAgyWakeupForConv 精准同步
-			const fresh = this.store.loadConversation(this.cwd, id);
-			if (fresh && (!conv || fresh.updatedAt > conv.updatedAt)) {
+			const fresh = await this.store.loadConversationAsync(this.cwd, id);
+			// 跨 await 后重新读取内存态：若期间已进入流式或内存已有更新快照，不用磁盘旧副本覆盖
+			const latestConv = this.conversations.get(id) ?? conv;
+			if (
+				!(this.turnConvId === id && this.isStreaming) &&
+				fresh &&
+				(!latestConv || fresh.updatedAt > latestConv.updatedAt)
+			) {
 				// 从磁盘重载会话时，保留内存中已有但尚未过期的 turnTiming（防止刷丢完成时间/速率）
-				if (conv?.turnTiming && !fresh.turnTiming && fresh.messages.length === conv.messages.length) {
-					fresh.turnTiming = conv.turnTiming;
+				if (latestConv?.turnTiming && !fresh.turnTiming && fresh.messages.length === latestConv.messages.length) {
+					fresh.turnTiming = latestConv.turnTiming;
 				}
 				conv = fresh;
 				this.conversations.set(conv.id, conv);
+			} else if (latestConv) {
+				conv = latestConv;
 			}
 		}
 		if (!conv) {
-			conv = this.store.loadConversation(this.cwd, id) ?? undefined;
-			if (conv) this.conversations.set(conv.id, conv);
+			const loaded = await this.store.loadConversationAsync(this.cwd, id);
+			const latestConv = this.conversations.get(id);
+			if (latestConv) {
+				// 跨 await 后若内存已装入该会话，优先保留内存最新版本
+				conv = latestConv;
+			} else if (loaded) {
+				conv = loaded;
+				this.conversations.set(conv.id, conv);
+			}
 		}
 		if (!conv && typeof this.stateStore?.getRecentProjects === "function") {
 			const projects = await this.stateStore.getRecentProjects(this.clientId);
@@ -3909,7 +3925,7 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 			}
 			// 第一遍：O(1) 按文件直接探测目标会话，避免把无关项目全目录 listConversations 扫一遍
 			for (const p of candidateProjects) {
-				const found = this.store.loadConversation(p, id);
+				const found = await this.store.loadConversationAsync(p, id);
 				if (found) {
 					await this.setCwd(p, { targetConv: found, deferSnapshot: true });
 					conv = this.conversations.get(id) ?? found;
@@ -3929,8 +3945,8 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 			// 兜底：若目标会话尚未从外部 CLI 落盘到磁盘，再回退逐项目触发列表同步
 			if (!conv) {
 				for (const p of candidateProjects) {
-					this.store.listConversationSummaries(p);
-					const found = this.store.loadConversation(p, id);
+					await this.store.listConversationSummariesAsync(p);
+					const found = await this.store.loadConversationAsync(p, id);
 					if (found) {
 						await this.setCwd(p, { targetConv: found, deferSnapshot: true });
 						conv = this.conversations.get(id) ?? found;
@@ -4079,7 +4095,7 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 		}
 
 		const fresh = targetConvId
-			? this.store.loadConversation(resolvedCwd, targetConvId, { allowSiblingEngines: true })
+			? await this.store.loadConversationAsync(resolvedCwd, targetConvId, { allowSiblingEngines: true })
 			: null;
 		if (fresh && fresh.engine !== this.engine && !fresh.isEphemeral) {
 			fresh.engine = this.engine;
@@ -4261,7 +4277,7 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 			return;
 		}
 		const saveCwd = (await this.resolveConversationCwd(id)) ?? this.cwd;
-		this.store.renameConversation(saveCwd, id, trimmed);
+		await this.store.renameConversation(saveCwd, id, trimmed);
 		if (this.stateStore) {
 			this.stateStore.saveSessionTitle(saveCwd, id, trimmed);
 		}
@@ -4272,14 +4288,14 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 	/** 查找指定会话 ID 所属的工作目录（优先前端提示目录与当前 cwd，其次遍历最近项目及 agy 全局工作区索引） */
 	private async resolveConversationCwd(id: string, cwdHint?: string): Promise<string | null> {
 		const trimmedHint = cwdHint?.trim();
-		if (trimmedHint && this.store.loadConversation(trimmedHint, id)) {
+		if (trimmedHint && (await this.store.loadConversationAsync(trimmedHint, id))) {
 			return trimmedHint;
 		}
-		if (this.store.loadConversation(this.cwd, id)) return this.cwd;
+		if (await this.store.loadConversationAsync(this.cwd, id)) return this.cwd;
 		if (typeof this.stateStore?.getRecentProjects === "function") {
 			const projects = await this.stateStore.getRecentProjects(this.clientId);
 			for (const p of projects) {
-				if (p?.path && this.store.loadConversation(p.path, id)) {
+				if (p?.path && (await this.store.loadConversationAsync(p.path, id))) {
 					return p.path;
 				}
 			}
@@ -4317,7 +4333,10 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 		} else {
 			void this.refreshSessions();
 			if (normalizePathKey(targetCwd) !== normalizePathKey(this.cwd)) {
-				this.sendSessionList(targetCwd, this.sessionConversations(targetCwd).list);
+				this.sendSessionList(
+					targetCwd,
+					(await sessionConversationsAsync(this as unknown as UniversalSessionListHost, targetCwd)).list,
+				);
 			}
 			this.flushSnapshot();
 		}
@@ -4532,8 +4551,12 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 
 	async rollbackSession(messageId: string, conversationId?: string, _restoreWorkspace?: boolean): Promise<void> {
 		let targetConv = conversationId
-			? (this.conversations.get(conversationId) ?? this.store.loadConversation(this.cwd, conversationId) ?? undefined)
+			? (this.conversations.get(conversationId) ??
+				(await this.store.loadConversationAsync(this.cwd, conversationId)) ??
+				undefined)
 			: undefined;
+		// 跨 await 后若内存已装入该会话，优先使用内存最新版本
+		if (conversationId) targetConv = this.conversations.get(conversationId) ?? targetConv;
 		if (!targetConv) {
 			targetConv = this.activeConv;
 		}
@@ -4617,8 +4640,11 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 
 	async forkSession(messageId: string, position: "before" | "at" = "before", targetConvId?: string): Promise<void> {
 		let targetConv = targetConvId
-			? (this.conversations.get(targetConvId) ?? this.store.loadConversation(this.cwd, targetConvId) ?? undefined)
+			? (this.conversations.get(targetConvId) ??
+				(await this.store.loadConversationAsync(this.cwd, targetConvId)) ??
+				undefined)
 			: undefined;
+		if (targetConvId) targetConv = this.conversations.get(targetConvId) ?? targetConv;
 		if (!targetConv) {
 			targetConv = this.activeConv;
 		}
@@ -4928,7 +4954,10 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 				if (fallback) this.setActiveConvId(fallback.id);
 			}
 			// 清理完立刻推送最新 conversations + snapshot，避免刷新后前端按 conversations 把已移除项目补位回左栏
-			this.sendSessionList(this.cwd, this.sessionConversations(this.cwd).list);
+			this.sendSessionList(
+				this.cwd,
+				(await sessionConversationsAsync(this as unknown as UniversalSessionListHost, this.cwd)).list,
+			);
 			this.flushSnapshot(true);
 		}
 		// 若删除的正是当前工作区，需先切换到其他剩余项目（或用户主目录），否则前端收到 projects 后会因 state.cwd 仍指向被删目录而立即回填
@@ -4955,8 +4984,9 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 			return;
 		}
 		try {
+			const diskConvs = await this.store.listConversationsAsync(this.cwd);
+			// 跨 await 后取内存态快照，避免把等待期间已删除的会话再合并回搜索结果
 			const memoryConvs = Array.from(this.conversations.values());
-			const diskConvs = this.store.listConversations(this.cwd);
 			const convMap = new Map<string, UniversalConversation>();
 			for (const c of diskConvs) {
 				convMap.set(c.id, c);
@@ -5449,7 +5479,7 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 				this.conversations.set(initialConv.id, initialConv);
 				this.unpersistedConvIds.add(initialConv.id);
 			} else {
-				const existing = this.store.listConversations(this.cwd);
+				const existing = await this.store.listConversationsAsync(this.cwd);
 				if (existing.length > 0) {
 					for (const conv of existing) {
 						this.conversations.set(conv.id, conv);

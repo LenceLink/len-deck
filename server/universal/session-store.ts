@@ -1364,7 +1364,8 @@ export class UniversalSessionStore {
 	async renameConversation(cwd: string, convId: string, title: string): Promise<void> {
 		// 先等排队写入落盘，否则「读旧快照 + 改标题」会把带消息的新版本盖回去。
 		await this.flushWrites(this.convPath(cwd, convId));
-		const conv = this.loadConversation(cwd, convId);
+		// 异步入口内改走异步读取，避免阻塞事件循环；flushWrites 已保证读到已落盘的最新快照
+		const conv = await this.loadConversationAsync(cwd, convId);
 		if (conv) {
 			conv.title = title;
 			conv.titleManual = true;
@@ -1375,7 +1376,8 @@ export class UniversalSessionStore {
 
 	async pinConversation(cwd: string, convId: string, pinned: boolean): Promise<void> {
 		await this.flushWrites(this.convPath(cwd, convId));
-		const conv = this.loadConversation(cwd, convId);
+		// 异步入口内改走异步读取，避免阻塞事件循环；flushWrites 已保证读到已落盘的最新快照
+		const conv = await this.loadConversationAsync(cwd, convId);
 		if (conv) {
 			conv.pinned = pinned;
 			conv.updatedAt = Date.now();
