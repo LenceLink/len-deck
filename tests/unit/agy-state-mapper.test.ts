@@ -707,4 +707,89 @@ describe("AgyCascadeProjection", () => {
 		});
 		expect(failDeltas).toMatchObject([{ type: "external_user_message", stepIndex: 4, text: "已失败" }]);
 	});
+
+	it("外部旁观与快照工作态：IDLE 但存在非 daemon 活跃后台任务且未 fullyIdle 时 isWorking 为 true", () => {
+		const p = new AgyCascadeProjection("conv-bg-working");
+
+		// 1) 主循环进入 IDLE 等待非 daemon 后台任务唤醒（fullyIdle=false）：isWorking 必须为 true
+		p.applyEnvelope({
+			update: {
+				status: "CASCADE_RUN_STATUS_IDLE",
+				fullyIdle: false,
+				backgroundTasksUpdate: {
+					indices: [0],
+					totalLength: 1,
+					backgroundTasks: [
+						{
+							taskSnapshot: {
+								taskId: "conv-bg-working/task-1",
+								description: "Install isolated Node 22",
+								isDaemon: false,
+							},
+						},
+					],
+				},
+			},
+		});
+		expect(p.isRunning()).toBe(false);
+		expect(p.hasActiveForegroundBackgroundTasks()).toBe(true);
+		expect(p.isWorking()).toBe(true);
+		expect(p.buildSnapshot().isWorking).toBe(true);
+
+		// 2) 仅剩 daemon 后台任务：isWorking 回落为 false
+		p.applyEnvelope({
+			update: {
+				status: "CASCADE_RUN_STATUS_IDLE",
+				fullyIdle: false,
+				backgroundTasksUpdate: {
+					indices: [0],
+					totalLength: 1,
+					backgroundTasks: [
+						{
+							taskSnapshot: {
+								taskId: "conv-bg-working/daemon-1",
+								description: "dev server",
+								isDaemon: true,
+							},
+						},
+					],
+				},
+			},
+		});
+		expect(p.hasActiveForegroundBackgroundTasks()).toBe(false);
+		expect(p.isWorking()).toBe(false);
+		expect(p.buildSnapshot().isWorking).toBe(false);
+
+		// 3) 即使仍有非 daemon 后台任务，若收到 fullyIdle=true 或 CANCELED 则不再视为工作中
+		p.applyEnvelope({
+			update: {
+				status: "CASCADE_RUN_STATUS_IDLE",
+				fullyIdle: true,
+				backgroundTasksUpdate: {
+					indices: [0],
+					totalLength: 1,
+					backgroundTasks: [
+						{
+							taskSnapshot: {
+								taskId: "conv-bg-working/task-2",
+								description: "still listed",
+								isDaemon: false,
+							},
+						},
+					],
+				},
+			},
+		});
+		expect(p.isWorking()).toBe(false);
+		expect(p.buildSnapshot().isWorking).toBe(false);
+
+		p.applyEnvelope({
+			update: {
+				status: "CASCADE_RUN_STATUS_CANCELED",
+				fullyIdle: false,
+			},
+		});
+		expect(p.isWorking()).toBe(false);
+		expect(p.buildSnapshot().isWorking).toBe(false);
+	});
 });

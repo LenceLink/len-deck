@@ -1063,7 +1063,7 @@ export class AgyNativeDriver extends BaseAgentDriver {
 			this.clearPendingInteractionsForSession(cascadeId, true);
 			if (this.externalStateListener) {
 				const projection = this.projections.get(cascadeId);
-				if (projection && projection.isRunning()) {
+				if (projection && projection.isWorking()) {
 					projection.status = "CASCADE_RUN_STATUS_IDLE";
 					projection.fullyIdle = true;
 					const snapshot = projection.buildSnapshot({
@@ -1144,7 +1144,7 @@ export class AgyNativeDriver extends BaseAgentDriver {
 			const listener = this.externalStateListener;
 			if (!listener || this.disposed || this.activeTurn?.cascadeId === entry.cascadeId) return;
 			const projection = this.projections.get(entry.cascadeId);
-			if (!projection || (projection.getMaxStepIndex() < 0 && !projection.isRunning())) return;
+			if (!projection || (projection.getMaxStepIndex() < 0 && !projection.isWorking())) return;
 			const snapshot = projection.buildSnapshot({
 				resolveModelId: (rawId) => this.resolveDisplayModelId({ model: rawId }),
 			});
@@ -1276,7 +1276,7 @@ export class AgyNativeDriver extends BaseAgentDriver {
 				});
 			}
 			if (this.externalStateListener) {
-				const isIdle = !projection.isRunning() && (this.isTerminalRunStatus(projection.status) || projection.fullyIdle);
+				const isIdle = !projection.isWorking() && (this.isTerminalRunStatus(projection.status) || projection.fullyIdle);
 				this.scheduleExternalSnapshot(entry, isIdle);
 			}
 			return;
@@ -1468,10 +1468,7 @@ export class AgyNativeDriver extends BaseAgentDriver {
 		// 与 agy-acp 对齐：当存在非 daemon 后台任务且未 fullyIdle 时，正常 IDLE 仅表示等待后台唤醒，
 		// 保持活跃回合与前端停止按钮，直到后台任务结束并完成收尾回复（或异常/取消/手动中止）再结束回合。
 		const isErrorOrCancelStatus = /CANCEL|FAIL|ERROR/.test(projection.status.toUpperCase());
-		const hasActiveForegroundBgTasks =
-			!isErrorOrCancelStatus &&
-			projection.fullyIdle !== true &&
-			projection.getActiveBackgroundTasks().some((t) => t.isDaemon !== true);
+		const hasActiveForegroundBgTasks = projection.hasActiveForegroundBackgroundTasks();
 		if (hasActiveForegroundBgTasks) {
 			turn.sawForegroundBgTask = true;
 			if (turn.bgWakeupGraceTimer) {

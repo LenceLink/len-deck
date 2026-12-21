@@ -3423,6 +3423,23 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 				this.flushSnapshot(true);
 				return;
 			}
+			// 外部原生 agy 正在运行（旁观态）时允许从本端直接中止远端活跃调用
+			const activeConv = this.conversations.get(this.activeConvId);
+			if (activeConv?.externalWorking) {
+				const targetSid = activeConv.driverSessionId;
+				if (
+					targetSid &&
+					this.driver.getSessionId?.() !== targetSid &&
+					typeof this.driver.resumeSession === "function"
+				) {
+					await this.driver.resumeSession(targetSid).catch(() => {});
+				}
+				await this.driver.abort();
+				activeConv.externalWorking = undefined;
+				this.emitNotice("info", "已停止生成", "Generation stopped");
+				this.flushSnapshot(true);
+				return;
+			}
 			if (!this.isStreaming || this.turnConvId !== this.activeConvId) return;
 		}
 		this.abortPromise = Promise.resolve().then(async () => {

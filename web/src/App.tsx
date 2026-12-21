@@ -1538,7 +1538,7 @@ export function App() {
 														composerLeading={uiSlots["composer.leading"]}
 														composerActions={uiSlots["composer.actions"]}
 														onUiAction={onUiAction}
-														streaming={chat.state?.isStreaming ?? false}
+														streaming={Boolean(chat.state?.isStreaming || chat.state?.externalWorking)}
 														onAbort={handleAbort}
 														planMode={chat.state?.planMode ?? false}
 														hasMessages={hasMessages}

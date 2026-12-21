@@ -671,6 +671,21 @@ export class AgyCascadeProjection {
 		return isAgyStatusRunning(this.status);
 	}
 
+	/**
+	 * 是否存在非 daemon 活跃后台任务且尚未进入终态（fullyIdle / 异常 / 取消）。
+	 * 此时上游状态常回落到 IDLE 等待后台唤醒，主动流与外部旁观均须保持运行态。
+	 */
+	hasActiveForegroundBackgroundTasks(): boolean {
+		if (/CANCEL|FAIL|ERROR/.test(this.status.toUpperCase())) return false;
+		if (this.fullyIdle === true) return false;
+		return this.getActiveBackgroundTasks().some((t) => t.isDaemon !== true);
+	}
+
+	/** 对外统一工作态：主循环运行中，或存在非 daemon 活跃后台任务等待唤醒 */
+	isWorking(): boolean {
+		return this.isRunning() || this.hasActiveForegroundBackgroundTasks();
+	}
+
 	/** 汇总指定水位之后本轮逐 step 真实 token 用量（供流式实时统计，替代回合后读 transcript 补刷） */
 	getTurnLiveUsage(afterStepIndex: number): AgyTurnLiveUsage | null {
 		const indexSet = new Set<number>();
@@ -1310,7 +1325,7 @@ export class AgyCascadeProjection {
 		return {
 			conversationId: this.conversationId,
 			status: this.status,
-			isWorking: this.isRunning(),
+			isWorking: this.isWorking(),
 			fullyIdle: this.fullyIdle,
 			hasCompleteBaseline: this.steps.size === 0 || this.steps.has(0),
 			maxStepIndex: this.getMaxStepIndex(),
