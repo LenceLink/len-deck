@@ -3,7 +3,7 @@
  * 把面向调用方的 `EngineService` 契约按客户端引擎路由到对应引擎实例。
  * 契约只从 `server/engine-service.ts` 取，运行时由入口注入的 `EngineRuntime` 提供。
  */
-import { AgentService } from "./agent-service-daemon.js";
+import type { AgentService } from "./agent-service-daemon.js";
 import type { EngineService } from "./engine-service.js";
 import type { EngineRuntime } from "./engine-runtime.js";
 import type { ServerMessage } from "./protocol.js";
@@ -273,7 +273,9 @@ export function createEngineFacade(runtime: EngineRuntime): EngineService {
 		 */
 		async dismissConversation(clientId, msg) {
 			const engine = ensureEngine(resolveClientEngine(clientId));
-			if (engine instanceof AgentService) return engine.dismissConversation(clientId, msg);
+			// 契约中的可选 `dismissConversation(clientId, msg)` 仅 pi 引擎实现（跨客户端 daemon 路由），
+			// 其他引擎的 `dismissConversation` 属于会话级本端语义，不走这里。
+			if (typeof engine.dismissConversation === "function") return engine.dismissConversation(clientId, msg);
 			const cs = engine.get(clientId);
 			if (!cs?.dismissConversation) return false;
 			await cs.dismissConversation(msg.id, msg.withFinishedSubagents, msg.force);

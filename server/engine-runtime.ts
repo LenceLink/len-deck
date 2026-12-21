@@ -5,14 +5,17 @@
  * 装配入口在 index.ts 创建运行时并把宿主依赖注入进来；本模块不反向依赖入口，
  * 引擎契约只从 `server/engine-service.ts` 取。
  */
-import { existsSync } from "node:fs";
-import { defaultHiddenEngines } from "../shared/hidden-engines.js";
+import { existsSync, readFileSync } from "node:fs";
+import { createRequire, registerHooks } from "node:module";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { defaultHiddenEngines } from "../shared/hidden-engines.js";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
-import { AgentService } from "./agent-service-daemon.js";
+import type { AgentService } from "./agent-service-daemon.js";
 import type { ClientStateStore } from "./client-state.js";
-import { DshAgentService } from "./dsh/dsh-agent-service.js";
+import type { DshAgentService } from "./dsh/dsh-agent-service.js";
+import type { McpProjectRuntimeRegistry } from "./mcp-project-runtime.js";
 import { DurableAgentService } from "./durable/index.js";
 import { ENGINE_IDS, isEngineId } from "./engine-catalog.js";
 import { probeEngine } from "./engine-probe.js";
@@ -30,6 +33,89 @@ import {
 	QoderAcpDriver,
 } from "./universal/index.js";
 import type { UnifiedSessionIndex } from "./unified-sessions.js";
+
+type PiEngineModule = typeof import("./agent-service-daemon.js");
+type DshEngineModule = typeof import("./dsh/dsh-agent-service.js");
+
+const nodeRequire = createRequire(import.meta.url);
+let piEngineModule: PiEngineModule | null = null;
+let dshEngineModule: DshEngineModule | null = null;
+let sourceTsHookInstalled = false;
+
+/**
+ * 开发/测试态（vitest/tsx 直接运行 .ts 源码）没有编译产物 .js：
+ * 注册一次同步模块钩子，把缺失的相对 .js 解析到同目录 .ts，并用 esbuild（devDependency）
+ * 转译 TS（含参数属性等非擦除语法）后交给 Node 的 require(esm) 加载。
+ * 生产构建产物为 .js，不会进入该分支。
+ */
+function installSourceTsHook(): void {
+	if (sourceTsHookInstalled) return;
+	sourceTsHookInstalled = true;
+	const esbuild = nodeRequire("esbuild") as {
+		transformSync: (input: string, options: { loader: "ts"; format: "esm"; target: string }) => { code: string };
+	};
+	registerHooks({
+		resolve(specifier, context, nextResolve) {
+			try {
+				return nextResolve(specifier, context);
+			} catch (error) {
+				const code = (error as { code?: string }).code;
+				if (
+					(code === "MODULE_NOT_FOUND" || code === "ERR_MODULE_NOT_FOUND") &&
+					specifier.startsWith(".") &&
+					specifier.endsWith(".js") &&
+					context.parentURL
+				) {
+					const tsSpecifier = `${specifier.slice(0, -3)}.ts`;
+					const tsUrl = new URL(tsSpecifier, context.parentURL);
+					if (existsSync(fileURLToPath(tsUrl))) return { url: tsUrl.href, shortCircuit: true };
+				}
+				throw error;
+			}
+		},
+		load(url, context, nextLoad) {
+			if (url.startsWith("file:") && url.endsWith(".ts") && !url.includes("/node_modules/")) {
+				const source = readFileSync(fileURLToPath(url), "utf8");
+				const result = esbuild.transformSync(source, { loader: "ts", format: "esm", target: "node22" });
+				return { format: "module", source: result.code, shortCircuit: true };
+			}
+			return nextLoad(url, context);
+		},
+	});
+}
+
+/** 同步加载引擎模块：优先编译产物 .js，源码态回退 .ts；失败时携带模块名抛出。 */
+function loadEngineModule<T>(relativeEntry: string, label: string): T {
+	const jsUrl = new URL(relativeEntry, import.meta.url);
+	if (existsSync(fileURLToPath(jsUrl))) {
+		try {
+			return nodeRequire(relativeEntry) as T;
+		} catch (error) {
+			throw new Error(`[engine-runtime] 加载 ${label} 引擎模块失败：${relativeEntry}`, { cause: error });
+		}
+	}
+	const tsEntry = relativeEntry.replace(/\.js$/, ".ts");
+	const tsUrl = new URL(tsEntry, import.meta.url);
+	if (!existsSync(fileURLToPath(tsUrl))) {
+		throw new Error(`[engine-runtime] 无法加载 ${label} 引擎模块：未找到 ${relativeEntry} 或 ${tsEntry}`);
+	}
+	installSourceTsHook();
+	try {
+		return nodeRequire(tsEntry) as T;
+	} catch (error) {
+		throw new Error(`[engine-runtime] 加载 ${label} 引擎模块失败：${tsEntry}`, { cause: error });
+	}
+}
+
+function loadPiEngineModule(): PiEngineModule {
+	if (!piEngineModule) piEngineModule = loadEngineModule<PiEngineModule>("./agent-service-daemon.js", "pi");
+	return piEngineModule;
+}
+
+function loadDshEngineModule(): DshEngineModule {
+	if (!dshEngineModule) dshEngineModule = loadEngineModule<DshEngineModule>("./dsh/dsh-agent-service.js", "dsh");
+	return dshEngineModule;
+}
 
 export interface EngineRuntimeDeps {
 	cliEngineArg: string | undefined;
@@ -67,6 +153,8 @@ export interface EngineRuntime {
 	unquiesce: () => void;
 	ensureEngine: (engine: EngineId) => EngineService;
 	setWireEngineHooks: (hooks: (svc: EngineService) => void) => void;
+	/** 注入 MCP 项目运行时；pi 引擎尚未加载时暂存，待其首次懒加载实例化时再注入。 */
+	setMcpProjects: (mcpProjects: McpProjectRuntimeRegistry | null) => void;
 	getPiServiceInstance: () => AgentService | null;
 	getAgyAcpServiceInstance: () => UniversalAgentService | null;
 	createClientBroker: (options: CreateClientBrokerOptions) => MultiEngineBroker;
@@ -91,6 +179,7 @@ export function createEngineRuntime(deps: EngineRuntimeDeps): EngineRuntime {
 	let qoderAcpServiceInstance: UniversalAgentService | null = null;
 	let durableServiceInstance: DurableAgentService | null = null;
 	let wireEngineHooks: ((svc: EngineService) => void) | null = null;
+	let pendingMcpProjects: McpProjectRuntimeRegistry | null = null;
 	let sharedSocketCount = 0;
 	let sharedQuiesced = false;
 
@@ -411,7 +500,8 @@ export function createEngineRuntime(deps: EngineRuntimeDeps): EngineRuntime {
 		}
 		if (engine === "dsh") {
 			if (!dshServiceInstance) {
-				dshServiceInstance = new DshAgentService(CWD, sharedStateStore, DATA_DIR, getAgentDir());
+				const dshModule = loadDshEngineModule();
+				dshServiceInstance = new dshModule.DshAgentService(CWD, sharedStateStore, DATA_DIR, getAgentDir());
 				for (let i = 0; i < sharedSocketCount; i++) dshServiceInstance.noteSocketOpen();
 				if (sharedQuiesced) dshServiceInstance.quiesce();
 				wireEngineHooks?.(dshServiceInstance);
@@ -420,7 +510,10 @@ export function createEngineRuntime(deps: EngineRuntimeDeps): EngineRuntime {
 			return dshServiceInstance;
 		}
 		if (!piServiceInstance) {
-			piServiceInstance = new AgentService(CWD, sharedStateStore);
+			const piModule = loadPiEngineModule();
+			// pi 引擎懒加载完成后再注入启动期登记的 MCP 项目运行时（须在创建会话前生效）
+			piModule.setPiMcpProjects(pendingMcpProjects);
+			piServiceInstance = new piModule.AgentService(CWD, sharedStateStore);
 			for (let i = 0; i < sharedSocketCount; i++) piServiceInstance.noteSocketOpen();
 			if (sharedQuiesced) piServiceInstance.quiesce();
 			wireEngineHooks?.(piServiceInstance);
@@ -431,6 +524,14 @@ export function createEngineRuntime(deps: EngineRuntimeDeps): EngineRuntime {
 
 	function setWireEngineHooks(hooks: (svc: EngineService) => void): void {
 		wireEngineHooks = hooks;
+	}
+
+	function setMcpProjects(mcpProjects: McpProjectRuntimeRegistry | null): void {
+		pendingMcpProjects = mcpProjects;
+		// pi 已实例化则立即生效；未实例化时只暂存，绝不因此提前触发引擎模块加载
+		if (piServiceInstance && piEngineModule) {
+			piEngineModule.setPiMcpProjects(mcpProjects);
+		}
 	}
 
 	function getPiServiceInstance(): AgentService | null {
@@ -481,6 +582,7 @@ export function createEngineRuntime(deps: EngineRuntimeDeps): EngineRuntime {
 		unquiesce,
 		ensureEngine,
 		setWireEngineHooks,
+		setMcpProjects,
 		getPiServiceInstance,
 		getAgyAcpServiceInstance,
 		createClientBroker,

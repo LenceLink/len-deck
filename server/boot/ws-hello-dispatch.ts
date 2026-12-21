@@ -7,7 +7,7 @@
 import { randomUUID } from "node:crypto";
 import { VERSION } from "@earendil-works/pi-coding-agent";
 import { WebSocket, type WebSocketServer } from "ws";
-import { QuiesceRejectedError } from "../agent-service.js";
+import { QuiesceRejectedError } from "../contracts/agent-contracts.js";
 import { handleCanvasMessage } from "../canvas/canvas-dispatch.js";
 import type { CanvasOrchestrator } from "../canvas/canvas-orchestrator.js";
 import type { HostNativeCliPasteContext } from "../contracts/host-command-context.js";

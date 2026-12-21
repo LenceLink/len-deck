@@ -1782,3 +1782,11 @@ export class AgentService implements EngineService {
 		await Promise.all(all.map((cs) => cs.dispose()));
 	}
 }
+
+/**
+ * 注入 pi 会话共享的 MCP 项目运行时（由 `engine-runtime` 在懒加载 pi 引擎时调用）。
+ * 走本模块导出，避免 `engine-runtime` 直接耦合 `agent-service.ts` 的静态字段。
+ */
+export function setPiMcpProjects(mcpProjects: typeof ClientSession.mcpProjects): void {
+	ClientSession.mcpProjects = mcpProjects;
+}

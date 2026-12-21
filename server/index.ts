@@ -53,8 +53,8 @@ import { WebSocket, WebSocketServer } from "ws";
 import { VERSION, getAgentDir } from "@earendil-works/pi-coding-agent";
 import { sdkCopies, sdkOriginNote } from "./sdk-origin.js";
 import { PROTOCOL_VERSION } from "./protocol-version.js";
-import { AgentService } from "./agent-service-daemon.js";
-import { workspacePath, ClientSession } from "./agent-service.js";
+import type { AgentService } from "./agent-service-daemon.js";
+import { workspacePath } from "./files-service.js";
 import {
 	configureBillionContextManager,
 	stopBillionContextProxy,
@@ -907,7 +907,7 @@ const mcpProjects = new McpProjectRuntimeRegistry({
 	onNotice: (_cwd, level, text, textEn) => pushNoticeToAll(level, text, textEn),
 	log: (...a) => console.log("[mcp]", ...a),
 });
-ClientSession.mcpProjects = mcpProjects;
+engineRuntime.setMcpProjects(mcpProjects);
 pluginMgr.mcpProjects = mcpProjects;
 engineRuntime.setWireEngineHooks(pluginBridge.wireEngineHooks);
 for (const s of activeEngines()) pluginBridge.wireEngineHooks(s);
