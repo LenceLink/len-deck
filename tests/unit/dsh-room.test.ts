@@ -14,7 +14,7 @@ interface FakeConv {
 	title: string;
 	isStreaming: boolean;
 	messages: Array<{ id: string; role: string }>;
-	updatedAt?: number;
+	lastEventAt?: number;
 }
 
 function makeConv(overrides: Partial<FakeConv> = {}): FakeConv {
@@ -302,7 +302,7 @@ describe("DSH 引擎 Room 多端同屏同步", () => {
 			sessionId: "sid-same",
 			sessionFile: "/tmp/dsh-old.jsonl",
 			messages: [{ id: "m1", role: "user" }],
-			updatedAt: 100,
+			lastEventAt: 100,
 		});
 		const convNew = makeConv({
 			id: "dNew",
@@ -313,7 +313,7 @@ describe("DSH 引擎 Room 多端同屏同步", () => {
 				{ id: "m2", role: "assistant" },
 				{ id: "m3", role: "user" },
 			],
-			updatedAt: 50,
+			lastEventAt: 50,
 		});
 		const oldSession = new FakeDshSession("C", "/workspace", convOld);
 		const newSession = new FakeDshSession("D", "/workspace", convNew);
@@ -330,7 +330,7 @@ describe("DSH 引擎 Room 多端同屏同步", () => {
 		expect(winner?.meta.roomId).toBe("dNew");
 		expect(hub.listRooms().map((r) => r.meta.roomId)).toEqual(["dNew"]);
 
-		// 消息数相同但 updatedAt 更新：新副本胜出
+		// 消息数相同但 lastEventAt（真实 DshConversation 字段）更新：新副本胜出
 		const convTie = makeConv({
 			id: "dTie",
 			sessionId: "sid-same",
@@ -340,7 +340,7 @@ describe("DSH 引擎 Room 多端同屏同步", () => {
 				{ id: "m2", role: "assistant" },
 				{ id: "m3", role: "user" },
 			],
-			updatedAt: 200,
+			lastEventAt: 200,
 		});
 		const tieSession = new FakeDshSession("E", "/workspace", convTie);
 		const hubTie = new DshRoomHub(
@@ -362,7 +362,7 @@ describe("DSH 引擎 Room 多端同屏同步", () => {
 			sessionId: "sid-same",
 			sessionFile: "/tmp/dsh-stale.jsonl",
 			messages: [{ id: "m1", role: "user" }],
-			updatedAt: 10,
+			lastEventAt: 10,
 		});
 		const staleSession = new FakeDshSession("F", "/workspace", convStale);
 		const hubStale = new DshRoomHub(

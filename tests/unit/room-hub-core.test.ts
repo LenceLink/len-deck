@@ -271,6 +271,41 @@ describe("RoomHubCore：同 sessionFile / driverSessionId 冲突新鲜度裁决"
 		const dWinner = hub.registerConversation("D", dNew.convs.get("d-new"));
 		expect(dWinner?.meta.roomId).toBe("d-new");
 		expect(hub.registry.getRoom("d-old")).toBeUndefined();
+
+		// 反向陈旧分支（P0-1）：旧未陈旧、新已陈旧时，即便新持有方在线且消息更多也不得驱逐旧 Room
+		const freshOld = makeOwner(
+			"E",
+			[{ id: "c-fresh-old", sessionFile: "/tmp/no-evict.jsonl", messages: 1, updatedAt: 1, stale: false }],
+			{ online: false },
+		);
+		owners.set("E", freshOld);
+		hub.registerConversation("E", freshOld.convs.get("c-fresh-old"));
+		const staleNew = makeOwner(
+			"F",
+			[{ id: "c-stale-new", sessionFile: "/tmp/no-evict.jsonl", messages: 99, updatedAt: 999, stale: true }],
+			{ online: true },
+		);
+		owners.set("F", staleNew);
+		const keptFresh = hub.registerConversation("F", staleNew.convs.get("c-stale-new"));
+		expect(keptFresh?.meta.roomId).toBe("c-fresh-old");
+		expect(hub.registry.getRoom("c-stale-new")).toBeUndefined();
+
+		// 既有 Room 元数据更新冲突（P1-2）：首次无 sessionFile，后续落盘时裁决并驱逐离线陈旧占用 Room
+		const oldHolder = makeOwner(
+			"G",
+			[{ id: "c-holder", sessionFile: "/tmp/late-bind.jsonl", messages: 1, updatedAt: 10, stale: true }],
+			{ online: false },
+		);
+		const lateConv = { id: "c-late", messages: 3, updatedAt: 50, stale: false } as TestConv;
+		const lateOwner = makeOwner("H", [lateConv], { online: true });
+		owners.set("G", oldHolder);
+		owners.set("H", lateOwner);
+		hub.registerConversation("G", oldHolder.convs.get("c-holder"));
+		hub.registerConversation("H", lateConv);
+		lateConv.sessionFile = "/tmp/late-bind.jsonl";
+		hub.registerConversation("H", lateConv);
+		expect(hub.registry.getRoom("c-holder")).toBeUndefined();
+		expect(hub.registry.findBySessionFile("/tmp/late-bind.jsonl")?.meta.roomId).toBe("c-late");
 	});
 
 	it("旧会话流式生成中不被抢占；旧在线且非流式时复用旧 Room；新会话流式则接管", () => {
@@ -346,6 +381,17 @@ describe("Pi attachConversation：命中磁盘陈旧离线他端 Room 时驱逐�
 		const service = fakeAgentService();
 		service.clients.set("pi-delegate-stale", ownerSession);
 		service.clients.set("viewer-phone", viewerSession);
+		const closeOther = vi.fn();
+		// 另一观战端正绑定着旧房主的陈旧会话，驱逐时必须同步解除其 sharedViewers 绑定
+		service.sharedViewers.set("viewer-other", {
+			owner: ownerSession,
+			conversation: conv,
+			ownerClientId: "pi-delegate-stale",
+			conversationId: conv.id,
+			readOnly: true,
+			send: vi.fn(),
+			close: closeOther,
+		});
 		const sent: ServerMessage[] = [];
 		const ok = await service.attachConversation(
 			"viewer-phone",
@@ -354,8 +400,51 @@ describe("Pi attachConversation：命中磁盘陈旧离线他端 Room 时驱逐�
 		);
 		expect(ok).toBe(true);
 		expect(service.roomHub.registry.getRoom("conv-stale")).toBeUndefined();
+		expect(service.sharedViewers.has("viewer-other")).toBe(false);
+		expect(closeOther).toHaveBeenCalledTimes(1);
+		expect(service.roomHub.viewSeqOf("viewer-phone")).toBe(3);
 		expect(switchSession).toHaveBeenCalledWith("/tmp/room/stale.jsonl", "sid-stale");
 		// 不应把陈旧内存快照推给观战端
 		expect(sent.some((m) => m.type === "snapshot")).toBe(false);
+	});
+
+	it("房主会话处于忙碌态（如压缩/非空闲）时不驱逐陈旧 Room，防止双写", async () => {
+		const conv = {
+			id: "conv-busy-stale",
+			cwd: "/tmp/room",
+			independent: true,
+			isSubagent: false,
+			session: { sessionFile: "/tmp/room/busy.jsonl", sessionId: "sid-busy", isStreaming: false },
+		};
+		const ownerSession = {
+			convs: new Map([[conv.id, conv]]),
+			getConversation: (id: string) => (id === conv.id ? conv : undefined),
+			allConversations: () => [conv],
+			conversationStreaming: () => false,
+			isConversationBusy: (id: string) => id === conv.id,
+			sinkCount: () => 0,
+			isConversationTranscriptStale: (id: string) => id === conv.id,
+			subscribeConversation: () => () => {},
+			flushSnapshotTo: vi.fn(),
+			snapshotFor: vi.fn().mockReturnValue({ type: "snapshot", state: { conversationId: conv.id, messages: [] } }),
+		};
+		const switchSession = vi.fn().mockResolvedValue(undefined);
+		const viewerSession = {
+			convs: new Map(),
+			getConversation: () => undefined,
+			allConversations: () => [],
+			conversationStreaming: () => false,
+			sinkCount: () => 1,
+			activeConversationId: () => "",
+			switchSession,
+			switchConversation: vi.fn().mockResolvedValue(undefined),
+			flushSnapshot: vi.fn(),
+		};
+		const service = fakeAgentService();
+		service.clients.set("pi-delegate-busy", ownerSession);
+		service.clients.set("viewer-phone", viewerSession);
+		await service.attachConversation("viewer-phone", { conversationId: "conv-busy-stale", viewSeq: 4 }, () => {});
+		expect(service.roomHub.registry.getRoom("conv-busy-stale")).toBeDefined();
+		expect(switchSession).not.toHaveBeenCalled();
 	});
 });

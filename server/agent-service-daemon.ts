@@ -338,27 +338,49 @@ export class AgentService implements EngineService {
 				typeof owner.conversationStreaming === "function" &&
 				owner.conversationStreaming(conv),
 			);
+			const peerBusy =
+				peerLive ||
+				Boolean(
+					owner &&
+					conv &&
+					ownerId !== viewerClientId &&
+					typeof owner.isConversationBusy === "function" &&
+					owner.isConversationBusy(convId),
+				);
 			// 命中他端空闲 Room 但磁盘转录已被外部写入（如 pi-delegate 恢复写入）：
-			// 先补齐降级所需定位参数，再驱逐陈旧 Room 落入下方 switchSession 从磁盘重载最新转录。
+			// 仅在存在可降级定位参数（sessionFile/sessionId）且对端非忙碌时，先清理所有指向该旧 Room 的共享绑定，
+			// 再驱逐陈旧 Room 并更新当前 viewer 的 viewSeq，落入下方 switchSession 从磁盘重载最新转录。
 			if (
 				owner &&
 				conv &&
 				ownerId !== viewerClientId &&
-				!peerLive &&
+				!peerBusy &&
 				typeof owner.isConversationTranscriptStale === "function" &&
 				owner.isConversationTranscriptStale(convId)
 			) {
-				if (!sessionFile) sessionFile = room.meta.sessionFile ?? "";
-				if (!sessionId) sessionId = room.meta.driverSessionId ?? "";
-				agentLog.warn("stale_transcript_room_evicted", {
-					roomId: room.meta.roomId,
-					conversationId: convId,
-					ownerId,
-					sessionFile: sessionFile || undefined,
-					sessionId: sessionId || undefined,
-				});
-				hub.registry.evictRoom(room.meta.roomId);
-				room = undefined;
+				const fallbackFile = sessionFile || room.meta.sessionFile || "";
+				const fallbackSid = sessionId || room.meta.driverSessionId || "";
+				if (fallbackFile || fallbackSid) {
+					sessionFile = fallbackFile;
+					sessionId = fallbackSid;
+					for (const [vid, binding] of this.sharedViewers) {
+						if ((binding.owner === owner || binding.ownerClientId === ownerId) && binding.conversationId === convId) {
+							this.closeSharedConversation(vid);
+						}
+					}
+					this.closeSharedConversation(viewerClientId);
+					hub.detachViewer(viewerClientId);
+					if (typeof target.viewSeq === "number") hub.recordViewSeq(viewerClientId, target.viewSeq);
+					agentLog.warn("stale_transcript_room_evicted", {
+						roomId: room.meta.roomId,
+						conversationId: convId,
+						ownerId,
+						sessionFile: sessionFile || undefined,
+						sessionId: sessionId || undefined,
+					});
+					hub.registry.evictRoom(room.meta.roomId);
+					room = undefined;
+				}
 			}
 			if (room && owner && conv) {
 				// 未显式指定模式时交由统一裁定：manual 保留用户选择，auto-live 在对端空闲后回落默认权限
@@ -428,7 +450,22 @@ export class AgentService implements EngineService {
 			const viewerCs = this.clients.get(viewerClientId);
 			if (viewerCs) {
 				try {
+					if (typeof target.viewSeq === "number") hub.recordViewSeq(viewerClientId, target.viewSeq);
 					await viewerCs.switchSession(sessionFile, sessionId || undefined);
+					// 仅登记本端刚打开的新会话，不整表 syncFromClients，避免把刚驱逐的他端陈旧 Room 复活回来
+					const activeId = viewerCs.activeConversationId?.();
+					const activeConv = activeId ? viewerCs.getConversation?.(activeId) : undefined;
+					const reloadedRoom = activeConv ? hub.registerConversation(viewerClientId, activeConv) : undefined;
+					if (reloadedRoom && reloadedRoom.payload?.ownerClientId === viewerClientId) {
+						hub.attachViewer(
+							reloadedRoom.meta.roomId,
+							viewerClientId,
+							target.mode ?? "rw",
+							send,
+							target.viewSeq,
+							"manual",
+						);
+					}
 					return true;
 				} catch (err) {
 					agentLog.warn("attach_session_open_failed", {
@@ -574,6 +611,7 @@ export class AgentService implements EngineService {
 			if (heldBefore <= 1) {
 				this.clients.delete(ownerId);
 				this.roomHubStore?.onOwnerDisposed(ownerId);
+				this.roomHubStore?.removeViewer(ownerId);
 				await owner.dispose().catch((err) => {
 					agentLog.warn("dismiss_owner_dispose_failed", {
 						ownerId,
@@ -1014,6 +1052,7 @@ export class AgentService implements EngineService {
 			}
 			this.clients.delete(clientId);
 			this.roomHubStore?.onOwnerDisposed(clientId);
+			this.roomHubStore?.removeViewer(clientId);
 			this.offlineSince.delete(clientId);
 			const rowTimer = this.offlineTimers.get(clientId);
 			if (rowTimer) {
@@ -1644,6 +1683,7 @@ export class AgentService implements EngineService {
 			if (clientId.startsWith("device-task-") && !isBotExecutionRegistered(clientId) && cs.sinkCount() === 0) {
 				this.clients.delete(clientId);
 				this.roomHubStore?.onOwnerDisposed(clientId);
+				this.roomHubStore?.removeViewer(clientId);
 				await cs.dispose();
 				this.onEngineClientDisposed?.(clientId);
 				this.pokeExternalRunning(clientId);

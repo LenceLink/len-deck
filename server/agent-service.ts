@@ -11337,6 +11337,12 @@ export class ClientSession implements DispatchSession {
 		return currentSig !== undefined && currentSig !== conv.transcriptSig;
 	}
 
+	/** 只读辅助：按会话 ID 检查其是否处于忙碌态（流式/发送中/压缩中/非空闲），供 Room 驱逐防护。 */
+	isConversationBusy(convId: string): boolean {
+		const conv = this.convs.get(convId);
+		return conv ? this.isConversationBusyForReload(conv) : false;
+	}
+
 	/** 只读辅助：按会话 ID 检查其内存快照对应的磁盘转录是否已陈旧（供 Room 中枢裁决）。 */
 	isConversationTranscriptStale(convId: string): boolean {
 		const conv = this.convs.get(convId);

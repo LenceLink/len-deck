@@ -66,6 +66,8 @@ export interface HubClientLike {
 	sinkCount?(): number;
 	/** 该会话是否正在本端流式生成。 */
 	conversationStreaming?(conv: PiHubConversation): boolean;
+	/** 该会话是否处于完整忙碌态（流式/发送中/压缩中/非空闲）。 */
+	isConversationBusy?(convId: string): boolean;
 	/** 该会话内存快照对应的磁盘转录是否已陈旧。 */
 	isConversationTranscriptStale?(convId: string): boolean;
 }
@@ -192,6 +194,13 @@ function createPiAdapter(
 		},
 		isConvStreaming: (owner, conv) => {
 			const cs = owner && typeof owner === "object" ? (owner as HubClientLike) : undefined;
+			if (cs && typeof cs.isConversationBusy === "function") {
+				try {
+					if (cs.isConversationBusy(conv.id) === true) return true;
+				} catch {
+					return true;
+				}
+			}
 			if (cs && typeof cs.conversationStreaming === "function") {
 				try {
 					return cs.conversationStreaming(conv) === true;

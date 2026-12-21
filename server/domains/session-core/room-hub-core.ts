@@ -112,10 +112,7 @@ export class RoomHubCore<TRoomPayload extends RoomHubPayloadBase = RoomHubPayloa
 			onEvict: (room) => {
 				// Room 被驱逐时清掉指向它的 viewer 附着态（保留 viewSeq 供后续帧淘汰）
 				for (const [clientId, view] of this.viewers) {
-					if (view.roomId !== room.meta.roomId) continue;
-					const next: RoomHubViewerState = {};
-					if (view.viewSeq !== undefined) next.viewSeq = view.viewSeq;
-					this.viewers.set(clientId, next);
+					if (view.roomId === room.meta.roomId) this.resetViewerKeepingSeq(clientId, view);
 				}
 				userOnEvict?.(room);
 			},
@@ -133,17 +130,16 @@ export class RoomHubCore<TRoomPayload extends RoomHubPayloadBase = RoomHubPayloa
 		for (const [id, owner] of this.ownerEntries()) if (id === ownerClientId) return owner;
 		return undefined;
 	}
-	/** 清理无活跃 Room 的 viewer：剥离失效 roomId，超上限时淘汰无 Room 记录。 */
-	pruneViewers(dropDetached = false): void {
+	/** 剥离 viewer 的 Room 附着态，仅保留 viewSeq 供后续旧帧淘汰。 */
+	private resetViewerKeepingSeq(clientId: string, view: RoomHubViewerState): void {
+		this.viewers.set(clientId, view.viewSeq !== undefined ? { viewSeq: view.viewSeq } : {});
+	}
+	/** 清理失效 roomId 的附着记录，超上限时淘汰无 Room 记录。 */
+	pruneViewers(dropOrphanedRoomRefs = false): void {
 		for (const [clientId, view] of this.viewers) {
 			if (!view.roomId || this.registry.getRoom(view.roomId)) continue;
-			if (dropDetached) {
-				this.viewers.delete(clientId);
-			} else {
-				const next: RoomHubViewerState = {};
-				if (view.viewSeq !== undefined) next.viewSeq = view.viewSeq;
-				this.viewers.set(clientId, next);
-			}
+			if (dropOrphanedRoomRefs) this.viewers.delete(clientId);
+			else this.resetViewerKeepingSeq(clientId, view);
 		}
 		if (this.viewers.size <= RoomHubCore.MAX_VIEWERS) return;
 		for (const [clientId, view] of this.viewers) {
@@ -205,6 +201,7 @@ export class RoomHubCore<TRoomPayload extends RoomHubPayloadBase = RoomHubPayloa
 		const staleOld = this.adapter.isConvTranscriptStale?.(staleOwner, staleConv) ?? false;
 		const staleNew = this.adapter.isConvTranscriptStale?.(newOwner, conv) ?? false;
 		if (staleOld && !staleNew) return true;
+		if (!staleOld && staleNew) return false;
 		if (!this.adapter.isOwnerOnline(staleOwner)) {
 			if (this.adapter.isOwnerOnline(newOwner)) return true;
 			const oldFresh = this.adapter.getConvFreshness?.(staleOwner, staleConv) ?? {};
@@ -215,6 +212,27 @@ export class RoomHubCore<TRoomPayload extends RoomHubPayloadBase = RoomHubPayloa
 			if (newCount === oldCount && (newFresh.updatedAt ?? 0) > (oldFresh.updatedAt ?? 0)) return true;
 		}
 		return false;
+	}
+	/** 统一裁决 sessionFile / driverSessionId 冲突：先全量判完再驱逐，避免驱逐其一后因另一方保留而白删。 */
+	private resolveIndexConflicts(
+		convId: string,
+		meta: RoomHubConversationMeta,
+		owner: unknown,
+		conv: TConv,
+	): ConversationRoomRecord<TRoomPayload> | undefined {
+		const candidates: ConversationRoomRecord<TRoomPayload>[] = [];
+		for (const occupied of [
+			meta.sessionFile ? this.registry.findBySessionFile(meta.sessionFile) : undefined,
+			meta.driverSessionId ? this.registry.findByDriverSessionId(meta.driverSessionId) : undefined,
+		]) {
+			if (!occupied || occupied.meta.roomId === convId) continue;
+			if (!candidates.some((c) => c.meta.roomId === occupied.meta.roomId)) candidates.push(occupied);
+		}
+		for (const occupied of candidates) {
+			if (!this.shouldEvictOccupied(occupied, owner, conv)) return occupied;
+		}
+		for (const occupied of candidates) this.registry.evictRoom(occupied.meta.roomId);
+		return undefined;
 	}
 	/** 把某条引擎会话登记（或刷新）为全局 Room，并裁决同转录文件冲突。 */
 	registerConversation(
@@ -228,18 +246,19 @@ export class RoomHubCore<TRoomPayload extends RoomHubPayloadBase = RoomHubPayloa
 		if (!convId) return undefined;
 		const existing = this.registry.getRoom(convId);
 		if (existing) {
+			const keptConflict = this.resolveIndexConflicts(convId, meta, owner, conv);
 			try {
 				this.registry.updateRoomMeta(convId, {
 					origin: meta.origin,
 					defaultAttachMode: meta.defaultAttachMode,
 					cwd: meta.cwd,
 					parentId: meta.parentId,
-					sessionFile: meta.sessionFile ?? undefined,
-					driverSessionId: meta.driverSessionId ?? undefined,
+					...(keptConflict
+						? {}
+						: { sessionFile: meta.sessionFile ?? undefined, driverSessionId: meta.driverSessionId ?? undefined }),
 					creatorClientId: existing.meta.creatorClientId ?? ownerClientId,
 				});
 			} catch (err) {
-				// 索引已被其他活跃 Room 占用：保留原值，避免双写同一转录文件
 				this.logger.warn("room_hub.update_meta_failed", { roomId: convId, error: errorMessage(err) });
 			}
 			const prevOwnerId = existing.payload?.ownerClientId;
@@ -259,14 +278,8 @@ export class RoomHubCore<TRoomPayload extends RoomHubPayloadBase = RoomHubPayloa
 			}
 			return existing;
 		}
-		for (const occupied of [
-			meta.sessionFile ? this.registry.findBySessionFile(meta.sessionFile) : undefined,
-			meta.driverSessionId ? this.registry.findByDriverSessionId(meta.driverSessionId) : undefined,
-		]) {
-			if (!occupied || occupied.meta.roomId === convId) continue;
-			if (!this.shouldEvictOccupied(occupied, owner, conv)) return occupied;
-			this.registry.evictRoom(occupied.meta.roomId);
-		}
+		const keptConflict = this.resolveIndexConflicts(convId, meta, owner, conv);
+		if (keptConflict) return keptConflict;
 		try {
 			return this.registry.createRoom({
 				roomId: convId,
@@ -328,37 +341,23 @@ export class RoomHubCore<TRoomPayload extends RoomHubPayloadBase = RoomHubPayloa
 	}
 	/** 按 conversationId / roomId → sessionFile → sessionId（→ cwd）查找活跃 Room。 */
 	findRoom(target: RoomHubTarget): ConversationRoomRecord<TRoomPayload> | undefined {
+		const byId = (key: string) =>
+			this.registry.getRoom(key) ?? this.registry.listRooms().find((room) => room.payload?.convId === key);
 		const convId = String(target.conversationId ?? target.roomId ?? "").trim();
 		if (convId) {
-			const direct = this.registry.getRoom(convId);
-			if (direct) return direct;
-			const byPayload = this.registry.listRooms().find((room) => room.payload?.convId === convId);
-			if (byPayload) return byPayload;
-			if (this.options.allowCwdFallback) {
-				const byDriver = this.registry.findByDriverSessionId(convId);
-				if (byDriver) return byDriver;
-			}
+			const hit =
+				byId(convId) ?? (this.options.allowCwdFallback ? this.registry.findByDriverSessionId(convId) : undefined);
+			if (hit) return hit;
 		}
 		const file = String(target.sessionFile ?? "").trim();
 		if (file) {
-			const byFile = this.registry.findBySessionFile(file);
-			if (byFile) return byFile;
-			if (this.options.allowCwdFallback) {
-				const extra =
-					this.registry.getRoom(file) ??
-					this.registry.listRooms().find((room) => room.meta.roomId === file || room.payload?.convId === file);
-				if (extra) return extra;
-			}
+			const hit = this.registry.findBySessionFile(file) ?? (this.options.allowCwdFallback ? byId(file) : undefined);
+			if (hit) return hit;
 		}
 		const sid = String(target.sessionId ?? "").trim();
 		if (sid) {
-			const byDriver = this.registry.findByDriverSessionId(sid);
-			if (byDriver) return byDriver;
-			if (this.options.allowCwdFallback) {
-				const extra =
-					this.registry.getRoom(sid) ?? this.registry.listRooms().find((room) => room.payload?.convId === sid);
-				if (extra) return extra;
-			}
+			const hit = this.registry.findByDriverSessionId(sid) ?? (this.options.allowCwdFallback ? byId(sid) : undefined);
+			if (hit) return hit;
 		}
 		const cwdKey = this.options.allowCwdFallback ? normalizeCwdKey(target.cwd) : "";
 		if (cwdKey) {
@@ -366,10 +365,8 @@ export class RoomHubCore<TRoomPayload extends RoomHubPayloadBase = RoomHubPayloa
 				.listRooms()
 				.filter((room) => normalizeCwdKey(room.meta.cwd) === cwdKey)
 				.sort((a, b) => {
-					const aStreaming = this.isRoomStreaming(a) ? 1 : 0;
-					const bStreaming = this.isRoomStreaming(b) ? 1 : 0;
-					if (aStreaming !== bStreaming) return bStreaming - aStreaming;
-					return (b.lastActiveAt || b.meta.updatedAt) - (a.lastActiveAt || a.meta.updatedAt);
+					const diff = (this.isRoomStreaming(b) ? 1 : 0) - (this.isRoomStreaming(a) ? 1 : 0);
+					return diff !== 0 ? diff : (b.lastActiveAt || b.meta.updatedAt) - (a.lastActiveAt || a.meta.updatedAt);
 				});
 			if (matched.length > 0) return matched[0];
 		}
@@ -428,11 +425,7 @@ export class RoomHubCore<TRoomPayload extends RoomHubPayloadBase = RoomHubPayloa
 	detachViewer(clientId: string): void {
 		if (!clientId) return;
 		const prev = this.viewers.get(clientId);
-		if (prev) {
-			const next: RoomHubViewerState = {};
-			if (prev.viewSeq !== undefined) next.viewSeq = prev.viewSeq;
-			this.viewers.set(clientId, next);
-		}
+		if (prev) this.resetViewerKeepingSeq(clientId, prev);
 		this.registry.detach(clientId);
 		this.pruneViewers();
 	}

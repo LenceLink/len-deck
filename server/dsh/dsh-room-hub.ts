@@ -66,7 +66,11 @@ export interface DshRoomConversationLike {
 	subagentParentId?: string;
 	/** 内存消息列表（可选；离线同转录文件冲突时用于比较新鲜度）。 */
 	messages?: unknown[];
-	/** 最近更新时间（可选；离线同转录文件冲突时用于比较新鲜度）。 */
+	/** 最近事件时间（真实 `DshConversation.lastEventAt` 字段）。 */
+	lastEventAt?: number;
+	/** 会话创建时间（真实 `DshConversation.createdAt` 字段，兜底用）。 */
+	createdAt?: number;
+	/** 兼容假体可选的更新时间字段。 */
 	updatedAt?: number;
 }
 
@@ -142,10 +146,11 @@ function createDshAdapter(
 			if (!session || session.isDisposed) return false;
 			return session.isConvStreamingLocal(conv.id) === true;
 		},
+		// 注：DSH 当前不跟踪磁盘 mtime/size 基线指纹，暂未接入 isConvTranscriptStale
 		getConvFreshness: (_owner, conv): RoomHubFreshness => {
 			const messageCount = Array.isArray(conv.messages) ? conv.messages.length : undefined;
-			const updatedAt =
-				typeof conv.updatedAt === "number" && Number.isFinite(conv.updatedAt) ? conv.updatedAt : undefined;
+			const rawTime = conv.lastEventAt ?? conv.updatedAt ?? conv.createdAt;
+			const updatedAt = typeof rawTime === "number" && Number.isFinite(rawTime) ? rawTime : undefined;
 			return { messageCount, updatedAt };
 		},
 		extractMeta: (_ownerClientId, conv, owner): RoomHubConversationMeta => {

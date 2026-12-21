@@ -112,8 +112,14 @@ function createUniversalAdapter(
 			const session = asRoomSession(owner);
 			return Boolean(session && !session.isDisposed && session.isConvStreamingLocal(conv.id));
 		},
+		// 注：Universal 多驱动尚无统一磁盘转录指纹基线，暂未接入 isConvTranscriptStale
 		getConvFreshness: (_owner, conv): RoomHubFreshness => ({
-			messageCount: Array.isArray(conv.messages) ? conv.messages.length : undefined,
+			messageCount:
+				typeof conv.messageCount === "number"
+					? conv.messageCount
+					: Array.isArray(conv.messages)
+						? conv.messages.length
+						: undefined,
 			updatedAt: typeof conv.updatedAt === "number" ? conv.updatedAt : undefined,
 		}),
 		extractMeta: (ownerClientId, conv, owner): RoomHubConversationMeta => {
