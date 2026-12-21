@@ -304,22 +304,35 @@ describe("server/logger", () => {
 		const dataDir = makeTempDir();
 		initLogger({ dataDir, level: "info", console: false, file: true });
 
-		const log = createLogger("plugins");
-		log.info("plugins_loaded", { scope: "alwaysOn", event: "fake", level: "debug", ts: "bad", total: 2 });
-		await flushLogger();
+		const uninstall = installConsoleCapture();
+		try {
+			const log = createLogger("plugins");
+			log.info("plugins_loaded", { scope: "alwaysOn", event: "fake", level: "debug", ts: "bad", total: 2 });
+			console.log("[plugins] legacy console line");
+			await flushLogger();
+		} finally {
+			uninstall();
+		}
 
-		const record = JSON.parse(readFileSync(getLogFilePath(), "utf8").trim());
+		const [record, consoleRecord] = readFileSync(getLogFilePath(), "utf8")
+			.trim()
+			.split("\n")
+			.map((line) => JSON.parse(line));
 		// 必须是合法 ISO-8601（带本地偏移或 Z）且能被 Date.parse 正确解析
-		expect(record.ts).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}(?:Z|[+-]\d{2}:\d{2})$/);
-		expect(Number.isNaN(Date.parse(record.ts))).toBe(false);
+		for (const item of [record, consoleRecord]) {
+			expect(item.ts).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}(?:Z|[+-]\d{2}:\d{2})$/);
+			expect(Number.isNaN(Date.parse(item.ts))).toBe(false);
+		}
 		const offsetMin = -new Date().getTimezoneOffset();
 		if (offsetMin === 0) {
 			expect(record.ts.endsWith("Z")).toBe(true);
+			expect(consoleRecord.ts.endsWith("Z")).toBe(true);
 		} else {
 			const sign = offsetMin > 0 ? "+" : "-";
 			const absMin = Math.abs(offsetMin);
 			const expectedSuffix = `${sign}${String(Math.floor(absMin / 60)).padStart(2, "0")}:${String(absMin % 60).padStart(2, "0")}`;
 			expect(record.ts.endsWith(expectedSuffix)).toBe(true);
+			expect(consoleRecord.ts.endsWith(expectedSuffix)).toBe(true);
 		}
 
 		// 顶层元数据不被同名业务字段覆盖，原字段降级到 field_*

@@ -409,7 +409,7 @@ function captureConsoleArgs(level: "info" | "warn" | "error", args: unknown[]): 
 	const src = resolveCallerLocation();
 
 	const record = {
-		ts: new Date().toISOString(),
+		ts: formatLocalIsoTimestamp(),
 		level,
 		scope,
 		event: "console",
