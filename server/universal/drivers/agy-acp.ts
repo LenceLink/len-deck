@@ -35,8 +35,10 @@ import { inferHookPhase } from "../hook-stream-anchor.js";
 import { findLatestToolOutput, findLatestUnclosedGenericOutput, getAgyTranscriptPath } from "../agy-session-sync.js";
 import { decodeInlineImage, describeCliAttachment } from "../../domains/attachments.js";
 import {
-	AgyDriver,
+	buildAgyPrompt,
 	cleanAgyToolOutput,
+	execAgySlashCommand,
+	listAgyModels,
 	probeAgy,
 	stripAgyEnginePrefix,
 	type AgyCompactResult,
@@ -575,7 +577,6 @@ export function buildAgyAcpSpawnArgs(
 
 /**
  * Antigravity ACP 驱动（通过常驻 `agy acp --stdio` JSON-RPC 2.0 通信）
- * 与现有 stream-json 驱动（AgyDriver）并行保留，互不干扰。
  */
 export class AgyAcpDriver extends BaseAgentDriver {
 	readonly id = "agy-acp";
@@ -1670,7 +1671,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 	}
 
 	override async listModels(): Promise<Array<{ id: string; name: string }>> {
-		return AgyDriver.prototype.listModels.call(this as unknown as AgyDriver);
+		return listAgyModels({ id: this.id, executablePath: this.executablePath });
 	}
 
 	/**
@@ -1698,10 +1699,10 @@ export class AgyAcpDriver extends BaseAgentDriver {
 	}
 
 	/**
-	 * 复用 AgyDriver 处理 /usage 等本地快速查询斜杠命令
+	 * 处理 /usage 等本地快速查询斜杠命令
 	 */
 	override async execSlashCommand(name: string, args: string, context?: AgySlashCommandContext): Promise<boolean> {
-		return AgyDriver.prototype.execSlashCommand.call(this as unknown as AgyDriver, name, args, context);
+		return execAgySlashCommand({ executablePath: this.executablePath, cwd: this.cwd }, name, args, context);
 	}
 
 	/**
@@ -1719,11 +1720,13 @@ export class AgyAcpDriver extends BaseAgentDriver {
 	}
 
 	noteSessionId(sessionId: unknown, sink: AgentEventSink | null): void {
-		return AgyDriver.prototype.noteSessionId.call(this as unknown as AgyDriver, sessionId, sink);
+		if (typeof sessionId !== "string" || !sessionId || sessionId === this.activeSessionId) return;
+		this.activeSessionId = sessionId;
+		sink?.onSessionStarted?.(sessionId);
 	}
 
 	buildPrompt(prompt: string, attachments?: PromptAttachment[]): string {
-		return AgyDriver.prototype.buildPrompt.call(this as unknown as AgyDriver, prompt, attachments);
+		return buildAgyPrompt(prompt, attachments);
 	}
 
 	/** 构造发送给 ACP session/prompt 的内容块（支持内联图片与其余附件说明） */

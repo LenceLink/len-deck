@@ -20,7 +20,6 @@ export {
 	type AcpInitializeResult,
 } from "./acp/index.js";
 export {
-	AgyDriver,
 	namespacedAgyModelId,
 	parseAgyModelsOutput,
 	probeAgy,

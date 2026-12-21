@@ -1,74 +1,103 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { AgyAcpDriver, AgyDriver } from "../../server/universal/index.js";
+
+const { runProcessMock } = vi.hoisted(() => ({ runProcessMock: vi.fn() }));
+vi.mock("../../server/run-process.js", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../../server/run-process.js")>()),
+	runProcess: runProcessMock,
+}));
+
+import { AgyAcpDriver } from "../../server/universal/index.js";
+import { buildAgyPrompt, execAgySlashCommand } from "../../server/universal/drivers/agy.js";
+import type { PromptAttachment } from "../../server/protocol.js";
 
 const windows = process.platform === "win32";
 
-describe.skipIf(windows)("AgyDriver.abort", () => {
+describe("buildAgyPrompt", () => {
+	it("无附件或附件说明为空时原样返回提示词", () => {
+		expect(buildAgyPrompt("hello")).toBe("hello");
+		expect(buildAgyPrompt("hello", [])).toBe("hello");
+		// describeCliAttachment 无法生成说明时不应拼出空的 [Attachments] 段
+		expect(buildAgyPrompt("hello", [{ path: "" } as PromptAttachment])).toBe("hello");
+	});
+
+	it("有附件说明时追加 [Attachments] 段", () => {
+		const attachments: PromptAttachment[] = [
+			{ path: "/tmp/a.txt", uploadPath: "/tmp/a.txt", name: "a.txt" },
+			{ path: "/tmp/b.md" },
+		];
+		const result = buildAgyPrompt("看下附件", attachments);
+		expect(result.startsWith("看下附件\n\n[Attachments]\n")).toBe(true);
+		expect(result).toContain('Attached file: "/tmp/a.txt" (a.txt)');
+		expect(result).toContain('File reference: "/tmp/b.md"');
+	});
+});
+
+describe("execAgySlashCommand", () => {
 	afterEach(() => {
-		vi.useRealTimers();
-		vi.restoreAllMocks();
+		runProcessMock.mockReset();
 	});
 
-	it("先发 SIGINT，随后通过 stopPersistentProcess 的 SIGTERM → SIGKILL 兜底确保进程退出", async () => {
-		vi.useFakeTimers();
-		const driver = new AgyDriver(process.cwd());
-		const kill = vi.spyOn(process, "kill").mockImplementation(() => true);
-		const end = vi.fn();
-		const proc = {
-			pid: 123456,
-			exitCode: null,
-			signalCode: null,
-			killed: false,
-			stdin: { destroyed: false, end },
-			kill: vi.fn(),
-		};
-		(driver as unknown as { activeProcess: unknown }).activeProcess = proc;
-
-		await driver.abort();
-
-		expect(kill).toHaveBeenCalledWith(-123456, "SIGINT");
-		expect(end).toHaveBeenCalled();
-		expect((driver as unknown as { activeProcess: unknown }).activeProcess).toBeNull();
-
-		// stopPersistentProcess 在 1.5s 后发 SIGTERM，再过 1.5s 若仍存活发 SIGKILL
-		vi.advanceTimersByTime(1600);
-		expect(kill).toHaveBeenCalledWith(-123456, "SIGTERM");
-
-		vi.advanceTimersByTime(1600);
-		expect(kill).toHaveBeenCalledWith(-123456, "SIGKILL");
+	it("非 usage 命令返回 false 且不触发查询", async () => {
+		const emitNotice = vi.fn();
+		const handled = await execAgySlashCommand({ cwd: process.cwd() }, "goal", "", { emitNotice });
+		expect(handled).toBe(false);
+		expect(emitNotice).not.toHaveBeenCalled();
+		expect(runProcessMock).not.toHaveBeenCalled();
 	});
 
-	it("即使进程组 SIGINT 失败回退 proc.kill 置 killed=true，仍会触发 SIGTERM/SIGKILL 兜底", async () => {
-		vi.useFakeTimers();
-		const driver = new AgyDriver(process.cwd());
-		const kill = vi.spyOn(process, "kill").mockImplementation(() => {
-			throw new Error("ESRCH");
+	it("usage 查询失败时返回 true 并发出 warning 提示", async () => {
+		runProcessMock.mockResolvedValueOnce({
+			stdout: "",
+			stderr: "",
+			code: null,
+			spawnError: "agy not found",
 		});
-		const end = vi.fn();
-		const proc = {
-			pid: 234567,
-			exitCode: null,
-			signalCode: null,
-			killed: false,
-			stdin: { destroyed: false, end },
-			kill: vi.fn(() => {
-				proc.killed = true;
-				return true;
+		const emitNotice = vi.fn();
+		const emitUsageCard = vi.fn();
+		const handled = await execAgySlashCommand({ cwd: process.cwd() }, "usage", "", {
+			emitNotice,
+			emitUsageCard,
+		});
+		expect(handled).toBe(true);
+		expect(emitUsageCard).not.toHaveBeenCalled();
+		expect(emitNotice).toHaveBeenCalledWith(
+			"warning",
+			expect.stringContaining("agy not found"),
+			expect.stringContaining("agy not found"),
+		);
+	});
+
+	it("usage 查询成功时优先发配额卡片", async () => {
+		runProcessMock.mockResolvedValueOnce({
+			stdout: JSON.stringify({
+				status: "SUCCESS",
+				command: {
+					name: "usage",
+					data: {
+						groups: [
+							{
+								name: "Gemini Pro",
+								buckets: [{ name: "Daily", remaining_fraction: 0.5, reset_time: "2026-01-01T00:00:00Z" }],
+							},
+						],
+					},
+				},
 			}),
-		};
-		(driver as unknown as { activeProcess: unknown }).activeProcess = proc;
-
-		await driver.abort();
-
-		expect(kill).toHaveBeenCalledWith(-234567, "SIGINT");
-		expect(proc.kill).toHaveBeenCalledWith("SIGINT");
-		expect(proc.killed).toBe(true);
-
-		vi.advanceTimersByTime(1600);
-		expect(proc.kill).toHaveBeenCalledWith("SIGTERM");
-
-		vi.advanceTimersByTime(1600);
-		expect(proc.kill).toHaveBeenCalledWith("SIGKILL");
+			stderr: "",
+			code: 0,
+		});
+		const emitNotice = vi.fn();
+		const emitUsageCard = vi.fn();
+		const handled = await execAgySlashCommand({ cwd: process.cwd() }, "usage", "", {
+			emitNotice,
+			emitUsageCard,
+		});
+		expect(handled).toBe(true);
+		expect(emitUsageCard).toHaveBeenCalledTimes(1);
+		const card = emitUsageCard.mock.calls[0][0] as { text: string; usageData?: unknown; fetchedAt?: number };
+		expect(card.text).toContain("Gemini Pro");
+		expect(card.usageData).toBeTruthy();
+		expect(typeof card.fetchedAt).toBe("number");
 	});
 });
 
