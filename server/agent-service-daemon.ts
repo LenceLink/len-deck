@@ -330,13 +330,37 @@ export class AgentService implements EngineService {
 			const convId = room.payload?.convId ?? room.meta.roomId;
 			const owner = this.clients.get(ownerId);
 			const conv = owner?.getConversation?.(convId);
-			if (owner && conv) {
-				// 对端正在运行该会话时默认只读观战；空闲会话沿用 Room 默认模式
-				const peerLive = Boolean(
-					ownerId !== viewerClientId &&
-					typeof owner.conversationStreaming === "function" &&
-					owner.conversationStreaming(conv),
-				);
+			// 对端正在运行该会话时默认只读观战；空闲会话沿用 Room 默认模式
+			const peerLive = Boolean(
+				owner &&
+				conv &&
+				ownerId !== viewerClientId &&
+				typeof owner.conversationStreaming === "function" &&
+				owner.conversationStreaming(conv),
+			);
+			// 命中他端空闲 Room 但磁盘转录已被外部写入（如 pi-delegate 恢复写入）：
+			// 先补齐降级所需定位参数，再驱逐陈旧 Room 落入下方 switchSession 从磁盘重载最新转录。
+			if (
+				owner &&
+				conv &&
+				ownerId !== viewerClientId &&
+				!peerLive &&
+				typeof owner.isConversationTranscriptStale === "function" &&
+				owner.isConversationTranscriptStale(convId)
+			) {
+				if (!sessionFile) sessionFile = room.meta.sessionFile ?? "";
+				if (!sessionId) sessionId = room.meta.driverSessionId ?? "";
+				agentLog.warn("stale_transcript_room_evicted", {
+					roomId: room.meta.roomId,
+					conversationId: convId,
+					ownerId,
+					sessionFile: sessionFile || undefined,
+					sessionId: sessionId || undefined,
+				});
+				hub.registry.evictRoom(room.meta.roomId);
+				room = undefined;
+			}
+			if (room && owner && conv) {
 				// 未显式指定模式时交由统一裁定：manual 保留用户选择，auto-live 在对端空闲后回落默认权限
 				const prevView = hub.viewerOf(viewerClientId);
 				const { mode, modeSource } = resolveRoomAttachMode({
@@ -388,14 +412,16 @@ export class AgentService implements EngineService {
 				if (!ok) return fail("共享对话不可用", "Shared conversation is unavailable.");
 				return true;
 			}
-			// 持有方已不存在：清掉陈旧 Room，继续走历史降级
-			agentLog.warn("stale_room_evicted", {
-				roomId: room.meta.roomId,
-				conversationId: convId,
-				ownerId,
-			});
-			hub.registry.evictRoom(room.meta.roomId);
-			room = undefined;
+			if (room) {
+				// 持有方已不存在：清掉陈旧 Room，继续走历史降级
+				agentLog.warn("stale_room_evicted", {
+					roomId: room.meta.roomId,
+					conversationId: convId,
+					ownerId,
+				});
+				hub.registry.evictRoom(room.meta.roomId);
+				room = undefined;
+			}
 		}
 		// 全进程均无活跃 Room：按 sessionFile / sessionId 平滑降级打开历史转录
 		if (sessionFile || sessionId) {
@@ -547,6 +573,7 @@ export class AgentService implements EngineService {
 			await owner.dismissConversation(conv.id, msg.withFinishedSubagents, msg.force);
 			if (heldBefore <= 1) {
 				this.clients.delete(ownerId);
+				this.roomHubStore?.onOwnerDisposed(ownerId);
 				await owner.dispose().catch((err) => {
 					agentLog.warn("dismiss_owner_dispose_failed", {
 						ownerId,
@@ -986,6 +1013,7 @@ export class AgentService implements EngineService {
 				return;
 			}
 			this.clients.delete(clientId);
+			this.roomHubStore?.onOwnerDisposed(clientId);
 			this.offlineSince.delete(clientId);
 			const rowTimer = this.offlineTimers.get(clientId);
 			if (rowTimer) {
@@ -1615,6 +1643,7 @@ export class AgentService implements EngineService {
 			if (detachedSinks.size === 0) this.pendingDetaches.delete(clientId);
 			if (clientId.startsWith("device-task-") && !isBotExecutionRegistered(clientId) && cs.sinkCount() === 0) {
 				this.clients.delete(clientId);
+				this.roomHubStore?.onOwnerDisposed(clientId);
 				await cs.dispose();
 				this.onEngineClientDisposed?.(clientId);
 				this.pokeExternalRunning(clientId);
@@ -1716,6 +1745,8 @@ export class AgentService implements EngineService {
 					(clientId.startsWith("device-task-") && !isBotExecutionRegistered(clientId))
 				) {
 					this.clients.delete(clientId);
+					this.roomHubStore?.onOwnerDisposed(clientId);
+					this.roomHubStore?.removeViewer(clientId);
 					void cs.dispose().catch(() => {});
 					this.onEngineClientDisposed?.(clientId);
 					this.pokeExternalRunning(clientId);

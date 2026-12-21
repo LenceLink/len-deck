@@ -258,6 +258,26 @@ describe("architecture boundaries", () => {
 		expect(importViolations).toEqual([]);
 	});
 
+	it("server/domains/session-core/room-hub-core.ts 零引擎依赖（禁引用 agent-service* / universal / dsh / index）", () => {
+		const fileAbs = join(serverDir, "domains/session-core/room-hub-core.ts");
+		expect(existsSync(fileAbs), "room-hub-core.ts 必须存在").toBe(true);
+		const src = readFileSync(fileAbs, "utf8");
+		const violations: string[] = [];
+		for (const imp of extractImports(src)) {
+			const target = resolveRepoImport(fileAbs, imp.specifier);
+			if (!target) continue;
+			if (
+				target.startsWith("server/agent-service") ||
+				target.startsWith("server/universal/") ||
+				target.startsWith("server/dsh/") ||
+				target === "server/index.ts"
+			) {
+				violations.push(`${target}`);
+			}
+		}
+		expect(violations).toEqual([]);
+	});
+
 	it("server/protocol/* 协议域文件行数不超过 600 行、纯类型且禁止反向引用巨型/入口模块", () => {
 		const protocolDir = join(serverDir, "protocol");
 		const protocolFiles = walkTsFiles(protocolDir);

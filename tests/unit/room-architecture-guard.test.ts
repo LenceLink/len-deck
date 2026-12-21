@@ -173,8 +173,8 @@ describe("room 架构守卫（阶段 2）", () => {
 		expect(source.match(/this\.roomHubStore\?\.detachViewer\(clientId\)/g)?.length ?? 0).toBeGreaterThanOrEqual(2);
 	});
 
-	it("P0-1 / P0-2：Pi Room 中枢不回落到旧只读 Room 且门控 viewSeq", () => {
-		const source = readFileSync(join(ROOT, "server/conversation-room-hub.ts"), "utf8");
+	it("P0-1 / P0-2：Room 共享内核不回落到旧只读 Room 且门控 viewSeq", () => {
+		const source = readFileSync(join(ROOT, "server/domains/session-core/room-hub-core.ts"), "utf8");
 		// stateConvId 未命中 Room 时不得回落 viewRoom（仅共享帧可回落）
 		expect(source).not.toContain("this.registry.getRoom(stateConvId) ?? viewRoom");
 		expect(source).toContain("belongsToViewerRoom");

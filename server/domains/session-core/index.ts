@@ -25,6 +25,16 @@ export {
 	type SettingsPresetNoticeProfile,
 } from "./settings-preset-host.js";
 export {
+	RoomHubCore,
+	type RoomHubConversationMeta,
+	type RoomHubCoreAdapter,
+	type RoomHubCoreOptions,
+	type RoomHubFreshness,
+	type RoomHubPayloadBase,
+	type RoomHubTarget,
+	type RoomHubViewerState,
+} from "./room-hub-core.js";
+export {
 	WORKSPACE_FILES_SESSION_METHOD_NAMES,
 	WorkspaceFilesHost,
 	installWorkspaceFilesMethods,
