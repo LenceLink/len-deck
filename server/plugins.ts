@@ -1540,7 +1540,7 @@ export class PluginManager {
 		const failed = found.filter((f) => !this.loaded.has(f.id) && this.attempted.has(f.id)).length;
 		pluginLog.info("plugins_loaded", {
 			generation,
-			scope,
+			pluginScope: scope,
 			total: found.length,
 			active,
 			failed,

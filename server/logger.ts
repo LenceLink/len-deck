@@ -289,6 +289,33 @@ function enqueueWrite(state: ActiveLoggerState, line: string): void {
 		});
 }
 
+const RESERVED_LOG_KEYS = new Set(["ts", "level", "scope", "event"]);
+
+/**
+ * 格式化带本机时区偏移的 ISO-8601 时间戳（如 2026-12-21T14:22:30.054+08:00），
+ * 兼顾人工直读本地时间与标准 ISO 解析。
+ */
+function formatLocalIsoTimestamp(date = new Date()): string {
+	const pad2 = (n: number): string => String(n).padStart(2, "0");
+	const pad3 = (n: number): string => String(n).padStart(3, "0");
+	const year = date.getFullYear();
+	const month = pad2(date.getMonth() + 1);
+	const day = pad2(date.getDate());
+	const hours = pad2(date.getHours());
+	const minutes = pad2(date.getMinutes());
+	const seconds = pad2(date.getSeconds());
+	const ms = pad3(date.getMilliseconds());
+	const offsetMin = -date.getTimezoneOffset();
+	if (offsetMin === 0) {
+		return `${year}-${month}-${day}T${hours}:${minutes}:${seconds}.${ms}Z`;
+	}
+	const sign = offsetMin > 0 ? "+" : "-";
+	const absMin = Math.abs(offsetMin);
+	const offH = pad2(Math.floor(absMin / 60));
+	const offM = pad2(absMin % 60);
+	return `${year}-${month}-${day}T${hours}:${minutes}:${seconds}.${ms}${sign}${offH}:${offM}`;
+}
+
 function emit(
 	scope: string,
 	level: Exclude<LogLevel, "silent">,
@@ -299,7 +326,7 @@ function emit(
 	const state = getState();
 	if (LEVEL_RANK[level] < LEVEL_RANK[state.level]) return;
 
-	const ts = new Date().toISOString();
+	const ts = formatLocalIsoTimestamp();
 	const ctxFields = logContextStore.getStore();
 	const callerSrc = fields && typeof fields.src === "string" && fields.src ? undefined : resolveCallerLocation();
 	const mergedFields: LogFields | undefined =
@@ -325,13 +352,16 @@ function emit(
 	}
 
 	if (state.fileEnabled) {
-		const record = {
+		const record: Record<string, unknown> = {
 			ts,
 			level,
 			scope,
 			event,
-			...cleanFields,
 		};
+		for (const [k, v] of Object.entries(cleanFields)) {
+			// 防止业务字段与顶层元数据同名导致覆盖 ts/level/scope/event
+			record[RESERVED_LOG_KEYS.has(k) ? `field_${k}` : k] = v;
+		}
 		enqueueWrite(state, `${JSON.stringify(record)}\n`);
 	}
 }

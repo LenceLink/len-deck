@@ -1018,7 +1018,7 @@ httpServer.listen(PORT, HOST, () => {
 		dataDir: DATA_DIR,
 		tokenSource,
 		kernelLock: KERNEL_LOCK.state,
-		buildId,
+		buildId: buildId(),
 	});
 	const bannerLines = formatStartupBannerLines({
 		port: PORT,
