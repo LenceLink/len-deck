@@ -1,12 +1,13 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { readWebCss } from "../helpers/read-web-css.js";
 
 const SETTINGS_SRC = readFileSync(
 	join(__dirname, "..", "..", "web", "src", "components", "settings", "LayoutTab.tsx"),
 	"utf8",
 );
-const STYLES_SRC = readFileSync(join(__dirname, "..", "..", "web", "src", "styles.css"), "utf8");
+const STYLES_SRC = readWebCss();
 const APP_SRC = [
 	readFileSync(join(__dirname, "..", "..", "web", "src", "components", "AppModals.tsx"), "utf8"),
 	readFileSync(join(__dirname, "..", "..", "web", "src", "App.tsx"), "utf8"),

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { readWebCss } from "../helpers/read-web-css.js";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -11,7 +12,7 @@ import { LanguageProvider } from "../../web/src/i18n.js";
 import type { GoalStatus } from "../../web/src/types.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
-const CSS = readFileSync(join(ROOT, "web", "src", "styles.css"), "utf8");
+const CSS = readWebCss();
 
 let root: Root | null = null;
 

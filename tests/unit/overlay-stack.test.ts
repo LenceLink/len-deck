@@ -14,9 +14,9 @@ import {
 	resetOverlayStack,
 	useOverlayZIndex,
 } from "../../web/src/overlay-stack.js";
+import { readWebCss } from "../helpers/read-web-css.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
-const STYLES_CSS = join(ROOT, "web", "src", "styles.css");
 const THEMES_DIR = join(ROOT, "themes");
 const SRC_DIR = join(ROOT, "web", "src");
 
@@ -126,7 +126,7 @@ describe("浮层叠栈（overlay stack）", () => {
 
 describe("浮层层级的样式契约", () => {
 	it("styles.css 暴露叠栈起点与通知锚点，且通知永远在叠栈之上", () => {
-		const css = readText(STYLES_CSS);
+		const css = readWebCss();
 		const stackToken = css.match(/--z-overlay-stack:\s*(\d+);/);
 		const noticeToken = css.match(/--z-notice:\s*(\d+);/);
 		expect(stackToken, "--z-overlay-stack 缺失").not.toBeNull();
@@ -181,14 +181,14 @@ describe("浮层层级的样式契约", () => {
 	});
 
 	it("图片预览的静态层级不得回落到固定的低值（否则又会被详情弹窗压住）", () => {
-		const css = readText(STYLES_CSS);
+		const css = readWebCss();
 		const rule = css.match(/\.img-lightbox\s*\{[^}]*\}/);
 		expect(rule, ".img-lightbox 规则缺失").not.toBeNull();
 		expect(rule![0]).toMatch(/z-index:\s*var\(--z-overlay-stack\)/);
 	});
 
 	it(".app 不得自建 stacking context（否则内部叠栈会被压到 1，被 body 下的静态浮层穿透）", () => {
-		const css = readText(STYLES_CSS).replace(/\/\*[\s\S]*?\*\//g, "");
+		const css = readWebCss().replace(/\/\*[\s\S]*?\*\//g, "");
 		const rule = css.match(/\.app\s*\{[^}]*\}/);
 		expect(rule, ".app 规则缺失").not.toBeNull();
 		expect(rule![0], ".app 不能设 z-index，否则会把内部 useOverlayZIndex() 的叠栈层困在低层级").not.toMatch(
@@ -197,7 +197,7 @@ describe("浮层层级的样式契约", () => {
 	});
 
 	it("壁纸伪元素沉在根层叠上下文负层，不依赖 .app 提层", () => {
-		const css = readText(STYLES_CSS).replace(/\/\*[\s\S]*?\*\//g, "");
+		const css = readWebCss().replace(/\/\*[\s\S]*?\*\//g, "");
 		for (const pseudo of ["::before", "::after"]) {
 			const rule = css.match(new RegExp(`body\\.has-wallpaper${pseudo}\\s*\\{[^}]*\\}`));
 			expect(rule, `body.has-wallpaper${pseudo} 规则缺失`).not.toBeNull();

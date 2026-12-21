@@ -82,7 +82,7 @@ const LEGACY_FRONTEND_LINE_BASELINE: Record<string, number> = {
 };
 
 /** 单文件全局样式表行数冻结基线（精确零缓冲，只降不升；新增样式一律落到 web/src/styles/<domain>.css） */
-const STYLES_CSS_LINE_BASELINE = 26620;
+const STYLES_CSS_LINE_BASELINE = 13634;
 
 /** 尚未拆完的存量超标后端核心文件行数基线（只降不升，每完成一个 4.x 子步同步下调） */
 const LEGACY_SERVER_LINE_BASELINE: Record<string, number> = {

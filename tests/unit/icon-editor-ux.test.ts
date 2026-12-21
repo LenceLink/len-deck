@@ -6,13 +6,14 @@
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { readWebCss } from "../helpers/read-web-css.js";
 import { describe, expect, it } from "vitest";
 import { REQUIRED_TOPBAR_ITEM_IDS } from "../../web/src/ui-slots.js";
 
 const ROOT = join(__dirname, "..", "..");
 const EDITOR_SRC = readFileSync(join(ROOT, "web", "src", "components", "IconEditor.tsx"), "utf8");
 const LAYOUT_TAB_SRC = readFileSync(join(ROOT, "web", "src", "components", "settings", "LayoutTab.tsx"), "utf8");
-const STYLES_SRC = readFileSync(join(ROOT, "web", "src", "styles.css"), "utf8");
+const STYLES_SRC = readWebCss();
 const ZH = JSON.parse(readFileSync(join(ROOT, "web", "src", "i18n", "messages", "core", "zh.json"), "utf8")) as Record<
 	string,
 	string

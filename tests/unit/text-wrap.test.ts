@@ -1,10 +1,9 @@
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { readWebCss } from "../helpers/read-web-css.js";
 
-const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
-const CSS = readFileSync(join(ROOT, "web/src/styles.css"), "utf8");
+const CSS = readWebCss();
 
 const CSS_NO_COMMENT = CSS.replace(/\/\*[\s\S]*?\*\//g, "");
 

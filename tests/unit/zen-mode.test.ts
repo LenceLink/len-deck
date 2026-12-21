@@ -1,11 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 import { BUILTIN_UI_ITEMS } from "../../web/src/ui-slots";
 import { zh, en } from "../../web/src/i18n";
 import { HOST_ICON_NAMES } from "../../web/src/host-icon";
-
-const STYLES_PATH = fileURLToPath(new URL("../../web/src/styles.css", import.meta.url));
+import { readWebCss } from "../helpers/read-web-css.js";
 
 describe("极简沉浸模式 (Zen / Focus Mode)", () => {
 	it("在 BUILTIN_UI_ITEMS 中登记了 host:zen-mode 顶栏条目", () => {
@@ -33,7 +30,7 @@ describe("极简沉浸模式 (Zen / Focus Mode)", () => {
 	});
 
 	it("styles.css 包含完整的极简模式类名与隐藏规则", () => {
-		const css = readFileSync(STYLES_PATH, "utf8");
+		const css = readWebCss();
 		expect(css).toContain(".app.zen-mode .topbar");
 		expect(css).toContain(".app.zen-mode .footer-bar");
 		expect(css).toContain(".app.zen-mode .side-dock");

@@ -3,10 +3,10 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { contrast, parseHex } from "../helpers/theme-contrast.js";
+import { readWebCss } from "../helpers/read-web-css.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const THEMES_DIR = join(ROOT, "themes");
-const STYLES_PATH = join(ROOT, "web", "src", "styles.css");
 
 const FLOORS: Record<string, { min: number; surfaces: string[] }> = {
 	"--text-faint": { min: 2.9, surfaces: ["--bg", "--bg-elev", "--bg-elev2", "--code-bg"] },
@@ -35,7 +35,7 @@ function vars(css: string): Map<string, string> {
 }
 
 describe("主题文字令牌可读性", () => {
-	const rootCss = readFileSync(STYLES_PATH, "utf8");
+	const rootCss = readWebCss();
 	const rootVars = vars(rootCss);
 	const themeFiles = readdirSync(THEMES_DIR).filter((f) => f.endsWith(".css"));
 	const cases = themeFiles.map((file) => ({ file, vars: vars(readFileSync(join(THEMES_DIR, file), "utf8")) }));

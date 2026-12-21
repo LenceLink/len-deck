@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from "vitest";
-import { readFileSync } from "node:fs";
+
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { readWebCss } from "../helpers/read-web-css.js";
 import { createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { act } from "react-dom/test-utils";
@@ -11,7 +12,7 @@ import { LanguageProvider } from "../../web/src/i18n.js";
 import type { ChatState } from "../../web/src/chat/chat-types.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
-const CSS = readFileSync(join(ROOT, "web", "src", "styles.css"), "utf8");
+const CSS = readWebCss();
 
 const chatStub = {
 	status: "open",

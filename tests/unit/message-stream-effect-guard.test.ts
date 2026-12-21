@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { readWebCss } from "../helpers/read-web-css.js";
 import { describe, expect, it } from "vitest";
 import { blankNonCode } from "../helpers/code-scan.js";
 
@@ -153,7 +154,7 @@ function cssRuleBody(css: string, selector: string): string | null {
 }
 
 describe("工作小窗收起动画守卫（禁布局高度过渡）", () => {
-	const css = readFileSync(join(ROOT, "web/src/styles.css"), "utf8");
+	const css = readWebCss();
 	const body = cssRuleBody(css, ".work-cluster-scroll.is-collapsed");
 
 	it("折叠态必须显式 transition: none，且不声明任何布局属性过渡", () => {

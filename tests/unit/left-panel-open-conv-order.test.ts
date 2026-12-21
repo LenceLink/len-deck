@@ -2,6 +2,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { readWebCss } from "../helpers/read-web-css.js";
 import { describe, expect, it, afterEach } from "vitest";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -15,7 +16,7 @@ import { saveShowSubagents } from "../../web/src/subagent-visibility.js";
 import { loadProjectOrderManual, saveProjectOrderManual } from "../../web/src/project-order-settings.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
-const CSS = readFileSync(join(ROOT, "web/src/styles.css"), "utf8");
+const CSS = readWebCss();
 const BOTS_CSS = readFileSync(join(ROOT, "web/src/components/agent-bots.css"), "utf8");
 
 let root: Root | null = null;
@@ -109,8 +110,9 @@ describe("左栏会话位置与纯背景高亮守卫", () => {
 		);
 		expect(hoverBlock).toBeTruthy();
 		expect(hoverBlock![1]).toMatch(/background:\s*var\(--bg-elev2/);
-		// 顶层（未受 @media 保护）不得存在裸悬停底色规则，防止触屏粘滞 hover 回归
-		expect(CSS).not.toMatch(/^\t\.lp-project-head-row:hover\s*\{[^}]*background:/m);
+		// 剥离 @media (hover: hover) 保护块后，剩余样式不得存在裸悬停底色规则，防止触屏粘滞 hover 回归
+		const cssWithoutHoverMedia = CSS.replace(/@media\s*\(hover:\s*hover\)[^{]*\{(?:\s*[^{}]*\{[^{}]*\})*\s*\}/g, "");
+		expect(cssWithoutHoverMedia).not.toMatch(/\.lp-project-head-row:hover\s*\{[^}]*background:/);
 	});
 
 	it("触屏点按项目头时提供按压浅底反馈，松手即消失不残留", () => {

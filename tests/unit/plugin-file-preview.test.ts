@@ -3,12 +3,9 @@ import { describe, expect, it, vi } from "vitest";
 import { createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { act } from "react-dom/test-utils";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { Modal } from "../../web/src/components/Modal.js";
 import { LanguageProvider } from "../../web/src/i18n.js";
-
-const ROOT = process.cwd();
+import { readWebCss } from "../helpers/read-web-css.js";
 
 describe("Modal 全屏能力与交互", () => {
 	it("当 allowFullscreen 未开启时，不渲染全屏按钮，保持标准行为", () => {
@@ -140,7 +137,7 @@ describe("Modal 全屏能力与交互", () => {
 });
 
 describe("PluginFilePreview CSS 规则守护", () => {
-	const css = readFileSync(join(ROOT, "web/src/styles.css"), "utf8");
+	const css = readWebCss();
 
 	it("plugin-file-preview 必须显式声明 max-width 且突破 460px 限制", () => {
 		const match = css.match(/\.modal\.plugin-file-preview\s*\{([^}]+)\}/);

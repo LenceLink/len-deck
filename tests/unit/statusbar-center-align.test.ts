@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { BROWSER_TEST_TIMEOUT_MS, CHROME_PATH } from "../lib/chrome.mjs";
+import { readWebCss } from "../helpers/read-web-css.js";
 import { resetAppGlobals, setAppGlobals } from "../../web/src/app-globals.js";
 import { FooterBar } from "../../web/src/components/FooterBar.js";
 import { LanguageProvider } from "../../web/src/i18n.js";
@@ -131,7 +132,7 @@ describe("状态栏中间组对齐", () => {
 		expect(center?.querySelector('[data-bar-item="host:search"]')).not.toBeNull();
 		expect(container.querySelector(".statusbar-left")?.querySelector('[data-bar-item="host:search"]')).toBeNull();
 
-		const css = readFileSync(join(root0, "web/src/styles.css"), "utf8").replace(/^\t/gm, "");
+		const css = readWebCss().replace(/^\t/gm, "");
 		expect(css).toMatch(/\.statusbar-left,\s*\.statusbar-center,\s*\.statusbar-right\s*\{[^}]*display:\s*flex;/);
 		expect(css).toMatch(/\.statusbar-center\s*\{[^}]*flex:\s*0\s+0\s+auto;/);
 	});

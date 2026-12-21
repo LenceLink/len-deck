@@ -5,12 +5,13 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { readThemeCss } from "../../server/themes.js";
+import { readWebCss } from "../helpers/read-web-css.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const read = (file: string) => readFileSync(join(ROOT, file), "utf8").replace(/\r\n/g, "\n");
 const variables = (css: string) =>
 	new Map([...css.matchAll(/(--[a-z0-9-]+):\s*([^;]+);/g)].map((m) => [m[1], m[2].trim()]));
-const defaults = variables(read("web/src/styles.css").match(/:root\s*\{[^}]*\}/)![0]);
+const defaults = variables(readWebCss().match(/:root\s*\{[^}]*\}/)![0]);
 const ratio = (a: string, b: string) => {
 	const lum = (hex: string) =>
 		hex

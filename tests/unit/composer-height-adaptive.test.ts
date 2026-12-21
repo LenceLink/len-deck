@@ -2,10 +2,11 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { readWebCss } from "../helpers/read-web-css.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const CHAT_INPUT_SRC = readFileSync(join(ROOT, "web/src/components/ChatInput.tsx"), "utf8");
-const STYLES_SRC = readFileSync(join(ROOT, "web/src/styles.css"), "utf8");
+const STYLES_SRC = readWebCss();
 
 describe("输入框高度自适应与手动拉高交互规则", () => {
 	it("COMPOSER_MAX_H 必须是有安全保护的紧凑值（<=360px），绝不能是 720px 遮挡正文", () => {

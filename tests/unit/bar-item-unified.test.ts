@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
+import { readWebCss } from "../helpers/read-web-css.js";
 import { createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { act } from "react-dom/test-utils";
@@ -428,17 +429,13 @@ describe("上下左右四栏通用 BarItem 渲染测试", () => {
 	});
 
 	it("styles.css 中锁定纯图标按钮在 no-labels 模式下边框为圆形（border-radius: 50%）", () => {
-		const fs = require("node:fs");
-		const path = require("node:path");
-		const css = fs.readFileSync(path.join(__dirname, "../../web/src/styles.css"), "utf8").replace(/^\t/gm, "");
+		const css = readWebCss().replace(/^\t/gm, "");
 		expect(css).toContain("border-radius: 50%;");
 		expect(css).toMatch(/\.topbar\.no-labels[\s\S]*?border-radius:\s*50%/);
 	});
 
 	it("styles.css 中锁定 no-labels 模式下多图标按钮保持 7px 圆角矩形，角标改为右上角悬浮不撑宽按钮", () => {
-		const fs = require("node:fs");
-		const path = require("node:path");
-		const css = fs.readFileSync(path.join(__dirname, "../../web/src/styles.css"), "utf8").replace(/^\t/gm, "");
+		const css = readWebCss().replace(/^\t/gm, "");
 		expect(css).toMatch(/\.topbar\.no-labels\s+\.chip:not\(:has\(svg ~ svg\)\):hover/);
 		expect(css).toMatch(/\.topbar\.no-labels\s+\.chip:has\(svg ~ svg\)\s*\{[^}]*border-radius:\s*7px;/);
 		expect(css).toMatch(
@@ -448,9 +445,7 @@ describe("上下左右四栏通用 BarItem 渲染测试", () => {
 	});
 
 	it("styles.css 中锁定侧边栏隐藏文字，且有文字时是小圆角（7px），默认不显示边框", () => {
-		const fs = require("node:fs");
-		const path = require("node:path");
-		const css = fs.readFileSync(path.join(__dirname, "../../web/src/styles.css"), "utf8").replace(/^\t/gm, "");
+		const css = readWebCss().replace(/^\t/gm, "");
 		expect(css).toMatch(/\.side-dock\s+\.bar-item-text\s*\{[^}]*display:\s*none;/);
 		expect(css).toMatch(/\.bar-item\s*\{[^}]*border:\s*1px\s*solid\s*transparent/);
 		expect(css).toMatch(/\.bar-item\s*\{[^}]*border-radius:\s*7px/);

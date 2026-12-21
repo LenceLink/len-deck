@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { readWebCss } from "../helpers/read-web-css.js";
 
 /**
  * 长列表占位高度缓存（mutation pin）。
@@ -10,7 +11,7 @@ import { describe, expect, it } from "vitest";
  * 这里守住「不要回退到 JS 占位估算」这条不变量。
  */
 const messageList = readFileSync(new URL("../../web/src/components/MessageList.tsx", import.meta.url), "utf8");
-const styles = readFileSync(new URL("../../web/src/styles.css", import.meta.url), "utf8");
+const styles = readWebCss();
 
 describe("长列表占位高度交给 CSS content-visibility（mutation pin）", () => {
 	it("MessageList 不再用 JS 估算/注入占位高度", () => {

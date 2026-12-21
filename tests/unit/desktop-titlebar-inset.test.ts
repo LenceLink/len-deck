@@ -2,13 +2,14 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { readWebCss } from "../helpers/read-web-css.js";
 
 // 桌面壳（macOS）的红黄绿按钮由 Electron 原生绘制、浮在 WebView 上不占布局。
 // 顶栏靠 padding-left 让位，贴顶的 fixed 浮层必须靠 --desktop-titlebar-h 往下让，
 // 否则窄分栏（自动进手机布局）时左栏项目列表头正好压在关闭按钮上。
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
-const CSS = readFileSync(join(ROOT, "web/src/styles.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+const CSS = readWebCss().replace(/\/\*[\s\S]*?\*\//g, "");
 
 function ruleBodies(css: string, selector: string): string[] {
 	const out: string[] = [];

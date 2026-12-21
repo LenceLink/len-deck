@@ -3,11 +3,11 @@ import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { contrast, parseHex } from "../helpers/theme-contrast.js";
+import { readWebCss } from "../helpers/read-web-css.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const THEMES_DIR = join(ROOT, "themes");
 const PLUGINS_DIR = join(ROOT, "plugins");
-const STYLES_PATH = join(ROOT, "web", "src", "styles.css");
 
 const MIN_RATIO = 3.0;
 
@@ -117,7 +117,7 @@ describe("强调色实底的前景对比度", () => {
 	}
 
 	it("宿主 styles.css 不再出现「accent 实底 + 硬编码白字」", () => {
-		const bad = findAccentWhiteViolations(readFileSync(STYLES_PATH, "utf8"));
+		const bad = findAccentWhiteViolations(readWebCss());
 		expect(bad, `styles.css 违规：\n${bad.join("\n")}`).toEqual([]);
 	});
 
@@ -144,7 +144,7 @@ describe("强调色实底的前景对比度", () => {
 	});
 
 	it(".cwd-choose-btn.primary 具备强调色实底与反色前景，且纯白主题不误伤非实底按钮", () => {
-		const stylesCss = readFileSync(STYLES_PATH, "utf8");
+		const stylesCss = readWebCss();
 		expect(stylesCss).toMatch(/\.cwd-choose-btn\.primary\s*\{[^}]*background:\s*var\(--button-primary-bg\)/);
 		expect(stylesCss).toMatch(/\.cwd-choose-btn\.primary\s*\{[^}]*color:\s*var\(--button-primary-fg\)/);
 		expect(stylesCss).toMatch(/--button-primary-bg:\s*var\(--accent\)/);

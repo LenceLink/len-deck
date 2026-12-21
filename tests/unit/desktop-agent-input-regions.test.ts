@@ -1,8 +1,9 @@
 import fs from "node:fs";
 import { describe, expect, it } from "vitest";
+import { readWebCss } from "../helpers/read-web-css.js";
 
 const css = fs.readFileSync("browser/renderer/browser.css", "utf8");
-const webCss = fs.readFileSync("web/src/styles.css", "utf8");
+const webCss = readWebCss();
 const host = fs.readFileSync("desktop/browser-host.ts", "utf8");
 
 function ruleBody(selector: string, source = css): string {

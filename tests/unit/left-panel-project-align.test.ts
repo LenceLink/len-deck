@@ -1,10 +1,7 @@
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { readWebCss } from "../helpers/read-web-css.js";
 
-const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
-const CSS = readFileSync(join(ROOT, "web/src/styles.css"), "utf8");
+const CSS = readWebCss();
 
 describe("LeftPanel 树状项目头部几何对齐守卫", () => {
 	it("无层覆盖区守卫：.lp-project-header-item 激活态内边距与边框复位，绝不偏移", () => {

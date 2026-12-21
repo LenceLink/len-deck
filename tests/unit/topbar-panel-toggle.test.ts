@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { readFileSync } from "node:fs";
+
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { readWebCss } from "../helpers/read-web-css.js";
 import { createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { act } from "react-dom/test-utils";
@@ -202,7 +203,7 @@ describe("TopBar 是单一扁直流（无按种类包裹的容器、无贴边例
 	});
 
 	it("用 emoji 当图标的顶栏按钮带 .chip-emoji（免被「只显示图标」的 span 隐藏规则误杀）", () => {
-		const css = readFileSync(join(ROOT, "web", "src", "styles.css"), "utf8");
+		const css = readWebCss();
 		const rule = css.match(/\.topbar\.no-labels[\s\S]{0,600}?\.brand-name/);
 		expect(rule?.[0]).toContain(":not(.chip-emoji)");
 
@@ -621,7 +622,7 @@ describe("TopBar 靠左图标提示向右偏移（防左缘溢出裁剪）", () 
 	});
 
 	it("styles.css 锁定顶栏左段及 data-tip-align='right' 气泡向右偏移展开（left: 0; right: auto）", () => {
-		const css = readFileSync(join(ROOT, "web", "src", "styles.css"), "utf8");
+		const css = readWebCss();
 		expect(css).toContain(".topbar .topbar-flow > :not(.tb-spacer) [data-tip]::after");
 		expect(css).toContain('.topbar .topbar-flow > [data-tip-align="right"][data-tip]::after');
 		expect(css).toContain(".topbar .topbar-flow > .tb-spacer-end ~ [data-tip]::after");

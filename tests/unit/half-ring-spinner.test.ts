@@ -3,9 +3,9 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { readThemeCss } from "../../server/themes.js";
+import { readWebCss } from "../helpers/read-web-css.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
-const STYLES_PATH = join(ROOT, "web", "src", "styles.css");
 const SPINNER_PATH = join(ROOT, "web", "src", "components", "HalfRingSpinner.tsx");
 const THINKING_PATH = join(ROOT, "web", "src", "components", "ThinkingBlock.tsx");
 const TOOLCALL_PATH = join(ROOT, "web", "src", "components", "ToolCallBlock.tsx");
@@ -27,14 +27,14 @@ describe("半圆环转动等待指示器 (HalfRingSpinner)", () => {
 	});
 
 	it("styles.css 包含 .half-ring-spin 旋转动画与保底 1em 宽高规则", () => {
-		const css = readFileSync(STYLES_PATH, "utf8");
+		const css = readWebCss();
 		expect(css).toMatch(/\.half-ring-spin\s*\{[^}]*animation:\s*spin/);
 		expect(css).toMatch(/\.half-ring-spin\s*\{[^}]*width:\s*1em/);
 		expect(css).toMatch(/\.half-ring-spin\s*\{[^}]*height:\s*1em/);
 	});
 
 	it("styles.css 中 .project-icon 与 .session-icon 具备固定宽高限制防膨胀", () => {
-		const css = readFileSync(STYLES_PATH, "utf8");
+		const css = readWebCss();
 		expect(css).toMatch(/\.project-icon\s*\{[^}]*width:\s*14px/);
 		expect(css).toMatch(/\.project-icon\s*\{[^}]*height:\s*14px/);
 		expect(css).toMatch(/\.session-icon\s*\{[^}]*width:\s*14px/);
@@ -42,7 +42,7 @@ describe("半圆环转动等待指示器 (HalfRingSpinner)", () => {
 	});
 
 	it("底栏 working-spin 与工作区 transition-spinner 均为半圆环转动结构", () => {
-		const css = readFileSync(STYLES_PATH, "utf8");
+		const css = readWebCss();
 		expect(css).toMatch(
 			/\.working-spin\s*\{[^}]*border:\s*2px solid transparent[^}]*border-top-color:[^}]*border-right-color:/,
 		);

@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { readWebCss } from "../helpers/read-web-css.js";
 
-const CSS = readFileSync(fileURLToPath(new URL("../../web/src/styles.css", import.meta.url)), "utf8");
+const CSS = readWebCss();
 const DOCK_TSX = readFileSync(fileURLToPath(new URL("../../web/src/components/SideDock.tsx", import.meta.url)), "utf8");
 
 /** 取出某个选择器的规则体（只取第一处，够用）。 */
