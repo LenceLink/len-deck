@@ -100,6 +100,11 @@ function buildState(config?: LoggerConfig): ActiveLoggerState {
 	const maxBytes = config?.maxBytes ?? (maxMb > 0 ? maxMb * 1024 * 1024 : DEFAULT_MAX_BYTES);
 	const maxFiles = config?.maxFiles ?? parsePositiveInt(process.env.PI_WEB_LOG_MAX_FILES, DEFAULT_MAX_FILES);
 	const level = config?.level ?? parseLevel(process.env.PI_WEB_LOG_LEVEL);
+	// 单测未显式指定 dataDir/logDir/PI_WEB_LOG_DIR 时默认不写全局 ~/.pi-web/logs/server.ndjson，避免污染线上日志
+	const isTestEnv = Boolean(process.env.VITEST || process.env.NODE_ENV === "test");
+	const hasExplicitTarget = Boolean(
+		config?.dataDir?.trim() || config?.logDir?.trim() || process.env.PI_WEB_LOG_DIR?.trim(),
+	);
 	return {
 		logDir,
 		filePath: join(logDir, fileName),
@@ -107,7 +112,7 @@ function buildState(config?: LoggerConfig): ActiveLoggerState {
 		maxBytes: Math.max(1024, maxBytes),
 		maxFiles: Math.max(1, maxFiles),
 		consoleEnabled: config?.console ?? true,
-		fileEnabled: config?.file ?? true,
+		fileEnabled: config?.file ?? (!isTestEnv || hasExplicitTarget),
 		dirReady: false,
 		approxSizeBytes: 0,
 		sizeInitialized: false,

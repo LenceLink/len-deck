@@ -126,4 +126,22 @@ describe("server/logger", () => {
 			port: 8787,
 		});
 	});
+
+	it("disables file writing by default under vitest when no explicit dataDir/logDir is provided", async () => {
+		const prevLogDir = process.env.PI_WEB_LOG_DIR;
+		delete process.env.PI_WEB_LOG_DIR;
+		try {
+			initLogger({ level: "info", console: false });
+			const log = createLogger("test-guard");
+			log.info("should_not_write");
+			await flushLogger();
+			// 不报错且未显式指定目录时不触发真实落盘（若全局文件已存在则仅验证无新增写入）
+			const filePath = getLogFilePath();
+			if (existsSync(filePath)) {
+				expect(readFileSync(filePath, "utf8")).not.toContain("should_not_write");
+			}
+		} finally {
+			if (prevLogDir !== undefined) process.env.PI_WEB_LOG_DIR = prevLogDir;
+		}
+	});
 });
