@@ -474,6 +474,8 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 	>();
 	/** 标记是否已通过 driver.listModels() 拉取过真实模型列表（区分静态种子列表与完整列表） */
 	dynamicModelsLoaded = false;
+	/** 防止冷启动补拉 listModels() 并发重入 */
+	private refreshingModels = false;
 	private unsubModelPricing?: () => void;
 	/** agy transcript 监听器表存于 agy-wakeup-sync 切片模块，此处暴露只读视图保持兼容 */
 	private get agyWatchers(): Map<string, AgyWatcherEntry> {
@@ -2762,6 +2764,18 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 			}
 			void this.refreshSessions();
 			this.notifyPeerViewers?.(turn.cwd, conv.id, { conv, refreshSessions: true });
+		}
+
+		// 若连接初期仅拿到了静态兜底表，首轮正常完成后底层服务已就绪，异步补拉一次真实在线模型列表
+		if (
+			!this.disposed &&
+			!opts?.aborted &&
+			!opts?.errorMessage &&
+			!this.dynamicModelsLoaded &&
+			!this.refreshingModels &&
+			this.driver.listModels
+		) {
+			void this.listModels().catch(() => {});
 		}
 
 		if (!this.disposed && !opts?.aborted && !this.switchingProject && !this.abortPromise) {
@@ -5156,42 +5170,50 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 
 	async listModels(): Promise<void> {
 		if (this.driver.listModels) {
-			const hadModels = this.modelsMap.size > 0;
-			const models = filterEnabledModels(await this.driver.listModels(), this.agentDir);
-			const modelInfos: ModelInfo[] = models.map((m) => {
-				const hasSlash = m.id.includes("/");
-				const provider = hasSlash ? m.id.split("/")[0] : this.driver.id;
-				const bareId = hasSlash ? m.id.slice(m.id.indexOf("/") + 1) : m.id;
-				const canonicalId = hasSlash ? m.id : `${this.driver.id}/${m.id}`;
-				const entry = {
-					id: bareId,
-					name: m.name,
-					provider,
-					vision: true,
-					credits: m.credits,
-				};
-				this.modelsMap.set(canonicalId, entry);
-				this.modelsMap.set(bareId, entry);
-				return {
-					id: canonicalId,
-					name: m.name,
-					provider,
-					reasoning: true,
-					vision: true,
-					credits: m.credits,
-				};
-			});
-			if (models.length > 0) {
-				this.dynamicModelsLoaded = true;
+			this.refreshingModels = true;
+			try {
+				const hadModels = this.modelsMap.size > 0;
+				const models = filterEnabledModels(await this.driver.listModels(), this.agentDir);
+				if (this.disposed) return;
+				const modelInfos: ModelInfo[] = models.map((m) => {
+					const hasSlash = m.id.includes("/");
+					const provider = hasSlash ? m.id.split("/")[0] : this.driver.id;
+					const bareId = hasSlash ? m.id.slice(m.id.indexOf("/") + 1) : m.id;
+					const canonicalId = hasSlash ? m.id : `${this.driver.id}/${m.id}`;
+					const entry = {
+						id: bareId,
+						name: m.name,
+						provider,
+						vision: true,
+						credits: m.credits,
+					};
+					this.modelsMap.set(canonicalId, entry);
+					this.modelsMap.set(bareId, entry);
+					return {
+						id: canonicalId,
+						name: m.name,
+						provider,
+						reasoning: true,
+						vision: true,
+						credits: m.credits,
+					};
+				});
+				// 仅当本次拉取结果不含 builtin 静态兜底项时才标记已拿到权威在线列表；
+				// 防止服务刚重启、底层 cli-server 尚未启动时回退兜底表（或混入 Magpie 模型）误标为全量表，导致历史会话模型被静默丢弃
+				if (models.length > 0 && models.every((m) => m.discoverySource !== "builtin")) {
+					this.dynamicModelsLoaded = true;
+				}
+				this.send({
+					type: "models",
+					models: modelInfos,
+				});
+				if (!hadModels && this.modelsMap.size > 0) {
+					this.pushSettings();
+				}
+				this.flushSnapshot();
+			} finally {
+				this.refreshingModels = false;
 			}
-			this.send({
-				type: "models",
-				models: modelInfos,
-			});
-			if (!hadModels && this.modelsMap.size > 0) {
-				this.pushSettings();
-			}
-			this.flushSnapshot();
 		}
 	}
 

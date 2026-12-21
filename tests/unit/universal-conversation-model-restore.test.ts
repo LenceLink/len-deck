@@ -11,7 +11,9 @@ import type { BaseAgentDriver } from "../../server/universal/driver-base.js";
 import type { ServerMessage, UiState } from "../../server/protocol.js";
 
 /** 构造最小可控的 agy-acp 模拟 driver，用于验证模型恢复边界 */
-function createMockAgyDriver(dynamicModels: { id: string; name: string }[]): {
+function createMockAgyDriver(
+	dynamicModels: { id: string; name: string; discoverySource?: "discovered" | "override" | "cache" | "builtin" }[],
+): {
 	driver: BaseAgentDriver;
 	setModelCalls: string[];
 	invalidatedSessionIds: string[];
@@ -870,6 +872,134 @@ describe("UniversalSession 会话模型自动恢复", () => {
 		});
 		expect(otherChanged).toBe(false);
 		expect((session as any).currentModel).toBe("agy/claude-sonnet-5-5-low");
+
+		session.dispose();
+	});
+
+	it("listModels 返回 builtin 兜底表（含混入 Magpie discovered 模型）时不误标 dynamicModelsLoaded，切回与续聊保留历史模型", async () => {
+		const cwd = process.cwd();
+		const now = Date.now();
+		await store.saveConversation(cwd, {
+			id: "uconv-neon",
+			title: "Neon 会话",
+			engine: "agy",
+			createdAt: now - 1000,
+			updatedAt: now,
+			lastModel: "agy/gemini-neon-medium",
+			messages: [],
+		});
+		await store.saveConversation(cwd, {
+			id: "uconv-helium",
+			title: "Helium 历史会话",
+			engine: "agy",
+			createdAt: now - 2000,
+			updatedAt: now - 500,
+			lastModel: "gemini-future-helium-medium",
+			messages: [],
+		});
+
+		const emitted: ServerMessage[] = [];
+		const { driver, setModelCalls } = createMockAgyDriver([
+			{ id: "default", name: "Default", discoverySource: "builtin" },
+			{ id: "gemini-4-neon-medium", name: "Gemini 4 Neon (Medium)", discoverySource: "builtin" },
+			{ id: "agy/magpie/custom-model", name: "Custom Magpie", discoverySource: "discovered" },
+		]);
+		(driver as any).id = "agy";
+		(driver as any).createSession = async () => "mock-sid-helium";
+		(driver as any).sendPrompt = async (_prompt: string, _attachments: unknown, sink: any) => {
+			sink.onTextDelta?.("ok");
+			sink.onTurnComplete?.({ model: "gemini-future-helium-medium" });
+		};
+
+		const session = new UniversalSession({
+			clientId: "c-builtin",
+			cwd,
+			agentDir: testAgentDir,
+			engine: "agy",
+			stateStore,
+			send: (msg) => emitted.push(msg),
+			store,
+			driver,
+		});
+		await Promise.resolve();
+
+		// 1) 重启冷启动期间 listModels 回退到 builtin 兜底表，不得将 dynamicModelsLoaded 置为 true
+		await session.listModels();
+		expect(session.dynamicModelsLoaded).toBe(false);
+
+		// 2) 切回不在兜底表中的历史模型会话时，应恢复原模型而不是静默停留在 neon
+		await session.switchConversation("uconv-helium");
+		expect((session as any).currentModel).toBe("gemini-future-helium-medium");
+		expect(setModelCalls[setModelCalls.length - 1]).toBe("gemini-future-helium-medium");
+
+		// 3) 直接发消息时，turnModel 同样保留原模型而不是回落到 currentModel
+		setModelCalls.length = 0;
+		await session.prompt("继续排查");
+		expect(setModelCalls).toContain("gemini-future-helium-medium");
+
+		session.dispose();
+	});
+
+	it("冷启动拿到 builtin 兜底表后，首轮正常完成会自动补拉在线模型列表并置 dynamicModelsLoaded=true", async () => {
+		const cwd = process.cwd();
+		const now = Date.now();
+		await store.saveConversation(cwd, {
+			id: "uconv-cold",
+			title: "冷启动会话",
+			engine: "agy",
+			createdAt: now - 1000,
+			updatedAt: now,
+			lastModel: "agy/gemini-neon-medium",
+			messages: [],
+		});
+
+		let listCallCount = 0;
+		const emitted: ServerMessage[] = [];
+		const { driver } = createMockAgyDriver([]);
+		(driver as any).id = "agy";
+		(driver as any).createSession = async () => "mock-sid-cold";
+		(driver as any).sendPrompt = async (_prompt: string, _attachments: unknown, sink: any) => {
+			sink.onTextDelta?.("ok");
+			sink.onTurnComplete?.({ model: "agy/gemini-neon-medium" });
+		};
+		(driver as any).listModels = async () => {
+			listCallCount += 1;
+			if (listCallCount === 1) {
+				return [{ id: "default", name: "Default", discoverySource: "builtin" as const }];
+			}
+			return [
+				{ id: "default", name: "Default", discoverySource: "discovered" as const },
+				{ id: "gemini-helium-medium", name: "Gemini Helium (Medium)", discoverySource: "discovered" as const },
+				{ id: "gemini-neon-medium", name: "Gemini Neon (Medium)", discoverySource: "discovered" as const },
+			];
+		};
+
+		const session = new UniversalSession({
+			clientId: "c-cold-refresh",
+			cwd,
+			agentDir: testAgentDir,
+			engine: "agy",
+			stateStore,
+			send: (msg) => emitted.push(msg),
+			store,
+			driver,
+		});
+		await Promise.resolve();
+
+		await session.listModels();
+		expect(listCallCount).toBe(1);
+		expect(session.dynamicModelsLoaded).toBe(false);
+
+		emitted.length = 0;
+		await session.prompt("你好");
+		// 等待 finishTurn 触发的异步补拉微任务完成
+		await new Promise((r) => setTimeout(r, 20));
+
+		expect(listCallCount).toBe(2);
+		expect(session.dynamicModelsLoaded).toBe(true);
+		expect(session.modelsMap.has("agy/gemini-helium-medium")).toBe(true);
+		const modelFrames = emitted.filter((m): m is Extract<ServerMessage, { type: "models" }> => m.type === "models");
+		expect(modelFrames.length).toBeGreaterThanOrEqual(1);
 
 		session.dispose();
 	});
