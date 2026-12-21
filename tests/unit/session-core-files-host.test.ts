@@ -24,6 +24,7 @@ import {
 import { FilesService } from "../../server/files-service.js";
 import type { ServerMessage } from "../../server/protocol.js";
 import { UniversalSession } from "../../server/universal/universal-session.js";
+import { fakeClientSession } from "../helpers/fake-session.js";
 
 const ROOT = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 const tempDirs: string[] = [];
@@ -316,9 +317,8 @@ describe("installWorkspaceFilesMethods · 13 个方法唯一实现与参数透�
 			}
 		}
 
-		// fake-session 走 Object.create(原型)，原型方法必须能通过实例上的 this.files 委托
-		const fake: { files: WorkspaceFilesHost } & WorkspaceFilesSessionApi = Object.create(ClientSession.prototype);
-		fake.files = host;
+		// fakeClientSession 走原型委托，原型方法必须能通过实例上的 this.files 转发
+		const fake = fakeClientSession({ files: host });
 		await fake.listFiles("via-fake");
 		expect(listSpy).toHaveBeenCalledWith("via-fake");
 	});
