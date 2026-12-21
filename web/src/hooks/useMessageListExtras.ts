@@ -48,8 +48,8 @@ interface QuestionNavActiveInput {
 	questions: readonly QuestionNavItem[];
 	scrollRef: RefObject<HTMLDivElement | null>;
 	elsRef: RefObject<Map<string, HTMLDivElement>>;
-	stickRef: RefObject<boolean>;
-	escapedRef: RefObject<boolean>;
+	stickRef: Readonly<{ current: boolean }>;
+	escapedRef: Readonly<{ current: boolean }>;
 }
 
 /**

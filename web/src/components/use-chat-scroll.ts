@@ -94,10 +94,9 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 		for (const listener of stickListenersRef.current) listener();
 	}, [fsmRef]);
 	const stickBottom = useSyncExternalStore(subscribeStick, getStickSnapshot, getStickSnapshot);
-	const internalStickRef = useRef(true);
-	const stickRef = opts.stickRef ?? internalStickRef;
-	const internalEscapedRef = useRef(false);
-	const escapedRef = opts.escapedRef ?? internalEscapedRef;
+	// 内部只读镜像 ref：仅允许由下方 dispatchFsm 单点同步更新，外部不再注入可写 ref
+	const stickRef = useRef<boolean>(isFsmAutoFollowing(fsmRef.current));
+	const escapedRef = useRef<boolean>(isFsmEscaped(fsmRef.current));
 	const internalProgUntilRef = useRef(0);
 	const progUntilRef = opts.progUntilRef ?? internalProgUntilRef;
 
@@ -140,28 +139,18 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 		return computeFinalReplyPinTop(el, domFinalId) !== null;
 	}, []);
 	// 统一互斥 5 态滚动状态机（优先复用外部传入的 fsmRef，与 usePrependAnchor / MessageList 共享单源）
-	// （fsmRef 初始化已提前至 stickBottom 订阅处）
-	// 读取状态机前同步外部旁路对 escapedRef 的直接写入（如 jumpToMessageElement）
-	const readFsm = useCallback((): ChatScrollFsmState => {
-		if (escapedRef.current && !isFsmEscaped(fsmRef.current)) {
-			fsmRef.current = reduceChatScrollFsm(fsmRef.current, { type: "USER_ESCAPE" });
-			stickRef.current = false;
-			syncStickUi();
-		}
-		return fsmRef.current;
-	}, [escapedRef, fsmRef, stickRef, syncStickUi]);
-	// 唯一状态迁移出口：同步投影到外部兼容 ref（stickRef / escapedRef）与 UI stickBottom
+	const readFsm = useCallback((): ChatScrollFsmState => fsmRef.current, [fsmRef]);
+	// 唯一状态迁移出口：同步投影到只读镜像 ref（stickRef / escapedRef）与 UI stickBottom
 	const dispatchFsm = useCallback(
 		(event: ChatScrollFsmEvent): ChatScrollFsmState => {
-			const cur = readFsm();
-			const next = reduceChatScrollFsm(cur, event);
+			const next = reduceChatScrollFsm(fsmRef.current, event);
 			fsmRef.current = next;
 			stickRef.current = isFsmAutoFollowing(next);
 			escapedRef.current = isFsmEscaped(next);
 			syncStickUi();
 			return next;
 		},
-		[readFsm, fsmRef, escapedRef, stickRef, syncStickUi],
+		[fsmRef, syncStickUi],
 	);
 	// 用户主动发送/重新提问/编辑重发后、新流式尚未开始前的等待保护标记：
 	// 记录发送前已存在的 assistant 回复 ID，防止服务端截断或重载历史时先下发中间快照，误把上一轮旧回复当成新回复触发停靠。

@@ -113,8 +113,6 @@ export interface UseChatScrollOptions {
 	scrollRef?: React.RefObject<HTMLDivElement | null>;
 	/** 可选内容包装器 ref：存在时用单一 ResizeObserver 监听内容高度变化，替代整棵子树 MutationObserver */
 	contentRef?: React.RefObject<HTMLDivElement | null>;
-	stickRef?: React.MutableRefObject<boolean>;
-	escapedRef?: React.MutableRefObject<boolean>;
 	/** 可选外部共享的统一滚动状态机 ref（与 usePrependAnchor / MessageList 共享同一份状态源） */
 	fsmRef?: React.MutableRefObject<ChatScrollFsmState>;
 	/** 可选外部共享的程序化滚动宽限 ref，与旁路写 scrollTop 方共用，避免误判为用户滚动 */
@@ -131,8 +129,10 @@ export interface UseChatScrollReturn {
 	scrollRef: React.RefObject<HTMLDivElement | null>;
 	railRef: React.RefObject<HTMLDivElement | null>;
 	stickBottom: boolean;
-	escapedRef: React.MutableRefObject<boolean>;
-	stickRef: React.MutableRefObject<boolean>;
+	/** 只读镜像：是否已脱离跟随（唯一写入入口为内部 dispatchFsm） */
+	escapedRef: Readonly<{ current: boolean }>;
+	/** 只读镜像：是否处于自动跟随链路（唯一写入入口为内部 dispatchFsm） */
+	stickRef: Readonly<{ current: boolean }>;
 	/** 唯一状态机迁移派发器（同步更新 fsmRef / stickRef / escapedRef / stickBottom） */
 	dispatchFsm: (event: ChatScrollFsmEvent) => ChatScrollFsmState;
 	scrollToBottom: () => void;

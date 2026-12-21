@@ -173,8 +173,8 @@ function findAnchorBySignature(el: HTMLDivElement, msgId: string | null, signatu
 
 export function useFreeScrollAnchor(opts: {
 	scrollRef: React.RefObject<HTMLDivElement | null>;
-	/** 是否处于用户自由浏览态；仅此态做补偿 */
-	escapedRef: React.MutableRefObject<boolean>;
+	/** 是否处于用户自由浏览态（只读镜像）；仅此态做补偿 */
+	escapedRef: Readonly<{ current: boolean }>;
 	/** 与 useChatScroll 共享的程序化滚动宽限 ref */
 	progUntilRef?: React.MutableRefObject<number>;
 	/** 用户触摸中不做补偿：等手势结束后由下一次 commit 一次性对齐 */

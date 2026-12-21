@@ -187,8 +187,6 @@ export function MessageList({
 		[keepRecent, flowStream, isMobileViewport],
 	);
 	const scrollRef = useRef<HTMLDivElement>(null);
-	const stickRef = useRef(true);
-	const escapedRef = useRef(false);
 	// useChatScroll / usePrependAnchor / useFreeScrollAnchor 共用的程序化滚动宽限截止时间
 	const progUntilRef = useRef(0);
 	const contentRef = useRef<HTMLDivElement | null>(null);
@@ -605,6 +603,56 @@ export function MessageList({
 		return m;
 	}, [questions]);
 
+	// 桥接 ref：useChatScroll 先创建只读 stickRef / escapedRef，再交给下方 useQuestionNavActive，避免互相传参环
+	const scheduleActiveFromScrollRef = useRef<() => void>(() => {});
+	const scheduleActiveFromScrollStable = useCallback(() => {
+		scheduleActiveFromScrollRef.current();
+	}, []);
+
+	const {
+		railRef,
+		stickBottom,
+		stickRef,
+		escapedRef,
+		dispatchFsm,
+		scrollToBottom: rawScrollToBottom,
+		pinToBottom,
+		disengageStick,
+		suspendStickForWork,
+		resumeStickAfterWork,
+		pauseForSelection,
+		handleWheel,
+		handleTouchStart,
+		handleTouchMove,
+		handleTouchEnd,
+		handlePointerDown,
+		onScroll,
+		isRecentUserScroll,
+		isTouchingRef,
+	} = useChatScroll({
+		scrollRef,
+		contentRef,
+		fsmRef: scrollFsmRef,
+		progUntilRef,
+		stableKeyMap,
+		messages,
+		isStreaming: state.isStreaming,
+		liveOutputs,
+		toolStatuses,
+		queue: state.queue,
+		conversationId: state.conversationId,
+		sessionFile: state.sessionFile,
+		questions,
+		jumpTarget,
+		urlJumpMessageId,
+		hasEarlier,
+		preview,
+		loadEarlier,
+		scheduleActiveFromScroll: scheduleActiveFromScrollStable,
+		userPromptNonce,
+	});
+	dispatchFsmRef.current = dispatchFsm;
+
 	const { activeIdx, setActiveIdx, activeIdxRef, questionsRef, scheduleActiveFromScroll } = useQuestionNavActive({
 		questions,
 		scrollRef,
@@ -612,6 +660,7 @@ export function MessageList({
 		stickRef,
 		escapedRef,
 	});
+	scheduleActiveFromScrollRef.current = scheduleActiveFromScroll;
 
 	const expand = useCallback((id: string) => {
 		setExpanded((prev) => (prev.has(id) ? prev : new Set(prev).add(id)));
@@ -734,49 +783,6 @@ export function MessageList({
 		readOnly,
 	]);
 
-	const {
-		railRef,
-		stickBottom,
-		dispatchFsm,
-		scrollToBottom: rawScrollToBottom,
-		pinToBottom,
-		disengageStick,
-		suspendStickForWork,
-		resumeStickAfterWork,
-		pauseForSelection,
-		handleWheel,
-		handleTouchStart,
-		handleTouchMove,
-		handleTouchEnd,
-		handlePointerDown,
-		onScroll,
-		isRecentUserScroll,
-		isTouchingRef,
-	} = useChatScroll({
-		scrollRef,
-		contentRef,
-		stickRef,
-		escapedRef,
-		fsmRef: scrollFsmRef,
-		progUntilRef,
-		stableKeyMap,
-		messages,
-		isStreaming: state.isStreaming,
-		liveOutputs,
-		toolStatuses,
-		queue: state.queue,
-		conversationId: state.conversationId,
-		sessionFile: state.sessionFile,
-		questions,
-		jumpTarget,
-		urlJumpMessageId,
-		hasEarlier,
-		preview,
-		loadEarlier,
-		scheduleActiveFromScroll,
-		userPromptNonce,
-	});
-	dispatchFsmRef.current = dispatchFsm;
 	// 用户已脱离跟随（自由浏览）：此时收尾塌陷会把阅读位置整屏抬走，故推迟工作区收起
 	const readAway = escapedRef.current;
 	// 自由浏览态阅读位置保护：内容塌陷（工具卡自动折叠 / 工作区收起 / 正文重排）时同步补偿 scrollTop。
