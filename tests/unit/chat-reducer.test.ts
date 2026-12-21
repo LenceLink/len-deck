@@ -17,6 +17,62 @@ function baseState(): any {
 	};
 }
 
+function makeUi(overrides: Record<string, unknown> = {}): any {
+	return {
+		conversationId: "conv-1",
+		clientId: "client-1",
+		cwd: "/tmp/proj",
+		sessionId: "sess-1",
+		rev: 1,
+		messages: [],
+		streamingMessage: null,
+		isStreaming: false,
+		model: null,
+		thinkingLevel: "off",
+		availableThinkingLevels: [],
+		queue: { steering: [], followUp: [] },
+		tools: [],
+		version: 1,
+		...overrides,
+	};
+}
+
+function makeChatState(ui: any): any {
+	return {
+		...baseState(),
+		status: "open",
+		ready: true,
+		engine: "pi",
+		state: ui,
+		notices: [],
+		sessions: [],
+		projectSessions: {},
+		liveOutputs: new Map(),
+		toolStatuses: new Map(),
+		approval: null,
+		approvals: [],
+		goal: { reviewing: false },
+	};
+}
+
+function snapshotAction(ui: any): any {
+	return { type: "snapshot", state: ui };
+}
+
+function deltaAction(state: any, appended: any[] = []): any {
+	return {
+		type: "snapshot_delta",
+		msg: {
+			type: "snapshot_delta",
+			conversationId: state.conversationId,
+			rev: state.rev,
+			baseRev: state.rev - 1,
+			appended,
+			state,
+		},
+	};
+}
+
 afterEach(() => localStorage.clear());
 
 describe("chat-reducer", () => {
@@ -104,5 +160,91 @@ describe("chat-reducer", () => {
 			activeId: "local-conv-2",
 		} as any);
 		expect(nextLocal.activeConversationId).toBe("local-conv-2");
+	});
+
+	it("snapshot_delta 省略可选字段时清除旧值，且与同等全量 snapshot 等价", () => {
+		const initial = makeUi({
+			externalWorking: true,
+			lastTurnClientId: "c-other",
+			subagentHandoffs: [{ fromRunId: "r1", toRunId: "r2", timestamp: 100 }],
+			errorMessage: "旧错误",
+			nativeCli: { id: "cli-1" },
+		});
+		const afterSnap = reducer(makeChatState(initial), snapshotAction(initial));
+		expect(afterSnap.state!.externalWorking).toBe(true);
+		expect(afterSnap.state!.lastTurnClientId).toBe("c-other");
+
+		// 服务端增量省略这些可选字段：不应再继承 ui 上的旧值
+		const nextFull = makeUi({ rev: 2 });
+		const afterDelta = reducer(afterSnap, deltaAction({ ...nextFull }));
+		expect(afterDelta.state!.externalWorking).toBeUndefined();
+		expect(afterDelta.state!.lastTurnClientId).toBeUndefined();
+		expect(afterDelta.state!.subagentHandoffs).toBeUndefined();
+		expect(afterDelta.state!.errorMessage).toBeUndefined();
+		expect(afterDelta.state!.nativeCli).toBeUndefined();
+
+		// 与直接收到同等全量 snapshot 的结果等价
+		const afterFull = reducer(makeChatState(initial), snapshotAction(nextFull));
+		expect(afterDelta.state).toEqual(afterFull.state);
+
+		// 显式传 externalWorking: false 时以服务端新值为准
+		const afterFalse = reducer(afterSnap, deltaAction(makeUi({ rev: 2, externalWorking: false })));
+		expect(afterFalse.state!.externalWorking).toBe(false);
+		const afterFalseFull = reducer(makeChatState(initial), snapshotAction(makeUi({ rev: 2, externalWorking: false })));
+		expect(afterFalse.state).toEqual(afterFalseFull.state);
+	});
+
+	it("snapshot_delta 保留未携带的分页窗口字段，并在携带新值时覆盖", () => {
+		const initial = makeUi({ historyStart: 5, historyTotal: 20, historyGeneration: "g1" });
+		const afterSnap = reducer(makeChatState(initial), snapshotAction(initial));
+
+		const omitted = reducer(afterSnap, deltaAction(makeUi({ rev: 2 })));
+		expect(omitted.state!.historyStart).toBe(5);
+		expect(omitted.state!.historyTotal).toBe(20);
+		expect(omitted.state!.historyGeneration).toBe("g1");
+
+		const updated = reducer(
+			afterSnap,
+			deltaAction(makeUi({ rev: 2, historyStart: 2, historyTotal: 10, historyGeneration: "g2" })),
+		);
+		expect(updated.state!.historyStart).toBe(2);
+		expect(updated.state!.historyTotal).toBe(10);
+		expect(updated.state!.historyGeneration).toBe("g2");
+	});
+
+	it("snapshot_delta 兼容 Pi 省略 draft：undefined 保留旧草稿，null/新对象按服务端更新", () => {
+		const draft = { text: "草稿内容", ts: 123 };
+		const initial = makeUi({ draft });
+		const afterSnap = reducer(makeChatState(initial), snapshotAction(initial));
+
+		// 省略 draft（undefined）时保留旧草稿
+		const kept = reducer(afterSnap, deltaAction(makeUi({ rev: 2 })));
+		expect(kept.state!.draft).toEqual(draft);
+
+		// 显式 draft: null 时清空
+		const cleared = reducer(afterSnap, deltaAction(makeUi({ rev: 2, draft: null })));
+		expect(cleared.state!.draft).toBeNull();
+
+		// 显式新草稿对象时更新
+		const nextDraft = { text: "新草稿", ts: 456 };
+		const replaced = reducer(afterSnap, deltaAction(makeUi({ rev: 2, draft: nextDraft })));
+		expect(replaced.state!.draft).toEqual(nextDraft);
+	});
+
+	it("snapshot_delta 失配保护：会话/版本/共享 owner 不一致时原样返回 state", () => {
+		const initial = makeUi({ sharedConversation: { owner: "owner-a", conversationId: "conv-1" } });
+		const afterSnap = reducer(makeChatState(initial), snapshotAction(initial));
+
+		const wrongConv = reducer(afterSnap, deltaAction(makeUi({ conversationId: "conv-other", rev: 2 })));
+		expect(wrongConv).toBe(afterSnap);
+
+		const wrongRev = reducer(afterSnap, deltaAction(makeUi({ rev: 3 })));
+		expect(wrongRev).toBe(afterSnap);
+
+		const wrongOwner = reducer(
+			afterSnap,
+			deltaAction(makeUi({ rev: 2, sharedConversation: { owner: "owner-b", conversationId: "conv-1" } })),
+		);
+		expect(wrongOwner).toBe(afterSnap);
 	});
 });
