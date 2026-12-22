@@ -2,43 +2,35 @@
  * UniversalSession 回合收尾逻辑（从 universal-session.ts 拆出）。
  *
  * 仅依赖 `UniversalTurnFinalizerHost` 显式宿主接口与纯工具函数，不反向 import universal-session.ts。
- * 保持原有收尾顺序：流式消息落盘 → 用量/统计结算 → 标题同步/补刷 → 快照与队列派发 → deliveryGate 收尾。
+ * 收尾明确分为两段：
+ * - 主收口路径（同步完成）：流式消息落盘 → 用量/统计结算 → 状态归位 → 落盘与队列派发 → deliveryGate 收尾；
+ * - 独立非阻塞后置阶段（runPostTurnSideEffects）：标题同步、用量补刷、turn diff、marker、模型补拉与 transcript 监听。
  */
 import { randomUUID } from "node:crypto";
 import { finishTurnTiming } from "../turn-timing.js";
-import { capEntries, MAX_MARKER_ORIGINS } from "../domains/session-common.js";
-import { finalizeTurnDiff } from "../domains/turn-diff.js";
-import { upsertTurnDiff } from "../domains/turn-diff-store.js";
 import {
-	applyTokenBillingDelta,
 	computeNormalizedContextUsage,
-	matchesTurnReceipt,
 	normalizeTurnUsage,
 	reconcileHangingToolCallsOnTurnEnd,
 } from "../domains/turn-normalizer.js";
-import { isBillionContextEnabled } from "../domains/billion-context-proxy.js";
 import { normalizePathKey } from "../client-state.js";
 import { createQueuedEntry, type QueuedMessageEntry } from "../queue-utils.js";
 import { createLogger } from "../logger.js";
-import { findCodebuddyTurnUsage, prefetchBiliCacheSamples } from "./agy-session-sync.js";
-import { scheduleAgySessionTitleSync } from "./agy-session-adapter.js";
 import { formatMessageModelForEngine } from "./universal-model-stats.js";
 import type { AgentTurnMeta, BaseAgentDriver } from "./driver-base.js";
-import type { MarkerService } from "../marker-service.js";
 import type { PlanState, PromptAttachment, UiMessage } from "../protocol.js";
 import type { UniversalConversation } from "./universal-types.js";
 import type { UniversalPromptCallOpts, UniversalTurn } from "./universal-prompt-types.js";
-import type { DriverSessionHooks, TurnFinalizeSyncHost } from "./driver-session-hooks.js";
+import type { DriverHookHost, DriverSessionHooks } from "./driver-session-hooks.js";
 import type { DriverFactory } from "./universal-service.js";
+import { runPostTurnSideEffects, type PostTurnSideEffectsHost } from "./universal-turn-post-effects.js";
 
 const sessionLog = createLogger("universal-session");
 
 /** 回合收尾所需的最小宿主视图：仅暴露 finalizeTurn 实际读写的状态与回调 */
-export interface UniversalTurnFinalizerHost {
+export interface UniversalTurnFinalizerHost extends PostTurnSideEffectsHost {
 	readonly cwd: string;
 	readonly engine: string;
-	disposed: boolean;
-	activeConvId: string;
 	readonly activeConv: UniversalConversation;
 	turn: UniversalTurn | null;
 	turnConvId: string | null;
@@ -46,7 +38,6 @@ export interface UniversalTurnFinalizerHost {
 	readonly conversations: Map<string, UniversalConversation>;
 	readonly store: {
 		queueWrite(cwd: string, conv: UniversalConversation): void;
-		saveConversation(cwd: string, conv: UniversalConversation): Promise<void>;
 	};
 	readonly convStateStore: {
 		readonly convPlans: Map<string, PlanState>;
@@ -54,16 +45,10 @@ export interface UniversalTurnFinalizerHost {
 		deletePlan(convId: string): void;
 	};
 	readonly deliveryGate: { onTurnFinalized(conv: UniversalConversation): void };
-	readonly markerOrigins: Map<string, { conv: UniversalConversation; cwd: string }>;
-	readonly markerSvc: Pick<MarkerService, "handleAssistantText">;
 	readonly deferredFollowUpTimers: Map<string, ReturnType<typeof setTimeout>>;
-	readonly driver: BaseAgentDriver;
 	readonly driverFactory?: DriverFactory;
-	readonly driverHooks: DriverSessionHooks;
-	readonly agyHost: TurnFinalizeSyncHost;
+	readonly hookHost: DriverHookHost;
 	currentModel: string;
-	dynamicModelsLoaded: boolean;
-	refreshingModels: boolean;
 	switchingProject: boolean;
 	abortPromise: Promise<void> | null;
 	pendingResumeConvId: string | null;
@@ -93,11 +78,6 @@ export interface UniversalTurnFinalizerHost {
 	extractLastStreamingAssistantStepUsage(
 		conv: UniversalConversation | null | undefined,
 	): { inputTokens?: number; outputTokens?: number; cacheReadTokens?: number; cacheWriteTokens?: number } | undefined;
-	applyContextUsageUpdate(
-		conv: UniversalConversation,
-		usage: { contextTokens?: number; contextWindow?: number },
-		fallbackWin?: number,
-	): void;
 	emitNotice(level: "info" | "warning" | "error", text: string, textEn?: string): void;
 	isConvStreaming(convId: string): boolean;
 	flushSnapshot(forceFull?: boolean): void;
@@ -110,7 +90,6 @@ export interface UniversalTurnFinalizerHost {
 		opts?: { silent?: boolean; flushAfter?: boolean },
 	): Promise<void>;
 	attachBgTurnToForeground(convId: string, disposeCurrentDriver?: boolean): UniversalTurn | null;
-	listModels(): Promise<void>;
 	prompt(
 		text: string,
 		attachments?: PromptAttachment[],
@@ -383,7 +362,7 @@ export function finalizeUniversalTurn(
 	if (isFg && turnDriver.consumeSlashCommandsChanged?.()) void host.pushSlashCommands();
 
 	finishTurnTiming(conv);
-	// 本轮结束时同步刷新一次后台任务列表，确保已完成的 agy 后台任务自动从输入框上方状态条消失
+	// 本轮结束时同步刷新一次后台任务列表，确保已完成的后台任务自动从输入框上方状态条消失
 	host.refreshBgTasks();
 	// 本轮结束时，若进度看板已全部完成，或跨轮未被任何端更新且无运行中后台任务，自动关闭看板
 	const currentPlan = host.convStateStore.convPlans.get(conv.id);
@@ -401,17 +380,8 @@ export function finalizeUniversalTurn(
 		}
 	}
 	const convEngine = conv.engine || host.engine || turnDriver.id;
-	const applyStatsTokenDelta = (
-		billed: { input: number; output: number; cacheRead: number; cacheWrite: number },
-		next: { input: number; output: number; cacheRead: number; cacheWrite: number },
-	) => {
-		applyTokenBillingDelta(conv.stats?.tokens, billed, next);
-	};
-	// 锁定本轮收尾时算出的 agySyncedStep 作为异步补刷上界，防止 350ms 内新触发的后台唤醒步被误并入旧消息 stepUsages
+	// 锁定本轮收尾时算出的 syncedStep 作为异步补刷上界，防止 350ms 内新触发的后台唤醒步被误并入旧消息 stepUsages
 	const turnMaxStepRef = { value: -1 };
-	if (host.driverHooks.isAgyEngine(convEngine) && streamMsg) {
-		host.driverHooks.scheduleTurnFinalizeRefresh(host.agyHost, conv, streamMsg, turn.cwd, turnSid, turnMaxStepRef);
-	}
 	const turnEvent = opts?.aborted ? "turn_aborted" : opts?.errorMessage ? "turn_error" : "turn_complete";
 	const startedUserMsg = turn.userMessageId ? conv.messages.find((m) => m.id === turn.userMessageId) : null;
 	const turnDurMs =
@@ -438,147 +408,14 @@ export function finalizeUniversalTurn(
 		turn.cancelTitleWatch?.();
 		turn.cancelTitleWatch = undefined;
 	}
-	// 新建会话首轮正常结束后若尚未发起标题同步（如未走 onSessionStarted 或仅支持轮询），兜底同步底层自动标题
-	if (
-		turn.isFirstTurn &&
-		!turn.titleSyncStarted &&
-		!opts?.aborted &&
-		!opts?.errorMessage &&
-		turnSid &&
-		(typeof turnDriver.watchSessionTitle === "function" || typeof turnDriver.fetchSessionTitle === "function")
-	) {
-		turn.titleSyncStarted = true;
-		const watchTitle =
-			typeof turnDriver.watchSessionTitle === "function" ? turnDriver.watchSessionTitle.bind(turnDriver) : undefined;
-		const fetchTitle =
-			typeof turnDriver.fetchSessionTitle === "function" ? turnDriver.fetchSessionTitle.bind(turnDriver) : undefined;
-		scheduleAgySessionTitleSync(host.agyHost, {
-			conv,
-			turnCwd: turn.cwd,
-			sessionId: turnSid,
-			watchTitle,
-			fetchTitle,
-		});
-	}
-	if (
-		(convEngine === "codebuddy-acp" ||
-			((convEngine === "claude-code" || convEngine === "claude") && isBillionContextEnabled())) &&
-		streamMsg
-	) {
-		// cb 与启用 bili 的 claude/claude-code 的 ACP 只上报回合聚合 usage，改用 bili samples 重建逐次调用与代理内部重发
-		const sid = turnSid || conv.driverSessionId;
-		const userMsg = turn.userMessageId ? conv.messages.find((m) => m.id === turn.userMessageId) : null;
-		const turnStartMs = typeof userMsg?.timestamp === "number" ? userMsg.timestamp : null;
-		if (sid && turnStartMs !== null) {
-			const finalizedMsgId = streamMsg.id;
-			const cbCurSteps = streamMsg.stepUsages?.length ?? 0;
-			const cbCurOut = streamMsg.usage?.outputTokens ?? 0;
-			const billedCb = {
-				input: streamMsg.usage?.inputTokens ?? 0,
-				output: cbCurOut,
-				cacheRead: streamMsg.usage?.cacheReadTokens ?? 0,
-				cacheWrite: streamMsg.usage?.cacheWriteTokens ?? 0,
-			};
-			const retryDelays = [350, 1000, 2500];
-			const scheduleCbRefresh = (attempt: number) => {
-				setTimeout(() => {
-					void (async () => {
-						if (host.disposed || host.isConvStreaming(conv.id)) return;
-						await prefetchBiliCacheSamples(sid, true);
-						if (host.disposed || host.isConvStreaming(conv.id)) return;
-						if (!matchesTurnReceipt({ sessionId: sid }, { sessionId: conv.driverSessionId })) return;
-						const targetIdx = conv.messages.findIndex((m) => m.id === finalizedMsgId);
-						if (targetIdx < 0) return;
-						// 用下一条 user 消息时间戳作为本轮样本上界，防止把后续轮次并入本轮；
-						// 不能因用户已发新消息就跳过回写——历史轮同样需要在点开时展示逐步缓存明细。
-						let endMs: number | undefined;
-						for (let i = targetIdx + 1; i < conv.messages.length; i++) {
-							const ts = conv.messages[i]?.timestamp;
-							if (conv.messages[i]?.role === "user" && typeof ts === "number") {
-								endMs = ts;
-								break;
-							}
-						}
-						const live = findCodebuddyTurnUsage(sid, turnStartMs, endMs);
-						if (
-							!live ||
-							live.stepUsages.length < cbCurSteps ||
-							(live.stepUsages.length === cbCurSteps && live.turnOutputTokens <= cbCurOut)
-						) {
-							if (attempt + 1 < retryDelays.length) scheduleCbRefresh(attempt + 1);
-							return;
-						}
-						const targetMsg = conv.messages[targetIdx];
-						if (targetMsg) {
-							targetMsg.stepUsages = live.stepUsages;
-							targetMsg.usage = {
-								...live.turnUsage,
-								...(targetMsg.usage?.costUSD !== undefined ? { costUSD: targetMsg.usage.costUSD } : {}),
-							};
-							const genMs = targetMsg.genDurationMs ?? 0;
-							if (live.turnOutputTokens > 0 && genMs >= 250) {
-								targetMsg.tokensPerSec = Number((live.turnOutputTokens / (genMs / 1000)).toFixed(1));
-							}
-						}
-						applyStatsTokenDelta(billedCb, {
-							input: live.turnUsage.inputTokens ?? 0,
-							output: live.turnUsage.outputTokens ?? 0,
-							cacheRead: live.turnUsage.cacheReadTokens ?? 0,
-							cacheWrite: live.turnUsage.cacheWriteTokens ?? 0,
-						});
-						// 若本轮仍是最新轮，同步用最后一次真实请求的上下文占用刷新 contextUsage，避免首轮展示旧值或估算偏差
-						if (endMs === undefined) {
-							const latestPrompt =
-								(live.latest.inputTokens ?? 0) +
-								(live.latest.cacheReadTokens ?? 0) +
-								(live.latest.cacheWriteTokens ?? 0);
-							if (latestPrompt > 0) {
-								host.applyContextUsageUpdate(conv, {
-									contextTokens: latestPrompt + (live.latest.outputTokens ?? 0),
-								});
-							}
-						}
-						// 仅当本轮仍是最新轮时更新 turnTiming，避免污染新一轮的实时指标
-						if (endMs === undefined && conv.turnTiming && !host.isConvStreaming(conv.id)) {
-							conv.turnTiming.stepUsages = live.stepUsages;
-							conv.turnTiming.lastRequestUsage = live.latest;
-							conv.turnTiming.turnUsage = live.turnUsage;
-							if (live.turnOutputTokens > 0) conv.turnTiming.outputTokens = live.turnOutputTokens;
-							if (typeof targetMsg?.tokensPerSec === "number") {
-								conv.turnTiming.tokensPerSec = targetMsg.tokensPerSec;
-							}
-						}
-						if (!conv.isEphemeral) host.store.saveConversation(turn.cwd, conv);
-						if (host.activeConvId === conv.id) host.flushSnapshot(true);
-						host.notifyPeerViewers?.(turn.cwd, conv.id, { conv });
-					})().catch(() => {});
-				}, retryDelays[attempt]);
-			};
-			scheduleCbRefresh(0);
-		}
-	}
-	if (turn.turnDiffCapture) {
-		const diffCapture = turn.turnDiffCapture;
-		const userMessageId = turn.userMessageId;
-		const anchorUserMessageId = turn.turnDiffAnchorUserMessageId ?? userMessageId;
-		const userPreview = turn.userPreview;
-		turn.turnDiffCapture = null;
-		void finalizeTurnDiff(diffCapture, { userMessageId, anchorUserMessageId, userPreview })
-			.then((finalizedDiff) => {
-				if (host.disposed) return;
-				const nextList = upsertTurnDiff(conv.turnDiffs, finalizedDiff, diffCapture.turnId);
-				if (nextList === conv.turnDiffs) return;
-				conv.turnDiffs = nextList;
-				if (!conv.isEphemeral) {
-					host.store.saveConversation(turn.cwd, conv);
-				}
-				if (host.activeConvId === conv.id) {
-					host.flushSnapshot();
-				}
-				host.notifyPeerViewers?.(turn.cwd, conv.id, { conv });
-			})
-			.catch(() => {});
-	}
+	// 捕获本轮文件变更快照并立即摘除，后置阶段异步结算不影响主收口
+	const diffCapture = turn.turnDiffCapture;
+	const diffMeta = {
+		userMessageId: turn.userMessageId,
+		anchorUserMessageId: turn.turnDiffAnchorUserMessageId ?? turn.userMessageId,
+		userPreview: turn.userPreview,
+	};
+	turn.turnDiffCapture = null;
 	const finalText = turn.streamingText;
 	turn.streamingThinking = "";
 	turn.streamingText = "";
@@ -592,7 +429,7 @@ export function finalizeUniversalTurn(
 	conv.lastThinking = turn.thinking;
 	const turnPermMode = turnDriver.currentPermissionMode?.();
 	if (turnPermMode) conv.lastPermissionMode = turnPermMode;
-	const isAgyEngine = host.driverHooks.isAgyEngine(turnDriver.id);
+	const supportsTranscriptSync = host.driverHooks.supportsEngineTranscriptSync(turnDriver.id);
 	host.driverHooks.syncTurnWatermark(
 		conv,
 		turnDriver,
@@ -601,14 +438,12 @@ export function finalizeUniversalTurn(
 		turnMaxStepRef,
 	);
 	// 新回合已用新尾部覆盖 transcript：解除回滚期的一次性同步抑制，恢复正常后台同步
-	host.driverHooks.clearRollbackSyncSuppression(host.agyHost, conv.id);
+	host.driverHooks.clearRollbackSyncSuppression(host.hookHost, conv.id);
 	if (!conv.isEphemeral) {
 		// 收尾是同步契约（sink 的 onTurnComplete 不 await）：排队落盘，顺序由 store 写链保证。
 		host.store.queueWrite(turn.cwd, conv);
 	}
 	if (!isFg) {
-		// 后台轮次虽已切走，仍需监听其 transcript.jsonl 以捕获后台任务完成后的自动唤醒回复
-		host.driverHooks.watchTurnEnd(host.agyHost, conv, turnDriver.id, turn.cwd);
 		// 若后台轮次结束时用户正好停留在同工作区的该会话视图上，立即同步内存副本与前端快照
 		if (!host.disposed && normalizePathKey(turn.cwd) === normalizePathKey(host.cwd)) {
 			host.conversations.set(conv.id, conv);
@@ -631,17 +466,14 @@ export function finalizeUniversalTurn(
 		});
 		try {
 			void turnDriver.dispose();
-		} catch {
-			// 后台轮次已落盘，driver 释放失败不影响主链路状态
+		} catch (err) {
+			sessionLog.warn("bg_driver_dispose_failed", {
+				convId: conv.id,
+				driverId: turnDriver.id,
+				err: err instanceof Error ? err.message : String(err),
+			});
 		}
 	} else {
-		host.driverHooks.watchTurnEnd(host.agyHost, conv, turnDriver.id, turn.cwd);
-		if (finalText && finalText.includes("[[")) {
-			host.markerOrigins.set(conv.id, turn);
-			// 只增不减会逐会话累积并吊住整份 conv/turn 对象：超限按插入序汰最老
-			capEntries(host.markerOrigins, MAX_MARKER_ORIGINS);
-			void host.markerSvc.handleAssistantText(conv.id, finalText);
-		}
 		// 若流式期间用户曾切走并在浏览其他会话，后台完成后静默把底层 driver/model 同步到当前查看会话
 		if (host.activeConvId && host.activeConvId !== conv.id && !host.disposed) {
 			const viewed = host.activeConv;
@@ -651,15 +483,26 @@ export function finalizeUniversalTurn(
 				if (host.bgTurns.has(viewed.id) && host.driverFactory) {
 					host.attachBgTurnToForeground(viewed.id);
 				} else if (viewed.driverSessionId) {
-					void host.driver.resumeSession(viewed.driverSessionId).catch(() => {});
-					if (isAgyEngine && !viewed.isEphemeral) {
-						host.driverHooks.syncConversationTranscript(host.agyHost, viewed, host.cwd);
+					void host.driver.resumeSession(viewed.driverSessionId).catch((err) => {
+						sessionLog.warn("resume_session_failed", {
+							convId: viewed.id,
+							sid: viewed.driverSessionId || undefined,
+							err: err instanceof Error ? err.message : String(err),
+						});
+					});
+					if (supportsTranscriptSync && !viewed.isEphemeral) {
+						host.driverHooks.syncConversationTranscript(host.hookHost, viewed, host.cwd);
 					}
 				}
 			}
 			if (host.pendingModelRestoreConvId === viewed.id) {
 				host.pendingModelRestoreConvId = null;
-				void host.restoreConversationModel(viewed, { flushAfter: true }).catch(() => {});
+				void host.restoreConversationModel(viewed, { flushAfter: true }).catch((err) => {
+					sessionLog.warn("restore_model_failed", {
+						convId: viewed.id,
+						err: err instanceof Error ? err.message : String(err),
+					});
+				});
 			}
 		}
 	}
@@ -706,18 +549,6 @@ export function finalizeUniversalTurn(
 		host.notifyPeerViewers?.(turn.cwd, conv.id, { conv, refreshSessions: true });
 	}
 
-	// 若连接初期仅拿到了静态兜底表，首轮正常完成后底层服务已就绪，异步补拉一次真实在线模型列表
-	if (
-		!host.disposed &&
-		!opts?.aborted &&
-		!opts?.errorMessage &&
-		!host.dynamicModelsLoaded &&
-		!host.refreshingModels &&
-		host.driver.listModels
-	) {
-		void host.listModels().catch(() => {});
-	}
-
 	if (!host.disposed && !opts?.aborted && !host.switchingProject && !host.abortPromise) {
 		const dispatchNextFollowUp = () => {
 			if (host.disposed || host.switchingProject || host.abortPromise || host.isConvStreaming(conv.id)) return;
@@ -738,7 +569,7 @@ export function finalizeUniversalTurn(
 		// 若队首是刚发不久、尚未过缓冲窗的 !committed 插话，保留剩余缓冲时间供用户撤回/删除；
 		// 已 committed 的插话或原本就在 followUpQueue 中的排队消息仍立即续跑。
 		const firstPending = pendingUncommittedSteers[0];
-		const steerDelayMs = host.driverHooks.resolveSteerSettings(host.agyHost).delayMs;
+		const steerDelayMs = host.driverHooks.resolveSteerSettings(host.hookHost).delayMs;
 		const remainingGraceMs =
 			firstPending && !firstPending.committed && steerDelayMs > 0
 				? Math.max(0, (firstPending.createdAt ?? Date.now()) + steerDelayMs - Date.now())
@@ -757,6 +588,30 @@ export function finalizeUniversalTurn(
 		}
 	}
 	host.deliveryGate.onTurnFinalized(conv);
+
+	// 主收口完成后才启动非阻塞后置阶段：任一后置失败/慢 I/O 不得影响落盘、队列派发与 deliveryGate
+	try {
+		runPostTurnSideEffects(host, {
+			conv,
+			turn,
+			turnDriver,
+			streamMsg,
+			turnSid,
+			turnMaxStepRef,
+			convEngine,
+			finalText,
+			isFg,
+			opts,
+			diffCapture,
+			diffMeta,
+		});
+	} catch (err) {
+		sessionLog.warn("post_turn_side_effects_failed", {
+			convId: conv.id,
+			sid: turnSid || conv.driverSessionId || undefined,
+			err: err instanceof Error ? err.message : String(err),
+		});
+	}
 }
 
 /** 清理轮次 steeringQueue 中尚未触发的缓冲定时器 */

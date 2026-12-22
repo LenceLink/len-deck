@@ -69,7 +69,7 @@ import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { BgTaskCoordinator } from "../domains/bg-tasks.js";
 import { ModelAdminService, resolveCatalogThinkingLevels, clampThinkingLevelToAvailable } from "../model-admin.js";
 import { WebUIContext } from "../webui-context.js";
-import type { BaseAgentDriver, AgentEventSink, AgentTurnMeta } from "./driver-base.js";
+import { ScopedAgentEventSink, type BaseAgentDriver, type AgentEventSink, type AgentTurnMeta } from "./driver-base.js";
 import {
 	CLAUDE_CODE_MODELS,
 	ClaudeCodeDriver,
@@ -95,11 +95,7 @@ import {
 	syncAgyPlanSteps,
 } from "./agy-session-adapter.js";
 import { appendSubagentThinkingDelta } from "./agy-session-helpers.js";
-import {
-	createDriverSessionHooks,
-	type DriverSessionHooks,
-	type TurnFinalizeSyncHost,
-} from "./driver-session-hooks.js";
+import { createDriverSessionHooks, type DriverHookHost, type DriverSessionHooks } from "./driver-session-hooks.js";
 import { clearTurnSteeringTimers, finalizeUniversalTurn } from "./universal-turn-finalizer.js";
 import {
 	agyBgTaskState,
@@ -441,8 +437,8 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 	get driverHooks(): DriverSessionHooks {
 		return (this.driverHooksCache ??= createDriverSessionHooks(this.engine ?? this.driver?.id ?? ""));
 	}
-	/** 显式暴露给收尾与钩子适配层的宿主视图（本类结构上满足 AgySessionAdapterHost / AgyWakeupHost） */
-	get agyHost(): TurnFinalizeSyncHost {
+	/** 显式暴露给收尾与钩子适配层的通用宿主视图（不含引擎专属字段名） */
+	get hookHost(): DriverHookHost {
 		return this;
 	}
 	currentModel = "default";
@@ -901,7 +897,7 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 		} else if (opts.driver.id === "codex") {
 			this.currentModel = "default";
 			this.thinkingLevel = "medium";
-		} else if (this.driverHooks.isAgyCodingEngine(opts.driver.id)) {
+		} else if (this.driverHooks.supportsCodingTranscriptSyncFor(opts.driver.id)) {
 			this.currentModel = "default";
 			this.thinkingLevel = "off";
 			this.driverHooks.seedDefaultModels(this.driver.id, this.modelsMap);
@@ -2287,7 +2283,9 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 			const convEngine = conv.engine || this.engine || turn.driver.id;
 			const sid = turn.driverSessionId ?? conv.driverSessionId;
 			const preSteerLive =
-				this.driverHooks.isAgyEngine(convEngine) && sid ? findAgyTurnLiveUsage(sid, { preSteer: true }) : null;
+				this.driverHooks.supportsEngineTranscriptSync(convEngine) && sid
+					? findAgyTurnLiveUsage(sid, { preSteer: true })
+					: null;
 			const segUsage = preSteerLive?.turnUsage ?? conv.turnTiming?.turnUsage ?? conv.turnTiming?.lastRequestUsage;
 			if (segUsage) {
 				streamMsg.usage = {
@@ -2314,9 +2312,19 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 			}
 			// 插队分段封口时同步读取的 bili 样本缓存可能尚未包含刚结束的最后一步（如收尾 compress 内部循环），
 			// 锁定本段 lastStepIndex 后挂载短退避补刷，安全回写该历史分段消息自身
-			if (this.driverHooks.isAgyEngine(convEngine) && sid && preSteerLive && preSteerLive.lastStepIndex >= 0) {
-				this.driverHooks.scheduleTurnFinalizeRefresh(this, conv, streamMsg, turn.cwd, sid, {
-					value: preSteerLive.lastStepIndex,
+			if (
+				this.driverHooks.supportsEngineTranscriptSync(convEngine) &&
+				sid &&
+				preSteerLive &&
+				preSteerLive.lastStepIndex >= 0
+			) {
+				this.driverHooks.schedulePostTurnUsageRefresh(this, {
+					conv,
+					convEngine,
+					streamMsg,
+					turnCwd: turn.cwd,
+					turnSid: sid,
+					turnMaxStepRef: { value: preSteerLive.lastStepIndex },
 				});
 			}
 		} else if (!matchedSteer) {
@@ -2473,24 +2481,11 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 
 	/** Approval reply routed here from dispatch (`tool_approval_response`). */
 	/**
-	 * Wrap a sink so late callbacks from a superseded turn are dropped.
-	 *
-	 * Only *functions* are wrapped: plain data such as `supportsApproval` must pass through
-	 * unchanged, otherwise `sink.supportsApproval === true` reads as a function and the
-	 * driver concludes there is no approval channel. The wrapper also has to return the
-	 * call's value, or async sink methods never resolve.
+	 * 使用显式具名委托 ScopedAgentEventSink 拦截过期轮次的迟到回调：
+	 * 未实现的可选方法严格保持 undefined，且数据属性（supportsApproval/supportsQuestion）与返回值原样透传。
 	 */
 	guardSink(sink: AgentEventSink, isCurrent: () => boolean): AgentEventSink {
-		return new Proxy(sink, {
-			get: (target, key: keyof AgentEventSink) => {
-				const value = target[key];
-				if (typeof value !== "function") return value;
-				return (...args: unknown[]) => {
-					if (!isCurrent()) return undefined;
-					return (value as (...args: unknown[]) => unknown).apply(target, args);
-				};
-			},
-		});
+		return new ScopedAgentEventSink(sink, { isActive: isCurrent });
 	}
 
 	/**
@@ -3357,7 +3352,7 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 		const shouldAsyncAgySync = Boolean(
 			conv &&
 			conv.driverSessionId &&
-			this.driverHooks.isAgyCodingEngine(this.driver.id) &&
+			this.driverHooks.supportsCodingTranscriptSyncFor(this.driver.id) &&
 			!conv.isEphemeral &&
 			!this.disposed &&
 			!this.isConvStreamingLocal(conv.id) &&
@@ -4874,7 +4869,7 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 			setImmediate(() => {
 				if (this.disposed || this.projectGeneration !== currentGen) return;
 				if (
-					this.driverHooks.isAgyCodingEngine(this.driver.id) &&
+					this.driverHooks.supportsCodingTranscriptSyncFor(this.driver.id) &&
 					targetConvId &&
 					this.activeConv?.id === targetConvId
 				) {
@@ -6200,7 +6195,7 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 		conv.messages.push(assistantMsg);
 
 		// 子代理思考块同样记录块级起止（仅 agy 族，与主对话保持一致）
-		const isAgySubDriver = this.driverHooks.isAgyEngine(subDriver.id);
+		const isAgySubDriver = this.driverHooks.supportsEngineTranscriptSync(subDriver.id);
 		let activeSubThinking: UiThinkingBlock | null = null;
 		const finishSubThinking = () => {
 			if (

@@ -1,6 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import { UniversalConversationStateStore } from "../../server/universal/universal-conv-state.js";
-import { createDriverSessionHooks, type TurnFinalizeSyncHost } from "../../server/universal/driver-session-hooks.js";
+import {
+	createDriverSessionHooks,
+	type DriverHookHost,
+	type DriverSessionHooks,
+} from "../../server/universal/driver-session-hooks.js";
 import {
 	clearTurnSteeringTimers,
 	finalizeUniversalTurn,
@@ -12,8 +16,17 @@ import { MockAgentDriver } from "../../server/universal/drivers/mock-driver.js";
 import type { AgentTurnMeta } from "../../server/universal/driver-base.js";
 import type { UiMessage } from "../../server/protocol.js";
 
+/** 单测用钩子宿主：在通用 DriverHookHost 之上补齐 AGY 适配层字段 */
+type TestHookHost = DriverHookHost & {
+	agyBgTasks: Map<string, unknown>;
+	agyRollbackSyncSuppressed: Set<string>;
+	pushLocalBgTasksChanged: ReturnType<typeof vi.fn>;
+	syncAgyWakeupForConv: ReturnType<typeof vi.fn>;
+	watchAgyTranscript: ReturnType<typeof vi.fn>;
+};
+
 /** 构造带完整同步能力的假宿主，供 hooks 与 finalize 测试共用 */
-function makeSyncHost(): TurnFinalizeSyncHost {
+function makeSyncHost(activeConvId = "", driverId = "mock"): TestHookHost {
 	const conversations = new Map<string, UniversalConversation>();
 	const agyRollbackSyncSuppressed = new Set<string>();
 	const stateStore = {
@@ -26,50 +39,27 @@ function makeSyncHost(): TurnFinalizeSyncHost {
 		saveConversation: vi.fn(),
 		deleteConversation: vi.fn(),
 	};
-	const host: TurnFinalizeSyncHost = {
+	const host: TestHookHost = {
 		cwd: "/tmp/universal-finalizer",
 		engine: "mock",
-		driver: { id: "mock", hasActiveSessionStream: () => false },
-		activeConvId: "",
+		driver: { id: driverId, hasActiveSessionStream: () => false },
+		activeConvId,
 		disposed: false,
-		isStreaming: false,
-		turnConvId: null,
-		currentModel: "mock-model-v1",
-		thinkingLevel: "medium",
 		clientId: "client-1",
 		conversations,
 		agyBgTasks: new Map(),
-		agyOneShotTimers: new Set(),
 		agyRollbackSyncSuppressed,
+		pushLocalBgTasksChanged: vi.fn(),
+		syncAgyWakeupForConv: vi.fn(() => true),
+		watchAgyTranscript: vi.fn(),
 		stateStore,
 		store,
-		approvalCoordinator: { resolve: () => true },
-		pendingQuestions: new Map(),
 		isConvStreaming: () => false,
-		isConvStreamingLocal: () => false,
-		pushLocalBgTasksChanged: vi.fn(),
-		ensureAgyBgPoll: vi.fn(),
-		applyPlanStepsToBoard: vi.fn(),
-		convCwdFor: () => "/tmp/universal-finalizer",
-		emitConvEvent: vi.fn(),
-		emitQuestionQueue: vi.fn(),
-		pushSessionsForCwd: vi.fn(),
-		findConversationByDriverSessionId: () => undefined,
-		requestApproval: vi.fn(),
-		requestQuestion: vi.fn(),
-		applyAgyNativeExternalSnapshot: vi.fn(),
-		watchAgyTranscript: vi.fn(),
-		syncAgyWakeupForConv: vi.fn(() => true),
-		scheduleThrottledSnapshot: vi.fn(),
-		applyContextUsageUpdate: vi.fn(),
-		restoreConversationModel: vi.fn(async () => {}),
-		reconcileAgyStatsFromMessages: vi.fn(() => false),
 		flushSnapshot: vi.fn(),
 		refreshSessions: vi.fn(async () => {}),
+		notifyPeerViewers: vi.fn(),
+		applyContextUsageUpdate: vi.fn(),
 		emitNotice: vi.fn(),
-		extractLastAssistantText: () => "",
-		extractLastStreamingAssistantStepUsage: () => undefined,
-		hasAgyMessagesChanged: () => false,
 	};
 	return host;
 }
@@ -133,12 +123,12 @@ function makeFinalizerHost(
 	turn: UniversalTurn,
 	driver: MockAgentDriver,
 	overrides?: Partial<UniversalTurnFinalizerHost>,
-): UniversalTurnFinalizerHost & { agyHost: ReturnType<typeof makeSyncHost> } {
-	const agyHost = makeSyncHost();
-	agyHost.conversations.set(conv.id, conv);
+): UniversalTurnFinalizerHost {
+	const hookHost = makeSyncHost(conv.id, driver.id);
+	hookHost.conversations.set(conv.id, conv);
 	const convStateStore = new UniversalConversationStateStore();
 	const driverHooks = createDriverSessionHooks("mock");
-	const host: UniversalTurnFinalizerHost & { agyHost: ReturnType<typeof makeSyncHost> } = {
+	const host: UniversalTurnFinalizerHost = {
 		cwd: "/tmp/universal-finalizer",
 		engine: "mock",
 		disposed: false,
@@ -147,10 +137,9 @@ function makeFinalizerHost(
 		turn,
 		turnConvId: conv.id,
 		bgTurns: new Map(),
-		conversations: agyHost.conversations,
+		conversations: hookHost.conversations,
 		store: {
 			queueWrite: vi.fn(),
-			saveConversation: vi.fn(async () => {}),
 		},
 		convStateStore,
 		deliveryGate: { onTurnFinalized: vi.fn() },
@@ -159,7 +148,7 @@ function makeFinalizerHost(
 		deferredFollowUpTimers: new Map(),
 		driver,
 		driverHooks,
-		agyHost,
+		hookHost,
 		currentModel: "mock-model-v1",
 		dynamicModelsLoaded: true,
 		refreshingModels: false,
@@ -188,7 +177,6 @@ function makeFinalizerHost(
 		emitPlanUpdated: vi.fn(),
 		refreshBgTasks: vi.fn(),
 		extractLastStreamingAssistantStepUsage: vi.fn(() => undefined),
-		applyContextUsageUpdate: vi.fn(),
 		emitNotice: vi.fn(),
 		isConvStreaming: vi.fn(() => false),
 		flushSnapshot: vi.fn(),
@@ -401,6 +389,160 @@ describe("finalizeUniversalTurn 回合收尾", () => {
 	});
 });
 
+describe("finalizeUniversalTurn 后置副作用隔离", () => {
+	it("标题同步/后置用量补刷/watchTurnEnd 同步抛错时主收口、落盘、followUp 与 deliveryGate 仍完成", () => {
+		const driver = new MockAgentDriver("/tmp/universal-finalizer");
+		driver.fetchSessionTitle = vi.fn(async () => null);
+		const conv = makeConv();
+		const streamMsg: UiMessage = {
+			id: "a-post-sync",
+			role: "assistant",
+			content: [{ type: "text", text: "完成" }],
+			timestamp: Date.now() - 200,
+		};
+		const turn = makeTurn(conv, driver, {
+			streamingMessage: streamMsg,
+			streamingText: "完成",
+			isFirstTurn: true,
+		});
+		const nextEntry = { id: "q-1", text: "下一条", createdAt: Date.now() };
+		const baseHooks = createDriverSessionHooks("mock");
+		const driverHooks: DriverSessionHooks = {
+			...baseHooks,
+			scheduleSessionTitleSync: vi.fn(() => {
+				throw new Error("title boom");
+			}),
+			schedulePostTurnUsageRefresh: vi.fn(() => {
+				throw new Error("usage boom");
+			}),
+			watchTurnEnd: vi.fn(() => {
+				throw new Error("watch boom");
+			}),
+		};
+		const host = makeFinalizerHost(conv, turn, driver, {
+			driverHooks,
+			shiftFollowUpQueue: vi.fn(() => nextEntry),
+		});
+		host.streamingMessage = streamMsg;
+		host.streamingText = "完成";
+		const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+		try {
+			finalizeUniversalTurn(host);
+
+			expect(conv.messages.some((m) => m.id === "a-post-sync")).toBe(true);
+			expect(host.isStreaming).toBe(false);
+			expect(host.turn).toBeNull();
+			expect(host.store.queueWrite).toHaveBeenCalledWith("/tmp/universal-finalizer", conv);
+			expect(host.prompt).toHaveBeenCalledTimes(1);
+			expect(host.prompt).toHaveBeenCalledWith(
+				"下一条",
+				undefined,
+				undefined,
+				conv,
+				"",
+				expect.objectContaining({ cwd: "/tmp/universal-finalizer" }),
+			);
+			expect(host.deliveryGate.onTurnFinalized).toHaveBeenCalledWith(conv);
+			expect(driverHooks.scheduleSessionTitleSync).toHaveBeenCalledTimes(1);
+			expect(driverHooks.schedulePostTurnUsageRefresh).toHaveBeenCalledTimes(1);
+			expect(driverHooks.watchTurnEnd).toHaveBeenCalledTimes(1);
+		} finally {
+			warnSpy.mockRestore();
+		}
+	});
+
+	it("markerSvc 与 listModels 异步 reject 时主收口与后置继续，不产生未处理拒绝", async () => {
+		const driver = new MockAgentDriver("/tmp/universal-finalizer");
+		const conv = makeConv();
+		const finalText = "完成 [[action:suggest:继续]]";
+		const streamMsg: UiMessage = {
+			id: "a-post-async",
+			role: "assistant",
+			content: [{ type: "text", text: finalText }],
+			timestamp: Date.now() - 200,
+		};
+		const turn = makeTurn(conv, driver, {
+			streamingMessage: streamMsg,
+			streamingText: finalText,
+		});
+		const nextEntry = { id: "q-2", text: "后续", createdAt: Date.now() };
+		const host = makeFinalizerHost(conv, turn, driver, {
+			dynamicModelsLoaded: false,
+			refreshingModels: false,
+			listModels: vi.fn(async () => {
+				throw new Error("list boom");
+			}),
+			markerSvc: {
+				handleAssistantText: vi.fn(async () => {
+					throw new Error("marker boom");
+				}),
+			},
+			shiftFollowUpQueue: vi.fn(() => nextEntry),
+		});
+		host.streamingMessage = streamMsg;
+		host.streamingText = finalText;
+		const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+		try {
+			finalizeUniversalTurn(host);
+
+			expect(conv.messages.some((m) => m.id === "a-post-async")).toBe(true);
+			expect(host.isStreaming).toBe(false);
+			expect(host.store.queueWrite).toHaveBeenCalled();
+			expect(host.prompt).toHaveBeenCalledTimes(1);
+			expect(host.deliveryGate.onTurnFinalized).toHaveBeenCalledWith(conv);
+			expect(host.markerOrigins.has(conv.id)).toBe(true);
+			expect(host.markerSvc.handleAssistantText).toHaveBeenCalledWith(conv.id, finalText);
+			expect(host.listModels).toHaveBeenCalledTimes(1);
+			// 等待异步拒绝被 catch 处理，避免未处理拒绝
+			await Promise.resolve();
+			await Promise.resolve();
+		} finally {
+			warnSpy.mockRestore();
+		}
+	});
+
+	it("宿主已销毁时后置副作用全部安全跳过", () => {
+		const driver = new MockAgentDriver("/tmp/universal-finalizer");
+		driver.fetchSessionTitle = vi.fn(async () => null);
+		const conv = makeConv();
+		const streamMsg: UiMessage = {
+			id: "a-disposed",
+			role: "assistant",
+			content: [{ type: "text", text: "完成" }],
+			timestamp: Date.now() - 200,
+		};
+		const turn = makeTurn(conv, driver, {
+			streamingMessage: streamMsg,
+			streamingText: "完成",
+			isFirstTurn: true,
+		});
+		const baseHooks = createDriverSessionHooks("mock");
+		const driverHooks: DriverSessionHooks = {
+			...baseHooks,
+			scheduleSessionTitleSync: vi.fn(),
+			schedulePostTurnUsageRefresh: vi.fn(),
+			watchTurnEnd: vi.fn(),
+		};
+		const host = makeFinalizerHost(conv, turn, driver, {
+			driverHooks,
+			disposed: true,
+			dynamicModelsLoaded: false,
+			listModels: vi.fn(async () => {}),
+			markerSvc: { handleAssistantText: vi.fn(async () => {}) },
+		});
+		host.streamingMessage = streamMsg;
+		host.streamingText = "完成";
+
+		finalizeUniversalTurn(host);
+
+		expect(driverHooks.scheduleSessionTitleSync).not.toHaveBeenCalled();
+		expect(driverHooks.schedulePostTurnUsageRefresh).not.toHaveBeenCalled();
+		expect(driverHooks.watchTurnEnd).not.toHaveBeenCalled();
+		expect(host.listModels).not.toHaveBeenCalled();
+		expect(host.markerSvc.handleAssistantText).not.toHaveBeenCalled();
+	});
+});
+
 describe("clearTurnSteeringTimers", () => {
 	it("清理 steeringQueue 中未触发的缓冲定时器并置空句柄", () => {
 		const driver = new MockAgentDriver("/tmp/universal-finalizer");
@@ -427,10 +569,10 @@ describe("createDriverSessionHooks 引擎行为差异", () => {
 		const conv = makeConv({ driverSessionId: "sess-1" });
 
 		expect(hooks.engine).toBe("mock");
-		expect(hooks.isAgyFamily).toBe(false);
-		expect(hooks.isAgyCoding).toBe(false);
-		expect(hooks.isAgyEngine("agy")).toBe(false);
-		expect(hooks.isAgyCodingEngine("agy-acp")).toBe(false);
+		expect(hooks.supportsTranscriptSync).toBe(false);
+		expect(hooks.supportsCodingTranscriptSync).toBe(false);
+		expect(hooks.supportsEngineTranscriptSync("agy")).toBe(false);
+		expect(hooks.supportsCodingTranscriptSyncFor("agy-acp")).toBe(false);
 		expect(hooks.isMirrorConversationId("agy-123")).toBe(false);
 		expect(hooks.resolveSteerSettings(host)).toEqual({ steerOnSend: true, delayMs: 1200 });
 		expect(hooks.shouldForceFollowUp({ queue: false, steerOnSend: false, capabilityQueue: false })).toBe(false);
@@ -457,13 +599,13 @@ describe("createDriverSessionHooks 引擎行为差异", () => {
 		const conv = makeConv({ driverSessionId: "sess-agy" });
 
 		expect(hooks.engine).toBe("agy");
-		expect(hooks.isAgyFamily).toBe(true);
-		expect(hooks.isAgyCoding).toBe(true);
-		expect(hooks.isAgyEngine("agy")).toBe(true);
-		expect(hooks.isAgyEngine("agy-q")).toBe(true);
-		expect(hooks.isAgyEngine("mock")).toBe(false);
-		expect(hooks.isAgyCodingEngine("agy-acp")).toBe(true);
-		expect(hooks.isAgyCodingEngine("agy-quick")).toBe(false);
+		expect(hooks.supportsTranscriptSync).toBe(true);
+		expect(hooks.supportsCodingTranscriptSync).toBe(true);
+		expect(hooks.supportsEngineTranscriptSync("agy")).toBe(true);
+		expect(hooks.supportsEngineTranscriptSync("agy-q")).toBe(true);
+		expect(hooks.supportsEngineTranscriptSync("mock")).toBe(false);
+		expect(hooks.supportsCodingTranscriptSyncFor("agy-acp")).toBe(true);
+		expect(hooks.supportsCodingTranscriptSyncFor("agy-quick")).toBe(false);
 		expect(hooks.isMirrorConversationId("agy-123")).toBe(true);
 		expect(hooks.isMirrorConversationId("u-1")).toBe(false);
 		// AGY 尊重用户关闭插话的开关；steer 关闭时强制走 followUp
@@ -491,8 +633,8 @@ describe("createDriverSessionHooks 引擎行为差异", () => {
 		host.driver.id = "agy-quick";
 		const conv = makeConv({ driverSessionId: "sess-quick" });
 
-		expect(hooks.isAgyFamily).toBe(true);
-		expect(hooks.isAgyCoding).toBe(false);
+		expect(hooks.supportsTranscriptSync).toBe(true);
+		expect(hooks.supportsCodingTranscriptSync).toBe(false);
 		expect(hooks.shouldAdoptConversationEngine("claude")).toBe(false);
 
 		hooks.syncConversationTranscript(host, conv, host.cwd, { codingOnly: true });
@@ -502,6 +644,31 @@ describe("createDriverSessionHooks 引擎行为差异", () => {
 		hooks.syncConversationTranscript(host, conv, host.cwd);
 		expect(host.syncAgyWakeupForConv).toHaveBeenCalledWith(conv, host.cwd);
 		expect(host.watchAgyTranscript).toHaveBeenCalledWith(conv, host.cwd);
+	});
+
+	it("默认与 AGY 实现均保留首轮标题同步能力（scheduleSessionTitleSync）", () => {
+		for (const engine of ["claude", "agy"]) {
+			const hooks = createDriverSessionHooks(engine);
+			const host = makeSyncHost("uconv-title");
+			const conv = makeConv({ id: "uconv-title", title: "" });
+			let onTitle: ((title: string) => void) | undefined;
+			const unsub = vi.fn();
+			const watchTitle = vi.fn((_sid: string, cb: (title: string) => void) => {
+				onTitle = cb;
+				return unsub;
+			});
+			hooks.scheduleSessionTitleSync(host, {
+				conv,
+				turnCwd: host.cwd,
+				sessionId: "sid-title",
+				watchTitle,
+			});
+			expect(watchTitle).toHaveBeenCalledWith("sid-title", expect.any(Function));
+			onTitle?.("自动标题");
+			expect(conv.title).toBe("自动标题");
+			expect(host.store.queueWrite).toHaveBeenCalledWith(host.cwd, conv);
+			expect(unsub).toHaveBeenCalledTimes(1);
+		}
 	});
 
 	it("finalizeUniversalTurn：单层 provider 前缀等价不误报 model_drift，真实不同模型正常告警", () => {

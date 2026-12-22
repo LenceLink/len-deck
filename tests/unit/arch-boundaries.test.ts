@@ -87,7 +87,7 @@ const STYLES_CSS_LINE_BASELINE = 13624;
 /** 尚未拆完的存量超标后端核心文件行数基线（只降不升，每完成一个 4.x 子步同步下调） */
 const LEGACY_SERVER_LINE_BASELINE: Record<string, number> = {
 	"server/agent-service.ts": 17280,
-	"server/universal/universal-session.ts": 7250,
+	"server/universal/universal-session.ts": 6800,
 	"server/dsh/dsh-agent-service.ts": 5200,
 	"server/index.ts": 1180,
 	"server/agent-service-daemon.ts": 1487,
@@ -562,6 +562,47 @@ describe("architecture boundaries", () => {
 		}
 		if (warnings.length > 0) {
 			console.warn(`[arch-boundaries] server 存量行数提醒：\n${warnings.join("\n")}`);
+		}
+		expect(violations).toEqual([]);
+	});
+
+	it("Stage B1 守卫：universal-turn-finalizer.ts 零 agy-* 依赖且不含 agyHost", () => {
+		const rel = "server/universal/universal-turn-finalizer.ts";
+		const fileAbs = join(root, rel);
+		const src = readFileSync(fileAbs, "utf8");
+		const violations: string[] = [];
+		for (const imp of extractImports(src)) {
+			const resolved = resolveRepoImport(fileAbs, imp.specifier);
+			if (resolved && /\/agy-[^/]+$/.test(resolved)) {
+				violations.push(`${rel} 禁止 import ${resolved}`);
+			}
+		}
+		if (/\bagyHost\b/.test(src)) {
+			violations.push(`${rel} 禁止出现 agyHost，请通过通用 hookHost/DriverSessionHooks 调用`);
+		}
+		expect(violations).toEqual([]);
+	});
+
+	it("Stage B1 守卫：driver-session-hooks.ts 的 DriverSessionHooks 接口零引擎名", () => {
+		const rel = "server/universal/driver-session-hooks.ts";
+		const src = readFileSync(join(root, rel), "utf8");
+		const ifaceMatch = src.match(/export interface DriverSessionHooks\s*\{[\s\S]*?\n\}/);
+		expect(ifaceMatch, `${rel} 必须导出 DriverSessionHooks 接口`).toBeTruthy();
+		const ifaceBody = ifaceMatch![0];
+		const forbidden = ["isAgyFamily", "isAgyCoding", "isAgyEngine", "isAgyCodingEngine", "agyHost"];
+		const hits = forbidden.filter((name) => new RegExp(`\\b${name}\\b`).test(ifaceBody));
+		expect(hits, `DriverSessionHooks 不得暴露引擎专属命名: ${hits.join(", ")}`).toEqual([]);
+	});
+
+	it("Stage B1 守卫：server/universal/ 禁止使用 new Proxy 包装 sink", () => {
+		const universalDir = join(serverDir, "universal");
+		const violations: string[] = [];
+		for (const fileAbs of walkSourceFiles(universalDir, [".ts"])) {
+			const rel = relative(root, fileAbs).replace(/\\/g, "/");
+			const src = readFileSync(fileAbs, "utf8");
+			if (/\bnew\s+Proxy\s*\(/.test(src)) {
+				violations.push(`${rel} 禁止使用 new Proxy(...)，请改用显式委托类 ScopedAgentEventSink`);
+			}
 		}
 		expect(violations).toEqual([]);
 	});
