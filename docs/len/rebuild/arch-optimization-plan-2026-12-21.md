@@ -227,7 +227,7 @@
 | **批次 3（下）** | **Stage B2** | `universal-session.ts` 协作者瘦身（4,846 行，基线 4,850）+ `driver-contract.ts` 合约套件 | **P1** | `server/universal/` + `tests/helpers/driver-contract.ts` | ✅ 已完成（`d6550e2fa` / `7e0161e93`） |
 | **批次 3.5** | **Stage C** | Provider 孤儿进程 `boot_id + starttime` 清扫（挂 `spawn-child.ts`）+ 事件循环监控升级 | **P1** | `server/provider-processes.ts` + `server/runtime-health-log.ts` | ✅ 已完成（`5c1f0d5ab` / `cebfe0fcf` / `9950e780d`） |
 | **批次 4A + 4B-1** | **Stage D** | 前端稳态合并：滚动只读化/真浏览器回归 + CSS `@layer` 归层与高频触屏 Hover 守卫 | **P1** | `use-chat-scroll.ts` + `styles.css`/`main.tsx` + 测试 | ✅ 已完成（`f0a852eea` / `198d3bbe4`） |
-| **批次 5A** | **Stage E** | `MultiEngineBroker` 引擎元数据化 + `EngineRoutingTable` + 纯函数归并 | **P2** | `server/engine-catalog.ts` + `server/multi-engine.ts` | ⬜ 按需排期 |
+| **批次 5A** | **Stage E** | `MultiEngineBroker` 引擎元数据化 + `EngineRoutingTable` + 纯函数归并 | **P2** | `server/engine-catalog.ts` + `server/domains/engine-routing-table.ts` + `server/multi-engine-merge.ts` + `server/multi-engine.ts` | ✅ 已完成（`7d3264a64` / `df53800dc` / `09afe18c6` / `7d7d4c39a`） |
 | **批次 5B（上）** | **Stage F1** | `acp-driver.ts` 瘦身 + `AcpAdapterFlavor` / `initialize` 协商 + 收编 `codebuddy-acp` | **P2** | `server/universal/acp/` + `codebuddy-acp.ts` | ⬜ 按需排期 |
 | **批次 5B（下）** | **Stage F2** | 收编 `agy-acp.ts` + 解耦 `agy-native.ts` / `agy-session-sync.ts` | **P2** | `drivers/agy-*.ts` + `agy-session-sync.ts` | ⬜ 按需排期 |
 | **批次 4B-2** | 不单开 `df` | `styles.css` 高频块按需拆出（无硬性 5,000 行 KPI） | **P2** | `web/src/styles/` | ⬜ 日常顺手演进 |
@@ -255,6 +255,6 @@
 
 | 阶段 | 建议触发口令 | 子代理编排（≤ 2 并发）与文件边界 | 预计 Commit | 关键终验 |
 | --- | --- | --- | --- | --- |
-| **Stage E**<br>（原批次 5A · P2） | `df 执行架构文档 Stage E（MultiEngineBroker 元数据化与纯函数归并）` | **2 路并行 + 主收口**：<br>① 路 1：`server/engine-catalog.ts` 元数据 + 新建 `server/domains/engine-routing-table.ts`；<br>② 路 2：新建 `server/multi-engine-merge.ts` 纯函数归并 + 单测；<br>③ 主 Agent 步骤 4：`server/multi-engine.ts` 接线清理硬编码 | 2–3 commits | `typecheck` + multi-engine 单测 + `npm run build` |
+| **Stage E** ✅<br>（原批次 5A · P2 · 已完成） | `df 执行架构文档 Stage E（MultiEngineBroker 元数据化与纯函数归并）` | **2 路并行 + 主收口**：<br>① 路 1：`server/engine-catalog.ts` 元数据 + 新建 `server/domains/engine-routing-table.ts`；<br>② 路 2：新建 `server/multi-engine-merge.ts` 纯函数归并 + 单测；<br>③ 主 Agent 步骤 4：`server/multi-engine.ts` 接线清理硬编码 + Stage E 守卫 + `pi max` 终审收口 | 4 commits（`7d3264a64` / `df53800dc` / `09afe18c6` / `7d7d4c39a`） | `typecheck` + multi-engine 单测 + `npm run build:server` |
 | **Stage F1**<br>（原批次 5B 上 · P2） | `df 执行架构文档 Stage F1（ACP 内核瘦身与收编 codebuddy-acp）` | **2 路串行/接力**：<br>① 路 1：`acp-driver.ts` 拆 `acp-session-slot.ts`（≤ 600 行）+ `AcpAdapterFlavor` / `initialize` 能力协商；<br>② 路 2：收编 `codebuddy-acp.ts` 至 `AcpAgentDriver` 并接入 `driver-contract.ts` | 2 commits | `typecheck` + ACP 合约单测 + `npm run build` |
 | **Stage F2**<br>（原批次 5B 下 · P2） | `df 执行架构文档 Stage F2（收编 agy-acp 与解耦 AGY 驱动层）` | **2 路并行（文件隔离）**：<br>① 路 1：`agy-acp.ts` 收编至 `AcpAgentDriver` + 接入 `driver-contract.ts`；<br>② 路 2：`agy-native.ts` 与 `agy-session-sync.ts` 协议解析与状态机拆层 | 2 commits | `typecheck` + AGY 回归单测 + `npm run build` |
