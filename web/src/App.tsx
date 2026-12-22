@@ -501,9 +501,18 @@ export function App() {
 			) {
 				setDrawer(null);
 			}
+			// 在设备中心 / 画布等非聊天视图中从左栏切换会话、新建对话或切项目时，自动切回聊天主视图
+			if (
+				msg.type === "new_chat" ||
+				msg.type === "switch_session" ||
+				msg.type === "switch_conversation" ||
+				msg.type === "set_cwd"
+			) {
+				setView("chat");
+			}
 			return send(msg);
 		},
-		[send],
+		[send, setDrawer, setView],
 	);
 
 	const activeConvId = chat.activeConversationId || chat.state?.conversationId || "";
@@ -945,63 +954,62 @@ export function App() {
 					style={{ "--left-w": `${leftWidth}px`, "--right-w": `${rightWidth}px` } as CSSProperties}
 				>
 					{isMobile ? (
-						<div
-							className={`drawer-backdrop persistent${chatPaneVisible && drawer ? " on" : ""}`}
-							onClick={() => setDrawer(null)}
-						/>
+						<div className={`drawer-backdrop persistent${drawer ? " on" : ""}`} onClick={() => setDrawer(null)} />
 					) : (
-						chatPaneVisible && drawer && <div className="drawer-backdrop" onClick={() => setDrawer(null)} />
+						drawer && <div className="drawer-backdrop" onClick={() => setDrawer(null)} />
 					)}
 					<SideDock side="left" items={uiSidebarLeft} barProps={sidebarBarProps} />
+					{!isMobile && chatPaneVisible && leftCollapsed && <PanelRail side="left" onClick={toggleLeft} />}
+					<div
+						className={`panel-drawer drawer-left ${drawer === "left" ? "open" : ""}${
+							isMobile ? "" : !chatPaneVisible || leftCollapsed ? " hidden" : ""
+						}`}
+					>
+						<LeftPanel
+							archivedSessions={chat.settings?.archivedSessions ?? EMPTY_ARCHIVED_SESSIONS}
+							quickAskReferenceMenus={chat.settings?.quickAskReferenceMenus !== false}
+							collapsible={!isMobile}
+							onToggleCollapse={toggleLeft}
+							panelSend={panelSend}
+							onCreateCli={openNativeCliCreate}
+							active={isMobile ? drawer === "left" : chatPaneVisible}
+							unreadConvKeys={unreadConvKeys}
+							sessionFile={activeGroupId ? null : (chat.state?.sessionFile ?? null)}
+							conversations={chat.conversations}
+							elsewhere={chat.elsewhere}
+							sessions={chat.sessions}
+							projects={chat.projects}
+							projectSessions={chat.projectSessions}
+							projectSessionsHasMore={chat.projectSessionsHasMore}
+							projectSessionsTotal={chat.projectSessionsTotal}
+							engine={chat.engine}
+							connectionEpoch={chat.connectionEpoch}
+							pathCompletions={chat.pathCompletions}
+							activeConversationId={activeGroupId ? "" : chat.activeConversationId}
+							sharedConversationOwner={chat.state?.sharedConversation?.owner}
+							activeGroupId={activeGroupId}
+							activeBotId={activeGroupId ? null : (chat.state?.bot?.id ?? null)}
+							uiContextSession={uiSlots["contextmenu.session"]}
+							uiLeftSessions={uiLeftSessions}
+							uiContextProject={uiSlots["contextmenu.project"]}
+							uiProjectsActions={uiLeftProjectsActions}
+							uiLeftProject={uiLeftProject}
+							uiSections={uiLeftSections}
+							renderPluginSectionBody={renderLeftPluginSectionBody}
+							uiLeftRunning={uiLeftRunning}
+							uiLeftHistory={uiLeftHistory}
+							uiPluginRunning={chat.pluginPanelGroups}
+							onPluginRunningAction={onPluginRunningAction}
+							onUiAction={onUiAction}
+							presetNames={presetNames}
+							transition={leftPanelTransition}
+							onOpenSandboxModal={chatActions.onOpenSandboxModal}
+						/>
+					</div>
+					{!isMobile && chatPaneVisible && !leftCollapsed && (
+						<ResizeHandle side="left" width={leftWidth} onResize={resizeLeft} />
+					)}
 					<div className={`view-pane ${view === "chat" || view === "terminal" || view === "git" ? "" : "hidden"}`}>
-						{!isMobile && leftCollapsed && <PanelRail side="left" onClick={toggleLeft} />}
-						<div
-							className={`panel-drawer drawer-left ${drawer === "left" ? "open" : ""}${
-								isMobile ? "" : leftCollapsed ? " hidden" : ""
-							}`}
-						>
-							<LeftPanel
-								archivedSessions={chat.settings?.archivedSessions ?? EMPTY_ARCHIVED_SESSIONS}
-								quickAskReferenceMenus={chat.settings?.quickAskReferenceMenus !== false}
-								collapsible={!isMobile}
-								onToggleCollapse={toggleLeft}
-								panelSend={panelSend}
-								onCreateCli={openNativeCliCreate}
-								active={!isMobile || drawer === "left"}
-								unreadConvKeys={unreadConvKeys}
-								sessionFile={activeGroupId ? null : (chat.state?.sessionFile ?? null)}
-								conversations={chat.conversations}
-								elsewhere={chat.elsewhere}
-								sessions={chat.sessions}
-								projects={chat.projects}
-								projectSessions={chat.projectSessions}
-								projectSessionsHasMore={chat.projectSessionsHasMore}
-								projectSessionsTotal={chat.projectSessionsTotal}
-								engine={chat.engine}
-								connectionEpoch={chat.connectionEpoch}
-								pathCompletions={chat.pathCompletions}
-								activeConversationId={activeGroupId ? "" : chat.activeConversationId}
-								sharedConversationOwner={chat.state?.sharedConversation?.owner}
-								activeGroupId={activeGroupId}
-								activeBotId={activeGroupId ? null : (chat.state?.bot?.id ?? null)}
-								uiContextSession={uiSlots["contextmenu.session"]}
-								uiLeftSessions={uiLeftSessions}
-								uiContextProject={uiSlots["contextmenu.project"]}
-								uiProjectsActions={uiLeftProjectsActions}
-								uiLeftProject={uiLeftProject}
-								uiSections={uiLeftSections}
-								renderPluginSectionBody={renderLeftPluginSectionBody}
-								uiLeftRunning={uiLeftRunning}
-								uiLeftHistory={uiLeftHistory}
-								uiPluginRunning={chat.pluginPanelGroups}
-								onPluginRunningAction={onPluginRunningAction}
-								onUiAction={onUiAction}
-								presetNames={presetNames}
-								transition={leftPanelTransition}
-								onOpenSandboxModal={chatActions.onOpenSandboxModal}
-							/>
-						</div>
-						{!isMobile && !leftCollapsed && <ResizeHandle side="left" width={leftWidth} onResize={resizeLeft} />}
 						<main
 							className={`${wide ? "main wide-chat" : "main"}${hideModelRow ? " hide-model-row" : ""}${
 								chat.transition ? " main-transitioning" : ""
@@ -1595,39 +1603,6 @@ export function App() {
 								</div>
 							)}
 						</main>
-						{!isMobile && !rightCollapsed && <ResizeHandle side="right" width={rightWidth} onResize={resizeRight} />}
-						<div
-							className={`panel-drawer drawer-right ${drawer === "right" ? "open" : ""}${
-								isMobile ? "" : rightCollapsed ? " hidden" : ""
-							}`}
-						>
-							<DeferredMount active={isMobile ? drawer === "right" : !rightCollapsed}>
-								<RightPanel
-									desktopVisible={chatPaneVisible && (isMobile ? drawer === "right" : !rightCollapsed)}
-									panelOpen={isMobile ? drawer === "right" : !rightCollapsed}
-									quickAskReferenceMenus={chat.settings?.quickAskReferenceMenus !== false}
-									collapsible={!isMobile}
-									onToggleCollapse={toggleRight}
-									panelSend={panelSend}
-									files={chat.files}
-									fileSearch={chat.fileSearch}
-									fileChanged={chat.fileChanged}
-									widgets={chat.widgets}
-									onAttach={handleRightPanelAttach}
-									onPreview={openFile}
-									revealRequest={revealFileRequest}
-									onNotice={pushNotice}
-									uiRightPanelTabs={uiSlots["rightpanel.tabs"]}
-									uiContextFile={uiSlots["contextmenu.file"]}
-									plugins={enabledPlugins}
-									pluginsEpoch={chat.pluginsEpoch}
-									send={send}
-									scmTab={scmTab}
-									onActiveTabChange={handleRightTabChange}
-								/>
-							</DeferredMount>
-						</div>
-						{!isMobile && rightCollapsed && <PanelRail side="right" onClick={toggleRight} />}
 					</div>
 					<div className={`view-pane ${view === "canvas" ? "" : "hidden"}`}>
 						<DeferredMount active={view === "canvas"}>
@@ -1692,6 +1667,41 @@ export function App() {
 							failed={failedPluginViews.includes(view.slice("plugin:".length))}
 						/>
 					)}
+					{!isMobile && chatPaneVisible && !rightCollapsed && (
+						<ResizeHandle side="right" width={rightWidth} onResize={resizeRight} />
+					)}
+					<div
+						className={`panel-drawer drawer-right ${drawer === "right" ? "open" : ""}${
+							isMobile ? "" : !chatPaneVisible || rightCollapsed ? " hidden" : ""
+						}`}
+					>
+						<DeferredMount active={isMobile ? drawer === "right" : !rightCollapsed}>
+							<RightPanel
+								desktopVisible={chatPaneVisible && (isMobile ? drawer === "right" : !rightCollapsed)}
+								panelOpen={isMobile ? drawer === "right" : !rightCollapsed}
+								quickAskReferenceMenus={chat.settings?.quickAskReferenceMenus !== false}
+								collapsible={!isMobile}
+								onToggleCollapse={toggleRight}
+								panelSend={panelSend}
+								files={chat.files}
+								fileSearch={chat.fileSearch}
+								fileChanged={chat.fileChanged}
+								widgets={chat.widgets}
+								onAttach={handleRightPanelAttach}
+								onPreview={openFile}
+								revealRequest={revealFileRequest}
+								onNotice={pushNotice}
+								uiRightPanelTabs={uiSlots["rightpanel.tabs"]}
+								uiContextFile={uiSlots["contextmenu.file"]}
+								plugins={enabledPlugins}
+								pluginsEpoch={chat.pluginsEpoch}
+								send={send}
+								scmTab={scmTab}
+								onActiveTabChange={handleRightTabChange}
+							/>
+						</DeferredMount>
+					</div>
+					{!isMobile && chatPaneVisible && rightCollapsed && <PanelRail side="right" onClick={toggleRight} />}
 					<SideDock side="right" items={uiSidebarRight} barProps={sidebarBarProps} />
 				</div>
 				<Suspense fallback={null}>

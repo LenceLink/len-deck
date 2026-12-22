@@ -473,31 +473,29 @@ export function TopBar({
 				<span className="chip-sub">{t("openProject")}</span>
 			</button>
 		),
-		"host:history":
-			(view === "chat" || view === "terminal" || view === "git") && tabOn("history") ? (
-				<button
-					type="button"
-					className="panel-toggle"
-					data-tip={t("openHistory")}
-					aria-label={t("openHistory")}
-					onClick={() => onOpenPanel?.("left")}
-				>
-					<FiMenu />
-				</button>
-			) : null,
-		"host:files":
-			(view === "chat" || view === "terminal" || view === "git") && tabOn("files") ? (
-				<button
-					type="button"
-					className="panel-toggle has-label"
-					data-tip={t("openFiles")}
-					aria-label={t("openFiles")}
-					onClick={() => onOpenPanel?.("right")}
-				>
-					<LuFolderTree />
-					<span>{t("openFiles")}</span>
-				</button>
-			) : null,
+		"host:history": tabOn("history") ? (
+			<button
+				type="button"
+				className="panel-toggle"
+				data-tip={t("openHistory")}
+				aria-label={t("openHistory")}
+				onClick={() => onOpenPanel?.("left")}
+			>
+				<FiMenu />
+			</button>
+		) : null,
+		"host:files": tabOn("files") ? (
+			<button
+				type="button"
+				className="panel-toggle has-label"
+				data-tip={t("openFiles")}
+				aria-label={t("openFiles")}
+				onClick={() => onOpenPanel?.("right")}
+			>
+				<LuFolderTree />
+				<span>{t("openFiles")}</span>
+			</button>
+		) : null,
 		// 顶栏的 CLI 入口是独立条目 host:new-cli-chat，这里只留「新对话」。
 		"host:new-chat": tabOn("new-chat") ? (
 			<button
