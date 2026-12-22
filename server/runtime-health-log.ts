@@ -1,6 +1,6 @@
 /**
  * 轻量进程健康与事件循环卡顿预警：
- * - 用固定 1s tick 自建延迟追踪器（`makeLagTracker`），统计每个 10s 采样窗口内的事件循环卡顿分布，
+ * - 用固定 200ms tick 自建延迟追踪器（`makeLagTracker`），统计每个 10s 采样窗口内的事件循环卡顿分布，
  *   p99 > 500ms 打一条 warn（60s 冷却），并附带 ELU / resourceUsage 窗口差值 / loadavg 归因指标；
  * - 每 5 分钟打一条 `runtime_health`（RSS / 堆 / external / 运行时长及可选业务统计）；
  * - 测试环境（`VITEST` / `NODE_ENV=test`）默认不启用，避免单测残留定时器（可通过 `forceEnable` 显式启用）。
@@ -9,8 +9,8 @@ import { loadavg } from "node:os";
 import { performance } from "node:perf_hooks";
 import { createLogger, type ScopedLogger } from "./logger.js";
 
-/** 事件循环延迟追踪器的默认 tick 间隔。 */
-export const LAG_TICK_INTERVAL_MS = 1_000;
+/** 事件循环延迟追踪器的默认 tick 间隔（200ms：兼顾低开销与 <500ms 阈值相位覆盖，10s 窗口约 50 样本）。 */
+export const LAG_TICK_INTERVAL_MS = 200;
 /** 事件循环延迟采样窗口：每次 flush 结算本窗口样本并清空。 */
 export const LAG_SAMPLE_INTERVAL_MS = 10_000;
 /** p99 超过该阈值视为明显卡顿。 */
@@ -144,6 +144,7 @@ export function makeLagTracker(options: LagTrackerOptions = {}): LagTracker {
 	const tickIntervalMs = positiveInterval(options.tickIntervalMs, LAG_TICK_INTERVAL_MS);
 	const nowMs = options.nowMs ?? (() => performance.now());
 	let lastTickMs = nowMs();
+	let skipNextStaleTick = false;
 	const samples: number[] = [];
 	let stopped = false;
 
@@ -152,6 +153,14 @@ export function makeLagTracker(options: LagTrackerOptions = {}): LagTracker {
 		try {
 			const now = nowMs();
 			const elapsedMs = now - lastTickMs;
+			if (skipNextStaleTick) {
+				skipNextStaleTick = false;
+				// 紧跟跨窗 flush 补记后的滞后 tick 回调，不向下窗口注入假 0 样本
+				if (elapsedMs < tickIntervalMs * 0.5) {
+					lastTickMs = now;
+					return;
+				}
+			}
 			const lagMs = Math.max(0, elapsedMs - tickIntervalMs);
 			lastTickMs = now;
 			samples.push(lagMs);
@@ -169,10 +178,11 @@ export function makeLagTracker(options: LagTrackerOptions = {}): LagTracker {
 				const now = nowMs();
 				const pendingLagMs = Math.max(0, now - lastTickMs - tickIntervalMs);
 				if (pendingLagMs > 0) {
-					// 卡顿跨越采样边界：采样回调先于 1s tick 触发，补记在途延迟并推进基准点，
-					// 防止紧随其后的 1s tick 把同一次卡顿重复计量
+					// 卡顿跨越采样边界：采样回调先于 tick 触发，补记在途延迟并推进基准点，
+					// 防止紧随其后的滞后 tick 把同一次卡顿重复计量或向下窗口注入多余 0 样本
 					samples.push(pendingLagMs);
 					lastTickMs = now;
+					skipNextStaleTick = true;
 				}
 			} catch {
 				// 时钟异常时仍结算已有样本
@@ -342,13 +352,13 @@ export function startRuntimeHealthMonitor(
 				}
 			}
 			log.info("runtime_health", {
+				...extra,
 				rssMb: mb(mem.rss),
 				heapUsedMb: mb(mem.heapUsed),
 				heapTotalMb: mb(mem.heapTotal),
 				externalMb: mb(mem.external),
 				arrayBuffersMb: mb(mem.arrayBuffers ?? 0),
 				uptimeSec: Math.round(process.uptime()),
-				...extra,
 			});
 		} catch {
 			// 同上：监控自身异常不外抛

@@ -1150,25 +1150,17 @@ async function shutdown(signal: "SIGINT" | "SIGTERM" = "SIGINT"): Promise<void> 
 		} catch (err) {
 			console.warn("[restart-resume] shutdown 预记录运行中会话失败:", err);
 		}
-		await runStage("heartbeat", () => {
-			clearInterval(heartbeatTimer);
-		});
+		await runStage("heartbeat", () => clearInterval(heartbeatTimer));
 		await runStage("runtime_health", () => {
 			stopRuntimeHealthMonitor?.();
 			stopRuntimeHealthMonitor = null;
 		});
 		await runStage("device_center", () => deviceCenter.close());
 		await runStage("device_desktop", () => deviceDesktop.close());
-		await runStage("control_server", () => {
-			stopControl();
-		});
-		await runStage("scheduler", () => {
-			scheduler.stop();
-		});
+		await runStage("control_server", () => stopControl());
+		await runStage("scheduler", () => scheduler.stop());
 		await runStage("plugins", () => pluginMgr.dispose());
-		await runStage("plugin_installer", () => {
-			pluginInstaller.dispose();
-		});
+		await runStage("plugin_installer", () => pluginInstaller.dispose());
 		await runStage("mcp_projects", () => mcpProjects.dispose());
 		await runStage("lsp_pool", () => globalLspPool.shutdownAll());
 		await runStage("service_dispose", () => service.disposeAll());

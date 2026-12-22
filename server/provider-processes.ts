@@ -1,7 +1,7 @@
 /** Provider 孤儿进程治理（Stage C 路 1）：登记 → 原子落盘 → 启动时按「PID + 进程身份」精准清扫；不调用任何 child_process API，无法确认一律 fail-closed。 */
 import type { ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { readdir, readFile, rm } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { writeJsonAtomic } from "./atomic-file.js";
 import { resolveDataDir } from "./data-dir.js";
@@ -116,6 +116,8 @@ export interface ProviderProcessRegistryOptions {
 	dir?: string;
 	dataDir?: string;
 	inspector?: ProcessInspector;
+	/** 可注入原子写盘函数（测试写盘中退出竞态用，默认 writeJsonAtomic）。 */
+	writeJsonFile?: typeof writeJsonAtomic;
 }
 
 export interface ProviderProcessRegistry {
@@ -161,6 +163,7 @@ function inspectOwner(inspector: ProcessInspector): Promise<InspectProcessResult
 export function createProviderProcessRegistry(options: ProviderProcessRegistryOptions = {}): ProviderProcessRegistry {
 	const dir = options.dir ?? join(resolveDataDir(options.dataDir), "provider-processes");
 	const inspector = options.inspector ?? defaultProcessInspector;
+	const writeJsonFile = options.writeJsonFile ?? writeJsonAtomic;
 	const trackChild = (child: ChildProcess, meta: TrackChildMeta): ProviderProcessHandle => {
 		const pid = child.pid;
 		if (
@@ -219,7 +222,8 @@ export function createProviderProcessRegistry(options: ProviderProcessRegistryOp
 					child: childResult.identity,
 					processGroup: meta.processGroup,
 				};
-				await writeJsonAtomic(filePath, record, 2, { mode: 0o600 });
+				await mkdir(dir, { recursive: true, mode: 0o700 });
+				await writeJsonFile(filePath, record, 2, { mode: 0o600 });
 				if (exited) {
 					await cleanupFile();
 					return;
@@ -255,11 +259,12 @@ export function createProviderProcessRegistry(options: ProviderProcessRegistryOp
 function isProcessIdentity(value: unknown): value is ProcessIdentity {
 	if (!value || typeof value !== "object" || Array.isArray(value)) return false;
 	const v = value as Record<string, unknown>;
-	const pgidOk = v.pgid === null || (typeof v.pgid === "number" && Number.isInteger(v.pgid) && v.pgid > 0);
+	// pid / pgid 必须 > 1，杜绝损坏或伪造记录向 PID 1 或进程组 -1（POSIX 全体用户进程）发信号。
+	const pgidOk = v.pgid === null || (typeof v.pgid === "number" && Number.isInteger(v.pgid) && v.pgid > 1);
 	return (
 		typeof v.pid === "number" &&
 		Number.isInteger(v.pid) &&
-		v.pid > 0 &&
+		v.pid > 1 &&
 		pgidOk &&
 		typeof v.token === "string" &&
 		v.token.length > 0
@@ -339,12 +344,17 @@ async function removeQuietly(filePath: string): Promise<void> {
 
 type KillOutcome = "killed" | "gone" | "error";
 
+/** 清理崩溃残留的原子写盘临时文件门槛（避免误删当前并发写盘中的 .tmp）。 */
+const STALE_TMP_MS = 60_000;
+
 function killMatchedOrphan(
 	record: ProviderProcessRecord,
 	identity: ProcessIdentity,
 	sendSignal: (pid: number, signal: NodeJS.Signals) => void,
 ): KillOutcome {
 	const targetPid = record.child.pid;
+	// 防御性硬闸：绝不向 PID <= 1 或进程组 -1 发信号。
+	if (!Number.isInteger(targetPid) || targetPid <= 1) return "error";
 	const attempt = (pid: number): { ok: true } | { ok: false; code?: string; error?: unknown } => {
 		try {
 			sendSignal(pid, "SIGKILL");
@@ -353,10 +363,25 @@ function killMatchedOrphan(
 			return { ok: false, code: errnoCode(error), error };
 		}
 	};
-	const useGroup = record.processGroup && identity.pgid === targetPid;
-	let result = useGroup ? attempt(-targetPid) : attempt(targetPid);
-	// 进程组不存在（ESRCH）回退单杀；其他错误（如 EPERM）不降级、不删文件。
-	if (!result.ok && useGroup && result.code === "ESRCH") result = attempt(targetPid);
+	let result: { ok: true } | { ok: false; code?: string; error?: unknown };
+	if (record.processGroup && identity.pgid === targetPid) {
+		result = attempt(-targetPid);
+		// 进程组不存在（ESRCH）回退单杀；其他错误（如 EPERM）不降级、不删文件。
+		if (!result.ok && result.code === "ESRCH") result = attempt(targetPid);
+	} else if (record.processGroup) {
+		// 子进程创建独立组后自改 pgid 移出原组：先清原组残留后代（忽略 ESRCH），再杀子进程本体。
+		const groupRes = attempt(-targetPid);
+		const selfRes = attempt(targetPid);
+		if (selfRes.ok || groupRes.ok) {
+			result = { ok: true };
+		} else if (!groupRes.ok && groupRes.code !== "ESRCH") {
+			result = groupRes;
+		} else {
+			result = selfRes;
+		}
+	} else {
+		result = attempt(targetPid);
+	}
 	if (result.ok) {
 		logger.info("provider_process_orphan_killed", { id: record.id, pid: targetPid, cmd: record.cmd });
 		return "killed";
@@ -395,6 +420,18 @@ export async function sweepOrphanProviderProcesses(options: SweepOrphanOptions =
 			if (self.status === "alive") currentOwnerToken = self.identity.token;
 		} catch (error) {
 			logger.warn("provider_process_sweep_self_inspect_failed", { pid: currentPid, error });
+		}
+	}
+	// 顺手清理上次异常崩溃滞留的原子写盘临时文件（保留近期并发写盘的 .tmp）。
+	const nowMs = Date.now();
+	for (const entry of entries) {
+		if (!entry.isFile() || !entry.name.endsWith(".tmp")) continue;
+		const tmpPath = join(dir, entry.name);
+		try {
+			const st = await stat(tmpPath);
+			if (nowMs - st.mtimeMs >= STALE_TMP_MS) await removeQuietly(tmpPath);
+		} catch {
+			// 并发被清理或已消失时忽略
 		}
 	}
 	const names = entries

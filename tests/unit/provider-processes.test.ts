@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -199,20 +199,29 @@ describe("createProviderProcessRegistry", () => {
 		}
 	});
 
-	it("竞态：子进程在异步写盘完成前退出，不残留登记文件", async () => {
+	it("竞态：子进程在异步写盘进行中退出，写后清理分支生效且不残留登记文件", async () => {
 		const dir = await makeTempDir();
-		const slowInspector: ProcessInspector = {
-			async inspect(pid) {
-				await new Promise((resolve) => setTimeout(resolve, 120));
-				return { status: "alive", identity: identity(pid, `slow:${pid}`) };
+		let childRef: ChildProcess | null = null;
+		let writeInvoked = false;
+		const registry = createProviderProcessRegistry({
+			dir,
+			inspector: aliveInspector("race"),
+			writeJsonFile: async (filePath, data, indent, options) => {
+				writeInvoked = true;
+				await writeJsonAtomic(filePath, data, indent, options);
+				// 文件已真实落盘后、返回前让子进程退出，精确触发 writeJsonFile 后的 exited 清理分支
+				if (childRef && childRef.exitCode === null && childRef.signalCode === null) {
+					const exited = new Promise<void>((resolve) => childRef!.once("exit", () => resolve()));
+					childRef.kill("SIGKILL");
+					await exited;
+				}
 			},
-		};
-		const registry = createProviderProcessRegistry({ dir, inspector: slowInspector });
-		const child = spawn(NODE, ["-e", "process.exit(0)"], { stdio: "ignore" });
-		const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()));
+		});
+		const child = spawn(NODE, ["-e", "setTimeout(() => {}, 60000)"], { stdio: "ignore" });
+		childRef = child;
 		const handle = registry.trackChild(child, { cmd: "node", processGroup: false });
-		await exited;
 		expect(await handle.ready).toBe(false);
+		expect(writeInvoked).toBe(true);
 		await new Promise((resolve) => setTimeout(resolve, 50));
 		expect(await readdir(dir)).toEqual([]);
 	});
@@ -427,7 +436,18 @@ describe("sweepOrphanProviderProcesses", () => {
 		await writeRecord(dir, { schema: 1, id: "x" }, "invalid.json");
 		expect(parseProviderProcessRecord(JSON.stringify(makeRecord({ child: identity(40002, "boot:2", 0) })))).toBeNull();
 		expect(parseProviderProcessRecord(JSON.stringify(makeRecord({ child: identity(40002, "boot:2", -5) })))).toBeNull();
-		await writeFile(join(dir, "note.tmp"), "ignore", "utf8");
+		expect(parseProviderProcessRecord(JSON.stringify(makeRecord({ child: identity(1, "boot:1", 1) })))).toBeNull();
+		expect(parseProviderProcessRecord(JSON.stringify(makeRecord({ child: identity(40002, "boot:2", 1) })))).toBeNull();
+		await writeRecord(
+			dir,
+			makeRecord({ id: "pid1", owner: identity(40001, "boot:1"), child: identity(1, "boot:1", 1), processGroup: true }),
+			"pid1.json",
+		);
+		await writeFile(join(dir, "note.tmp"), "fresh", "utf8");
+		const staleTmp = join(dir, "stale.tmp");
+		await writeFile(staleTmp, "old", "utf8");
+		const past = new Date(Date.now() - 120_000);
+		await utimes(staleTmp, past, past);
 		await writeRecord(
 			dir,
 			makeRecord({ id: "ownerUnknown", owner: identity(41001, "boot:1"), child: identity(41002, "boot:2") }),
@@ -440,20 +460,53 @@ describe("sweepOrphanProviderProcesses", () => {
 		);
 		const sendSignal = vi.fn();
 		const inspector = makeInspector({
+			1: { status: "alive", identity: identity(1, "boot:1", 1) },
 			41001: { status: "unknown", reason: "eperm" },
 			41004: { status: "unknown", reason: "eperm" },
 		});
 		const report = await sweepOrphanProviderProcesses({ dir, inspector, sendSignal, currentPid: 99999 });
-		expect(report.scanned).toBe(4);
-		expect(report.cleanedCorrupt).toBe(2);
+		expect(report.scanned).toBe(5);
+		expect(report.cleanedCorrupt).toBe(3);
 		expect(report.skippedUnknown).toBe(2);
 		expect(report.killed).toBe(0);
 		expect(sendSignal).not.toHaveBeenCalled();
 		expect(await exists(join(dir, "broken.json"))).toBe(false);
 		expect(await exists(join(dir, "invalid.json"))).toBe(false);
+		expect(await exists(join(dir, "pid1.json"))).toBe(false);
 		expect(await exists(join(dir, "owner-unknown.json"))).toBe(true);
 		expect(await exists(join(dir, "child-unknown.json"))).toBe(true);
 		expect(await exists(join(dir, "note.tmp"))).toBe(true);
+		expect(await exists(staleTmp)).toBe(false);
+	});
+
+	it("进程组孤儿自改 pgid 移出原组时，同时清扫原组后代与子进程本体", async () => {
+		const dir = await makeTempDir();
+		await writeRecord(
+			dir,
+			makeRecord({
+				id: "shifted-pgid",
+				owner: identity(42001, "boot:1"),
+				child: identity(42010, "boot:10", 42010),
+				processGroup: true,
+			}),
+			"shifted.json",
+		);
+		const calls: Array<[number, NodeJS.Signals]> = [];
+		const sendSignal = (pid: number, signal: NodeJS.Signals): void => {
+			calls.push([pid, signal]);
+		};
+		const inspector = makeInspector({
+			42001: { status: "dead" },
+			// child 当前 pgid 已改为 42999（不再等于自身 pid），但 token 匹配
+			42010: { status: "alive", identity: identity(42010, "boot:10", 42999) },
+		});
+		const report = await sweepOrphanProviderProcesses({ dir, inspector, sendSignal, currentPid: 99999 });
+		expect(report.killed).toBe(1);
+		expect(calls).toEqual([
+			[-42010, "SIGKILL"],
+			[42010, "SIGKILL"],
+		]);
+		expect(await exists(join(dir, "shifted.json"))).toBe(false);
 	});
 });
 

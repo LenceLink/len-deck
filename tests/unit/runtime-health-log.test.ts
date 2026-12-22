@@ -37,16 +37,18 @@ function createMonitorContext() {
 }
 
 /**
- * 驱动一个 10s 采样窗口：前 9 个 tick 正常（lag=0），第 10s 推进 1000 + lagMs。
+ * 驱动一个 10s 采样窗口（默认 tick=200ms，共 50 个 tick）：
+ * 前 49 个 tick 正常（lag=0），最后一个 tick 推进 `LAG_TICK_INTERVAL_MS + lagMs`。
  * 第 10s 采样回调先于滞后 tick 触发，借由 `makeLagTracker.flush()` 的在途延迟补记捕获该次卡顿。
  */
 function driveLagWindow(ctx: { now: number }, lagMs: number): void {
-	for (let i = 0; i < 9; i++) {
-		ctx.now += 1000;
-		vi.advanceTimersByTime(1000);
+	const ticks = Math.round(LAG_SAMPLE_INTERVAL_MS / LAG_TICK_INTERVAL_MS);
+	for (let i = 0; i < ticks - 1; i++) {
+		ctx.now += LAG_TICK_INTERVAL_MS;
+		vi.advanceTimersByTime(LAG_TICK_INTERVAL_MS);
 	}
-	ctx.now += 1000 + lagMs;
-	vi.advanceTimersByTime(1000);
+	ctx.now += LAG_TICK_INTERVAL_MS + lagMs;
+	vi.advanceTimersByTime(LAG_TICK_INTERVAL_MS);
 }
 
 describe("runtime-health-log", () => {
@@ -59,55 +61,52 @@ describe("runtime-health-log", () => {
 		vi.restoreAllMocks();
 	});
 
-	it("makeLagTracker 正常 1s tick 无卡顿，统计全为 0", () => {
+	it("makeLagTracker 默认 200ms tick 正常无卡顿，统计全为 0", () => {
 		let now = 0;
 		const tracker = makeLagTracker({ nowMs: () => now });
 		for (let i = 1; i <= 5; i++) {
-			now = i * 1000;
-			vi.advanceTimersByTime(1000);
+			now = i * LAG_TICK_INTERVAL_MS;
+			vi.advanceTimersByTime(LAG_TICK_INTERVAL_MS);
 		}
 		expect(tracker.flush()).toEqual({ sampleCount: 5, p99Ms: 0, maxMs: 0, meanMs: 0 });
 		tracker.stop();
 	});
 
-	it("makeLagTracker 单窗口内卡顿的 p99Ms/maxMs/meanMs/sampleCount 计算", () => {
+	it("makeLagTracker 单窗口内卡顿的 p99Ms/maxMs/meanMs/sampleCount 计算（含中段阻塞捕获）", () => {
 		let now = 0;
 		const tracker = makeLagTracker({ nowMs: () => now });
-		// 5 个正常 tick
+		// 5 个正常 200ms tick
 		for (let i = 1; i <= 5; i++) {
-			now = i * 1000;
-			vi.advanceTimersByTime(1000);
+			now = i * LAG_TICK_INTERVAL_MS;
+			vi.advanceTimersByTime(LAG_TICK_INTERVAL_MS);
 		}
-		// 第 6s tick 延迟 100ms
-		now = 6100;
-		vi.advanceTimersByTime(1000);
-		// 第 7s tick 延迟 200ms
-		now = 7300;
-		vi.advanceTimersByTime(1000);
-		// 第 8s tick 延迟 200ms
-		now = 8500;
-		vi.advanceTimersByTime(1000);
-		// 第 9s tick 正常
-		now = 9500;
-		vi.advanceTimersByTime(1000);
-		// 样本: [0,0,0,0,0,100,200,200,0] → 排序 [0,0,0,0,0,0,100,200,200]
+		// 模拟第 6 个 tick 中段出现 750ms 阻塞（旧 1s tick 会落入相位盲区漏报）
+		now += LAG_TICK_INTERVAL_MS + 750;
+		vi.advanceTimersByTime(LAG_TICK_INTERVAL_MS);
+		// 第 7 个 tick 延迟 150ms
+		now += LAG_TICK_INTERVAL_MS + 150;
+		vi.advanceTimersByTime(LAG_TICK_INTERVAL_MS);
+		// 第 8 个 tick 正常
+		now += LAG_TICK_INTERVAL_MS;
+		vi.advanceTimersByTime(LAG_TICK_INTERVAL_MS);
+		// 样本: [0,0,0,0,0,750,150,0]
 		const stats = tracker.flush();
-		expect(stats.sampleCount).toBe(9);
-		expect(stats.maxMs).toBe(200);
-		expect(stats.p99Ms).toBe(200);
-		expect(stats.meanMs).toBeCloseTo(500 / 9, 5);
+		expect(stats.sampleCount).toBe(8);
+		expect(stats.maxMs).toBe(750);
+		expect(stats.p99Ms).toBe(750);
+		expect(stats.meanMs).toBeCloseTo(900 / 8, 5);
 		tracker.stop();
 	});
 
-	it("跨采样窗口卡顿捕获：flush 先于 1s tick 触发时计入在途延迟且后续 tick 不重复计量", () => {
+	it("跨采样窗口卡顿捕获：flush 先于 tick 触发时计入在途延迟，紧随其后的滞后 tick 不重复计量也不注入多余 0 样本", () => {
 		let now = 0;
-		const tracker = makeLagTracker({ nowMs: () => now });
+		const tracker = makeLagTracker({ tickIntervalMs: 1_000, nowMs: () => now });
 		// 前 9s 正常 tick
 		for (let i = 1; i <= 9; i++) {
 			now = i * 1000;
 			vi.advanceTimersByTime(1000);
 		}
-		// 模拟 9.5s→12s 阻塞（2500ms），采样回调在 10s 边界先于滞后的 1s tick 触发
+		// 模拟 9.5s→12s 阻塞（2500ms），采样回调在 10s 边界先于滞后的 tick 触发
 		now = 12000;
 		const stats = tracker.flush();
 		// pendingLag = 12000 - 9000 - 1000 = 2000
@@ -116,10 +115,10 @@ describe("runtime-health-log", () => {
 		expect(stats.maxMs).toBe(2000);
 		expect(stats.meanMs).toBeCloseTo(200, 5);
 
-		// 紧接着的 1s tick（已滞后到 12s）不应把同一次卡顿重复计入
+		// 紧接着同一时刻触发的滞后 tick（elapsed=0）被消费掉，不向下窗口注入多余 0 样本
 		vi.advanceTimersByTime(1000);
 		const next = tracker.flush();
-		expect(next.sampleCount).toBe(1);
+		expect(next.sampleCount).toBe(0);
 		expect(next.p99Ms).toBe(0);
 		expect(next.maxMs).toBe(0);
 		expect(next.meanMs).toBe(0);
@@ -154,8 +153,8 @@ describe("runtime-health-log", () => {
 		expect(logger.warn).toHaveBeenCalledWith("event_loop_lag", {
 			p99Ms: 1500,
 			maxMs: 1500,
-			meanMs: 150,
-			sampleCount: 10,
+			meanMs: 30,
+			sampleCount: 50,
 			tickIntervalMs: LAG_TICK_INTERVAL_MS,
 			sampleIntervalMs: LAG_SAMPLE_INTERVAL_MS,
 			thresholdMs: LAG_P99_THRESHOLD_MS,
@@ -169,7 +168,7 @@ describe("runtime-health-log", () => {
 			loadAvg1m: 2.35,
 		});
 
-		// 窗口 2：继续递增累计值，告警只应输出本窗口增量
+		// 窗口 2：继续递增累计值，告警只应输出本窗口增量，且不因上窗滞后 tick 多出假 0 样本
 		ctx.wallNow += LAG_WARN_COOLDOWN_MS;
 		ctx.elu = { active: 800, idle: 2400 };
 		ctx.usage = {
@@ -185,9 +184,8 @@ describe("runtime-health-log", () => {
 		expect(logger.warn).toHaveBeenNthCalledWith(2, "event_loop_lag", {
 			p99Ms: 1000,
 			maxMs: 1000,
-			// 上一窗口滞后的 tick 落在本窗口开头，多一个 0 样本
-			meanMs: 90.9,
-			sampleCount: 11,
+			meanMs: 20,
+			sampleCount: 50,
 			tickIntervalMs: LAG_TICK_INTERVAL_MS,
 			sampleIntervalMs: LAG_SAMPLE_INTERVAL_MS,
 			thresholdMs: LAG_P99_THRESHOLD_MS,
@@ -321,7 +319,7 @@ describe("runtime-health-log", () => {
 		expect(vi.getTimerCount()).toBe(0);
 	});
 
-	it("runtime_health 周期日志保持原有字段并合并自定义 getStats", () => {
+	it("runtime_health 周期日志保持原有字段、合并自定义 getStats 且不被同名键覆盖", () => {
 		const ctx = createMonitorContext();
 		const logger = createMockLogger();
 		const stop = startRuntimeHealthMonitor({
@@ -332,7 +330,7 @@ describe("runtime-health-log", () => {
 			getElu: () => ctx.elu,
 			getResourceUsage: () => ctx.usage,
 			getLoadAvg: () => ctx.loadAvg,
-			getStats: () => ({ sockets: 3, queue: 2 }),
+			getStats: () => ({ sockets: 3, queue: 2, rssMb: "bad" }),
 		});
 
 		vi.advanceTimersByTime(HEALTH_INTERVAL_MS);
