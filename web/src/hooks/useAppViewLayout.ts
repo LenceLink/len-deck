@@ -148,12 +148,13 @@ export function useAppViewLayout({
 		setView(termDrawerOpen ? "terminal" : "chat");
 	}, [rightCollapsed, view, termDrawerOpen, setView]);
 	const [drawer, setDrawer] = useState<"left" | "right" | null>(null);
-	// 切换主视图（如从左栏进入设备中心 / 画布）时自动收起移动抽屉，避免遮罩残留；切过去后仍允许手动再拉开
+	// 切换主视图（如从左栏进入设备中心 / 画布）时自动收起移动抽屉，避免遮罩残留；
+	// 例外：切往 "git" 往往是右抽屉内切到「源码管理」标签触发，保留右抽屉避免闪关。
 	const prevViewForDrawerRef = useRef(view);
 	useEffect(() => {
 		if (prevViewForDrawerRef.current !== view) {
 			prevViewForDrawerRef.current = view;
-			setDrawer(null);
+			setDrawer((cur) => (view === "git" && cur === "right" ? cur : null));
 		}
 	}, [view]);
 	const layoutRef = useRef<HTMLDivElement | null>(null);

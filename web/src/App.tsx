@@ -268,9 +268,10 @@ export function App() {
 	const handleRightPanelAttach = useCallback(
 		(path: string, name: string, mode: "reference", isDir?: boolean) => {
 			setDrawer(null);
+			setView("chat");
 			attach(path, name, mode, isDir);
 		},
-		[setDrawer, attach],
+		[setDrawer, setView, attach],
 	);
 	const [revealFileRequest, setRevealFileRequest] = useState<{ path: string; seq: number } | null>(null);
 	const handleRevealInFiles = useCallback(
