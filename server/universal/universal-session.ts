@@ -34,14 +34,11 @@ import type {
 	PromptAttachment,
 	QuestionAnswer,
 	ServerMessage,
-	SessionSearchResult,
 	UiMessage,
 	UiPendingQuestion,
 	UiToolApproval,
 	UiQuestion,
 	UiState,
-	UiContentBlock,
-	UiTextBlock,
 	UiThinkingBlock,
 	UiModelConfigEntry,
 	WorktreeInfo,
@@ -147,13 +144,13 @@ import {
 	switchHostWorktree,
 	type WorkspaceSandboxHost,
 } from "../domains/workspace-sandbox.js";
-import { buildRemovedProjectKeys, pickFallbackCwdAfterProjectRemoval } from "../domains/project-registry.js";
+import { pickFallbackCwdAfterProjectRemoval } from "../domains/project-registry.js";
 import { MarkerService } from "../marker-service.js";
 import { UniversalConversationStateStore, type UniversalConversationStateSlice } from "./universal-conv-state.js";
 import { SlashCommandsService } from "../slash-commands.js";
 import { discoverDiskSkills, type DiscoveredSkill } from "../skill-discovery.js";
 import { createAttachmentUiMessages, materializeUploads } from "../domains/attachments.js";
-import { SessionDraftCache, emitSessionSearchResults, finalizeSessionSearchResults } from "../domains/session-meta.js";
+import { SessionDraftCache } from "../domains/session-meta.js";
 import type { PluginCommandDef } from "../plugins.js";
 import {
 	createQueuedEntry,

@@ -126,21 +126,26 @@ const STAGE_B2_UNIVERSAL_AGY_BASELINE: Record<string, { agyImports: number; agyF
 	"server/universal/agy-interaction.ts": { agyImports: 1, agyFields: 0 },
 	"server/universal/agy-session-adapter.ts": { agyImports: 6, agyFields: 11 },
 	"server/universal/agy-session-helpers.ts": { agyImports: 2, agyFields: 21 },
-	"server/universal/agy-session-hooks.ts": { agyImports: 2, agyFields: 1 },
+	"server/universal/agy-session-hooks.ts": { agyImports: 2, agyFields: 5 },
 	"server/universal/agy-session-sync.ts": { agyImports: 1, agyFields: 0 },
 	"server/universal/agy-side-effects.ts": { agyImports: 3, agyFields: 0 },
 	"server/universal/agy-state-mapper.ts": { agyImports: 1, agyFields: 0 },
 	"server/universal/agy-wakeup-sync.ts": { agyImports: 3, agyFields: 5 },
 	"server/universal/driver-session-hooks.ts": { agyImports: 1, agyFields: 0 },
+	"server/universal/drivers/agy-acp.ts": { agyImports: 3, agyFields: 0 },
+	"server/universal/drivers/agy-native-media.ts": { agyImports: 1, agyFields: 0 },
+	"server/universal/drivers/agy-native-models.ts": { agyImports: 1, agyFields: 0 },
+	"server/universal/drivers/agy-native.ts": { agyImports: 10, agyFields: 0 },
+	"server/universal/drivers/agy.ts": { agyImports: 1, agyFields: 0 },
 	"server/universal/index.ts": { agyImports: 4, agyFields: 0 },
 	"server/universal/session-store.ts": { agyImports: 1, agyFields: 0 },
-	"server/universal/universal-history-ops.ts": { agyImports: 1, agyFields: 0 },
+	"server/universal/universal-history-ops.ts": { agyImports: 1, agyFields: 8 },
 	"server/universal/universal-prompt-runner.ts": { agyImports: 2, agyFields: 0 },
 	"server/universal/universal-prompt-sink.ts": { agyImports: 2, agyFields: 0 },
 	"server/universal/universal-prompt-types.ts": { agyImports: 1, agyFields: 0 },
 	"server/universal/universal-scm-commit.ts": { agyImports: 1, agyFields: 0 },
 	"server/universal/universal-session-list.ts": { agyImports: 1, agyFields: 0 },
-	"server/universal/universal-session.ts": { agyImports: 7, agyFields: 7 },
+	"server/universal/universal-session.ts": { agyImports: 7, agyFields: 10 },
 	"server/universal/universal-settings-ops.ts": { agyImports: 1, agyFields: 0 },
 	"server/universal/universal-turn-post-effects.ts": { agyImports: 1, agyFields: 0 },
 };
@@ -718,8 +723,9 @@ describe("architecture boundaries", () => {
 
 	it("Stage B2 守卫：server/universal/ 全目录 AGY 依赖棘轮只降不升（新文件默认 0）", () => {
 		const universalDir = join(serverDir, "universal");
-		const agyFieldRe = /\b(?:agyBgTasks|agyWatchers|agyOneShotTimers|agyRollbackSyncSuppressed)\b/g;
-		const files = walkSourceFiles(universalDir, [".ts"]).filter((fileAbs) => dirname(fileAbs) === universalDir);
+		const agyFieldRe = /\b(?:agyBgTasks|agyWatchers|agyOneShotTimers|agyRollbackSyncSuppressed|agyHost)\b/g;
+		// 递归扫描 server/universal/（含 drivers/ 等子目录），防止新增子目录文件绕过棘轮
+		const files = walkSourceFiles(universalDir, [".ts"]);
 		expect(files.length).toBeGreaterThan(0);
 		const violations: string[] = [];
 		let totalImports = 0;

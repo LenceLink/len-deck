@@ -215,7 +215,13 @@ describe("room 架构守卫（阶段 2）", () => {
 		const offenders: string[] = [];
 		for (const file of files) {
 			const source = stripComments(readFileSync(join(ROOT, "server/universal", file), "utf8"));
-			if (/\bactiveConvId\s*=(?!=)/.test(source)) offenders.push(file);
+			// 限定属性写入与解构写入，避免误伤 const activeConvId = ... 局部变量声明
+			if (
+				/(?:this|host|self)\.activeConvId\s*=(?!=)/.test(source) ||
+				/\{[^}]*\bactiveConvId\b[^}]*\}\s*=/.test(source)
+			) {
+				offenders.push(file);
+			}
 		}
 		expect(offenders).toEqual([]);
 	});

@@ -31,8 +31,9 @@ export interface DriverContractCapabilities {
 	approval: ContractCapabilitySupport;
 	question: ContractCapabilitySupport;
 	crashRecovery: ContractCapabilitySupport;
-	/** 仅验证驱动侧握手超时抛错后的会话复位与恢复；不假设宿主层有硬超时计时器，无机制须声明 unsupported */
+	/** 错误注入级：仅验证驱动侧握手超时抛错后的会话复位与恢复；不假设宿主层有硬超时计时器，无机制须声明 unsupported */
 	handshakeTimeout: ContractCapabilitySupport;
+	/** cwd 接线级：验证 symlink 工作目录下会话路径保持与普通回合可用；文件工具越界边界由工具单测另行覆盖 */
 	symlinkCwd: ContractCapabilitySupport;
 }
 

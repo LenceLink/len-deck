@@ -123,8 +123,11 @@ describe("session-turns 是唯一喂轮出口（#958）", () => {
 		];
 		const offenders: string[] = [];
 		for (const file of files) {
-			const source = readFileSync(join(SERVER, "universal", file), "utf8");
-			const hits = source.match(/\.(?:sendPrompt|steerTurn)\(/g) ?? [];
+			const source = readFileSync(join(SERVER, "universal", file), "utf8")
+				.replace(/\/\*[\s\S]*?\*\//g, "")
+				.replace(/\/\/[^\n]*/g, "");
+			// 剥离注释后匹配成员访问（含别名提取如 const send = driver.sendPrompt）
+			const hits = source.match(/\.(?:sendPrompt|steerTurn)\b/g) ?? [];
 			if (hits.length > 0) offenders.push(`${file} (${hits.length})`);
 		}
 		expect(offenders, `Universal 协作者喂轮必须走 delivery-host：\n${offenders.join("\n")}`).toEqual([]);

@@ -77,7 +77,8 @@ class ContractFakeDriver extends BaseAgentDriver {
 	async sendPrompt(prompt: string, _attachments: PromptAttachment[] | undefined, sink: AgentEventSink): Promise<void> {
 		this.aborted = false;
 		if (prompt.includes(CONTRACT_CRASH_PROMPT)) {
-			// 模拟流式过程中底层 EOF / 连接崩溃：直接抛错交由 UniversalSession 收口
+			// 先输出部分 delta 再抛底层 EOF 崩溃，覆盖流式中途断连的收口与恢复路径
+			sink.onTextDelta("崩溃前已输出的部分内容");
 			throw new Error("模拟底层 EOF 崩溃：连接被对端重置");
 		}
 		if (prompt.includes(CONTRACT_BLOCK_PROMPT)) return this.runBlockedTurn(sink);
