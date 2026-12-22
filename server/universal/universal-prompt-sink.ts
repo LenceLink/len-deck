@@ -68,6 +68,9 @@ export function buildPromptEventSink(host: UniversalPromptRunnerHost, ctx: Promp
 					turnCwd: turn.cwd,
 					sessionId,
 					watchTitle: turnDriver.watchSessionTitle.bind(turnDriver),
+					...(typeof turnDriver.fetchSessionTitle === "function"
+						? { fetchTitle: turnDriver.fetchSessionTitle.bind(turnDriver) }
+						: {}),
 				});
 			}
 		},
@@ -441,7 +444,7 @@ export function buildPromptEventSink(host: UniversalPromptRunnerHost, ctx: Promp
 			host.applyPlanStepsToBoard(conv.id, turn, steps);
 		},
 		onBackgroundTasksUpdate: (tasks) => {
-			host.syncAgyBackgroundTasks(conv.id, tasks);
+			host.syncAgyBackgroundTasks(conv.id, tasks, turn.cwd);
 		},
 		onTurnComplete: (meta) => {
 			host.finalizeTurn(meta, turn);

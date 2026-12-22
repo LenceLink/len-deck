@@ -6692,8 +6692,12 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 	}
 
 	/** 同步原生引擎与外部旁观流推送的后台任务快照 */
-	syncAgyBackgroundTasks(convId: string, tasks: Parameters<typeof syncAgyBackgroundTasks>[2]): void {
-		syncAgyBackgroundTasks(this, convId, tasks);
+	syncAgyBackgroundTasks(
+		convId: string,
+		tasks: Parameters<typeof syncAgyBackgroundTasks>[2],
+		originCwd?: string,
+	): void {
+		syncAgyBackgroundTasks(this, convId, tasks, originCwd);
 	}
 
 	/** 外部原生会话交互已在终端侧处理或旁观结束时同步消框 */

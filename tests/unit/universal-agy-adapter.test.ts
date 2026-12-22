@@ -6,6 +6,7 @@ import {
 	onAgyExternalModelChanged,
 	parseUpdateStepsArgs,
 	retireSupersededAgyDriverSession,
+	scheduleAgySessionTitleSync,
 	syncAgyBackgroundTasks,
 	syncAgyPlanSteps,
 	type AgySessionAdapterHost,
@@ -218,6 +219,65 @@ describe("agy-session-adapter 纯等价抽离", () => {
 			syncAgyBackgroundTasks(host, "conv-1", [{ taskId: "", name: "bad" }]);
 			expect(host.agyBgTasks.size).toBe(0);
 			expect(host.pushLocalBgTasksChanged).not.toHaveBeenCalled();
+		});
+
+		it("跨工作区切换后保留已有任务 originCwd，并允许显式传入 originCwd 与刷新 originTitle", () => {
+			const conv = makeConv("conv-1", { title: "旧标题" });
+			const host = makeHost({ cwd: "/ws-a", conversations: new Map([[conv.id, conv]]) });
+			syncAgyBackgroundTasks(host, "conv-1", [{ taskId: "t1", name: "构建" }], "/ws-a");
+			expect(host.agyBgTasks.get("t1")?.originCwd).toBe("/ws-a");
+
+			// 模拟用户切换到工作区 B 后再收到该会话的后台任务更新，且未显式传入 originCwd
+			host.cwd = "/ws-b";
+			conv.title = "新标题";
+			syncAgyBackgroundTasks(host, "conv-1", [{ taskId: "t1", name: "构建" }]);
+			expect(host.agyBgTasks.get("t1")?.originCwd).toBe("/ws-a");
+			expect(host.agyBgTasks.get("t1")?.originTitle).toBe("新标题");
+			expect(host.pushLocalBgTasksChanged).toHaveBeenCalledTimes(2);
+		});
+	});
+
+	describe("scheduleAgySessionTitleSync", () => {
+		it("摘要流超时后自动退订并回退单次 fetchTitle，同时刷新在跑后台任务 originTitle", async () => {
+			vi.useFakeTimers();
+			try {
+				const conv = makeConv("uconv-1", { title: "" });
+				const host = makeHost({ cwd: "/ws-a", conversations: new Map([[conv.id, conv]]) });
+				host.agyBgTasks.set("t1", {
+					taskId: "t1",
+					kind: "job",
+					name: "长构建",
+					status: "agy-readonly",
+					origin: conv.id,
+					originTitle: undefined,
+					originCwd: "/ws-a",
+				} as never);
+
+				const unsub = vi.fn();
+				const watchTitle = vi.fn(() => unsub);
+				const fetchTitle = vi.fn(async () => "自动生成的新标题");
+
+				scheduleAgySessionTitleSync(host, {
+					conv,
+					turnCwd: "/ws-a",
+					sessionId: "sid-1",
+					watchTitle,
+					fetchTitle,
+					watchTimeoutMs: 5000,
+				});
+
+				expect(watchTitle).toHaveBeenCalledTimes(1);
+				expect(unsub).not.toHaveBeenCalled();
+
+				await vi.advanceTimersByTimeAsync(5000);
+				expect(unsub).toHaveBeenCalledTimes(1);
+				expect(fetchTitle).toHaveBeenCalledWith("sid-1");
+				expect(conv.title).toBe("自动生成的新标题");
+				expect(host.agyBgTasks.get("t1")?.originTitle).toBe("自动生成的新标题");
+				expect(host.pushLocalBgTasksChanged).toHaveBeenCalledTimes(1);
+			} finally {
+				vi.useRealTimers();
+			}
 		});
 	});
 

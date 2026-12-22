@@ -189,6 +189,7 @@ export function syncAgyBackgroundTasks(
 		since?: number;
 		isDaemon?: boolean;
 	}>,
+	originCwd?: string,
 ): void {
 	const conv = host.conversations.get(convId);
 	const activeIds = new Set<string>();
@@ -206,14 +207,16 @@ export function syncAgyBackgroundTasks(
 			status: "agy-readonly",
 			origin: convId,
 			originTitle: conv?.title || existing?.originTitle || undefined,
-			originCwd: host.cwd,
+			originCwd: originCwd || existing?.originCwd || host.cwd,
 			...(t.logPath || existing?.logPath ? { logPath: t.logPath || existing?.logPath } : {}),
 		};
 		if (
 			!existing ||
 			existing.name !== nextItem.name ||
 			existing.command !== nextItem.command ||
-			existing.logPath !== nextItem.logPath
+			existing.logPath !== nextItem.logPath ||
+			existing.originTitle !== nextItem.originTitle ||
+			existing.originCwd !== nextItem.originCwd
 		) {
 			host.agyBgTasks.set(t.taskId, nextItem);
 			changed = true;
@@ -407,9 +410,13 @@ export function scheduleAgySessionTitleSync(
 		sessionId: string;
 		fetchTitle?: (sessionId: string) => Promise<string | null>;
 		watchTitle?: (sessionId: string, onTitle: (title: string) => void) => () => void;
+		/** 摘要长流订阅超时时间（毫秒），默认 90s，防止底层未生成标题时白名单长驻不释放 */
+		watchTimeoutMs?: number;
 	},
 ): (() => void) | undefined {
 	const { conv, turnCwd, fetchTitle, watchTitle } = params;
+	const watchTimeoutMs =
+		typeof params.watchTimeoutMs === "number" && params.watchTimeoutMs > 0 ? params.watchTimeoutMs : 90_000;
 	const sessionId = params.sessionId.trim();
 	if (!sessionId || host.disposed || conv.titleManual || conv.isSubagent || !conv.id.startsWith("uconv-")) {
 		agyAdapterLog.info("title_sync_skip", {
@@ -454,6 +461,17 @@ export function scheduleAgySessionTitleSync(
 				host.store.queueWrite(turnCwd, conv);
 			}
 			host.stateStore?.saveSessionTitle?.(turnCwd, conv.id, title);
+			// 若该会话已有在跑的后台任务，同步刷新来源会话名，避免底栏任务条停留在空标题/旧标题
+			let bgTitleChanged = false;
+			for (const [tid, item] of host.agyBgTasks.entries()) {
+				if (item.origin === conv.id && item.originTitle !== title) {
+					host.agyBgTasks.set(tid, { ...item, originTitle: title });
+					bgTitleChanged = true;
+				}
+			}
+			if (bgTitleChanged) {
+				host.pushLocalBgTasksChanged();
+			}
 			if (host.activeConvId === conv.id && normalizePathKey(turnCwd) === normalizePathKey(host.cwd)) {
 				host.flushSnapshot();
 			}
@@ -472,7 +490,12 @@ export function scheduleAgySessionTitleSync(
 
 	if (typeof watchTitle === "function") {
 		let unsub: (() => void) | null = null;
+		let timeoutTimer: NodeJS.Timeout | null = null;
 		const cleanup = () => {
+			if (timeoutTimer) {
+				clearTimeout(timeoutTimer);
+				timeoutTimer = null;
+			}
 			if (unsub) {
 				const fn = unsub;
 				unsub = null;
@@ -483,6 +506,26 @@ export function scheduleAgySessionTitleSync(
 			cleanup();
 			applyTitle(title, "summary_stream");
 		});
+		// 超时自动退订释放摘要长流，并尝试做一次无状态兜底查询
+		timeoutTimer = setTimeout(() => {
+			timeoutTimer = null;
+			cleanup();
+			agyAdapterLog.info("title_sync_watch_timeout", {
+				convId: conv.id,
+				sid: sessionId,
+				timeoutMs: watchTimeoutMs,
+			});
+			if (typeof fetchTitle !== "function" || host.disposed || conv.titleManual) return;
+			if (conv.driverSessionId && conv.driverSessionId !== sessionId) return;
+			void fetchTitle(sessionId)
+				.then((rawTitle) => {
+					applyTitle(rawTitle, "summary");
+				})
+				.catch((err) => {
+					agyAdapterLog.warn("title_fetch_failed", { convId: conv.id, sid: sessionId, err });
+				});
+		}, watchTimeoutMs);
+		timeoutTimer.unref?.();
 		agyAdapterLog.info("title_sync_watch", { convId: conv.id, sid: sessionId, cwd: turnCwd });
 		return cleanup;
 	}

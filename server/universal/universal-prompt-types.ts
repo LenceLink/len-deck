@@ -296,6 +296,6 @@ export interface UniversalPromptRunnerHost {
 	): boolean;
 	onAgyToolEndBackgroundTask(conv: UniversalConversation, text: string, meta: UniversalToolCallMeta): void;
 	onAgyUserMessageChunkBgCleanup(conv: UniversalConversation, chunkText: string): void;
-	syncAgyBackgroundTasks(convId: string, tasks: AgyBackgroundTasksPayload): void;
+	syncAgyBackgroundTasks(convId: string, tasks: AgyBackgroundTasksPayload, originCwd?: string): void;
 	syncAgyWakeupForConv(conv: UniversalConversation | null | undefined, cwd: string, force?: boolean): boolean;
 }
