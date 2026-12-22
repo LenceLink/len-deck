@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { ENGINE_IDS } from "../../server/engine-catalog.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "..", "..");
@@ -771,6 +772,60 @@ describe("architecture boundaries", () => {
 		if (totalFields > baselineTotalFields) {
 			violations.push(`AGY 字段总量回涨 (${totalFields} > ${baselineTotalFields})`);
 		}
+		expect(violations).toEqual([]);
+	});
+
+	it("Stage E 守卫：multi-engine.ts / multi-engine-merge.ts / engine-routing-table.ts 零引擎名硬编码且受行数与单向依赖约束", () => {
+		const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+		const engineLiteralRe = new RegExp(`["'](?:${ENGINE_IDS.map(escapeRe).join("|")})["']`, "g");
+		const violations: string[] = [];
+
+		// 1. multi-engine.ts 行数上限 + 零引擎名硬编码
+		const multiEngineRel = "server/multi-engine.ts";
+		const multiEngineSrc = readFileSync(join(root, multiEngineRel), "utf8");
+		const multiEngineLines = multiEngineSrc.split("\n").length;
+		if (multiEngineLines > 1200) {
+			violations.push(`${multiEngineRel}: ${multiEngineLines} 行超过 Stage E 上限 1200 行`);
+		}
+		const multiEngineCleaned = multiEngineSrc.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
+		const multiEngineLiterals = multiEngineCleaned.match(engineLiteralRe);
+		if (multiEngineLiterals) {
+			violations.push(`${multiEngineRel} 禁止引擎名硬编码：${multiEngineLiterals.join(", ")}`);
+		}
+
+		// 2. multi-engine-merge.ts 行数 <= 600 + 零反向引用 multi-engine.ts + 零引擎名硬编码
+		const mergeRel = "server/multi-engine-merge.ts";
+		const mergeAbs = join(root, mergeRel);
+		expect(existsSync(mergeAbs), `${mergeRel} 必须存在`).toBe(true);
+		const mergeSrc = readFileSync(mergeAbs, "utf8");
+		const mergeLines = mergeSrc.split("\n").length;
+		if (mergeLines > MAX_NEW_MODULE_LINES) {
+			violations.push(`${mergeRel}: ${mergeLines} 行超过上限 ${MAX_NEW_MODULE_LINES}`);
+		}
+		for (const imp of extractImports(mergeSrc)) {
+			const target = resolveRepoImport(mergeAbs, imp.specifier);
+			if (target === "server/multi-engine.ts") {
+				violations.push(`${mergeRel} 禁止反向 import ${target}`);
+			}
+		}
+		const mergeCleaned = mergeSrc.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
+		const mergeLiterals = mergeCleaned.match(engineLiteralRe);
+		if (mergeLiterals) {
+			violations.push(`${mergeRel} 禁止引擎名硬编码：${mergeLiterals.join(", ")}`);
+		}
+
+		// 3. engine-routing-table.ts 零引擎名硬编码（行数与跨 domain 隔离已由 domains 守卫覆盖）
+		const routingRel = "server/domains/engine-routing-table.ts";
+		const routingAbs = join(root, routingRel);
+		expect(existsSync(routingAbs), `${routingRel} 必须存在`).toBe(true);
+		const routingCleaned = readFileSync(routingAbs, "utf8")
+			.replace(/\/\*[\s\S]*?\*\//g, "")
+			.replace(/\/\/[^\n]*/g, "");
+		const routingLiterals = routingCleaned.match(engineLiteralRe);
+		if (routingLiterals) {
+			violations.push(`${routingRel} 禁止引擎名硬编码：${routingLiterals.join(", ")}`);
+		}
+
 		expect(violations).toEqual([]);
 	});
 });

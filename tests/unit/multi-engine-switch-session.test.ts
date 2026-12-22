@@ -541,4 +541,63 @@ describe("MultiEngineBroker 新建会话全局默认引擎绑定", () => {
 
 		broker.dispose();
 	});
+
+	it("隐藏 agy 时，后台预挂载保留同组 agy-acp 并将 agy 历史会话委托给 agy-acp 路由", async () => {
+		const sessionIndex = new UnifiedSessionIndex();
+		sessionIndex.syncEngineSessions("agy", "/work/demo", [
+			{
+				path: "/sessions/agy-1.json",
+				sessionId: "agy-s1",
+				name: "AGY 历史",
+				firstMessage: "hi",
+				modified: 2000,
+				messageCount: 2,
+			},
+		]);
+		const pi = createFakeEngine("/work/demo", [makeConv("pi-1", { cwd: "/work/demo" })], "pi-1");
+		const agy = createFakeEngine("/work/demo", [], "");
+		const agyAcp = createFakeEngine("/work/demo", [], "");
+		const engines = new Map<EngineId, ReturnType<typeof createFakeEngine>>([
+			["pi", pi],
+			["agy", agy],
+			["agy-acp", agyAcp],
+		]);
+		const sent: ServerMessage[] = [];
+		const broker = new MultiEngineBroker({
+			clientId: "c1",
+			initialEngine: "pi",
+			allEngines: ["pi", "agy", "agy-acp"],
+			ensureEngine: (e) => engines.get(e)!.service,
+			probeEngine: async () => ({ installed: true }),
+			send: (msg) => {
+				sent.push(msg);
+			},
+			sendShared: () => {},
+			buildReady: (engine) => ({ type: "ready", engine, capabilities: {} }) as unknown as ServerMessage,
+			onEngineChanged: () => {},
+			getHiddenEngines: () => ["agy"],
+			sessionIndex,
+		});
+
+		await broker.attachInitial();
+		// 等待后台预挂载完成
+		await new Promise((r) => setTimeout(r, 20));
+		expect(agy.service.attach).not.toHaveBeenCalled();
+		expect(agyAcp.service.attach).toHaveBeenCalledTimes(1);
+
+		// resolveSessionEngine 将隐藏的 agy 会话委托至 agy-acp
+		expect(broker.resolveSessionEngine("/sessions/agy-1.json", "agy-s1")).toBe("agy-acp");
+
+		// switch_session 自动路由到 agy-acp 而非被隐藏的 agy
+		const routed = await broker.routeMessage({
+			type: "switch_session",
+			path: "/sessions/agy-1.json",
+			sessionId: "agy-s1",
+		} as ClientMessage);
+		expect(routed.handled).toBe(false);
+		expect(broker.getActiveEngine()).toBe("agy-acp");
+		expect(routed.targetCs).toBe(agyAcp.cs);
+
+		broker.dispose();
+	});
 });

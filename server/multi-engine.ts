@@ -1,16 +1,31 @@
-import { isNativeCliEngineId } from "./engine-catalog.js";
+import {
+	engineRequiresProbe,
+	engineSupportsElsewhere,
+	getFallbackAttachEngine,
+	getNativeCliHostEngine,
+	getTakeoverHostEngine,
+	isNativeCliEngineId,
+	resolveStorageGroupDelegate,
+	selectBackgroundMountEngines,
+} from "./engine-catalog.js";
 import { buildEngineHandoffPrompt, extractHandoffSource } from "./engine-handoff.js";
 import { isConcurrentHostCommand } from "./domains/command-routing.js";
-import { buildRemovedProjectKeys, mergeProjectLists, normalizePathKey } from "./domains/project-registry.js";
-import { normalizeSessionKey } from "./domains/session-identity.js";
+import { EngineRoutingTable } from "./domains/engine-routing-table.js";
+import { normalizePathKey } from "./domains/project-registry.js";
 import type { DispatchSession, EngineService } from "./engine-service.js";
 import type { GlobalRunningRegistry } from "./domains/running-registry.js";
+import {
+	mergeConversationsList,
+	mergeProjectsList,
+	mergeSearchResults,
+	mergeVisibleSessions,
+	type StoredConversations,
+} from "./multi-engine-merge.js";
 import { deleteSessionWithLifecycle } from "./session-lifecycle.js";
 import { UnifiedSessionIndex } from "./unified-sessions.js";
 import type {
 	ClientMessage,
 	ConversationSummary,
-	ElsewhereRunning,
 	EngineId,
 	ProjectSummary,
 	ServerMessage,
@@ -40,12 +55,6 @@ interface AttachedEngine {
 	cs?: DispatchSession;
 	readyPromise: Promise<DispatchSession>;
 	sink: (msg: ServerMessage) => void;
-}
-
-interface StoredConversations {
-	conversations: ConversationSummary[];
-	activeId: string;
-	elsewhere?: ElsewhereRunning[];
 }
 
 interface PendingSearch {
@@ -108,13 +117,11 @@ export class MultiEngineBroker {
 	private readonly conversationsByEngine = new Map<EngineId, StoredConversations>();
 	private readonly projectsByEngine = new Map<EngineId, ProjectSummary[]>();
 	private readonly sessionIndex: UnifiedSessionIndex;
-	private readonly convEngineMap = new Map<string, EngineId>();
-	private readonly sessionEngineMap = new Map<string, EngineId>();
+	private readonly routing = new EngineRoutingTable();
+	private readonly nativeCliHostEngine: EngineId = getNativeCliHostEngine();
 	private readonly needsFullSnapshot = new Set<EngineId>();
 	private pendingSessionTarget: { engine: EngineId; pathKey: string; sessionId: string; setAt: number } | null = null;
 	private readonly preparingSwitchEngines = new Map<EngineId, number>();
-	private readonly nativeCliConvIds = new Set<string>();
-	private readonly nativeCliSessionKeys = new Set<string>();
 	private readonly requestedProjectPaths = new Set<string>();
 	private readonly pendingSearches = new Map<number, PendingSearch>();
 	private readonly pendingHandoffs = new Map<EngineId, string>();
@@ -150,8 +157,14 @@ export class MultiEngineBroker {
 	}
 
 	getActiveSession(): DispatchSession | undefined {
-		const engine = this.cliOverlayActive ? "pi" : this.activeEngine;
+		const engine = this.cliOverlayActive ? this.nativeCliHostEngine : this.activeEngine;
 		return this.attached.get(engine)?.cs;
+	}
+
+	/** 规范化隐藏引擎集合，统一供预挂载过滤与存储组委托使用。 */
+	private getHiddenEnginesSet(): ReadonlySet<string> {
+		const rawHidden = this.options.getHiddenEngines?.();
+		return rawHidden instanceof Set ? rawHidden : new Set(rawHidden ?? []);
 	}
 
 	async attachInitial(): Promise<DispatchSession> {
@@ -172,29 +185,12 @@ export class MultiEngineBroker {
 		await new Promise<void>((r) => setTimeout(r, 0));
 		if (this.disposed) return;
 		const activeCwd = this.getActiveSession()?.cwd;
-		const rawHidden = this.options.getHiddenEngines?.();
-		const hiddenSet = rawHidden instanceof Set ? rawHidden : new Set(rawHidden ?? []);
-		const others = this.options.allEngines
-			.filter((e) => {
-				if (e === this.activeEngine) return false;
-				// 跳过用户已隐藏的引擎，避免后台无谓探测与预挂载占用内存；切回时仍可按需挂载
-				if (hiddenSet.has(e)) return false;
-				// agy 与 agy-acp 共用同一会话目录；仅在同组另一分支也未隐藏时按当前活动分支挂载，避免重复扫描；
-				// 若 agy 被隐藏而 agy-acp 未隐藏，则保留 agy-acp 以继续扫描原生 agy-* 会话。
-				if (this.activeEngine === "agy-acp" && e === "agy") return false;
-				if (this.activeEngine !== "agy-acp" && e === "agy-acp" && !hiddenSet.has("agy")) return false;
-				return true;
-			})
-			// agy-quick / agy-q 独立路径但非编码主路径，放队列末尾预挂载，优先保证主力引擎即时热切换
-			.sort((a, b) => {
-				const aQuick = a === "agy-quick" || a === "agy-q";
-				const bQuick = b === "agy-quick" || b === "agy-q";
-				return aQuick === bQuick ? 0 : aQuick ? 1 : -1;
-			});
+		const hiddenSet = this.getHiddenEnginesSet();
+		const others = selectBackgroundMountEngines(this.options.allEngines, this.activeEngine, hiddenSet);
 		const mountOne = async (engine: EngineId): Promise<void> => {
 			if (this.disposed || this.attached.has(engine)) return;
 			try {
-				if (engine !== "pi") {
+				if (engineRequiresProbe(engine)) {
 					const probe = await this.options.probeEngine(engine);
 					if (!probe.installed) return;
 				}
@@ -296,7 +292,7 @@ export class MultiEngineBroker {
 				activeId: msg.activeId,
 				...(msg.elsewhere ? { elsewhere: msg.elsewhere } : {}),
 			});
-			const isForeground = (this.cliOverlayActive ? "pi" : this.activeEngine) === engine;
+			const isForeground = (this.cliOverlayActive ? this.nativeCliHostEngine : this.activeEngine) === engine;
 			this.options.sessionIndex?.syncEngineConversations(
 				engine,
 				tagged,
@@ -306,18 +302,7 @@ export class MultiEngineBroker {
 			);
 			// 运行态（started/finished）由各引擎直接向 GlobalRunningRegistry 上报，不经过 WS 帧，
 			// 避免客户端断线后引擎继续跑完回合时漏报 finished 或误报对端。
-			for (const [id, owner] of this.convEngineMap.entries()) {
-				if (owner === engine) this.convEngineMap.delete(id);
-			}
-			for (const c of tagged) {
-				this.convEngineMap.set(c.id, engine);
-			}
-			if (engine === "pi") {
-				this.nativeCliConvIds.clear();
-				for (const c of tagged) {
-					if (c.nativeCli) this.nativeCliConvIds.add(c.id);
-				}
-			}
+			this.routing.replaceEngineConversations(engine, tagged);
 			this.emitMergedConversations();
 			return;
 		}
@@ -344,20 +329,7 @@ export class MultiEngineBroker {
 			}
 			const tagged: SessionSummary[] = msg.sessions.map((s) => ({ ...s, engine }));
 			this.sessionIndex.syncEngineSessions(engine, rawCwd, tagged, msg.hasMore, msg.total, this.options.clientId);
-			for (const s of tagged) {
-				const pathKey = normalizePathKey(s.path);
-				this.rememberSessionEngine(pathKey, engine);
-				this.rememberSessionEngine(s.sessionId, engine);
-				if (engine === "pi") {
-					if (s.nativeCli) {
-						if (pathKey) this.nativeCliSessionKeys.add(pathKey);
-						if (s.sessionId) this.nativeCliSessionKeys.add(s.sessionId);
-					} else {
-						if (pathKey) this.nativeCliSessionKeys.delete(pathKey);
-						if (s.sessionId) this.nativeCliSessionKeys.delete(s.sessionId);
-					}
-				}
-			}
+			this.routing.recordEngineSessions(engine, tagged, this.activeEngine);
 			this.emitMergedSessions(cwdKey, rawCwd);
 			return;
 		}
@@ -376,7 +348,7 @@ export class MultiEngineBroker {
 			}
 		}
 		if (this.cliOverlayActive && CLI_OVERLAY_FRAME_TYPES.has(msg.type)) {
-			if (engine === "pi") this.options.send(msg);
+			if (engine === this.nativeCliHostEngine) this.options.send(msg);
 			return;
 		}
 		if (engine === this.activeEngine) {
@@ -493,9 +465,9 @@ export class MultiEngineBroker {
 				sessionId: msg.sessionId,
 			});
 		if (probed) return probed;
-		// 都未命中：优先当前引擎（若支持 attach_conversation），否则回落 pi
+		// 都未命中：优先当前引擎（若支持 attach_conversation），否则回落默认宿主引擎
 		const current = this.attached.get(this.activeEngine)?.service;
-		return current?.attachConversation ? this.activeEngine : "pi";
+		return current?.attachConversation ? this.activeEngine : getFallbackAttachEngine();
 	}
 
 	private emitMergedConversations(): void {
@@ -503,98 +475,24 @@ export class MultiEngineBroker {
 			// 切引擎准备阶段暂缓广播 conversations，避免 activeId 先指向目标引擎旧会话再跳回
 			return;
 		}
-		const merged: ConversationSummary[] = [];
-		const seenIndexById = new Map<string, number>();
-		const isLiveConv = (c: ConversationSummary): boolean =>
-			Boolean(c.isStreaming || c.completionPending || c.hasQuestion);
-		const elsewhere: ElsewhereRunning[] = [];
-		// 优先收录当前活动引擎的会话条目（避免共享目录的 agy/agy-acp 重复显示）；但若后台引擎同 ID 会话正在运行，必须保留运行态
-		const orderedEngines: EngineId[] = [
-			this.activeEngine,
-			...this.options.allEngines.filter((e) => e !== this.activeEngine),
-		];
-		for (const engine of orderedEngines) {
-			const stored = this.conversationsByEngine.get(engine);
-			if (!stored) continue;
-			for (const c of stored.conversations) {
-				if (c.id && seenIndexById.has(c.id)) {
-					const prevIdx = seenIndexById.get(c.id)!;
-					if (isLiveConv(c) && !isLiveConv(merged[prevIdx])) {
-						merged[prevIdx] = c;
-					}
-					continue;
-				}
-				if (c.id) seenIndexById.set(c.id, merged.length);
-				merged.push(c);
-			}
-			if (stored.elsewhere) {
-				for (const item of stored.elsewhere) {
-					const itemEngine = item.engine ?? engine;
-					if (item.convId) this.convEngineMap.set(item.convId, itemEngine);
-					elsewhere.push({ ...item, engine: itemEngine });
-				}
-			}
-		}
-		// 其他客户端正在流式运行的会话：跨端补齐转圈标记（不与本地条目或 elsewhere 重复）
-		const registry = this.options.runningRegistry;
-		if (registry) {
-			const covered = new Set<string>();
-			// 本端已有会话的位置索引（id / sessionId / 会话文件三种面孔），用于把他端运行态就地翻到空闲条目上
-			const localIndexById = new Map<string, number>();
-			const localIndexByFile = new Map<string, number>();
-			merged.forEach((c, idx) => {
-				if (c.id) {
-					covered.add(`id:${c.id}`);
-					localIndexById.set(`id:${c.id}`, idx);
-				}
-				if (c.sessionId) {
-					covered.add(`id:${c.sessionId}`);
-					localIndexById.set(`id:${c.sessionId}`, idx);
-				}
-				const fileKey = normalizePathKey(c.sessionFile ?? "");
-				if (fileKey) {
-					covered.add(`file:${fileKey}`);
-					localIndexByFile.set(`file:${fileKey}`, idx);
-				}
-			});
-			for (const item of elsewhere) {
-				const fileKey = normalizePathKey(item.sessionFile ?? "");
-				if (fileKey) covered.add(`file:${fileKey}`);
-				if (item.convId) covered.add(`id:${item.convId}`);
-			}
-			// piElsewhereEnabled 开启时 pi 走独占 elsewhere 机制，不再额外补 pi 的跨端条目
-			const skipPiPeers = this.options.isPiElsewhereEnabled?.() === true;
-			for (const peer of registry.listPeerRunning(this.options.clientId)) {
-				if (!peer.engine) continue;
-				if (peer.engine === "pi" && skipPiPeers) continue;
-				// 本端已打开但空闲（未流式）的同一条会话：就地翻为运行态，让所有引擎都能亮起对端转圈，
-				// 且不重复追加条目（保持本端 id/行归属不变）
-				const fileKey = normalizePathKey(peer.sessionFile ?? "");
-				const localIdx =
-					localIndexById.get(`id:${peer.id}`) ??
-					(peer.sessionId ? localIndexById.get(`id:${peer.sessionId}`) : undefined) ??
-					(fileKey ? localIndexByFile.get(`file:${fileKey}`) : undefined);
-				if (localIdx !== undefined) {
-					const local = merged[localIdx]!;
-					if (local.isStreaming !== true) merged[localIdx] = { ...local, isStreaming: true };
-					continue;
-				}
-				if (covered.has(`id:${peer.id}`)) continue;
-				if (peer.sessionId && covered.has(`id:${peer.sessionId}`)) continue;
-				if (fileKey && covered.has(`file:${fileKey}`)) continue;
-				covered.add(`id:${peer.id}`);
-				merged.push(peer);
-				// 点击他端运行中条目要路由回它自己的引擎
-				this.convEngineMap.set(peer.id, peer.engine);
-			}
+		const skipElsewherePeers = this.options.isPiElsewhereEnabled?.() === true;
+		const {
+			conversations: merged,
+			elsewhere,
+			discoveredConvOwners,
+		} = mergeConversationsList({
+			activeEngine: this.activeEngine,
+			allEngines: this.options.allEngines,
+			conversationsByEngine: this.conversationsByEngine,
+			peerRunning: this.options.runningRegistry?.listPeerRunning(this.options.clientId),
+			shouldSkipPeerEngine: skipElsewherePeers ? engineSupportsElsewhere : undefined,
+		});
+		for (const { id, engine } of discoveredConvOwners) {
+			this.routing.registerConversationOwner(id, engine);
 		}
 		const activeId = this.cliOverlayActive
-			? (this.conversationsByEngine.get("pi")?.activeId ?? "")
+			? (this.conversationsByEngine.get(this.nativeCliHostEngine)?.activeId ?? "")
 			: (this.conversationsByEngine.get(this.activeEngine)?.activeId ?? "");
-		merged.sort((a, b) => {
-			if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
-			return (b.modified ?? 0) - (a.modified ?? 0);
-		});
 		const payload: ServerMessage = {
 			type: "conversations",
 			conversations: merged,
@@ -609,10 +507,7 @@ export class MultiEngineBroker {
 	}
 
 	private emitMergedProjects(): void {
-		const removedKeys = this.options.getRemovedProjects
-			? buildRemovedProjectKeys(this.options.getRemovedProjects())
-			: undefined;
-		const merged = mergeProjectLists(this.projectsByEngine.values(), { removedKeys });
+		const merged = mergeProjectsList(this.projectsByEngine, this.options.getRemovedProjects?.());
 		const payload: ServerMessage = { type: "projects", projects: merged };
 		// 项目列表内容未变化时跳过重复推送，减少侧栏项目树无意义重绘
 		const digest = JSON.stringify(payload);
@@ -627,41 +522,11 @@ export class MultiEngineBroker {
 		this.pendingSearches.delete(reqId);
 		clearTimeout(pending.timer);
 
-		// 去重键只认会话身份（不带 engine）：agy / agy-acp / agy-quick 共用同一会话目录，
-		// 同一原生会话会被多个引擎各回一份，键里带 engine 就永远去不掉重。
-		const deduped = new Map<string, SessionSearchResult>();
-		const pushResult = (item: SessionSearchResult) => {
-			const eng = item.engine ?? this.activeEngine;
-			const key = normalizeSessionKey(item.sessionId || item.path) || item.path;
-			const prev = deduped.get(key);
-			if (!prev) {
-				deduped.set(key, { ...item, engine: eng });
-				return;
-			}
-			const prevEng = prev.engine ?? this.activeEngine;
-			const prevRich = prev.anchors.length > 0;
-			const itemRich = item.anchors.length > 0;
-			if (eng === this.activeEngine && prevEng !== this.activeEngine) {
-				// 活动引擎的副本优先（点击只带 path 的入口才不会解析到兄弟引擎）；
-				// 但命中锚点不能丢，活动引擎那份没有时沿用已收集到的锚点。
-				deduped.set(key, { ...item, engine: eng, anchors: itemRich ? item.anchors : prev.anchors });
-				return;
-			}
-			// 非活动引擎的副本只在活动引擎那份没有命中锚点时补上锚点，不改归属
-			if (!prevRich && itemRich) deduped.set(key, { ...prev, anchors: item.anchors });
-		};
-		for (const r of pending.results) pushResult(r);
-		if (this.options.sessionIndex) {
-			for (const r of this.options.sessionIndex.searchSessions(pending.query, undefined, this.activeEngine)) {
-				pushResult(r);
-			}
-		}
-		const merged = Array.from(deduped.values()).sort((a, b) => (b.modified ?? 0) - (a.modified ?? 0));
-		for (const item of merged) {
-			if (!item.engine) continue;
-			this.rememberSessionEngine(normalizePathKey(item.path), item.engine);
-			this.rememberSessionEngine(item.sessionId, item.engine);
-		}
+		const indexedResults = this.options.sessionIndex
+			? this.options.sessionIndex.searchSessions(pending.query, undefined, this.activeEngine)
+			: [];
+		const merged = mergeSearchResults(pending.results, indexedResults, this.activeEngine);
+		this.routing.recordVisibleSessions(merged, this.activeEngine);
 		this.options.send({
 			type: "session_search_results",
 			reqId,
@@ -685,37 +550,12 @@ export class MultiEngineBroker {
 		this.peerSessionTimers.set(cwdKey, { cwd, timer });
 	}
 
-	private isAgyDelegatedToAcp(): boolean {
-		if (this.activeEngine === "agy") return false;
-		const hidden = new Set(this.options.getHiddenEngines?.() ?? []);
-		return hidden.has("agy") && !hidden.has("agy-acp");
-	}
-
 	private normalizeVisibleSessions(sessions: SessionSummary[]): SessionSummary[] {
-		if (!this.isAgyDelegatedToAcp()) return sessions;
-		// agy 被隐藏而 agy-acp 可用时，原生 agy-* 历史统一由 agy-acp 承接展示与打开，避免切到 agy-quick 等引擎后被前端隐藏或路由到已隐藏引擎
-		const out: SessionSummary[] = [];
-		const seenKeys = new Set<string>();
-		// 先保留原本就是 agy-acp 的条目，再把剩余 agy 条目映射为 agy-acp（避免同一会话重复出现）
-		const ordered = [...sessions].sort((a, b) => {
-			const aScore = a.engine === "agy-acp" ? 0 : a.engine === "agy" ? 1 : 2;
-			const bScore = b.engine === "agy-acp" ? 0 : b.engine === "agy" ? 1 : 2;
-			return aScore - bScore;
-		});
-		for (const s of ordered) {
-			const effEngine = s.engine === "agy" ? ("agy-acp" as EngineId) : s.engine;
-			if (effEngine === "agy-acp") {
-				const k = normalizeSessionKey(s.sessionId || s.path) || s.path;
-				if (seenKeys.has(k)) continue;
-				seenKeys.add(k);
-			}
-			out.push(s.engine === "agy" ? { ...s, engine: "agy-acp" } : s);
-		}
-		out.sort((a, b) => {
-			if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
-			return (b.modified ?? 0) - (a.modified ?? 0);
-		});
-		return out;
+		const hiddenSet = this.getHiddenEnginesSet();
+		if (hiddenSet.size === 0) return sessions;
+		return mergeVisibleSessions(sessions, (eng) =>
+			resolveStorageGroupDelegate(eng, this.activeEngine, hiddenSet, this.options.allEngines),
+		);
 	}
 
 	private emitMergedSessions(cwdKey: string, cwd?: string): void {
@@ -726,11 +566,7 @@ export class MultiEngineBroker {
 			? this.sessionIndex.listSessions(target, undefined, this.activeEngine)
 			: { sessions: [], hasMore: false };
 		const visibleSessions = this.normalizeVisibleSessions(indexed.sessions);
-		for (const s of visibleSessions) {
-			if (!s.engine) continue;
-			this.rememberSessionEngine(normalizePathKey(s.path), s.engine);
-			this.rememberSessionEngine(s.sessionId, s.engine);
-		}
+		this.routing.recordVisibleSessions(visibleSessions, this.activeEngine);
 		this.options.send({
 			type: "sessions",
 			sessions: visibleSessions,
@@ -765,7 +601,7 @@ export class MultiEngineBroker {
 			}
 			return cs;
 		}
-		if (targetEngine !== "pi" && !this.attached.has(targetEngine)) {
+		if (engineRequiresProbe(targetEngine) && !this.attached.has(targetEngine)) {
 			let probe = await this.options.probeEngine(targetEngine, false);
 			if (!probe.installed) {
 				probe = await this.options.probeEngine(targetEngine, true);
@@ -922,37 +758,24 @@ export class MultiEngineBroker {
 		}
 	}
 
-	/**
-	 * 记录会话身份 → 引擎归属，冲突时以当前活动引擎为准。
-	 *
-	 * agy / agy-acp / agy-quick 共用同一会话目录，同一身份会被多个引擎上报；
-	 * 归属落到兄弟引擎时，点击只带 path 的入口（如全局搜索）会解析成跨引擎切换。
-	 */
-	private rememberSessionEngine(key: string | undefined, engine: EngineId): void {
-		if (!key) return;
-		const prev = this.sessionEngineMap.get(key);
-		if (prev && prev !== engine && engine !== this.activeEngine) return;
-		this.sessionEngineMap.set(key, engine);
-	}
-
 	resolveSessionEngine(path: string, sessionId?: string, explicit?: unknown): EngineId | undefined {
-		const mapAgy = (eng: EngineId | undefined): EngineId | undefined =>
-			eng === "agy" && this.isAgyDelegatedToAcp() ? "agy-acp" : eng;
-		if (isNativeCliEngineId(explicit)) return mapAgy(explicit);
-		const byPath = this.sessionEngineMap.get(normalizePathKey(path));
-		if (byPath) return mapAgy(byPath);
-		if (sessionId) {
-			const byId = this.sessionEngineMap.get(sessionId);
-			if (byId) return mapAgy(byId);
-		}
-		return mapAgy(this.options.sessionIndex?.resolveEngine(path, sessionId));
+		return this.routing.resolveSessionEngine(path, {
+			sessionId,
+			activeEngine: this.activeEngine,
+			hiddenEngines: this.getHiddenEnginesSet(),
+			availableEngines: this.options.allEngines,
+			explicit,
+			fallbackResolve: (p, sid) => this.options.sessionIndex?.resolveEngine(p, sid),
+		});
 	}
 
 	resolveConversationEngine(id: string, explicit?: unknown): EngineId | undefined {
-		const mapAgy = (eng: EngineId | undefined): EngineId | undefined =>
-			eng === "agy" && this.isAgyDelegatedToAcp() ? "agy-acp" : eng;
-		if (isNativeCliEngineId(explicit)) return mapAgy(explicit);
-		return mapAgy(this.convEngineMap.get(id));
+		return this.routing.resolveConversationEngine(id, {
+			activeEngine: this.activeEngine,
+			hiddenEngines: this.getHiddenEnginesSet(),
+			availableEngines: this.options.allEngines,
+			explicit,
+		});
 	}
 
 	private enqueueRoute<T>(run: () => Promise<T>): Promise<T> {
@@ -1025,7 +848,7 @@ export class MultiEngineBroker {
 			targetService: this.attached.get(engine)?.service,
 			...(rewrittenMsg ? { rewrittenMsg } : {}),
 		});
-		const effectiveEngine: EngineId = this.cliOverlayActive ? "pi" : this.activeEngine;
+		const effectiveEngine: EngineId = this.cliOverlayActive ? this.nativeCliHostEngine : this.activeEngine;
 		if (msg.type === "prompt") {
 			const cs = await this.ensureAttached(effectiveEngine);
 			const handoff = !this.cliOverlayActive ? this.pendingHandoffs.get(this.activeEngine) : undefined;
@@ -1058,17 +881,17 @@ export class MultiEngineBroker {
 		}
 		if (msg.type === "new_cli_chat") {
 			this.cliOverlayActive = true;
-			const cs = await this.ensureAttached("pi");
+			const cs = await this.ensureAttached(this.nativeCliHostEngine);
 			this.emitMergedConversations();
-			return withService("pi", cs);
+			return withService(this.nativeCliHostEngine, cs);
 		}
 		if (msg.type === "switch_conversation") {
 			this.clearUnreadForTarget({ conversationId: msg.id });
-			if (this.nativeCliConvIds.has(msg.id)) {
+			if (this.routing.isNativeCliConversation(msg.id)) {
 				this.cliOverlayActive = true;
-				const cs = await this.ensureAttached("pi");
+				const cs = await this.ensureAttached(this.nativeCliHostEngine);
 				this.emitMergedConversations();
-				return withService("pi", cs);
+				return withService(this.nativeCliHostEngine, cs);
 			}
 			const targetEngine = this.resolveConversationEngine(msg.id, msg.engine);
 			if (targetEngine && targetEngine !== this.activeEngine) {
@@ -1083,15 +906,11 @@ export class MultiEngineBroker {
 		}
 		if (msg.type === "switch_session") {
 			this.clearUnreadForTarget({ sessionFile: msg.path, sessionId: msg.sessionId });
-			const pathKey = normalizePathKey(msg.path);
-			const isCliSession =
-				(pathKey && this.nativeCliSessionKeys.has(pathKey)) ||
-				Boolean(msg.sessionId && this.nativeCliSessionKeys.has(msg.sessionId));
-			if (isCliSession) {
+			if (this.routing.isNativeCliSession(msg.path, msg.sessionId)) {
 				this.cliOverlayActive = true;
-				const cs = await this.ensureAttached("pi");
+				const cs = await this.ensureAttached(this.nativeCliHostEngine);
 				this.emitMergedConversations();
-				return withService("pi", cs);
+				return withService(this.nativeCliHostEngine, cs);
 			}
 			const targetEngine = this.resolveSessionEngine(msg.path, msg.sessionId, msg.engine);
 			if (targetEngine && targetEngine !== this.activeEngine) {
@@ -1154,8 +973,8 @@ export class MultiEngineBroker {
 			return withService(this.activeEngine, cs);
 		}
 		if (msg.type === "take_over_conversation") {
-			// 过户仅由 pi 引擎持有；当前处于其他引擎（如 agy-acp）时先切回 pi 并挂载客户端，避免静默无反应
-			const targetEngine = this.resolveConversationEngine(msg.id) ?? "pi";
+			// 过户仅由支持过户的宿主引擎持有；当前处于其他引擎时先切回宿主引擎并挂载客户端，避免静默无反应
+			const targetEngine = this.resolveConversationEngine(msg.id) ?? getTakeoverHostEngine();
 			if (targetEngine !== this.activeEngine) {
 				const cs = await this.switchActiveEngine(targetEngine, { skipSnapshot: true });
 				return cs ? withService(targetEngine, cs) : { handled: true };
@@ -1166,7 +985,8 @@ export class MultiEngineBroker {
 		if (msg.type === "dismiss_conversation" || msg.type === "rename_conversation" || msg.type === "pin_conversation") {
 			const explicit = msg.type === "dismiss_conversation" ? msg.engine : undefined;
 			const owner =
-				(explicit && isNativeCliEngineId(explicit) ? explicit : undefined) ?? this.convEngineMap.get(msg.id);
+				(explicit && isNativeCliEngineId(explicit) ? explicit : undefined) ??
+				this.routing.getRawConversationEngine(msg.id);
 			if (owner && owner !== this.activeEngine) {
 				const cs = await this.ensureAttached(owner);
 				return withService(owner, cs);
@@ -1344,8 +1164,7 @@ export class MultiEngineBroker {
 		this.attached.clear();
 		this.conversationsByEngine.clear();
 		this.projectsByEngine.clear();
-		this.convEngineMap.clear();
-		this.sessionEngineMap.clear();
+		this.routing.clear();
 		this.requestedProjectPaths.clear();
 		for (const pending of this.pendingSearches.values()) {
 			clearTimeout(pending.timer);

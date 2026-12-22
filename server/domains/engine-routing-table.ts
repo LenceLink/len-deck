@@ -41,7 +41,7 @@ export class EngineRoutingTable {
 	 * 用某引擎最新的对话列表整体替换该引擎原有对话归属；
 	 * 若该引擎是原生 CLI 宿主，同步重建 `nativeCliConvIds`。
 	 */
-	replaceEngineConversations(engine: EngineId, conversations: readonly { id: string; nativeCli?: boolean }[]): void {
+	replaceEngineConversations(engine: EngineId, conversations: readonly { id: string; nativeCli?: unknown }[]): void {
 		for (const [id, owner] of this.convEngineMap.entries()) {
 			if (owner === engine) this.convEngineMap.delete(id);
 		}
@@ -99,7 +99,7 @@ export class EngineRoutingTable {
 	 */
 	recordEngineSessions(
 		engine: EngineId,
-		sessions: readonly { path: string; sessionId?: string; nativeCli?: boolean }[],
+		sessions: readonly { path: string; sessionId?: string; nativeCli?: unknown }[],
 		activeEngine: EngineId,
 	): void {
 		const hostsNativeCli = ENGINE_CATALOG[engine].hostsNativeCli;
