@@ -208,4 +208,330 @@ describe("useChatScroll 真浏览器稳态回归（4A）", () => {
 			expect(dist).toBeLessThanOrEqual(4);
 		});
 	});
+
+	it("回复顶部停靠后继续流式撑高与结束：scrollTop 稳定停在回复开头不漂移", async () => {
+		let latestApi!: UseChatScrollReturn;
+		const baseMessages: UiMessage[] = [makeMsg("u1", "user", 80), makeMsg("a1", "assistant", 260)];
+
+		renderHarness({
+			messages: [...baseMessages, makeMsg("u2", "user", 80), makeMsg("a2", "assistant", 700)],
+			isStreaming: true,
+			conversationId: "conv-pin-grow",
+			viewportHeight: 300,
+			onApi: (api) => {
+				latestApi = api;
+			},
+		});
+		await flushLayout();
+
+		const box = document.querySelector<HTMLElement>("[data-testid='chat-scroll-box']")!;
+		await vi.waitFor(() => {
+			expect(latestApi.stickRef.current).toBe(true);
+			expect(latestApi.escapedRef.current).toBe(false);
+			expect(latestApi.stickBottom).toBe(false);
+			const dist = box.scrollHeight - box.scrollTop - box.clientHeight;
+			expect(dist).toBeGreaterThan(100);
+		});
+
+		const pinnedScrollTop = box.scrollTop;
+
+		// 流式继续吐字撑高：700 -> 1200 -> 1800
+		for (const nextHeight of [1200, 1800]) {
+			renderHarness({
+				messages: [...baseMessages, makeMsg("u2", "user", 80), makeMsg("a2", "assistant", nextHeight)],
+				isStreaming: true,
+				conversationId: "conv-pin-grow",
+				viewportHeight: 300,
+				onApi: (api) => {
+					latestApi = api;
+				},
+			});
+			await flushLayout();
+			expect(Math.abs(box.scrollTop - pinnedScrollTop)).toBeLessThanOrEqual(2);
+			expect(latestApi.stickRef.current).toBe(true);
+			expect(latestApi.escapedRef.current).toBe(false);
+			expect(latestApi.stickBottom).toBe(false);
+		}
+
+		// 流式结束：未豁免时仍停在回复开头，不强拉到最底
+		renderHarness({
+			messages: [...baseMessages, makeMsg("u2", "user", 80), makeMsg("a2", "assistant", 1800)],
+			isStreaming: false,
+			conversationId: "conv-pin-grow",
+			viewportHeight: 300,
+			onApi: (api) => {
+				latestApi = api;
+			},
+		});
+		await flushLayout();
+		expect(Math.abs(box.scrollTop - pinnedScrollTop)).toBeLessThanOrEqual(2);
+		expect(latestApi.stickRef.current).toBe(true);
+		expect(latestApi.escapedRef.current).toBe(false);
+	});
+
+	it("停靠态点回底豁免后继续流式贴底，且新一轮超长回复重新触发停靠", async () => {
+		let latestApi!: UseChatScrollReturn;
+		const baseMessages: UiMessage[] = [makeMsg("u1", "user", 80), makeMsg("a1", "assistant", 260)];
+
+		renderHarness({
+			messages: [...baseMessages, makeMsg("u2", "user", 80), makeMsg("a2", "assistant", 700)],
+			isStreaming: true,
+			conversationId: "conv-exempt",
+			viewportHeight: 300,
+			onApi: (api) => {
+				latestApi = api;
+			},
+		});
+		await flushLayout();
+
+		const box = document.querySelector<HTMLElement>("[data-testid='chat-scroll-box']")!;
+		await vi.waitFor(() => {
+			expect(box.scrollHeight - box.scrollTop - box.clientHeight).toBeGreaterThan(100);
+		});
+
+		// 用户主动点击回底按钮：立即贴底并豁免 a2
+		latestApi.scrollToBottom();
+		await flushLayout();
+		await vi.waitFor(() => {
+			expect(box.scrollHeight - box.scrollTop - box.clientHeight).toBeLessThanOrEqual(4);
+			expect(latestApi.stickBottom).toBe(true);
+			expect(latestApi.stickRef.current).toBe(true);
+		});
+
+		// a2 继续流式撑高：因已豁免，应持续贴底而非跳回开头
+		renderHarness({
+			messages: [...baseMessages, makeMsg("u2", "user", 80), makeMsg("a2", "assistant", 1400)],
+			isStreaming: true,
+			conversationId: "conv-exempt",
+			viewportHeight: 300,
+			onApi: (api) => {
+				latestApi = api;
+			},
+		});
+		await flushLayout();
+		await vi.waitFor(() => {
+			expect(box.scrollHeight - box.scrollTop - box.clientHeight).toBeLessThanOrEqual(4);
+			expect(latestApi.stickBottom).toBe(true);
+		});
+
+		// 新一轮超长回复 a3 到来：上一轮豁免不泄漏，应重新停靠在 a3 开头
+		renderHarness({
+			messages: [
+				...baseMessages,
+				makeMsg("u2", "user", 80),
+				makeMsg("a2", "assistant", 1400),
+				makeMsg("u3", "user", 80),
+				makeMsg("a3", "assistant", 750),
+			],
+			isStreaming: true,
+			conversationId: "conv-exempt",
+			viewportHeight: 300,
+			onApi: (api) => {
+				latestApi = api;
+			},
+		});
+		await flushLayout();
+		await vi.waitFor(() => {
+			expect(latestApi.stickRef.current).toBe(true);
+			expect(latestApi.escapedRef.current).toBe(false);
+			expect(latestApi.stickBottom).toBe(false);
+			expect(box.scrollHeight - box.scrollTop - box.clientHeight).toBeGreaterThan(100);
+		});
+	});
+
+	it("移动端触摸上滑脱离后，流式持续撑高及结束稳稳停在原位不被拉回", async () => {
+		let latestApi!: UseChatScrollReturn;
+		const baseMessages: UiMessage[] = [
+			makeMsg("u1", "user", 80),
+			makeMsg("a1", "assistant", 260),
+			makeMsg("u2", "user", 80),
+			makeMsg("a2", "assistant", 220),
+		];
+
+		renderHarness({
+			messages: baseMessages,
+			isStreaming: true,
+			conversationId: "conv-touch-escape",
+			viewportHeight: 300,
+			onApi: (api) => {
+				latestApi = api;
+			},
+		});
+		await flushLayout();
+
+		const box = document.querySelector<HTMLElement>("[data-testid='chat-scroll-box']")!;
+		await vi.waitFor(() => {
+			expect(latestApi.stickBottom).toBe(true);
+		});
+
+		// 模拟手指在屏幕上向下拖（页面向上翻看历史）：clientY 增大即 direction="up"
+		const makeTouchEvent = (type: string, clientY: number) => {
+			const touch = new Touch({
+				identifier: 1,
+				target: box,
+				clientX: 120,
+				clientY,
+				pageX: 120,
+				pageY: clientY,
+			});
+			return new TouchEvent(type, {
+				touches: type === "touchend" ? [] : [touch],
+				changedTouches: [touch],
+				bubbles: true,
+				cancelable: true,
+			});
+		};
+
+		box.dispatchEvent(makeTouchEvent("touchstart", 120));
+		box.dispatchEvent(makeTouchEvent("touchmove", 180));
+		box.scrollTop = Math.max(0, box.scrollTop - 160);
+		box.dispatchEvent(new Event("scroll", { bubbles: true }));
+		box.dispatchEvent(makeTouchEvent("touchend", 180));
+		await flushLayout();
+
+		await vi.waitFor(() => {
+			expect(latestApi.escapedRef.current).toBe(true);
+			expect(latestApi.stickRef.current).toBe(false);
+			expect(latestApi.stickBottom).toBe(false);
+		});
+
+		const savedScrollTop = box.scrollTop;
+
+		// 流式继续撑高至 1100px 并结束：用户阅读位置必须纹丝不动
+		renderHarness({
+			messages: [...baseMessages.slice(0, 3), makeMsg("a2", "assistant", 1100)],
+			isStreaming: true,
+			conversationId: "conv-touch-escape",
+			viewportHeight: 300,
+			onApi: (api) => {
+				latestApi = api;
+			},
+		});
+		await flushLayout();
+		expect(Math.abs(box.scrollTop - savedScrollTop)).toBeLessThanOrEqual(2);
+		expect(latestApi.escapedRef.current).toBe(true);
+
+		renderHarness({
+			messages: [...baseMessages.slice(0, 3), makeMsg("a2", "assistant", 1100)],
+			isStreaming: false,
+			conversationId: "conv-touch-escape",
+			viewportHeight: 300,
+			onApi: (api) => {
+				latestApi = api;
+			},
+		});
+		await flushLayout();
+		expect(Math.abs(box.scrollTop - savedScrollTop)).toBeLessThanOrEqual(2);
+		expect(latestApi.escapedRef.current).toBe(true);
+	});
+
+	it("工作小窗挂起与恢复：外层未动时按原模式恢复（贴底 / 顶部停靠），外层手动上滑后不抢控制权", async () => {
+		let latestApi!: UseChatScrollReturn;
+		const shortMessages: UiMessage[] = [
+			makeMsg("u1", "user", 80),
+			makeMsg("a1", "assistant", 260),
+			makeMsg("u2", "user", 80),
+			makeMsg("a2", "assistant", 180),
+		];
+
+		// 场景 A：贴底态挂起 → 外层未动 → 恢复后重新对齐底部
+		renderHarness({
+			messages: shortMessages,
+			isStreaming: true,
+			conversationId: "conv-work-suspend",
+			viewportHeight: 300,
+			onApi: (api) => {
+				latestApi = api;
+			},
+		});
+		await flushLayout();
+
+		const box = document.querySelector<HTMLElement>("[data-testid='chat-scroll-box']")!;
+		await vi.waitFor(() => {
+			expect(latestApi.stickBottom).toBe(true);
+		});
+
+		latestApi.suspendStickForWork();
+		await flushLayout();
+		expect(latestApi.escapedRef.current).toBe(true);
+		const frozenTop = box.scrollTop;
+
+		// 挂起期间外层内容增长，但外层不动
+		renderHarness({
+			messages: [...shortMessages.slice(0, 3), makeMsg("a2", "assistant", 260)],
+			isStreaming: true,
+			conversationId: "conv-work-suspend",
+			viewportHeight: 300,
+			onApi: (api) => {
+				latestApi = api;
+			},
+		});
+		await flushLayout();
+		expect(Math.abs(box.scrollTop - frozenTop)).toBeLessThanOrEqual(2);
+
+		// 小窗回底触发恢复：立即追回底部
+		latestApi.resumeStickAfterWork();
+		await flushLayout();
+		await vi.waitFor(() => {
+			expect(latestApi.escapedRef.current).toBe(false);
+			expect(latestApi.stickBottom).toBe(true);
+			expect(box.scrollHeight - box.scrollTop - box.clientHeight).toBeLessThanOrEqual(4);
+		});
+
+		// 场景 B：挂起期间用户手动上滑外层 → 恢复时快照作废，绝不拉回底部
+		latestApi.suspendStickForWork();
+		await flushLayout();
+		box.scrollTop = Math.max(0, box.scrollTop - 140);
+		box.dispatchEvent(new Event("scroll", { bubbles: true }));
+		await flushLayout();
+		const userMovedTop = box.scrollTop;
+
+		latestApi.resumeStickAfterWork();
+		await flushLayout();
+		expect(latestApi.escapedRef.current).toBe(true);
+		expect(Math.abs(box.scrollTop - userMovedTop)).toBeLessThanOrEqual(2);
+
+		// 场景 C：超长回复顶部停靠态挂起 → 外层未动 → 恢复后仍停在回复开头而非拉到底部
+		renderHarness({
+			messages: [...shortMessages, makeMsg("u3", "user", 80), makeMsg("a3", "assistant", 700)],
+			isStreaming: true,
+			conversationId: "conv-work-suspend-pin",
+			viewportHeight: 300,
+			onApi: (api) => {
+				latestApi = api;
+			},
+		});
+		await flushLayout();
+		await vi.waitFor(() => {
+			expect(latestApi.stickRef.current).toBe(true);
+			expect(latestApi.stickBottom).toBe(false);
+			expect(box.scrollHeight - box.scrollTop - box.clientHeight).toBeGreaterThan(100);
+		});
+
+		const pinnedTopBeforeSuspend = box.scrollTop;
+		latestApi.suspendStickForWork();
+		await flushLayout();
+		expect(latestApi.escapedRef.current).toBe(true);
+
+		renderHarness({
+			messages: [...shortMessages, makeMsg("u3", "user", 80), makeMsg("a3", "assistant", 1100)],
+			isStreaming: true,
+			conversationId: "conv-work-suspend-pin",
+			viewportHeight: 300,
+			onApi: (api) => {
+				latestApi = api;
+			},
+		});
+		await flushLayout();
+
+		latestApi.resumeStickAfterWork();
+		await flushLayout();
+		await vi.waitFor(() => {
+			expect(latestApi.escapedRef.current).toBe(false);
+			expect(latestApi.stickRef.current).toBe(true);
+			expect(latestApi.stickBottom).toBe(false);
+			expect(Math.abs(box.scrollTop - pinnedTopBeforeSuspend)).toBeLessThanOrEqual(2);
+			expect(box.scrollHeight - box.scrollTop - box.clientHeight).toBeGreaterThan(100);
+		});
+	});
 });
