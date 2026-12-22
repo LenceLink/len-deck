@@ -1,5 +1,5 @@
-import type { EngineId } from "../protocol.js";
-import { ENGINE_CATALOG, isNativeCliEngineId, resolveStorageGroupDelegate } from "../engine-catalog.js";
+import type { EngineId, NativeCliConfig, NativeCliConversation } from "../protocol.js";
+import { ENGINE_CATALOG, isEngineId, isNativeCliEngineId, resolveStorageGroupDelegate } from "../engine-catalog.js";
 import { normalizePathKey } from "../client-state.js";
 
 /** 未传入隐藏集合时复用同一个空集合，避免每次解析临时分配。 */
@@ -41,14 +41,17 @@ export class EngineRoutingTable {
 	 * 用某引擎最新的对话列表整体替换该引擎原有对话归属；
 	 * 若该引擎是原生 CLI 宿主，同步重建 `nativeCliConvIds`。
 	 */
-	replaceEngineConversations(engine: EngineId, conversations: readonly { id: string; nativeCli?: unknown }[]): void {
+	replaceEngineConversations(
+		engine: EngineId,
+		conversations: readonly { id: string; nativeCli?: NativeCliConversation | boolean }[],
+	): void {
 		for (const [id, owner] of this.convEngineMap.entries()) {
 			if (owner === engine) this.convEngineMap.delete(id);
 		}
 		for (const conv of conversations) {
 			this.convEngineMap.set(conv.id, engine);
 		}
-		if (ENGINE_CATALOG[engine].hostsNativeCli) {
+		if (isEngineId(engine) && ENGINE_CATALOG[engine].hostsNativeCli) {
 			this.nativeCliConvIds.clear();
 			for (const conv of conversations) {
 				if (conv.nativeCli) this.nativeCliConvIds.add(conv.id);
@@ -99,10 +102,10 @@ export class EngineRoutingTable {
 	 */
 	recordEngineSessions(
 		engine: EngineId,
-		sessions: readonly { path: string; sessionId?: string; nativeCli?: unknown }[],
+		sessions: readonly { path: string; sessionId?: string; nativeCli?: NativeCliConfig | boolean }[],
 		activeEngine: EngineId,
 	): void {
-		const hostsNativeCli = ENGINE_CATALOG[engine].hostsNativeCli;
+		const hostsNativeCli = isEngineId(engine) && ENGINE_CATALOG[engine].hostsNativeCli;
 		for (const session of sessions) {
 			const pathKey = normalizePathKey(session.path);
 			this.rememberSessionEngine(pathKey, engine, activeEngine);

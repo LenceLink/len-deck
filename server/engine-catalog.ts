@@ -13,6 +13,7 @@ export const ENGINE_CATALOG = {
 		cliRequiresArgs: false,
 		storageGroup: null,
 		storageGroupPriority: 0,
+		storageGroupDelegateWhenHidden: false,
 		mountPriority: 0,
 		supportsElsewhere: true,
 		alwaysInstalled: true,
@@ -31,6 +32,7 @@ export const ENGINE_CATALOG = {
 		cliRequiresArgs: false,
 		storageGroup: null,
 		storageGroupPriority: 0,
+		storageGroupDelegateWhenHidden: false,
 		mountPriority: 0,
 		supportsElsewhere: false,
 		alwaysInstalled: false,
@@ -49,6 +51,7 @@ export const ENGINE_CATALOG = {
 		cliRequiresArgs: false,
 		storageGroup: null,
 		storageGroupPriority: 0,
+		storageGroupDelegateWhenHidden: false,
 		mountPriority: 0,
 		supportsElsewhere: false,
 		alwaysInstalled: false,
@@ -67,6 +70,7 @@ export const ENGINE_CATALOG = {
 		cliRequiresArgs: false,
 		storageGroup: null,
 		storageGroupPriority: 0,
+		storageGroupDelegateWhenHidden: false,
 		mountPriority: 0,
 		supportsElsewhere: false,
 		alwaysInstalled: false,
@@ -85,6 +89,8 @@ export const ENGINE_CATALOG = {
 		cliRequiresArgs: false,
 		storageGroup: "agy",
 		storageGroupPriority: 0,
+		/** 编码模式互斥存储组：仅主引擎隐藏时允许向下委托给同组可用分支，避免默认隐藏的 agy-acp 反向泄漏 */
+		storageGroupDelegateWhenHidden: true,
 		mountPriority: 0,
 		supportsElsewhere: false,
 		alwaysInstalled: false,
@@ -103,6 +109,7 @@ export const ENGINE_CATALOG = {
 		cliRequiresArgs: false,
 		storageGroup: "agy",
 		storageGroupPriority: 1,
+		storageGroupDelegateWhenHidden: false,
 		mountPriority: 0,
 		supportsElsewhere: false,
 		alwaysInstalled: false,
@@ -121,6 +128,7 @@ export const ENGINE_CATALOG = {
 		cliRequiresArgs: false,
 		storageGroup: null,
 		storageGroupPriority: 0,
+		storageGroupDelegateWhenHidden: false,
 		mountPriority: 1,
 		supportsElsewhere: false,
 		alwaysInstalled: false,
@@ -139,6 +147,7 @@ export const ENGINE_CATALOG = {
 		cliRequiresArgs: false,
 		storageGroup: null,
 		storageGroupPriority: 0,
+		storageGroupDelegateWhenHidden: false,
 		mountPriority: 1,
 		supportsElsewhere: false,
 		alwaysInstalled: false,
@@ -157,6 +166,7 @@ export const ENGINE_CATALOG = {
 		cliRequiresArgs: false,
 		storageGroup: null,
 		storageGroupPriority: 0,
+		storageGroupDelegateWhenHidden: false,
 		mountPriority: 0,
 		supportsElsewhere: false,
 		alwaysInstalled: false,
@@ -175,6 +185,7 @@ export const ENGINE_CATALOG = {
 		cliRequiresArgs: false,
 		storageGroup: null,
 		storageGroupPriority: 0,
+		storageGroupDelegateWhenHidden: false,
 		mountPriority: 0,
 		supportsElsewhere: false,
 		alwaysInstalled: false,
@@ -193,6 +204,7 @@ export const ENGINE_CATALOG = {
 		cliRequiresArgs: false,
 		storageGroup: null,
 		storageGroupPriority: 0,
+		storageGroupDelegateWhenHidden: false,
 		mountPriority: 0,
 		supportsElsewhere: false,
 		alwaysInstalled: false,
@@ -278,20 +290,20 @@ export function getFallbackAttachEngine(): EngineId {
 	return findCatalogEngine((meta) => meta.alwaysInstalled, "pi");
 }
 
-/** 是否需要安装探测：非常驻已安装引擎才需要探测。 */
+/** 是否需要安装探测：非常驻已安装引擎才需要探测（未知引擎默认保守返回 true，不抛错）。 */
 export function engineRequiresProbe(engine: EngineId): boolean {
-	return !ENGINE_CATALOG[engine].alwaysInstalled;
+	return !isEngineId(engine) || !ENGINE_CATALOG[engine].alwaysInstalled;
 }
 
-/** 该引擎是否支持 elsewhere（跨端运行态）展示。 */
+/** 该引擎是否支持 elsewhere（跨端运行态）展示（未知引擎安全返回 false）。 */
 export function engineSupportsElsewhere(engine: EngineId): boolean {
-	return ENGINE_CATALOG[engine].supportsElsewhere;
+	return isEngineId(engine) && ENGINE_CATALOG[engine].supportsElsewhere;
 }
 
 /**
  * 计算后台预挂载引擎列表（纯函数，输入顺序即稳定排序基准）：
- * - 排除当前活动引擎与用户隐藏引擎；
- * - 活动引擎属于某个存储组时，跳过同组其他引擎（同组共用存储，避免重复扫描）；
+ * - 排除当前活动引擎、未知引擎与用户隐藏引擎；
+ * - 活动引擎属于某个编码模式互斥存储组时，跳过同组其他引擎（同组共用存储，避免重复扫描）；
  * - 其余非空存储组每组只保留 `storageGroupPriority` 最小的未隐藏引擎（同优先级保留原顺序）；
  * - 最终按 `mountPriority` 升序稳定排序。
  */
@@ -300,10 +312,10 @@ export function selectBackgroundMountEngines(
 	activeEngine: EngineId,
 	hiddenSet: ReadonlySet<string>,
 ): EngineId[] {
-	const activeGroup = ENGINE_CATALOG[activeEngine].storageGroup;
+	const activeGroup = isEngineId(activeEngine) ? ENGINE_CATALOG[activeEngine].storageGroup : null;
 	const candidates: EngineId[] = [];
 	for (const engine of allEngines) {
-		if (engine === activeEngine || hiddenSet.has(engine)) continue;
+		if (!isEngineId(engine) || engine === activeEngine || hiddenSet.has(engine)) continue;
 		const meta = ENGINE_CATALOG[engine];
 		if (activeGroup !== null && meta.storageGroup === activeGroup) continue;
 		candidates.push(engine);
@@ -338,8 +350,9 @@ export function selectBackgroundMountEngines(
 }
 
 /**
- * 存储组委托：被隐藏的引擎若属于某个存储组，委托给同组内未隐藏且 `storageGroupPriority` 最小的引擎；
- * 当前活动引擎、未隐藏引擎、无存储组引擎或找不到可用替代时原样返回。
+ * 存储组委托：仅当引擎声明了 `storageGroupDelegateWhenHidden === true` 且处于隐藏状态（且非活动引擎）时，
+ * 委托给同组内未隐藏且 `storageGroupPriority` 最小的引擎；
+ * 未知引擎、未声明允许委托的引擎（如默认隐藏的 `agy-acp`）、当前活动引擎、未隐藏引擎或无可用替代时原样返回。
  * `availableEngines` 可选，用于把替代候选限定在当前可用引擎集合内。
  */
 export function resolveStorageGroupDelegate(
@@ -348,19 +361,20 @@ export function resolveStorageGroupDelegate(
 	hiddenSet: ReadonlySet<string>,
 	availableEngines?: readonly EngineId[],
 ): EngineId {
-	if (engine === activeEngine || !hiddenSet.has(engine)) return engine;
-	const group = ENGINE_CATALOG[engine].storageGroup;
-	if (group === null) return engine;
+	if (!isEngineId(engine) || engine === activeEngine || !hiddenSet.has(engine)) return engine;
+	const meta = ENGINE_CATALOG[engine];
+	if (meta.storageGroup === null || !meta.storageGroupDelegateWhenHidden) return engine;
+	const group = meta.storageGroup;
 	const pool = availableEngines ?? ENGINE_IDS;
 	let best: EngineId | undefined;
 	let bestPriority = Number.POSITIVE_INFINITY;
 	for (const candidate of pool) {
-		if (candidate === engine) continue;
-		const meta = ENGINE_CATALOG[candidate];
-		if (meta.storageGroup !== group || hiddenSet.has(candidate)) continue;
-		if (meta.storageGroupPriority < bestPriority) {
+		if (!isEngineId(candidate) || candidate === engine) continue;
+		const candidateMeta = ENGINE_CATALOG[candidate];
+		if (candidateMeta.storageGroup !== group || hiddenSet.has(candidate)) continue;
+		if (candidateMeta.storageGroupPriority < bestPriority) {
 			best = candidate;
-			bestPriority = meta.storageGroupPriority;
+			bestPriority = candidateMeta.storageGroupPriority;
 		}
 	}
 	return best ?? engine;

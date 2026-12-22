@@ -777,7 +777,7 @@ describe("architecture boundaries", () => {
 
 	it("Stage E 守卫：multi-engine.ts / multi-engine-merge.ts / engine-routing-table.ts 零引擎名硬编码且受行数与单向依赖约束", () => {
 		const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-		const engineLiteralRe = new RegExp(`["'](?:${ENGINE_IDS.map(escapeRe).join("|")})["']`, "g");
+		const engineLiteralRe = new RegExp(`["'\`](?:${ENGINE_IDS.map(escapeRe).join("|")})["'\`]`, "g");
 		const violations: string[] = [];
 
 		// 1. multi-engine.ts 行数上限 + 零引擎名硬编码

@@ -1165,6 +1165,10 @@ export class MultiEngineBroker {
 		this.conversationsByEngine.clear();
 		this.projectsByEngine.clear();
 		this.routing.clear();
+		this.needsFullSnapshot.clear();
+		this.preparingSwitchEngines.clear();
+		this.pendingSessionTarget = null;
+		this.bgMountPromise = null;
 		this.requestedProjectPaths.clear();
 		for (const pending of this.pendingSearches.values()) {
 			clearTimeout(pending.timer);

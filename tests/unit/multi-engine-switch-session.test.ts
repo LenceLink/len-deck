@@ -58,6 +58,7 @@ function createFakeEngine(initialCwd: string, initialConvs: ConversationSummary[
 		listModels: vi.fn(async () => {}),
 		listBgServers: vi.fn(async () => {}),
 		pushProjects: vi.fn(async () => {}),
+		refreshSessions: vi.fn(async () => {}),
 		pushClaudePermission: vi.fn(() => {}),
 		emitNotice: vi.fn(() => {}),
 	};
@@ -580,10 +581,9 @@ describe("MultiEngineBroker 新建会话全局默认引擎绑定", () => {
 		});
 
 		await broker.attachInitial();
-		// 等待后台预挂载完成
-		await new Promise((r) => setTimeout(r, 20));
+		// 等待后台预挂载完成（使用 waitFor 避免低核主机固定延时抖动）
+		await vi.waitFor(() => expect(agyAcp.service.attach).toHaveBeenCalledTimes(1));
 		expect(agy.service.attach).not.toHaveBeenCalled();
-		expect(agyAcp.service.attach).toHaveBeenCalledTimes(1);
 
 		// resolveSessionEngine 将隐藏的 agy 会话委托至 agy-acp
 		expect(broker.resolveSessionEngine("/sessions/agy-1.json", "agy-s1")).toBe("agy-acp");
@@ -597,6 +597,71 @@ describe("MultiEngineBroker 新建会话全局默认引擎绑定", () => {
 		expect(routed.handled).toBe(false);
 		expect(broker.getActiveEngine()).toBe("agy-acp");
 		expect(routed.targetCs).toBe(agyAcp.cs);
+
+		broker.dispose();
+	});
+
+	it("默认隐藏 agy-acp 时，不将 agy-acp 历史反向委托为 agy，路由与删除保持原引擎", async () => {
+		const sessionIndex = new UnifiedSessionIndex();
+		sessionIndex.syncEngineSessions("agy-acp", "/work/demo", [
+			{
+				path: "/sessions/acp-1.json",
+				sessionId: "acp-s1",
+				name: "ACP 历史",
+				firstMessage: "hi",
+				modified: 3000,
+				messageCount: 2,
+			},
+		]);
+		const pi = createFakeEngine("/work/demo", [makeConv("pi-1", { cwd: "/work/demo" })], "pi-1");
+		const agy = createFakeEngine("/work/demo", [], "");
+		const agyAcp = createFakeEngine("/work/demo", [], "");
+		const engines = new Map<EngineId, ReturnType<typeof createFakeEngine>>([
+			["pi", pi],
+			["agy", agy],
+			["agy-acp", agyAcp],
+		]);
+		const sent: ServerMessage[] = [];
+		const broker = new MultiEngineBroker({
+			clientId: "c1",
+			initialEngine: "pi",
+			allEngines: ["pi", "agy", "agy-acp"],
+			ensureEngine: (e) => engines.get(e)!.service,
+			probeEngine: async () => ({ installed: true }),
+			send: (msg) => {
+				sent.push(msg);
+			},
+			sendShared: () => {},
+			buildReady: (engine) => ({ type: "ready", engine, capabilities: {} }) as unknown as ServerMessage,
+			onEngineChanged: () => {},
+			getHiddenEngines: () => ["agy-acp", "agy-quick"],
+			sessionIndex,
+		});
+
+		await broker.attachInitial();
+		await vi.waitFor(() => expect(agy.service.attach).toHaveBeenCalledTimes(1));
+		expect(agyAcp.service.attach).not.toHaveBeenCalled();
+
+		// agy-acp 隐藏时不反向委托给 agy
+		expect(broker.resolveSessionEngine("/sessions/acp-1.json", "acp-s1")).toBe("agy-acp");
+		expect(broker.resolveSessionEngine("/sessions/acp-1.json", "acp-s1", "agy-acp")).toBe("agy-acp");
+
+		// list_sessions 推送的 agy-acp 历史保留 engine="agy-acp"，不被重标为 agy
+		await broker.routeMessage({ type: "list_sessions", path: "/work/demo" } as ClientMessage);
+		const sessionsFrame = [...sent]
+			.reverse()
+			.find((m): m is Extract<ServerMessage, { type: "sessions" }> => m.type === "sessions");
+		expect(sessionsFrame?.sessions.find((s) => s.sessionId === "acp-s1")?.engine).toBe("agy-acp");
+
+		// delete_session 按真实 engine="agy-acp" 命中索引并路由到 agy-acp
+		const deleted = await broker.routeMessage({
+			type: "delete_session",
+			path: "/sessions/acp-1.json",
+			engine: "agy-acp",
+		} as ClientMessage);
+		expect(deleted.handled).toBe(false);
+		expect(deleted.targetCs).toBe(agyAcp.cs);
+		expect(sessionIndex.listSessions("/work/demo").sessions.some((s) => s.sessionId === "acp-s1")).toBe(false);
 
 		broker.dispose();
 	});

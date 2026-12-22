@@ -21,6 +21,7 @@ const EXPECTED_META: Record<
 	{
 		storageGroup: string | null;
 		storageGroupPriority: number;
+		storageGroupDelegateWhenHidden: boolean;
 		mountPriority: number;
 		supportsElsewhere: boolean;
 		alwaysInstalled: boolean;
@@ -31,6 +32,7 @@ const EXPECTED_META: Record<
 	pi: {
 		storageGroup: null,
 		storageGroupPriority: 0,
+		storageGroupDelegateWhenHidden: false,
 		mountPriority: 0,
 		supportsElsewhere: true,
 		alwaysInstalled: true,
@@ -40,6 +42,7 @@ const EXPECTED_META: Record<
 	dsh: {
 		storageGroup: null,
 		storageGroupPriority: 0,
+		storageGroupDelegateWhenHidden: false,
 		mountPriority: 0,
 		supportsElsewhere: false,
 		alwaysInstalled: false,
@@ -49,6 +52,7 @@ const EXPECTED_META: Record<
 	claude: {
 		storageGroup: null,
 		storageGroupPriority: 0,
+		storageGroupDelegateWhenHidden: false,
 		mountPriority: 0,
 		supportsElsewhere: false,
 		alwaysInstalled: false,
@@ -58,6 +62,7 @@ const EXPECTED_META: Record<
 	codex: {
 		storageGroup: null,
 		storageGroupPriority: 0,
+		storageGroupDelegateWhenHidden: false,
 		mountPriority: 0,
 		supportsElsewhere: false,
 		alwaysInstalled: false,
@@ -67,6 +72,7 @@ const EXPECTED_META: Record<
 	agy: {
 		storageGroup: "agy",
 		storageGroupPriority: 0,
+		storageGroupDelegateWhenHidden: true,
 		mountPriority: 0,
 		supportsElsewhere: false,
 		alwaysInstalled: false,
@@ -76,6 +82,7 @@ const EXPECTED_META: Record<
 	"agy-acp": {
 		storageGroup: "agy",
 		storageGroupPriority: 1,
+		storageGroupDelegateWhenHidden: false,
 		mountPriority: 0,
 		supportsElsewhere: false,
 		alwaysInstalled: false,
@@ -85,6 +92,7 @@ const EXPECTED_META: Record<
 	"agy-quick": {
 		storageGroup: null,
 		storageGroupPriority: 0,
+		storageGroupDelegateWhenHidden: false,
 		mountPriority: 1,
 		supportsElsewhere: false,
 		alwaysInstalled: false,
@@ -94,6 +102,7 @@ const EXPECTED_META: Record<
 	"agy-q": {
 		storageGroup: null,
 		storageGroupPriority: 0,
+		storageGroupDelegateWhenHidden: false,
 		mountPriority: 1,
 		supportsElsewhere: false,
 		alwaysInstalled: false,
@@ -103,6 +112,7 @@ const EXPECTED_META: Record<
 	durable: {
 		storageGroup: null,
 		storageGroupPriority: 0,
+		storageGroupDelegateWhenHidden: false,
 		mountPriority: 0,
 		supportsElsewhere: false,
 		alwaysInstalled: false,
@@ -112,6 +122,7 @@ const EXPECTED_META: Record<
 	"codebuddy-acp": {
 		storageGroup: null,
 		storageGroupPriority: 0,
+		storageGroupDelegateWhenHidden: false,
 		mountPriority: 0,
 		supportsElsewhere: false,
 		alwaysInstalled: false,
@@ -121,6 +132,7 @@ const EXPECTED_META: Record<
 	"qoder-acp": {
 		storageGroup: null,
 		storageGroupPriority: 0,
+		storageGroupDelegateWhenHidden: false,
 		mountPriority: 0,
 		supportsElsewhere: false,
 		alwaysInstalled: false,
@@ -137,6 +149,7 @@ describe("ENGINE_CATALOG 声明式元数据与查询辅助函数", () => {
 			expect({
 				storageGroup: meta.storageGroup,
 				storageGroupPriority: meta.storageGroupPriority,
+				storageGroupDelegateWhenHidden: meta.storageGroupDelegateWhenHidden,
 				mountPriority: meta.mountPriority,
 				supportsElsewhere: meta.supportsElsewhere,
 				alwaysInstalled: meta.alwaysInstalled,
@@ -236,15 +249,23 @@ describe("resolveStorageGroupDelegate", () => {
 		expect(resolveStorageGroupDelegate("agy", "pi", new Set())).toBe("agy");
 	});
 
-	it("反向隐藏 agy-acp 时委托给 agy", () => {
-		expect(resolveStorageGroupDelegate("agy-acp", "pi", new Set(["agy-acp"]))).toBe("agy");
+	it("默认隐藏 agy-acp 时绝不反向委托给 agy（保持单向委托与默认隐藏语义）", () => {
+		expect(resolveStorageGroupDelegate("agy-acp", "pi", new Set(["agy-acp", "agy-quick"]))).toBe("agy-acp");
+		expect(resolveStorageGroupDelegate("agy-acp", "pi", new Set(["agy-acp"]), ["agy-acp", "agy"])).toBe("agy-acp");
 	});
 
 	it("availableEngines 限定替代候选范围", () => {
 		expect(resolveStorageGroupDelegate("agy", "pi", new Set(["agy"]), ["agy"])).toBe("agy");
 		expect(resolveStorageGroupDelegate("agy", "pi", new Set(["agy"]), ["agy", "agy-acp"])).toBe("agy-acp");
-		// 候选顺序不影响优先级选择
-		expect(resolveStorageGroupDelegate("agy-acp", "pi", new Set(["agy-acp"]), ["agy-acp", "agy"])).toBe("agy");
+	});
+
+	it("未知/历史残留引擎 ID 在所有元数据辅助函数中安全降级不抛异常", () => {
+		const bogus = "legacy-unknown-engine" as EngineId;
+		expect(engineRequiresProbe(bogus)).toBe(true);
+		expect(engineSupportsElsewhere(bogus)).toBe(false);
+		expect(resolveStorageGroupDelegate(bogus, "pi", new Set([bogus]))).toBe(bogus);
+		expect(selectBackgroundMountEngines(["pi", bogus, "dsh"], "pi", new Set())).toEqual(["dsh"]);
+		expect(selectBackgroundMountEngines(["pi", "dsh"], bogus, new Set())).toEqual(["pi", "dsh"]);
 	});
 });
 
