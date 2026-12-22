@@ -579,7 +579,7 @@ button.source-default-toggle {
 .question-desc-tip .md ul,
 .question-desc-tip .md ol,
 .question-desc-tip .md blockquote,
-.question-desc-tip .md table,
+.question-desc-tip .md .md-table-wrap,
 .question-desc-tip .md .codeblock {
 	margin: 0.45em 0;
 }
@@ -590,7 +590,6 @@ button.source-default-toggle {
 .question-desc-tip .md li {
 	margin: 0.15em 0;
 }
-.question-desc-tip .md table,
 .question-desc-tip .md pre,
 .question-desc-tip .md .codeblock {
 	max-width: 100%;

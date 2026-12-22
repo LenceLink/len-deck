@@ -7383,7 +7383,6 @@
 		overflow-wrap: anywhere;
 	}
 
-	.dialog-inline .md table,
 	.dialog-inline .md pre,
 	.dialog-inline .md .codeblock {
 		max-width: 100%;
@@ -7393,7 +7392,7 @@
 	.dialog-inline .md ul,
 	.dialog-inline .md ol,
 	.dialog-inline .md blockquote,
-	.dialog-inline .md table,
+	.dialog-inline .md .md-table-wrap,
 	.dialog-inline .md .codeblock {
 		margin: 0.45em 0;
 	}

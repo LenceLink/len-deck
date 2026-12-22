@@ -1,11 +1,18 @@
 /* Markdown 表格统一由外层容器承担横向滚动（table 自身 display:block 会让内部匿名表格按内容收缩）。 */
-.md-table-wrap {
-	max-width: 100%;
-	overflow-x: auto;
-}
+@layer base {
+	.md-table-wrap {
+		max-width: 100%;
+		overflow-x: auto;
+	}
 
-.md-table-wrap > table {
-	margin: 0;
+	.md-table-wrap > table {
+		display: table;
+		width: 100%;
+		min-width: calc(var(--md-table-cols, 1) * 100px);
+		border-collapse: collapse;
+		border-spacing: 0;
+		margin: 0;
+	}
 }
 
 /* 聊天正文 Markdown 标题字号。
@@ -47,7 +54,7 @@
 
 @media (max-width: 640px) {
 	/* 长表头的多列对比表：每列保底 200px，允许外层横向滚动，避免长文本把列挤成竖排 */
-	.msg-text .md-table-wrap > table.md-table-wide {
+	.md-table-wrap > table.md-table-wide {
 		min-width: calc(var(--md-table-cols, 1) * 200px);
 	}
 }
