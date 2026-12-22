@@ -14,13 +14,31 @@ export {
 	resolveAcpAdapterLaunch,
 	type AcpAdapterResolveOptions,
 } from "./launch.js";
+export { AcpAgentDriver, type AcpDriverBaseOptions, type AcpLaunchSpec } from "./acp-driver.js";
 export {
-	AcpAgentDriver,
-	type AcpDriverBaseOptions,
-	type AcpLaunchSpec,
+	DEFAULT_ACP_FLAVOR,
+	negotiateAcpCapabilities,
+	type AcpAdapterFlavor,
+	type AcpNegotiatedCapabilities,
 	type AcpRequestContext,
 	type AcpUpdateContext,
-} from "./acp-driver.js";
+} from "./acp-flavor.js";
+export {
+	AcpConfigOptionQueue,
+	AcpSessionSlot,
+	DEFAULT_CONFIG_OPTION_TIMEOUT_MS,
+	isMismatchedAcpSession,
+	mergeAcpUsage,
+	trySetAcpConfigOption,
+	trySetAcpSessionMode,
+	trySetAcpSessionModel,
+	withConfigErrorContext,
+	type AcpSlotReuseOptions,
+	type ActiveAcpRun,
+	type PendingApprovalEntry,
+	type PersistentAcpState,
+} from "./acp-session-slot.js";
+export { handleAcpFsRequest } from "./acp-fs-rpc.js";
 export {
 	acpElicitationContent,
 	buildAcpPromptContent,

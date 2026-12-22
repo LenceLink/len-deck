@@ -1,8 +1,5 @@
-import { lstat, mkdir, readFile, stat, writeFile } from "node:fs/promises";
-import { dirname, isAbsolute, sep } from "node:path";
 import { getEngineIdleTimeoutMs } from "../../domains/engine-idle-timeout.js";
 import { probeEngineCliVersion, resolveEngineCliLaunch } from "../../engine-cli.js";
-import { isInsideRoots, realPathOrNearest } from "../../path-boundary.js";
 import { runProcess } from "../../run-process.js";
 import { createLogger } from "../../logger.js";
 import { discoverDiskSkills } from "../../skill-discovery.js";
@@ -10,13 +7,11 @@ import { THINKING_LEVELS } from "../../subagent-templates.js";
 import type { AgentCapabilities, AgentEventSink, DriverModelInfo } from "../driver-base.js";
 import {
 	AcpAgentDriver,
-	AcpRpcError,
+	type AcpAdapterFlavor,
 	type AcpConnection,
 	type AcpInitializeOptions,
 	type AcpInitializeResult,
 	type AcpLaunchSpec,
-	type AcpRequestContext,
-	type AcpServerRequest,
 	type AcpUpdateContext,
 } from "../acp/index.js";
 
@@ -26,21 +21,12 @@ const AUTOPICK_MODE = "autoPick";
 const QODER_DEFAULT_PERMISSION_MODES = ["default", "bypassPermissions"] as const;
 const QODER_THINKING_LEVELS = ["off", "low", "medium", "high", "xhigh"] as const;
 const QODER_DEFAULT_THINKING_LEVEL = "medium";
-const MAX_CLIENT_FS_BYTES = 10 * 1024 * 1024;
 /** listModels 失败负缓存 TTL：期间非强制刷新直接返回已缓存列表。 */
 const MODEL_REFRESH_FAIL_TTL_MS = 30_000;
 
 /** UI 虚拟模式 autoPick 下发给引擎时映射为 default，权限请求由基类安全策略自动选择 allow_once。 */
 function engineModeFor(uiMode: string): string {
 	return uiMode === AUTOPICK_MODE ? "default" : uiMode;
-}
-
-/** 不折叠 `..` 地拼接相对路径，与 `path-boundary.ts` 保持同一 OS 解析顺序。 */
-function joinWithoutCollapse(root: string, rawPath: string): string {
-	const normalized = sep === "\\" ? rawPath.replace(/\//g, "\\") : rawPath;
-	if (isAbsolute(normalized)) return normalized;
-	const trimmedRoot = root.length > 1 && root.endsWith(sep) ? root.slice(0, -1) : root;
-	return trimmedRoot.endsWith(sep) ? `${trimmedRoot}${normalized}` : `${trimmedRoot}${sep}${normalized}`;
 }
 
 export interface QoderAcpDriverOptions {
@@ -168,6 +154,11 @@ export class QoderAcpDriver extends AcpAgentDriver {
 
 	protected override get preferSessionResume(): boolean {
 		return true;
+	}
+
+	/** 工作区文件 RPC（fs/read_text_file、fs/write_text_file）由通用边界处理器接管。 */
+	protected override get adapterFlavor(): AcpAdapterFlavor {
+		return { enableWorkspaceFsRpc: true };
 	}
 
 	protected override getCurrentModel(): string {
@@ -609,113 +600,6 @@ export class QoderAcpDriver extends AcpAgentDriver {
 		const dynamic = this.thinkingLevelsByModel.get(this.normalizeModelKey(modelId ?? this.model));
 		if (dynamic && dynamic.length > 0) return [...dynamic];
 		return [...QODER_THINKING_LEVELS];
-	}
-
-	/**
-	 * 校验并解析目标真实路径（按 OS 解析顺序不折叠 `..`，与 `isInsideRoots` 完全一致），
-	 * 防止 symlink + `..` 组合在词法 `resolve()` 下绕过工作区边界。
-	 */
-	private resolveInsideWorkspace(rawPath: unknown): string {
-		if (typeof rawPath !== "string" || !rawPath.trim() || rawPath.includes("\0")) {
-			throw new AcpRpcError("fs request requires a valid non-empty path", -32602);
-		}
-		const root = this.cwd;
-		if (!isInsideRoots(rawPath, [root], root)) {
-			throw new AcpRpcError(`Path is outside the session workspace: ${rawPath}`, -32602);
-		}
-		const realTarget = realPathOrNearest(joinWithoutCollapse(root, rawPath));
-		if (!isInsideRoots(realTarget, [root], root)) {
-			throw new AcpRpcError(`Resolved path is outside the session workspace: ${rawPath}`, -32602);
-		}
-		// 拒绝目标路径等于工作区根目录本身
-		const realRoot = realPathOrNearest(root);
-		if (realTarget === realRoot) {
-			throw new AcpRpcError(`Path must not be the session workspace root: ${rawPath}`, -32602);
-		}
-		return realTarget;
-	}
-
-	private async readTextFile(params: Record<string, any>, ctx: AcpRequestContext): Promise<{ content: string }> {
-		if (typeof params.sessionId === "string" && params.sessionId && params.sessionId !== ctx.sessionId) {
-			throw new AcpRpcError("fs/read_text_file sessionId mismatch", -32602);
-		}
-		const target = this.resolveInsideWorkspace(params.path);
-		const info = await stat(target);
-		if (!info.isFile()) {
-			throw new AcpRpcError(`Path is not a regular file: ${params.path}`, -32602);
-		}
-		if (info.size > MAX_CLIENT_FS_BYTES) {
-			throw new AcpRpcError(`File exceeds ${MAX_CLIENT_FS_BYTES} byte read limit`, -32602);
-		}
-		let line: number | undefined;
-		if (params.line !== undefined) {
-			if (typeof params.line !== "number" || !Number.isInteger(params.line) || params.line < 1) {
-				throw new AcpRpcError("fs/read_text_file line must be a positive integer", -32602);
-			}
-			line = params.line;
-		}
-		let limit: number | undefined;
-		if (params.limit !== undefined) {
-			if (typeof params.limit !== "number" || !Number.isInteger(params.limit) || params.limit < 0) {
-				throw new AcpRpcError("fs/read_text_file limit must be a non-negative integer", -32602);
-			}
-			limit = params.limit;
-		}
-		let content = await readFile(target, "utf8");
-		if (line !== undefined || limit !== undefined) {
-			const lines = content.split(/\r?\n/);
-			const start = line !== undefined ? line - 1 : 0;
-			content = (limit !== undefined ? lines.slice(start, start + limit) : lines.slice(start)).join("\n");
-		}
-		return { content };
-	}
-
-	private async writeTextFile(params: Record<string, any>, ctx: AcpRequestContext): Promise<Record<string, never>> {
-		if (typeof params.sessionId === "string" && params.sessionId && params.sessionId !== ctx.sessionId) {
-			throw new AcpRpcError("fs/write_text_file sessionId mismatch", -32602);
-		}
-		const target = this.resolveInsideWorkspace(params.path);
-		if (typeof params.content !== "string") {
-			throw new AcpRpcError("fs/write_text_file requires string content", -32602);
-		}
-		if (Buffer.byteLength(params.content, "utf8") > MAX_CLIENT_FS_BYTES) {
-			throw new AcpRpcError(`Content exceeds ${MAX_CLIENT_FS_BYTES} byte write limit`, -32602);
-		}
-		const parentDir = dirname(target);
-		// 先校验父目录仍在工作区内，禁止校验前在区外创建目录
-		if (!isInsideRoots(parentDir, [this.cwd], this.cwd)) {
-			throw new AcpRpcError(`Target path escaped session workspace: ${params.path}`, -32602);
-		}
-		await mkdir(parentDir, { recursive: true });
-		// 写入前再次校验真实父目录与目标，收窄 TOCTOU 窗口
-		if (!isInsideRoots(parentDir, [this.cwd], this.cwd) || !isInsideRoots(target, [this.cwd], this.cwd)) {
-			throw new AcpRpcError(`Target path escaped session workspace: ${params.path}`, -32602);
-		}
-		// 已存在的目标文件拒绝符号链接与非普通文件
-		try {
-			const st = await lstat(target);
-			if (st.isSymbolicLink() || !st.isFile()) {
-				throw new AcpRpcError(`Refusing to write non-regular file: ${params.path}`, -32602);
-			}
-		} catch (error) {
-			if (error instanceof AcpRpcError) throw error;
-			if ((error as NodeJS.ErrnoException)?.code !== "ENOENT") throw error;
-		}
-		await writeFile(target, params.content, "utf8");
-		return {};
-	}
-
-	protected override async onCustomRequest(
-		request: AcpServerRequest,
-		ctx: AcpRequestContext,
-	): Promise<{ handled: true; result: unknown } | { handled: false }> {
-		if (request.method === "fs/read_text_file") {
-			return { handled: true, result: await this.readTextFile(request.params ?? {}, ctx) };
-		}
-		if (request.method === "fs/write_text_file") {
-			return { handled: true, result: await this.writeTextFile(request.params ?? {}, ctx) };
-		}
-		return { handled: false };
 	}
 
 	override async getSkills(): Promise<Array<{ name: string; description: string; filePath?: string }>> {

@@ -4,6 +4,7 @@ import {
 	ensureAcpAdapterLaunch,
 	hasAcpAdapterAvailable,
 	resolveAcpAdapterLaunch,
+	type AcpAdapterFlavor,
 	type AcpConnection,
 	type AcpInitializeResult,
 	type AcpLaunchSpec,
@@ -104,6 +105,13 @@ export class CodexAcpDriver extends AcpAgentDriver {
 
 	protected override get acpLabel(): string {
 		return "Codex ACP";
+	}
+
+	/** 适配器异步问卷投递标记由方言识别，基类不再硬编码引擎字段。 */
+	protected override get adapterFlavor(): AcpAdapterFlavor {
+		return {
+			isAsyncElicitation: (params) => params?._meta?.codex?.delivery === "async",
+		};
 	}
 
 	protected override getCurrentModel(): string {

@@ -120,6 +120,11 @@ export class AcpConnection {
 		return this.initResult;
 	}
 
+	/** 当前挂起中的 JSON-RPC 请求数量，供会话槽位判断常驻连接是否干净可复用。 */
+	get pendingRequestCount(): number {
+		return this.pending.size;
+	}
+
 	async initialize(options: AcpInitializeOptions = {}): Promise<AcpInitializeResult> {
 		const protocolVersion = options.protocolVersion ?? DEFAULT_PROTOCOL_VERSION;
 		const clientCapabilities = options.clientCapabilities ?? DEFAULT_CLIENT_CAPABILITIES;

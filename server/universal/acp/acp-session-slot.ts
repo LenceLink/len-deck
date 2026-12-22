@@ -1,0 +1,450 @@
+import type { AgentEventSink, AgentTurnUsage } from "../driver-base.js";
+import { touchPersistentEngine, unregisterPersistentEngine } from "../../domains/engine-idle-timeout.js";
+import { AcpConnection, AcpRpcError } from "./connection.js";
+import {
+	dispatchAcpToolUpdate,
+	handleAcpPermissionRequest,
+	isAcpAuthRetryError,
+	isMismatchedAcpSession,
+	parseAcpAvailableCommands,
+	parseAcpPlanEntries,
+	type AcpAdapterFlavor,
+	type AcpNegotiatedCapabilities,
+	type AcpRequestContext,
+	type AcpUpdateContext,
+} from "./acp-flavor.js";
+import { handleAcpFsRequest } from "./acp-fs-rpc.js";
+import {
+	acpElicitationContent,
+	askAcpElicitationQuestions,
+	formatAcpQuestionAnswersText,
+	handleAcpElicitationRequest,
+	parseAcpUsage,
+} from "./protocol-helpers.js";
+import type {
+	AcpAvailableCommand,
+	AcpContentBlock,
+	AcpInitializeResult,
+	AcpPermissionRequestParams,
+	AcpPromptResult,
+	AcpServerRequest,
+} from "./types.js";
+export { isMismatchedAcpSession };
+export interface PendingApprovalEntry {
+	params: AcpPermissionRequestParams;
+	resolve: (decision: "approve" | "edit" | "deny" | "cancel") => void;
+}
+export interface ActiveAcpRun {
+	connection: AcpConnection;
+	sessionId: string;
+	sink: AgentEventSink;
+	done: Promise<void>;
+	cancelled: boolean;
+	stopped?: Promise<void>;
+	pendingApprovals: Map<string, PendingApprovalEntry>;
+}
+export interface PersistentAcpState {
+	connection: AcpConnection;
+	initResult: AcpInitializeResult;
+	cwd: string;
+	launchKey: string;
+	mcpKey: string;
+	loadedSessionId: string;
+	hasBoundSession: boolean;
+	idleTimer: ReturnType<typeof setTimeout> | null;
+	onUpdate: (notification: { method: string; params: Record<string, any> }) => void;
+	onRequest: (request: AcpServerRequest) => Promise<unknown>;
+}
+export const DEFAULT_CONFIG_OPTION_TIMEOUT_MS = 20_000;
+type AcpRpcResult = Record<string, any> | undefined;
+type AcpUsage = AgentTurnUsage;
+type AcpPersistentConn = { connection: AcpConnection; sessionId: string };
+export function withConfigErrorContext(error: unknown, context: string): unknown {
+	if (!(error instanceof Error) || error.message.includes(`(${context})`)) return error;
+	return new Error(`${error.message} (${context})`, { cause: error });
+}
+export class AcpConfigOptionQueue {
+	private tail: Promise<void> = Promise.resolve();
+	enqueue<T>(op: () => Promise<T>): Promise<T> {
+		const run = this.tail.then(() => op());
+		this.tail = run.then(
+			() => undefined,
+			() => undefined,
+		);
+		return run;
+	}
+}
+async function configRpc(
+	connection: AcpConnection,
+	method: string,
+	params: Record<string, unknown>,
+	timeoutMs: number,
+	context: string,
+): Promise<AcpRpcResult> {
+	try {
+		return await connection.request<Record<string, any>>(method, params, timeoutMs);
+	} catch (error) {
+		if (error instanceof AcpRpcError && (error.code === -32601 || error.code === -32602)) return undefined;
+		throw withConfigErrorContext(error, context);
+	}
+}
+export async function trySetAcpSessionModel(
+	connection: AcpConnection,
+	sessionId: string,
+	modelId: string,
+	timeoutMs = DEFAULT_CONFIG_OPTION_TIMEOUT_MS,
+): Promise<AcpRpcResult> {
+	if (!sessionId || !modelId || modelId === "default") return undefined;
+	const context = `modelId=${modelId}, timeoutMs=${timeoutMs}`;
+	return configRpc(connection, "session/set_model", { sessionId, modelId }, timeoutMs, context);
+}
+export async function trySetAcpSessionMode(
+	connection: AcpConnection,
+	sessionId: string,
+	modeId: string,
+	timeoutMs = DEFAULT_CONFIG_OPTION_TIMEOUT_MS,
+): Promise<void> {
+	if (!sessionId || !modeId) return;
+	const context = `modeId=${modeId}, timeoutMs=${timeoutMs}`;
+	await configRpc(connection, "session/set_mode", { sessionId, modeId }, timeoutMs, context);
+}
+export async function trySetAcpConfigOption(
+	connection: AcpConnection,
+	sessionId: string,
+	configId: string,
+	value: unknown,
+	timeoutMs = DEFAULT_CONFIG_OPTION_TIMEOUT_MS,
+): Promise<AcpRpcResult> {
+	if (!sessionId || !configId || value === undefined) return undefined;
+	const context = `configId=${configId}, timeoutMs=${timeoutMs}`;
+	return configRpc(connection, "session/set_config_option", { sessionId, configId, value }, timeoutMs, context);
+}
+export function mergeAcpUsage(prev: AcpUsage | undefined, next: AcpUsage | undefined): AcpUsage | undefined {
+	if (!next) return prev;
+	if (!prev) return next;
+	const sum = (a?: number, b?: number) => (a ?? 0) + (b ?? 0);
+	const contextTokens = next.contextTokens ?? prev.contextTokens;
+	const contextWindow = next.contextWindow ?? prev.contextWindow;
+	return {
+		inputTokens: sum(prev.inputTokens, next.inputTokens),
+		cacheReadTokens: sum(prev.cacheReadTokens, next.cacheReadTokens),
+		...(prev.cacheWriteTokens || next.cacheWriteTokens
+			? { cacheWriteTokens: sum(prev.cacheWriteTokens, next.cacheWriteTokens) }
+			: {}),
+		outputTokens: sum(prev.outputTokens, next.outputTokens),
+		...(contextTokens !== undefined ? { contextTokens } : {}),
+		...(contextWindow !== undefined ? { contextWindow } : {}),
+	};
+}
+export interface AcpSlotReuseOptions {
+	keepAlive: boolean;
+	cwd: string;
+	launchKey: string;
+	mcpKey: string;
+	targetSessionId: string;
+	requireCleanProcessOnSessionSwitch?: boolean;
+}
+export class AcpSessionSlot {
+	private state?: PersistentAcpState;
+	private readonly configQueue = new AcpConfigOptionQueue();
+	get persistent(): PersistentAcpState | undefined {
+		return this.state;
+	}
+	isAlive(): boolean {
+		return Boolean(this.state?.connection.isAlive());
+	}
+	canReuse(opts: AcpSlotReuseOptions): boolean {
+		const state = this.state;
+		if (!opts.keepAlive || !state || !state.connection.isAlive()) return false;
+		if (state.cwd !== opts.cwd || state.launchKey !== opts.launchKey || state.mcpKey !== opts.mcpKey) return false;
+		// 存在未收尾 RPC 时禁止复用脏连接
+		if (state.connection.pendingRequestCount > 0) return false;
+		if (opts.requireCleanProcessOnSessionSwitch) {
+			const bound = state.hasBoundSession || Boolean(state.loadedSessionId);
+			if (bound && (!opts.targetSessionId || state.loadedSessionId !== opts.targetSessionId)) return false;
+		}
+		return true;
+	}
+	attachPersistent(state: PersistentAcpState): void {
+		this.state = state;
+	}
+	detachIfConnection(connection: AcpConnection | undefined): void {
+		if (this.state && this.state.connection === connection) {
+			this.clearIdleTimer();
+			this.state = undefined;
+		}
+	}
+	getPersistentConnection(expectedSessionId: string, expectedCwd: string): AcpPersistentConn | undefined {
+		const state = this.state;
+		if (!state || !state.connection.isAlive() || !state.loadedSessionId) return undefined;
+		if (state.loadedSessionId !== expectedSessionId || state.cwd !== expectedCwd) return undefined;
+		return { connection: state.connection, sessionId: state.loadedSessionId };
+	}
+	getPersistentInitResult(): AcpInitializeResult | undefined {
+		return this.state?.initResult;
+	}
+	clearIdleTimer(): void {
+		if (this.state?.idleTimer) {
+			clearTimeout(this.state.idleTimer);
+			this.state.idleTimer = null;
+		}
+	}
+	enqueueConfigOp<T>(op: () => Promise<T>): Promise<T> {
+		return this.configQueue.enqueue(op);
+	}
+	/** 登记常驻引擎池并安排空闲回收；touchPersistentEngine 可能同步 LRU 淘汰清空 state，需重新读取。 */
+	scheduleIdleTimer(idleMs: number, host: object, isBusy: () => boolean): void {
+		if (!this.state) return;
+		this.clearIdleTimer();
+		touchPersistentEngine(host, { isBusy, stop: () => this.stopPersistent(host) });
+		const target = this.state;
+		if (!target || idleMs <= 0) return;
+		target.idleTimer = setTimeout(() => {
+			target.idleTimer = null;
+			if (!isBusy() && this.state === target) void this.stopPersistent(host);
+		}, idleMs);
+		target.idleTimer.unref?.();
+	}
+	restoreIdleTimerIfAlive(idleMs: number, host: object, isBusy: () => boolean): void {
+		const target = this.state;
+		if (!target || !target.connection.isAlive()) return;
+		this.scheduleIdleTimer(idleMs, host, isBusy);
+	}
+	async stopPersistent(host: object): Promise<void> {
+		const state = this.state;
+		unregisterPersistentEngine(host);
+		if (!state) return;
+		this.clearIdleTimer();
+		this.state = undefined;
+		await state.connection.stop().catch(() => undefined);
+	}
+}
+type AcpTurnCompleteBase = { usage?: AgentTurnUsage; model?: string; sessionId?: string; stopReason?: string };
+type AcpCustomRequestResult = { handled: true; result: unknown } | { handled: false };
+type AcpTurnFinishedCtx = { sessionId: string; cancelled: boolean; errored: boolean };
+export interface AcpTurnHost {
+	readonly flavor: AcpAdapterFlavor;
+	readonly cwd: string;
+	readonly acpLabel: string;
+	readonly driverName: string;
+	readonly inputTokensExcludeCached: boolean;
+	setSessionId(sessionId: string): void;
+	getCurrentModel(): string | undefined;
+	currentPermissionMode?(): string;
+	nextApprovalId(): number;
+	buildTurnCompletePayload(base: AcpTurnCompleteBase): Parameters<AgentEventSink["onTurnComplete"]>[0];
+	onCustomUpdate(update: Record<string, any>, ctx: AcpUpdateContext): void;
+	onCustomRequest(request: AcpServerRequest, ctx: AcpRequestContext): Promise<AcpCustomRequestResult>;
+	onTurnActivity(sessionId: string): void;
+	onTurnFinished(ctx: AcpTurnFinishedCtx): void;
+	setAvailableCommands(commands: AcpAvailableCommand[]): void;
+}
+export class AcpTurnRuntime {
+	replaying = false;
+	lastStopReason: string | undefined;
+	private readonly sink: AgentEventSink;
+	private readonly flavor: AcpAdapterFlavor;
+	private readonly toolState = { started: new Set<string>(), ended: new Set<string>() };
+	private readonly pendingAsyncElicitations = new Set<Promise<{ replyText: string | null }>>();
+	private settled = false;
+	errored = false;
+	private promptInFlight = false;
+	private usage: AgentTurnUsage | undefined;
+	private contextWindow: number | undefined;
+	constructor(
+		readonly run: ActiveAcpRun,
+		private readonly host: AcpTurnHost,
+		private readonly end: () => void,
+	) {
+		this.sink = run.sink;
+		this.flavor = host.flavor;
+	}
+	noteSession(sessionId: unknown): void {
+		if (typeof sessionId !== "string" || !sessionId) return;
+		this.run.sessionId = sessionId;
+		this.host.setSessionId(sessionId);
+		this.sink.onSessionStarted?.(sessionId);
+	}
+	finishTurn = (error?: Error, stopReason?: string): boolean => {
+		if (this.settled) return false;
+		this.settled = true;
+		if (error) this.errored = true;
+		const { run, sink } = this;
+		for (const entry of Array.from(run.pendingApprovals.values())) entry.resolve("cancel");
+		run.pendingApprovals.clear();
+		if (!run.cancelled) {
+			if (error) sink.onError(error);
+			else {
+				sink.onTurnComplete(
+					this.host.buildTurnCompletePayload({
+						usage: this.usage,
+						model: this.host.getCurrentModel(),
+						sessionId: run.sessionId,
+						stopReason: stopReason ?? this.lastStopReason,
+					}),
+				);
+			}
+		}
+		this.host.onTurnFinished({ sessionId: run.sessionId, cancelled: run.cancelled, errored: this.errored });
+		this.end();
+		return true;
+	};
+	async handleRequest(request: AcpServerRequest): Promise<unknown> {
+		const { run, sink, flavor } = this;
+		this.host.onTurnActivity(run.sessionId);
+		const reqCtx: AcpRequestContext = { connection: run.connection, sessionId: run.sessionId, sink };
+		if (request.method === "elicitation/create") {
+			if (isMismatchedAcpSession(request.params?.sessionId, run.sessionId)) return { action: "cancel" };
+			const controller = run.connection.createQuestionController();
+			if (flavor.isAsyncElicitation?.(request.params) !== true) {
+				try {
+					return await handleAcpElicitationRequest(request.params, sink, controller);
+				} finally {
+					run.connection.finishQuestionController(controller);
+				}
+			}
+			let resolveOutcome!: (outcome: { replyText: string | null }) => void;
+			let outcomeResolved = false;
+			const settleOutcome = (outcome: { replyText: string | null }) => {
+				if (outcomeResolved) return;
+				outcomeResolved = true;
+				resolveOutcome(outcome);
+			};
+			const pending = new Promise<{ replyText: string | null }>((resolve) => (resolveOutcome = resolve));
+			this.pendingAsyncElicitations.add(pending);
+			try {
+				const { questions, schema, result } = await askAcpElicitationQuestions(request.params, sink, controller);
+				if (result === null || (typeof result === "object" && !Array.isArray(result))) {
+					settleOutcome({ replyText: null });
+					return { action: "cancel" };
+				}
+				if (this.promptInFlight) {
+					settleOutcome({ replyText: null });
+					return { action: "accept", content: acpElicitationContent(questions, schema, result) };
+				}
+				const replyText = formatAcpQuestionAnswersText(questions, result).trim();
+				settleOutcome({ replyText: replyText || null });
+				// 原 session/prompt 已返回：取消异步问卷避免适配器起后台回合，由 prompt 循环补发后续 prompt
+				return { action: "cancel" };
+			} finally {
+				// 异常路径兜底 resolve，防止 runPromptLoop 正在 await 的 Promise.all 永久挂起
+				settleOutcome({ replyText: null });
+				this.pendingAsyncElicitations.delete(pending);
+				run.connection.finishQuestionController(controller);
+			}
+		}
+		if (request.method === "session/request_permission") {
+			const params = request.params as AcpPermissionRequestParams;
+			const mode = this.host.currentPermissionMode;
+			return handleAcpPermissionRequest(params, reqCtx, flavor, sink, run, mode, () => this.host.nextApprovalId());
+		}
+		const custom = await this.host.onCustomRequest(request, reqCtx);
+		if (custom.handled) return custom.result;
+		if (flavor.enableWorkspaceFsRpc) {
+			const fsResult = await handleAcpFsRequest(request, reqCtx, this.host.cwd);
+			if (fsResult.handled) return fsResult.result;
+		}
+		throw new AcpRpcError(`Unsupported ${this.host.acpLabel} request: ${request.method}`, -32601);
+	}
+	onUpdate({ method, params }: { method: string; params: Record<string, any> }): void {
+		const { run, sink } = this;
+		if (run.cancelled || this.settled || method !== "session/update") return;
+		if (isMismatchedAcpSession(params?.sessionId, run.sessionId)) return;
+		this.host.onTurnActivity(run.sessionId);
+		const update = params.update ?? {};
+		const kind = update.sessionUpdate;
+		const ctx = (): AcpUpdateContext => ({ sessionId: run.sessionId, replaying: this.replaying, sink });
+		if (this.replaying && kind !== "available_commands_update") {
+			this.host.onCustomUpdate(update, ctx());
+			return;
+		}
+		const text = typeof update.content?.text === "string" ? update.content.text : undefined;
+		if (kind === "agent_message_chunk" && text) sink.onTextDelta(text);
+		else if (kind === "agent_thought_chunk" && text) sink.onThinkingDelta(text);
+		else if (kind === "tool_call" || kind === "tool_call_update") {
+			dispatchAcpToolUpdate(update, kind, ctx(), this.flavor, this.host.driverName, this.toolState);
+		} else if (kind === "usage_update") {
+			if (typeof update.size === "number") this.contextWindow = update.size;
+			this.flavor.onUsageUpdate?.(update, ctx());
+		} else if (kind === "available_commands_update" && Array.isArray(update.availableCommands)) {
+			this.host.setAvailableCommands(parseAcpAvailableCommands(update.availableCommands));
+		} else if (kind === "plan" && Array.isArray(update.entries)) {
+			sink.onPlanUpdate?.(parseAcpPlanEntries(update.entries));
+		} else {
+			this.host.onCustomUpdate(update, ctx());
+		}
+	}
+	async runPromptLoop(connection: AcpConnection, content: AcpContentBlock[]): Promise<void> {
+		let nextPromptContent: AcpContentBlock[] | null = content;
+		while (nextPromptContent && !this.run.cancelled && !this.settled) {
+			this.promptInFlight = true;
+			let promptResult: AcpPromptResult;
+			try {
+				const params = { sessionId: this.run.sessionId, prompt: nextPromptContent };
+				promptResult = (await connection.request<AcpPromptResult>("session/prompt", params, 0)) ?? {};
+			} finally {
+				this.promptInFlight = false;
+			}
+			this.lastStopReason = promptResult.stopReason;
+			const parsed = parseAcpUsage(promptResult.usage, this.contextWindow, {
+				inputExcludesCached: this.host.inputTokensExcludeCached,
+			});
+			this.usage = mergeAcpUsage(this.usage, parsed);
+			nextPromptContent = null;
+			if (this.run.cancelled || promptResult.stopReason === "cancelled") break;
+			if (this.pendingAsyncElicitations.size > 0) {
+				const outcomes = await Promise.all(Array.from(this.pendingAsyncElicitations));
+				const replies = outcomes.map((entry) => entry.replyText).filter((text): text is string => Boolean(text));
+				if (replies.length > 0 && !this.run.cancelled) {
+					nextPromptContent = [{ type: "text", text: replies.join("\n\n") }];
+				}
+			}
+		}
+	}
+}
+export async function openAcpTurnSession(
+	connection: AcpConnection,
+	caps: AcpNegotiatedCapabilities,
+	currentSessionId: string,
+	sessionParams: Record<string, unknown>,
+	preferResume: boolean,
+	acpLabel: string,
+	autoAuthenticate: boolean,
+	setReplaying: (replaying: boolean) => void,
+): Promise<{ sessionId: string; sessionResult: Record<string, any> }> {
+	const methodId = caps.authMethodId ?? "";
+	const request = async (
+		method: "session/new" | "session/load" | "session/resume",
+		params: Record<string, unknown>,
+	) => {
+		try {
+			return await connection.request<Record<string, any>>(method, params);
+		} catch (error) {
+			if (!autoAuthenticate || !isAcpAuthRetryError(error, methodId)) throw error;
+			await connection.request("authenticate", { methodId }, 15_000);
+			return await connection.request<Record<string, any>>(method, params);
+		}
+	};
+	const withId = { ...sessionParams, sessionId: currentSessionId };
+	if (currentSessionId && preferResume && caps.resumeSession) {
+		try {
+			const sessionResult = (await request("session/resume", withId)) ?? { sessionId: currentSessionId };
+			return { sessionId: String(sessionResult.sessionId ?? currentSessionId), sessionResult };
+		} catch (error) {
+			if (!(error instanceof AcpRpcError && error.code === -32601 && caps.loadSession)) throw error;
+		}
+	} else if (!(currentSessionId && caps.loadSession)) {
+		const sessionResult = (await request("session/new", sessionParams)) ?? {};
+		if (typeof sessionResult.sessionId !== "string" || sessionResult.sessionId.trim().length === 0) {
+			throw new Error(`${acpLabel} session/new returned no sessionId`);
+		}
+		return { sessionId: String(sessionResult.sessionId), sessionResult };
+	}
+	setReplaying(true);
+	try {
+		const sessionResult = (await request("session/load", withId)) ?? { sessionId: currentSessionId };
+		return { sessionId: String(sessionResult.sessionId ?? currentSessionId), sessionResult };
+	} finally {
+		setReplaying(false);
+	}
+}
