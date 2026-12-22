@@ -1,4 +1,3 @@
-import "../styles/device-center.css";
 import { useEffect, useRef, useState } from "react";
 import { appConfirm } from "./AppDialog";
 import {

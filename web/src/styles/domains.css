@@ -23,5 +23,12 @@
 @import "./settings-market.css";
 @import "./tool-inspector.css";
 @import "./message-markdown.css";
+
+/* 多入口共用的域样式（统一随主包归层加载，消灭懒加载弹窗因访问顺序缺失样式的问题） */
+@import "./device-center.css";
+@import "./settings.css";
+@import "./plugins.css";
+@import "./turn-review.css" layer(base);
+
 /* 触屏兜底：置于最高 shell 层，确保任意主题与抽屉下均压掉触屏残留 :hover 底色 */
 @import "./touch-ui.css" layer(shell);

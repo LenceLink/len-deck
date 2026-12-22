@@ -1,4 +1,3 @@
-import "../styles/settings.css";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { copyTextToClipboard } from "../use-copy-feedback";
 

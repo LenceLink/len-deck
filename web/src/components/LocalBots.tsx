@@ -11,7 +11,6 @@ import { resolveBotCwd } from "../local-bot-path";
 import { UniversalPathPicker } from "./UniversalPathPicker";
 import { UniversalModelPicker } from "./UniversalModelPicker";
 import { LocalBotCatalogPicker, type BotCatalogEntry } from "./LocalBotCatalogPicker";
-import "../styles/device-center.css";
 import "./agent-bots.css";
 
 export type Bot = {

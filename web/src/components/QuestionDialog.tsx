@@ -9,7 +9,6 @@ import { HoverDetail } from "./HoverDetail";
 import { Markdown } from "./Markdown";
 import { loadQuestionDraft, saveQuestionDraft, clearQuestionDraft } from "../question-draft";
 import { questionWaitTime } from "../question-queue";
-import "../styles/settings.css";
 
 interface QuestionItem {
 	id: string;

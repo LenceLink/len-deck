@@ -1,4 +1,3 @@
-import "../styles/plugins.css";
 import { useEffect, useMemo, useState } from "react";
 import { randomUuid } from "../uuid";
 import {

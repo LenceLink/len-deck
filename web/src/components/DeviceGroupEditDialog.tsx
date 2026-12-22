@@ -5,7 +5,6 @@ import { ApiError, requestJson } from "../api-client";
 import { DEVICE_GROUPS_CHANGED } from "../device-group-api";
 import { useT } from "../i18n";
 import { useEscapeKey } from "../shortcut-stack";
-import "../styles/device-center.css";
 
 type Bot = {
 	id: string;

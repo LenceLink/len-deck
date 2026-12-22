@@ -1,4 +1,3 @@
-import "../styles/device-center.css";
 import { useState, useEffect, useRef } from "react";
 import { createDeviceCenterRequester } from "../device-center-client";
 import { formatBytesIec } from "../format-bytes";

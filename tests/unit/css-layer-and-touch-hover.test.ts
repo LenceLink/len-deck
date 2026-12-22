@@ -119,4 +119,46 @@ describe("Stage D 4B-1：CSS @layer 归层收口与高频触屏 Hover 守卫", (
 		);
 		expect(violations).toEqual([]);
 	});
+
+	it("多入口共用的 styles/*.css 必须收口进 domains.css，禁止在组件中重复导入或已被收口后再次导入", () => {
+		const domainsCss = readFileSync(resolve(STYLES_DIR, "domains.css"), "utf8");
+		const domainFiles = new Set(Array.from(domainsCss.matchAll(/@import\s+["']\.\/([^"']+\.css)["']/g), (m) => m[1]));
+
+		const walkTs = (dir: string, acc: string[] = []): string[] => {
+			for (const entry of readdirSync(dir, { withFileTypes: true })) {
+				const full = resolve(dir, entry.name);
+				if (entry.isDirectory()) walkTs(full, acc);
+				else if (/\.(ts|tsx)$/.test(entry.name)) acc.push(full);
+			}
+			return acc;
+		};
+
+		const importersByStyle = new Map<string, string[]>();
+		const redundantImports: string[] = [];
+		const styleImportRe = /import\s+["'][^"']*\/styles\/([^/"']+\.css)["']/g;
+		for (const file of walkTs(WEB_SRC)) {
+			const rel = file.slice(ROOT.length + 1).replace(/\\/g, "/");
+			const src = readFileSync(file, "utf8");
+			for (const match of src.matchAll(styleImportRe)) {
+				const cssFile = match[1];
+				if (domainFiles.has(cssFile)) {
+					redundantImports.push(`${rel} 重复导入已收口样式 styles/${cssFile}`);
+				} else {
+					const list = importersByStyle.get(cssFile) ?? [];
+					list.push(rel);
+					importersByStyle.set(cssFile, list);
+				}
+			}
+		}
+
+		const sharedLazy = Array.from(importersByStyle.entries())
+			.filter(([, importers]) => importers.length >= 2)
+			.map(
+				([cssFile, importers]) =>
+					`styles/${cssFile} 被 ${importers.length} 个组件重复导入（请收口进 domains.css）：${importers.join(", ")}`,
+			);
+
+		expect(redundantImports).toEqual([]);
+		expect(sharedLazy).toEqual([]);
+	});
 });
