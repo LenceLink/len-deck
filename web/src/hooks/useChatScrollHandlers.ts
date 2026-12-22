@@ -31,6 +31,7 @@ export interface ChatScrollHandlersParams {
 	dispatchFsm: (event: ChatScrollFsmEvent) => ChatScrollFsmState;
 	pinToBottom: (force?: boolean) => void;
 	disengageStick: () => void;
+	leaveReplyStop: () => void;
 	suppressAutoPin: (ms?: number) => void;
 	clearScrollTimers: () => void;
 	clearAutoLoadTimer: () => void;
@@ -69,6 +70,7 @@ export function useChatScrollHandlers({
 	dispatchFsm,
 	pinToBottom,
 	disengageStick,
+	leaveReplyStop,
 	suppressAutoPin,
 	clearScrollTimers,
 	clearAutoLoadTimer,
@@ -121,13 +123,14 @@ export function useChatScrollHandlers({
 						canExempt: canExemptCurrentReply(el),
 					});
 				} else if (isFsmAtReplyStop(readFsm())) {
-					disengageStick();
+					leaveReplyStop();
 				}
 			}
 		},
 		[
 			clearAutoLoadTimer,
 			disengageStick,
+			leaveReplyStop,
 			scheduleAutoLoadEarlier,
 			scrollRef,
 			dispatchFsm,
@@ -216,15 +219,31 @@ export function useChatScrollHandlers({
 						canExempt: canExemptCurrentReply(el),
 					});
 				} else if (isFsmAtReplyStop(readFsm())) {
-					disengageStick();
+					leaveReplyStop();
 				}
 			}
 		},
-		[clearAutoLoadTimer, disengageStick, scrollRef, dispatchFsm, readFsm, canExemptCurrentReply, onUserScroll],
+		[
+			clearAutoLoadTimer,
+			disengageStick,
+			leaveReplyStop,
+			scrollRef,
+			dispatchFsm,
+			readFsm,
+			canExemptCurrentReply,
+			onUserScroll,
+		],
 	);
 
 	const handleTouchEnd = useCallback(() => {
+		// 先于 window touchend 冒泡至此：在清 isTouchingRef 前记录上滑保护窗，避免短路 onTouchEndGlobal 的 1800ms 保护
+		if (isTouchingRef.current && touchMovedUpwardRef.current) {
+			const now = Date.now();
+			userUpwardGestureTimeRef.current = now;
+			touchEndUpwardTimeRef.current = now;
+		}
 		isTouchingRef.current = false;
+		touchMovedUpwardRef.current = false;
 		touchHorizontalLockedRef.current = false;
 		scheduleAutoLoadEarlier();
 	}, [scheduleAutoLoadEarlier]);
@@ -263,10 +282,10 @@ export function useChatScrollHandlers({
 				disengageStick,
 				suppressAutoPin,
 				onReplyStopDownwardKey: () => {
-					if (isFsmAtReplyStop(readFsm())) disengageStick();
+					if (isFsmAtReplyStop(readFsm())) leaveReplyStop();
 				},
 			}),
-		[disengageStick, suppressAutoPin, readFsm],
+		[disengageStick, leaveReplyStop, suppressAutoPin, readFsm],
 	);
 
 	const onScroll = useCallback(() => {
@@ -352,8 +371,8 @@ export function useChatScrollHandlers({
 					canExempt: canExemptCurrentReply(el),
 				});
 			} else if (dSt > 0 && isFsmAtReplyStop(curFsm)) {
-				// 停靠在开头时用户通过滚动条/键盘向下查看中间区域，脱离停靠钳制
-				disengageStick();
+				// 停靠在开头时用户通过滚动条/键盘向下查看中间区域，脱离停靠钳制但不记录上滑意图
+				leaveReplyStop();
 			}
 		}
 		// 距顶 <= 600px 自动加载：排除程序化写入与内容折叠缩高钳位（dSt < 0 && dSh < 0），且仅 user-free 态允许
@@ -363,6 +382,7 @@ export function useChatScrollHandlers({
 		scheduleActiveFromScroll,
 		pinToBottom,
 		disengageStick,
+		leaveReplyStop,
 		scrollRef,
 		readFsm,
 		dispatchFsm,

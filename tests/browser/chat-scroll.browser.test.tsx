@@ -534,4 +534,124 @@ describe("useChatScroll 真浏览器稳态回归（4A）", () => {
 			expect(box.scrollHeight - box.scrollTop - box.clientHeight).toBeGreaterThan(100);
 		});
 	});
+
+	it("停靠态向下滚轮离开停靠后，800ms 内紧接滚到底部仍能立即回底并豁免当前回复", async () => {
+		let latestApi!: UseChatScrollReturn;
+		const longMsgs: UiMessage[] = [
+			makeMsg("u1", "user", 80),
+			makeMsg("a1", "assistant", 220),
+			makeMsg("u2", "user", 80),
+			makeMsg("a2", "assistant", 900),
+		];
+		renderHarness({
+			messages: longMsgs,
+			isStreaming: true,
+			conversationId: "conv-leave-stop-fast-bottom",
+			viewportHeight: 300,
+			onApi: (api) => {
+				latestApi = api;
+			},
+		});
+		await flushLayout();
+		const box = document.querySelector<HTMLElement>("[data-testid='chat-scroll-box']")!;
+
+		// 1. 确认已停靠在超长回复开头
+		await vi.waitFor(() => {
+			expect(latestApi.stickRef.current).toBe(true);
+			expect(latestApi.stickBottom).toBe(false);
+			expect(box.scrollHeight - box.scrollTop - box.clientHeight).toBeGreaterThan(200);
+		});
+
+		// 2. 先在中间区域向下滚轮脱离停靠（距离底部仍 > 96px）
+		box.dispatchEvent(new WheelEvent("wheel", { deltaY: 120, bubbles: true, cancelable: true }));
+		box.scrollTop += 120;
+		box.dispatchEvent(new Event("scroll", { bubbles: true }));
+		await flushLayout();
+		expect(latestApi.escapedRef.current).toBe(true);
+
+		// 3. 紧接着（< 800ms，模拟惯性滚动）直接滚到最底，不带额外 wheel 事件
+		box.scrollTop = box.scrollHeight - box.clientHeight;
+		box.dispatchEvent(new Event("scroll", { bubbles: true }));
+		await flushLayout();
+
+		// 必须立即认回贴底并豁免当前回复（若误写 userUpwardGestureTimeRef 则此处会停在 escaped）
+		await vi.waitFor(() => {
+			expect(latestApi.escapedRef.current).toBe(false);
+			expect(latestApi.stickBottom).toBe(true);
+		});
+
+		// 4. 流式继续撑高：应贴底跟随，不再跳回开头
+		renderHarness({
+			messages: [
+				makeMsg("u1", "user", 80),
+				makeMsg("a1", "assistant", 220),
+				makeMsg("u2", "user", 80),
+				makeMsg("a2", "assistant", 1300),
+			],
+			isStreaming: true,
+			conversationId: "conv-leave-stop-fast-bottom",
+			viewportHeight: 300,
+			onApi: (api) => {
+				latestApi = api;
+			},
+		});
+		await flushLayout();
+		await vi.waitFor(() => {
+			expect(latestApi.stickBottom).toBe(true);
+			expect(box.scrollHeight - box.scrollTop - box.clientHeight).toBeLessThanOrEqual(4);
+		});
+	});
+
+	it("移动端触摸上滑松手后 1800ms 保护窗生效：即使容器内 touchend 先冒泡，松手后轻微回底不误重新吸底", async () => {
+		let latestApi!: UseChatScrollReturn;
+		const msgs: UiMessage[] = [
+			makeMsg("u1", "user", 120),
+			makeMsg("a1", "assistant", 360),
+			makeMsg("u2", "user", 120),
+			makeMsg("a2", "assistant", 260),
+		];
+		renderHarness({
+			messages: msgs,
+			isStreaming: true,
+			conversationId: "conv-touch-end-guard",
+			viewportHeight: 300,
+			onApi: (api) => {
+				latestApi = api;
+			},
+		});
+		await flushLayout();
+		const box = document.querySelector<HTMLElement>("[data-testid='chat-scroll-box']")!;
+
+		await vi.waitFor(() => {
+			expect(latestApi.stickBottom).toBe(true);
+		});
+
+		// 触摸上滑（手指下移 60px）并在容器上触发 touchend（先于 window touchend）
+		const dispatchTouch = (type: "touchstart" | "touchmove" | "touchend", clientX: number, clientY: number) => {
+			const t = new Touch({ identifier: 7, target: box, clientX, clientY, pageX: clientX, pageY: clientY });
+			const ev = new TouchEvent(type, {
+				touches: type === "touchend" ? [] : [t],
+				targetTouches: type === "touchend" ? [] : [t],
+				changedTouches: [t],
+				bubbles: true,
+				cancelable: true,
+			});
+			box.dispatchEvent(ev);
+		};
+
+		dispatchTouch("touchstart", 120, 120);
+		dispatchTouch("touchmove", 120, 180);
+		box.scrollTop = Math.max(0, box.scrollTop - 100);
+		box.dispatchEvent(new Event("scroll", { bubbles: true }));
+		dispatchTouch("touchend", 120, 180);
+		await flushLayout();
+		expect(latestApi.escapedRef.current).toBe(true);
+
+		// 松手后不久（仍在 1800ms 保护窗内，且 dSt === 0 或微抖动贴近底部）不应误重新吸底
+		box.scrollTop = box.scrollHeight - box.clientHeight - 10;
+		box.dispatchEvent(new Event("scroll", { bubbles: true }));
+		await flushLayout();
+		expect(latestApi.escapedRef.current).toBe(true);
+		expect(latestApi.stickBottom).toBe(false);
+	});
 });

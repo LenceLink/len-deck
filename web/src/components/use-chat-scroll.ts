@@ -4,19 +4,13 @@ import { isEchoMessageId } from "../optimistic-queue";
 import { KBD_DISMISS_HOLD_EVENT } from "../hooks/useAppHostBridges";
 import {
 	classifyQuestionAddedScroll,
-	classifyScroll,
-	shouldEscapeOnScroll,
 	shouldPinOnDomMutation,
 	shouldScrollToBottomOnStreamChange,
-	classifyTouchStepAxis,
-	shouldRenewTouchUpwardIntent,
-	shouldTouchRepin,
 } from "./scroll-classify";
 import { writeProgrammaticScrollTop } from "./scroll-viewport-controller";
 import { useChatScrollHandlers } from "../hooks/useChatScrollHandlers";
 import {
 	canFsmAutoPin,
-	canFsmTriggerPreload,
 	createChatScrollFsmState,
 	isFsmAtReplyStop,
 	isFsmAutoFollowing,
@@ -35,10 +29,8 @@ import {
 	AUTO_LOAD_EARLIER_TOP_PX,
 	DISCLOSURE_PIN_HOLD_MS,
 	PROGRAMMATIC_SCROLL_GRACE_MS,
-	attachGlobalScrollGuards,
 	computeFinalReplyPinTop,
 	findFinalReplyMessageId,
-	isScrollableInnerTarget,
 } from "./chat-scroll-helpers";
 import type { UseChatScrollOptions, UseChatScrollReturn } from "./chat-scroll-helpers";
 
@@ -194,6 +186,25 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 		userUpwardGestureTimeRef.current = Date.now();
 		progUntilRef.current = 0;
 		dispatchFsm({ type: "USER_ESCAPE" });
+	}, [clearScrollTimers, dispatchFsm, progUntilRef]);
+
+	/**
+	 * 停靠在超长回复开头时，用户向下滚动/滑动查看中间区域：
+	 * 仅释放顶部停靠钳制，绝不写入 userUpwardGestureTimeRef，
+	 * 避免随后 800ms 内惯性滚到底部时被误判为「仍在向上意图」而无法吸底豁免。
+	 */
+	const leaveReplyStop = useCallback(() => {
+		clearScrollTimers();
+		pendingPromptRef.current = false;
+		prePromptReplyIdsRef.current.clear();
+		if (pendingPromptTimerRef.current) {
+			clearTimeout(pendingPromptTimerRef.current);
+			pendingPromptTimerRef.current = null;
+		}
+		workSuspendRef.current = null;
+		userUpwardGestureTimeRef.current = 0;
+		progUntilRef.current = 0;
+		dispatchFsm({ type: "USER_LEAVE_REPLY_STOP" });
 	}, [clearScrollTimers, dispatchFsm, progUntilRef]);
 
 	const pinToBottom = useCallback(
@@ -362,6 +373,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 			dispatchFsm,
 			pinToBottom,
 			disengageStick,
+			leaveReplyStop,
 			suppressAutoPin,
 			clearScrollTimers,
 			clearAutoLoadTimer,
@@ -680,7 +692,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 						canExempt: canExemptCurrentReply(el),
 					});
 				} else if (isFsmAtReplyStop(readFsm())) {
-					disengageStick();
+					leaveReplyStop();
 				}
 			}
 			el.scrollTop += e.deltaY;
@@ -688,7 +700,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 		rail.addEventListener("wheel", onWheel, { passive: false });
 		return () => rail.removeEventListener("wheel", onWheel);
 		// messages.length 变化时侧轨（.qn-rail）可能刚挂载或重建，需重新绑定 wheel 监听。
-	}, [disengageStick, scrollRef, dispatchFsm, readFsm, canExemptCurrentReply, messages.length]);
+	}, [disengageStick, leaveReplyStop, scrollRef, dispatchFsm, readFsm, canExemptCurrentReply, messages.length]);
 
 	const isRecentUserScroll = useCallback((ms = 400) => Date.now() - lastUserScrollAtRef.current < ms, []);
 
