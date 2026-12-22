@@ -148,6 +148,10 @@ export function useAppViewLayout({
 		setView(termDrawerOpen ? "terminal" : "chat");
 	}, [rightCollapsed, view, termDrawerOpen, setView]);
 	const [drawer, setDrawer] = useState<"left" | "right" | null>(null);
+	// 切离包含左右抽屉的视图（如设备中心 / 设置 / 画布）时自动收起移动抽屉，避免 .drawer-backdrop 残留遮挡全屏
+	useEffect(() => {
+		if (!chatPaneVisible && drawer !== null) setDrawer(null);
+	}, [chatPaneVisible, drawer]);
 	const layoutRef = useRef<HTMLDivElement | null>(null);
 	const [isMobile, setIsMobile] = useState(() => window.matchMedia("(max-width: 768px)").matches);
 	useEffect(() => {

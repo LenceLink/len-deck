@@ -9,6 +9,7 @@ import { createDeviceCenterRequester } from "../device-center-client";
 import { DEVICE_GROUPS_CHANGED } from "../device-group-api";
 import { useT } from "../i18n";
 import type { GroupRouterConfig } from "./GroupRouterSettings";
+import "../styles/device-center.css";
 
 type Device = { id: string; deviceId?: string; name: string; enabled: boolean; online?: boolean };
 type Room = { id: string; name: string; botIds: string[]; primaryBotId?: string; router?: GroupRouterConfig };

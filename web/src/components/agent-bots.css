@@ -580,13 +580,18 @@
 
 /* 导入迁移包：紧凑的「＋」按钮，与折叠键同一行 */
 .lp-bots-import {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
 	flex: none;
+	height: 22px;
+	box-sizing: border-box;
 	border: 1px solid var(--border-soft, var(--border));
 	background: transparent;
 	color: var(--text-dim);
 	font-size: calc(12px * var(--ui-font-scale, 1));
 	line-height: 1;
-	padding: 3px 7px;
+	padding: 0 7px;
 	border-radius: 6px;
 	cursor: pointer;
 }
@@ -594,6 +599,12 @@
 .lp-bots-import:hover:not(:disabled) {
 	color: var(--text);
 	border-color: var(--border);
+}
+
+.lp-bots-import[aria-expanded="true"] {
+	color: var(--accent, #6ea8fe);
+	border-color: var(--accent, #6ea8fe);
+	background: var(--accent-soft, rgba(120, 160, 255, 0.14));
 }
 
 .lp-bots-import:disabled {
@@ -625,14 +636,17 @@
 .lp-bots-group {
 	display: inline-flex;
 	align-items: center;
+	justify-content: center;
 	gap: 4px;
 	flex: none;
+	height: 22px;
+	box-sizing: border-box;
 	border: 1px solid var(--border-soft, var(--border));
 	background: transparent;
 	color: var(--text-dim);
 	font-size: calc(11px * var(--ui-font-scale, 1));
 	line-height: 1;
-	padding: 3px 7px;
+	padding: 0 7px;
 	border-radius: 6px;
 	cursor: pointer;
 }

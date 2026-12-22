@@ -945,9 +945,12 @@ export function App() {
 					style={{ "--left-w": `${leftWidth}px`, "--right-w": `${rightWidth}px` } as CSSProperties}
 				>
 					{isMobile ? (
-						<div className={`drawer-backdrop persistent${drawer ? " on" : ""}`} onClick={() => setDrawer(null)} />
+						<div
+							className={`drawer-backdrop persistent${chatPaneVisible && drawer ? " on" : ""}`}
+							onClick={() => setDrawer(null)}
+						/>
 					) : (
-						drawer && <div className="drawer-backdrop" onClick={() => setDrawer(null)} />
+						chatPaneVisible && drawer && <div className="drawer-backdrop" onClick={() => setDrawer(null)} />
 					)}
 					<SideDock side="left" items={uiSidebarLeft} barProps={sidebarBarProps} />
 					<div className={`view-pane ${view === "chat" || view === "terminal" || view === "git" ? "" : "hidden"}`}>
