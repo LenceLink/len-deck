@@ -1155,6 +1155,65 @@ describe("AgyNativeDriver", () => {
 		expect(driver.getSelectedModelOrAlias()).toEqual({ model: "MODEL_PLACEHOLDER_M533" });
 	});
 
+	it("跨协议模型别名全家族兼容（Neon/Carbon/Hydrogen/Helium/Orchestrator/Claude）且多版本冲突绝不误配", async () => {
+		const mock = createMockClient();
+		mock.getModelConfigData.mockResolvedValueOnce({
+			clientModelConfigs: [
+				{ label: "Gemini Neon (High)", modelOrAlias: { model: "MODEL_PLACEHOLDER_M532" } },
+				{ label: "Gemini Neon (Medium)", modelOrAlias: { model: "MODEL_PLACEHOLDER_M533" } },
+				{ label: "Gemini Carbon (High)", modelOrAlias: { model: "MODEL_PLACEHOLDER_M427" } },
+				{ label: "Gemini Hydrogen (XHigh)", modelOrAlias: { model: "MODEL_PLACEHOLDER_M528" } },
+				{ label: "Gemini Helium (Medium)", modelOrAlias: { model: "MODEL_PLACEHOLDER_M557" } },
+				{ label: "Orchestrator (Neon)", modelOrAlias: { model: "MODEL_PLACEHOLDER_M537" } },
+				{ label: "Orchestrator (Carbon)", modelOrAlias: { model: "MODEL_PLACEHOLDER_M667" } },
+				{ label: "Claude Sonnet 5.5 (Low)", modelOrAlias: { model: "MODEL_PLACEHOLDER_M403" } },
+			],
+			defaultOverrideModelConfig: { modelOrAlias: { model: "MODEL_PLACEHOLDER_M532" } },
+		});
+		const driver = new AgyNativeDriver("/tmp/agy-native-project", { client: mock.client });
+		await driver.listModels(true);
+
+		// CLI 旧别名（带 -4-、agy-q/ 前缀、gemini-pro-orchestrator、点号版本号）全部精准映射，不得静默跌落到默认 M532
+		const cases: Array<[string, string]> = [
+			["agy/gemini-4-neon-medium", "MODEL_PLACEHOLDER_M533"],
+			["agy-q/gemini-4-neon-medium", "MODEL_PLACEHOLDER_M533"],
+			["agy-acp/gemini-4-carbon-high", "MODEL_PLACEHOLDER_M427"],
+			["agy/gemini-4-hydrogen-xhigh", "MODEL_PLACEHOLDER_M528"],
+			["agy/gemini-4-helium-medium", "MODEL_PLACEHOLDER_M557"],
+			["agy/gemini-pro-orchestrator-neon", "MODEL_PLACEHOLDER_M537"],
+			["agy/gemini-pro-orchestrator", "MODEL_PLACEHOLDER_M667"],
+			["agy/claude-sonnet-5.5-low", "MODEL_PLACEHOLDER_M403"],
+		];
+		for (const [input, expectedEnum] of cases) {
+			await driver.setModel(input);
+			expect(driver.getSelectedModelOrAlias(), `model=${input}`).toEqual({ model: expectedEnum });
+		}
+
+		// 反向兼容与歧义保护：服务端带版本号且唯一时兼容无版本号输入；多版本并存时绝不写入歧义别名
+		mock.getModelConfigData.mockResolvedValueOnce({
+			clientModelConfigs: [
+				{ label: "Gemini 4 Neon (Medium)", modelOrAlias: { model: "MODEL_PLACEHOLDER_M533" } },
+				{ label: "Gemini 3 Flash (Medium)", modelOrAlias: { model: "MODEL_PLACEHOLDER_M301" } },
+				{ label: "Gemini 4 Flash (Medium)", modelOrAlias: { model: "MODEL_PLACEHOLDER_M401" } },
+			],
+			defaultOverrideModelConfig: { modelOrAlias: { model: "MODEL_PLACEHOLDER_M533" } },
+		});
+		await driver.listModels(true);
+
+		await driver.setModel("agy/gemini-neon-medium");
+		expect(driver.getSelectedModelOrAlias()).toEqual({ model: "MODEL_PLACEHOLDER_M533" });
+
+		// 精确指定 3/4 Flash 各自命中
+		await driver.setModel("agy/gemini-3-flash-medium");
+		expect(driver.getSelectedModelOrAlias()).toEqual({ model: "MODEL_PLACEHOLDER_M301" });
+		await driver.setModel("agy/gemini-4-flash-medium");
+		expect(driver.getSelectedModelOrAlias()).toEqual({ model: "MODEL_PLACEHOLDER_M401" });
+
+		// 歧义无版本号名 gemini-flash-medium 不得误指到 M301 或 M401，安全回退默认模型
+		await driver.setModel("agy/gemini-flash-medium");
+		expect(driver.getSelectedModelOrAlias()).toEqual({ model: "MODEL_PLACEHOLDER_M533" });
+	});
+
 	it("maxInlineImageBytes 为 10 MiB、中途断流报 onError、hook_event 转发 onHookEvent", async () => {
 		const mock = createMockClient();
 		const driver = new AgyNativeDriver("/tmp/agy-native-project", { client: mock.client });

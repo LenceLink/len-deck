@@ -86,6 +86,10 @@ export const AGY_DEFAULT_MODELS: AgyModelOption[] = [
 	{ id: "gemini-4-neon-low", name: "Gemini 4 Neon (Low)" },
 	{ id: "gemini-4-neon-medium", name: "Gemini 4 Neon (Medium)" },
 	{ id: "gemini-4-neon-high", name: "Gemini 4 Neon (High)" },
+	{ id: "gemini-4-neon-xhigh", name: "Gemini 4 Neon (XHigh)" },
+	{ id: "gemini-4-carbon-low", name: "Gemini 4 Carbon (Low)" },
+	{ id: "gemini-4-carbon-medium", name: "Gemini 4 Carbon (Medium)" },
+	{ id: "gemini-4-carbon-high", name: "Gemini 4 Carbon (High)" },
 	{ id: "gemini-helium-low", name: "Gemini Helium (Low)" },
 	{ id: "gemini-helium-medium", name: "Gemini Helium (Medium)" },
 	{ id: "gemini-helium-high", name: "Gemini Helium (High)" },
@@ -97,6 +101,8 @@ export const AGY_DEFAULT_MODELS: AgyModelOption[] = [
 	{ id: "gemini-4-argon-low", name: "Gemini 4 Argon (Low)" },
 	{ id: "gemini-4-argon-medium", name: "Gemini 4 Argon (Medium)" },
 	{ id: "gemini-4-argon-high", name: "Gemini 4 Argon (High)" },
+	{ id: "gemini-pro-orchestrator-neon", name: "Orchestrator (Neon)" },
+	{ id: "gemini-pro-orchestrator", name: "Orchestrator (Carbon)" },
 	{ id: "gemini-pro-orchestrator-g1-pro", name: "Orchestrator (Argon)" },
 	{ id: "gemini-3.8-flash-low", name: "Gemini 3.8 Flash (Low)" },
 	{ id: "gemini-3.8-flash-medium", name: "Gemini 3.8 Flash (Medium)" },
@@ -163,12 +169,12 @@ export interface AgySlashCommandContext {
 }
 
 /**
- * 去掉 agy / agy-acp 的引擎命名空间前缀。模型 id 本身可以含 `/`（网关目录的
+ * 去掉 agy / agy-q / agy-acp / agy-quick 的引擎命名空间前缀。模型 id 本身可以含 `/`（网关目录的
  * `provider/model:level`），所以不能按第一个 `/` 硬切。
  */
 export function stripAgyEnginePrefix(model: string | null | undefined): string {
 	const raw = typeof model === "string" ? model : "";
-	for (const prefix of ["agy-acp/", "agy/"]) {
+	for (const prefix of ["agy-quick/", "agy-acp/", "agy-q/", "agy/"]) {
 		if (raw.startsWith(prefix) && raw.length > prefix.length) return raw.slice(prefix.length);
 	}
 	return raw;

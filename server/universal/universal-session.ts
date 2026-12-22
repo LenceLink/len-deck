@@ -110,7 +110,7 @@ import {
 	type UniversalSessionListHost,
 } from "./universal-session-list.js";
 import { computeConversationCostBreakdown, subscribeModelPricingChanges } from "../domains/model-pricing.js";
-import type { UniversalModelInfo } from "./universal-model-stats.js";
+import { formatMessageModelForEngine, type UniversalModelInfo } from "./universal-model-stats.js";
 import { syncBillionContextProxyState } from "../domains/billion-context-proxy.js";
 import type { UniversalSessionStore } from "./session-store.js";
 import type { UniversalConversation } from "./universal-types.js";
@@ -2430,7 +2430,7 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 			role: "assistant",
 			content: [],
 			timestamp: now,
-			model: turn.model,
+			model: formatMessageModelForEngine(turn.model, this.engine),
 		};
 		turn.streamingMessage = nextStreamMsg;
 		turn.streamingThinking = "";

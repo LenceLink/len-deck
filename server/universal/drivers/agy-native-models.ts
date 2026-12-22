@@ -43,6 +43,78 @@ export function resolveModelOrAliasId(modelOrAlias: AgyModelOrAlias | undefined)
 	return "";
 }
 
+/**
+ * 将同族模型 ID 的点号版本号统一转为横杠（如 `claude-sonnet-5.5-low` → `claude-sonnet-5-5-low`、
+ * `gemini-3.8-flash-medium` → `gemini-3-8-flash-medium`）；含 `/` 的网关模型原样返回。
+ */
+export function normalizeAgyModelVersionPunctuation(modelId: string): string {
+	const trimmed = (modelId ?? "").trim().toLowerCase();
+	if (!trimmed || trimmed.includes("/")) return trimmed;
+	return trimmed.replace(/(\d)\.(\d)/g, "$1-$2");
+}
+
+/**
+ * 计算原生 Antigravity 模型的跨协议规范别名键（单源，供 agy-native 与 universal-model-stats 共用），
+ * 双向兼容 Antigravity CLI（agy-acp）与共享 language server（agy-native）之间的已知命名差异：
+ * - 点号/横杠版本号互转（`claude-sonnet-5.5-low` ↔ `claude-sonnet-5-5-low`、`gemini-3.8-flash-medium` ↔ `gemini-3-8-flash-medium`）
+ * - Gemini 主版本号段（`gemini-4-neon-*` ↔ `gemini-neon-*`、`gemini-4-carbon-*` ↔ `gemini-carbon-*`、
+ *   `gemini-4-hydrogen-*` ↔ `gemini-hydrogen-*`、`gemini-4-argon-*` ↔ `gemini-argon-*`、`gemini-4-helium-*` ↔ `gemini-helium-*`）
+ * - Orchestrator 前缀（`gemini-pro-orchestrator-neon` ↔ `orchestrator-neon`、`gemini-pro-orchestrator` ↔ `orchestrator-carbon`）
+ * 仅对原生扁平 ID 生效（含 `/` 的网关模型或空串返回 null）。
+ */
+export function canonicalAgyModelAliasKey(modelId: string): string | null {
+	const normalized = normalizeAgyModelVersionPunctuation(modelId);
+	if (!normalized || normalized.includes("/")) return null;
+	if (normalized === "gemini-pro-orchestrator") return "orchestrator-carbon";
+	if (normalized.startsWith("gemini-pro-orchestrator-")) {
+		const suffix = normalized.slice("gemini-pro-".length);
+		return suffix || null;
+	}
+	const geminiVer = /^gemini-\d+(?:-\d+)?-([a-z][a-z0-9-]*)$/.exec(normalized);
+	if (geminiVer) {
+		return `gemini-${geminiVer[1]}`;
+	}
+	return normalized;
+}
+
+/**
+ * 在在线模型解析表中按单源顺序查找模型别名：
+ * 1) 精确命中 `bare` / `raw`（及其小写形式）；
+ * 2) 点号版本号归一（如 `claude-sonnet-5.5-low` → `claude-sonnet-5-5-low`）；
+ * 3) 跨协议规范别名键（兼容 `gemini-4-<codename>-*` ↔ `gemini-<codename>-*`、`gemini-pro-orchestrator*` ↔ `orchestrator-*` 等）。
+ * 绝不模糊猜测跨代号或跨档位模型。
+ */
+export function lookupAgyModelAlias(
+	modelAliasMap: ReadonlyMap<string, AgyModelOrAlias>,
+	raw: string,
+	bare: string,
+): AgyModelOrAlias | undefined {
+	const bareTrim = (bare ?? "").trim();
+	const rawTrim = (raw ?? "").trim();
+	const direct =
+		(bareTrim ? modelAliasMap.get(bareTrim) : undefined) ?? (rawTrim ? modelAliasMap.get(rawTrim) : undefined);
+	if (direct) return direct;
+
+	const bareLower = bareTrim.toLowerCase();
+	const rawLower = rawTrim.toLowerCase();
+	const lowerDirect =
+		(bareLower && bareLower !== bareTrim ? modelAliasMap.get(bareLower) : undefined) ??
+		(rawLower && rawLower !== rawTrim ? modelAliasMap.get(rawLower) : undefined);
+	if (lowerDirect) return lowerDirect;
+
+	const dashBare = normalizeAgyModelVersionPunctuation(bareTrim);
+	if (dashBare && dashBare !== bareLower) {
+		const dashHit = modelAliasMap.get(dashBare);
+		if (dashHit) return dashHit;
+	}
+
+	const canonicalKey = canonicalAgyModelAliasKey(bareTrim);
+	if (canonicalKey && canonicalKey !== bareLower && canonicalKey !== dashBare) {
+		return modelAliasMap.get(canonicalKey);
+	}
+	return undefined;
+}
+
 /** 思考档位变体匹配所需的驱动上下文（模型配置快照与展示 ID 解析器） */
 export interface AgyThinkingVariantContext {
 	cachedModelConfigs: ReadonlyArray<{ label: string; modelOrAlias: AgyModelOrAlias }>;

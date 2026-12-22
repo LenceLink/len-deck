@@ -1,4 +1,5 @@
 import { readModelsJson } from "../model-resolver.js";
+import { canonicalAgyModelAliasKey, normalizeAgyModelVersionPunctuation } from "./drivers/agy-native-models.js";
 import type { UniversalConversation } from "./universal-types.js";
 
 /**
@@ -66,6 +67,43 @@ export function normalizeModelForDriver(
 	if (modelsMap.has(canonical)) return canonical;
 	if (modelsMap.has(targetModel)) return targetModel;
 	if (modelsMap.has(bareId)) return canonical;
+	// 双向兼容 CLI（agy-acp）与 language server（agy-native）间的命名差异（版本号增删、点/横杠、orchestrator 前缀）；
+	// 仅在当前 driverId 的在线模型表中唯一命中时才归一化，多版本共存绝不猜测。
+	const dashBare = normalizeAgyModelVersionPunctuation(bareId);
+	if (dashBare && dashBare !== bareId) {
+		const dashCanonical = `${driverId}/${dashBare}`;
+		if (modelsMap.has(dashCanonical) || modelsMap.has(dashBare)) {
+			return dashCanonical;
+		}
+	}
+	const targetAliasKey = canonicalAgyModelAliasKey(bareId);
+	if (targetAliasKey) {
+		let uniqueMatchedCanonical: string | null = null;
+		let ambiguous = false;
+		const driverPrefix = `${driverId}/`;
+		for (const [key, info] of modelsMap.entries()) {
+			let entryBare = "";
+			if (key.startsWith(driverPrefix)) {
+				entryBare = info?.id || key.slice(driverPrefix.length);
+			} else if (!key.includes("/") && (!info?.provider || info.provider === driverId)) {
+				entryBare = info?.id || key;
+			} else {
+				continue;
+			}
+			if (canonicalAgyModelAliasKey(entryBare) === targetAliasKey) {
+				const candidate = `${driverId}/${entryBare}`;
+				if (uniqueMatchedCanonical === null) {
+					uniqueMatchedCanonical = candidate;
+				} else if (uniqueMatchedCanonical !== candidate) {
+					ambiguous = true;
+					break;
+				}
+			}
+		}
+		if (uniqueMatchedCanonical && !ambiguous) {
+			return uniqueMatchedCanonical;
+		}
+	}
 	// listModels 尚未完成时，同族前缀统一归一化到当前 driver.id，避免跨 agy/agy-acp 切回后 UI 匹配不到模型项
 	return prefix ? canonical : bareId;
 }

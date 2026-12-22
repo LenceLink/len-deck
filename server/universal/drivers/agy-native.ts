@@ -72,8 +72,10 @@ import {
 import {
 	AGY_NATIVE_THINKING_LEVELS,
 	buildCascadeConfig as buildNativeCascadeConfig,
+	canonicalAgyModelAliasKey,
 	extractAgyUsageData,
 	formatQuotaFallbackText,
+	lookupAgyModelAlias,
 	readRecord,
 	resolveExplicitThinkingVariant as matchExplicitThinkingVariant,
 	resolveModelOrAliasId,
@@ -1886,8 +1888,10 @@ export class AgyNativeDriver extends BaseAgentDriver {
 		const findCaps = (): { rawId: string; cap?: AgyModelCapabilityInfo } => {
 			let rawId = resolveModelOrAliasId(this.selectedModelOrAlias ?? undefined);
 			if (!rawId) {
-				const bare = stripAgyEnginePrefix((this.currentModelId ?? "").trim());
-				const mapped = bare && bare !== DEFAULT_MODEL_ID ? this.modelAliasMap.get(bare) : undefined;
+				const raw = (this.currentModelId ?? "").trim();
+				const bare = stripAgyEnginePrefix(raw);
+				const mapped =
+					bare && bare !== DEFAULT_MODEL_ID ? lookupAgyModelAlias(this.modelAliasMap, raw, bare) : undefined;
 				rawId = resolveModelOrAliasId(mapped ?? this.defaultModelOrAlias ?? undefined);
 			}
 			return { rawId, cap: rawId ? this.modelCapsByRawId.get(rawId) : undefined };
@@ -2541,8 +2545,9 @@ export class AgyNativeDriver extends BaseAgentDriver {
 			const usage = this.lastContextUsageBySession.get(sid);
 			if (usage && typeof usage.contextWindow === "number" && usage.contextWindow > 0) return usage.contextWindow;
 		}
-		const bare = stripAgyEnginePrefix((this.currentModelId ?? "").trim());
-		const mapped = bare && bare !== DEFAULT_MODEL_ID ? this.modelAliasMap.get(bare) : undefined;
+		const raw = (this.currentModelId ?? "").trim();
+		const bare = stripAgyEnginePrefix(raw);
+		const mapped = bare && bare !== DEFAULT_MODEL_ID ? lookupAgyModelAlias(this.modelAliasMap, raw, bare) : undefined;
 		const rawId = resolveModelOrAliasId(this.selectedModelOrAlias ?? mapped ?? this.defaultModelOrAlias ?? undefined);
 		if (rawId) {
 			const cap = this.modelCapsByRawId.get(rawId);
@@ -2580,7 +2585,7 @@ export class AgyNativeDriver extends BaseAgentDriver {
 					// 模型配置不可用时降级处理
 				}
 			}
-			const mapped = this.modelAliasMap.get(asked) ?? this.modelAliasMap.get(askedRaw);
+			const mapped = lookupAgyModelAlias(this.modelAliasMap, askedRaw, asked);
 			if (mapped) {
 				modelForRequest = resolveModelOrAliasId(mapped) || undefined;
 			} else if (isAgyModelEnumId(asked) || asked.includes("/") || this.modelAliasMap.size === 0) {
@@ -2697,6 +2702,8 @@ export class AgyNativeDriver extends BaseAgentDriver {
 			this.modelAliasMap.set(DEFAULT_MODEL_ID, { ...this.defaultModelOrAlias });
 		}
 		const usedDisplaySlugs = new Set<string>();
+		// 仅当规范别名键在本次在线配置中唯一对应 1 个模型时才写入解析表，防止多版本并存时产生歧义覆盖
+		const canonicalAliasCandidates = new Map<string, AgyModelOrAlias | null>();
 		for (const cfg of configs) {
 			const modelOrAlias = cfg?.modelOrAlias;
 			const rawId = resolveModelOrAliasId(modelOrAlias);
@@ -2705,6 +2712,15 @@ export class AgyNativeDriver extends BaseAgentDriver {
 			const label = typeof cfg.label === "string" ? cfg.label.trim() : "";
 			const slug = label ? slugifyAgyModelLabel(label) : "";
 			const dotSlug = label ? dotSlugifyAgyModelLabel(label) : "";
+			const canonicalKey = slug ? canonicalAgyModelAliasKey(slug) : null;
+			if (canonicalKey && canonicalKey !== slug) {
+				const prev = canonicalAliasCandidates.get(canonicalKey);
+				if (prev === undefined) {
+					canonicalAliasCandidates.set(canonicalKey, entry);
+				} else if (prev !== null && resolveModelOrAliasId(prev) !== rawId) {
+					canonicalAliasCandidates.set(canonicalKey, null);
+				}
+			}
 
 			// 缓存模型能力元信息（缺失字段保持 undefined，不伪造）
 			this.modelCapsByRawId.set(rawId, {
@@ -2735,6 +2751,14 @@ export class AgyNativeDriver extends BaseAgentDriver {
 				dotSlug ? `${this.id}/${dotSlug}` : "",
 			];
 			for (const key of keys) {
+				if (key && !this.modelAliasMap.has(key)) {
+					this.modelAliasMap.set(key, entry);
+				}
+			}
+		}
+		for (const [aliasKey, entry] of canonicalAliasCandidates) {
+			if (!entry) continue;
+			for (const key of [aliasKey, namespacedAgyModelId(this.id, aliasKey), `${this.id}/${aliasKey}`]) {
 				if (key && !this.modelAliasMap.has(key)) {
 					this.modelAliasMap.set(key, entry);
 				}
@@ -2791,11 +2815,11 @@ export class AgyNativeDriver extends BaseAgentDriver {
 			return;
 		}
 
-		let mapped = this.modelAliasMap.get(bare) ?? this.modelAliasMap.get(raw);
+		let mapped = lookupAgyModelAlias(this.modelAliasMap, raw, bare);
 		if (!mapped && this.modelAliasMap.size === 0) {
 			// 解析表尚未预热：尝试拉取一次在线模型配置再回查
 			await this.listModels(false).catch(() => {});
-			mapped = this.modelAliasMap.get(bare) ?? this.modelAliasMap.get(raw);
+			mapped = lookupAgyModelAlias(this.modelAliasMap, raw, bare);
 		}
 		if (mapped) {
 			this.selectedModelOrAlias = { ...mapped };
@@ -2806,6 +2830,14 @@ export class AgyNativeDriver extends BaseAgentDriver {
 		if (isAgyModelEnumId(bare)) {
 			this.selectedModelOrAlias = { model: bare };
 			return;
+		}
+		if (this.modelAliasMap.size > 0) {
+			agyNativeLog.warn("model_alias_fallback", {
+				stage: "set_model",
+				requested: raw,
+				bare,
+				fallback: resolveModelOrAliasId(this.defaultModelOrAlias ?? undefined) || undefined,
+			});
 		}
 		this.selectedModelOrAlias = this.defaultModelOrAlias ? { ...this.defaultModelOrAlias } : null;
 	}
@@ -2834,10 +2866,18 @@ export class AgyNativeDriver extends BaseAgentDriver {
 		const raw = (this.currentModelId ?? "").trim();
 		const bare = stripAgyEnginePrefix(raw);
 		if (bare && bare !== DEFAULT_MODEL_ID) {
-			const mapped = this.modelAliasMap.get(bare) ?? this.modelAliasMap.get(raw);
+			const mapped = lookupAgyModelAlias(this.modelAliasMap, raw, bare);
 			if (mapped) {
 				this.selectedModelOrAlias = { ...mapped };
 				return { ...mapped };
+			}
+			if (this.modelAliasMap.size > 0) {
+				agyNativeLog.warn("model_alias_fallback", {
+					stage: "resolve_turn",
+					requested: raw,
+					bare,
+					fallback: resolveModelOrAliasId(this.defaultModelOrAlias ?? undefined) || undefined,
+				});
 			}
 		}
 		if (this.defaultModelOrAlias) {
