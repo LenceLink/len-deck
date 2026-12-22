@@ -3,7 +3,6 @@ import { Component, StrictMode, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import { LanguageProvider } from "./i18n";
-import "highlight.js/styles/github-dark.css";
 import "./styles.css";
 import { applyThemeAndWait, loadTheme } from "./theme";
 import { applyFavicon } from "./favicon-settings";

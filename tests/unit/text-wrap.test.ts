@@ -141,16 +141,36 @@ describe("长 token 断行口径（窄屏横向溢出体检）", () => {
 		},
 	);
 
-	it("消息表格由外层容器横向滚动，table 保持稳定宽度", () => {
-		const wrap = bodyOf(".msg-text .md-table-wrap");
-		expect(wrap, ".msg-text .md-table-wrap 缺滚动容器声明").not.toBe("");
-		expect(/overflow-x\s*:\s*auto/.test(wrap), ".msg-text .md-table-wrap 缺 overflow-x: auto").toBe(true);
+	it("Markdown 表格由 .md-table-wrap 单源承担横向滚动，table 保持稳定原生表格布局", () => {
+		const wrap = bodyOf(".md-table-wrap");
+		expect(wrap, ".md-table-wrap 缺滚动容器声明").not.toBe("");
+		expect(/overflow-x\s*:\s*auto/.test(wrap), ".md-table-wrap 缺 overflow-x: auto").toBe(true);
 
-		const table = bodyOf(".msg-text .md-table-wrap > table");
-		expect(table, ".msg-text .md-table-wrap > table 缺稳定布局声明").not.toBe("");
-		expect(/display\s*:\s*block/.test(table), "表格不能再使用 display:block，否则内部匿名表格会按内容收缩").toBe(false);
+		const table = bodyOf(".md-table-wrap > table");
+		expect(table, ".md-table-wrap > table 缺稳定布局声明").not.toBe("");
+		expect(/display\s*:\s*block/.test(table), "表格不能使用 display:block，否则内部匿名表格会按内容收缩").toBe(false);
 		expect(/width\s*:\s*100%/.test(table), "表格需占满容器宽度，避免流式过程中宽度增长").toBe(true);
 		expect(/min-width\s*:/.test(table), "表格缺窄屏最小宽度保护").toBe(true);
+	});
+
+	it("全仓 CSS 禁止对 table 元素自身声明 display:block 或 overflow-x:auto/scroll（防嵌套双层横向滚动卡死）", () => {
+		const forbidden: string[] = [];
+		for (const rule of RULES) {
+			const hasForbidden =
+				/\bdisplay\s*:\s*block\b/.test(rule.body) || /\boverflow(?:-x)?\s*:\s*(?:auto|scroll)\b/.test(rule.body);
+			if (!hasForbidden) continue;
+			const tableSelectors = rule.selector
+				.split(",")
+				.map((s) => s.trim())
+				.filter((s) => /(?:^|[\s>+~])table(?:\.[a-zA-Z0-9_-]+|\[[^\]]+\]|:[a-zA-Z0-9_-]+(?:\([^)]*\))?)*$/.test(s));
+			if (tableSelectors.length > 0) {
+				forbidden.push(`${tableSelectors.join(", ")} -> ${rule.body.trim().replace(/\s+/g, " ")}`);
+			}
+		}
+		expect(
+			forbidden,
+			"禁止给 table 元素自身设 display:block 或 overflow-x:auto/scroll，横向滚动只能落在外层 .md-table-wrap",
+		).toEqual([]);
 	});
 
 	it("行内 pre 文本（工具参数/工具输出/终端输出/裸 pre）自己横向滚动，不外溢", () => {

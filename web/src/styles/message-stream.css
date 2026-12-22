@@ -1386,16 +1386,7 @@ span.msg-editor-hint svg {
 	user-select: contain;
 }
 .msg-text .md-table-wrap {
-	max-width: 100%;
-	overflow-x: auto;
 	margin: 8px 0;
-}
-.msg-text .md-table-wrap > table {
-	border-collapse: collapse;
-	width: 100%;
-	/* 窄屏多列表格保底每列 100px，放不下时由外层容器横向滚动 */
-	min-width: calc(var(--md-table-cols, 1) * 100px);
-	margin: 0;
 }
 .msg-text th,
 .msg-text td {

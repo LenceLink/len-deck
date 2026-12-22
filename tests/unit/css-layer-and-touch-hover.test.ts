@@ -78,10 +78,10 @@ function findUnprotectedBarHoverBackgrounds(relFile: string, src: string): Unpro
 }
 
 describe("Stage D 4B-1：CSS @layer 归层收口与高频触屏 Hover 守卫", () => {
-	it("main.tsx 不再绕过 styles.css 直引 ./styles/*.css", () => {
+	it("main.tsx 仅允许导入 ./styles.css，禁止绕过 @layer 直引其他本地或第三方 CSS", () => {
 		const mainTsx = readFileSync(resolve(WEB_SRC, "main.tsx"), "utf8");
-		const directImports = mainTsx.match(/import\s+["']\.\/styles\/[^"']+\.css["']/g) ?? [];
-		expect(directImports).toEqual([]);
+		const cssImports = Array.from(mainTsx.matchAll(/import\s+["']([^"']+\.css)["']/g), (m) => m[1]);
+		expect(cssImports).toEqual(["./styles.css"]);
 	});
 
 	it("styles.css 声明 5 层阶梯，且所有域 CSS 均已显式归入 @layer（无未归层泄漏）", () => {
