@@ -87,7 +87,7 @@ const STYLES_CSS_LINE_BASELINE = 13624;
 /** 尚未拆完的存量超标后端核心文件行数基线（只降不升，每完成一个 4.x 子步同步下调） */
 const LEGACY_SERVER_LINE_BASELINE: Record<string, number> = {
 	"server/agent-service.ts": 17280,
-	"server/universal/universal-session.ts": 6800,
+	"server/universal/universal-session.ts": 4850,
 	"server/dsh/dsh-agent-service.ts": 5200,
 	"server/index.ts": 1180,
 	"server/agent-service-daemon.ts": 1487,
@@ -99,6 +99,58 @@ const LEGACY_SERVER_LINE_BASELINE: Record<string, number> = {
 const LEGACY_DOMAIN_LINE_BASELINE: Record<string, number> = {
 	"server/domains/turn-diff.ts": 643,
 };
+
+/** Stage B2 新抽出的 UniversalSession 协作者（显式白名单，统一受行数/反向依赖/AGY 边界约束） */
+const STAGE_B2_UNIVERSAL_FILES = [
+	"server/universal/universal-model-controller.ts",
+	"server/universal/universal-interaction.ts",
+	"server/universal/universal-conv-ops.ts",
+	"server/universal/universal-history-ops.ts",
+	"server/universal/universal-settings-ops.ts",
+	"server/universal/universal-scm-commit.ts",
+	"server/universal/universal-subagent-helpers.ts",
+	"server/universal/universal-subagents.ts",
+];
+
+/** 纯通用协作者：不得依赖任何 agy-* 模块，也不得出现 AGY 专属宿主字段 */
+const STAGE_B2_PURE_UNIVERSAL_FILES = [
+	"server/universal/universal-model-controller.ts",
+	"server/universal/universal-interaction.ts",
+	"server/universal/universal-subagent-helpers.ts",
+	"server/universal/universal-subagents.ts",
+];
+
+/** 全目录 server/universal/ AGY 依赖棘轮基线（只降不升；新增文件默认必须为 0） */
+const STAGE_B2_UNIVERSAL_AGY_BASELINE: Record<string, { agyImports: number; agyFields: number }> = {
+	"server/universal/agy-bg-tasks.ts": { agyImports: 2, agyFields: 0 },
+	"server/universal/agy-interaction.ts": { agyImports: 1, agyFields: 0 },
+	"server/universal/agy-session-adapter.ts": { agyImports: 6, agyFields: 11 },
+	"server/universal/agy-session-helpers.ts": { agyImports: 2, agyFields: 21 },
+	"server/universal/agy-session-hooks.ts": { agyImports: 2, agyFields: 1 },
+	"server/universal/agy-session-sync.ts": { agyImports: 1, agyFields: 0 },
+	"server/universal/agy-side-effects.ts": { agyImports: 3, agyFields: 0 },
+	"server/universal/agy-state-mapper.ts": { agyImports: 1, agyFields: 0 },
+	"server/universal/agy-wakeup-sync.ts": { agyImports: 3, agyFields: 5 },
+	"server/universal/driver-session-hooks.ts": { agyImports: 1, agyFields: 0 },
+	"server/universal/index.ts": { agyImports: 4, agyFields: 0 },
+	"server/universal/session-store.ts": { agyImports: 1, agyFields: 0 },
+	"server/universal/universal-history-ops.ts": { agyImports: 1, agyFields: 0 },
+	"server/universal/universal-prompt-runner.ts": { agyImports: 2, agyFields: 0 },
+	"server/universal/universal-prompt-sink.ts": { agyImports: 2, agyFields: 0 },
+	"server/universal/universal-prompt-types.ts": { agyImports: 1, agyFields: 0 },
+	"server/universal/universal-scm-commit.ts": { agyImports: 1, agyFields: 0 },
+	"server/universal/universal-session-list.ts": { agyImports: 1, agyFields: 0 },
+	"server/universal/universal-session.ts": { agyImports: 7, agyFields: 7 },
+	"server/universal/universal-settings-ops.ts": { agyImports: 1, agyFields: 0 },
+	"server/universal/universal-turn-post-effects.ts": { agyImports: 1, agyFields: 0 },
+};
+
+/** 除 universal-session.ts 外显式允许持有迁移额度的新协作者（其余新文件必须为 0） */
+const STAGE_B2_AGY_MIGRATION_ALLOWED = new Set([
+	"server/universal/universal-history-ops.ts",
+	"server/universal/universal-settings-ops.ts",
+	"server/universal/universal-scm-commit.ts",
+]);
 
 /** 禁止被契约层及已解耦外围模块反向引用的巨型/入口模块 */
 const FORBIDDEN_GOD_TARGETS = new Set([
@@ -613,6 +665,105 @@ describe("architecture boundaries", () => {
 			if (/\bnew\s+Proxy\s*\(/.test(src)) {
 				violations.push(`${rel} 禁止使用 new Proxy(...)，请改用显式委托类 ScopedAgentEventSink`);
 			}
+		}
+		expect(violations).toEqual([]);
+	});
+	it("Stage B2 守卫：8 个新抽出的 universal 协作者文件行数 <= 600", () => {
+		const violations: string[] = [];
+		for (const rel of STAGE_B2_UNIVERSAL_FILES) {
+			const fileAbs = join(root, rel);
+			expect(existsSync(fileAbs), `${rel} 必须存在`).toBe(true);
+			const lineCount = readFileSync(fileAbs, "utf8").split("\n").length;
+			if (lineCount > MAX_NEW_MODULE_LINES) {
+				violations.push(`${rel}: ${lineCount} 行 (上限 ${MAX_NEW_MODULE_LINES})`);
+			}
+		}
+		expect(violations).toEqual([]);
+	});
+
+	it("Stage B2 守卫：新协作者禁止反向 import universal-session.ts（含 type-only）", () => {
+		const violations: string[] = [];
+		for (const rel of STAGE_B2_UNIVERSAL_FILES) {
+			const fileAbs = join(root, rel);
+			for (const imp of extractImports(readFileSync(fileAbs, "utf8"))) {
+				const target = resolveRepoImport(fileAbs, imp.specifier);
+				if (target === "server/universal/universal-session.ts") {
+					violations.push(`${rel} 禁止反向 import ${target}`);
+				}
+			}
+		}
+		expect(violations).toEqual([]);
+	});
+
+	it("Stage B2 守卫：纯协作者零 agy-* 依赖且不含 AGY 专属字段", () => {
+		const violations: string[] = [];
+		const agyFieldRe = /\b(?:agyBgTasks|agyWatchers|agyOneShotTimers|agyRollbackSyncSuppressed|agyHost)\b/;
+		for (const rel of STAGE_B2_PURE_UNIVERSAL_FILES) {
+			const fileAbs = join(root, rel);
+			const src = readFileSync(fileAbs, "utf8");
+			for (const imp of extractImports(src)) {
+				const target = resolveRepoImport(fileAbs, imp.specifier) ?? imp.specifier;
+				if (/\/agy-[^/]+$/.test(target)) {
+					violations.push(`${rel} 禁止 import ${target}`);
+				}
+			}
+			const code = src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
+			const match = code.match(agyFieldRe);
+			if (match) {
+				violations.push(`${rel} 禁止出现 AGY 专属字段 ${match[0]}`);
+			}
+		}
+		expect(violations).toEqual([]);
+	});
+
+	it("Stage B2 守卫：server/universal/ 全目录 AGY 依赖棘轮只降不升（新文件默认 0）", () => {
+		const universalDir = join(serverDir, "universal");
+		const agyFieldRe = /\b(?:agyBgTasks|agyWatchers|agyOneShotTimers|agyRollbackSyncSuppressed)\b/g;
+		const files = walkSourceFiles(universalDir, [".ts"]).filter((fileAbs) => dirname(fileAbs) === universalDir);
+		expect(files.length).toBeGreaterThan(0);
+		const violations: string[] = [];
+		let totalImports = 0;
+		let totalFields = 0;
+		for (const fileAbs of files) {
+			const rel = relative(root, fileAbs).replace(/\\/g, "/");
+			const src = readFileSync(fileAbs, "utf8");
+			let agyImports = 0;
+			for (const imp of extractImports(src)) {
+				const target = resolveRepoImport(fileAbs, imp.specifier);
+				if (target && /\/agy-[^/]+$/.test(target)) agyImports++;
+			}
+			const cleaned = src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
+			const agyFields = (cleaned.match(agyFieldRe) ?? []).length;
+			totalImports += agyImports;
+			totalFields += agyFields;
+			const baseline = STAGE_B2_UNIVERSAL_AGY_BASELINE[rel];
+			if (!baseline) {
+				if (agyImports > 0 || agyFields > 0) {
+					violations.push(`${rel} 未登记基线但出现 AGY 依赖 (import=${agyImports}, field=${agyFields})`);
+				}
+				continue;
+			}
+			if (agyImports > baseline.agyImports || agyFields > baseline.agyFields) {
+				violations.push(
+					`${rel} AGY 依赖回涨 (import ${agyImports}>${baseline.agyImports} 或 field ${agyFields}>${baseline.agyFields})`,
+				);
+			}
+			if (STAGE_B2_UNIVERSAL_FILES.includes(rel)) {
+				if (!STAGE_B2_AGY_MIGRATION_ALLOWED.has(rel) && (agyImports > 0 || agyFields > 0)) {
+					violations.push(`${rel} 非迁移白名单新协作者必须保持零 AGY 依赖`);
+				}
+			}
+		}
+		const baselineTotalImports = Object.values(STAGE_B2_UNIVERSAL_AGY_BASELINE).reduce(
+			(sum, v) => sum + v.agyImports,
+			0,
+		);
+		const baselineTotalFields = Object.values(STAGE_B2_UNIVERSAL_AGY_BASELINE).reduce((sum, v) => sum + v.agyFields, 0);
+		if (totalImports > baselineTotalImports) {
+			violations.push(`AGY import 总量回涨 (${totalImports} > ${baselineTotalImports})`);
+		}
+		if (totalFields > baselineTotalFields) {
+			violations.push(`AGY 字段总量回涨 (${totalFields} > ${baselineTotalFields})`);
 		}
 		expect(violations).toEqual([]);
 	});

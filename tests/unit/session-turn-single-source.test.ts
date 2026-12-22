@@ -109,6 +109,26 @@ describe("session-turns 是唯一喂轮出口（#958）", () => {
 			"DSH 喂轮必须走 server/dsh/dsh-delivery-host.ts 的 sendRuntimePrompt",
 		).toBe(0);
 	});
+
+	it("Stage B2：新抽出的 server/universal/universal-*.ts 协作者禁止直连 sendPrompt / steerTurn", () => {
+		const files = [
+			"universal-model-controller.ts",
+			"universal-interaction.ts",
+			"universal-conv-ops.ts",
+			"universal-history-ops.ts",
+			"universal-settings-ops.ts",
+			"universal-scm-commit.ts",
+			"universal-subagent-helpers.ts",
+			"universal-subagents.ts",
+		];
+		const offenders: string[] = [];
+		for (const file of files) {
+			const source = readFileSync(join(SERVER, "universal", file), "utf8");
+			const hits = source.match(/\.(?:sendPrompt|steerTurn)\(/g) ?? [];
+			if (hits.length > 0) offenders.push(`${file} (${hits.length})`);
+		}
+		expect(offenders, `Universal 协作者喂轮必须走 delivery-host：\n${offenders.join("\n")}`).toEqual([]);
+	});
 });
 
 describe("退役会话不再接受一轮输入", () => {

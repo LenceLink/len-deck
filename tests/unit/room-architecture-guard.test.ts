@@ -201,6 +201,25 @@ describe("room 架构守卫（阶段 2）", () => {
 		expect(source).toContain("private setActiveConvId(id: string): void");
 	});
 
+	it("P1-2：Stage B2 新抽出的 universal-*.ts 禁止直接写 activeConvId", () => {
+		const files = [
+			"universal-model-controller.ts",
+			"universal-interaction.ts",
+			"universal-conv-ops.ts",
+			"universal-history-ops.ts",
+			"universal-settings-ops.ts",
+			"universal-scm-commit.ts",
+			"universal-subagent-helpers.ts",
+			"universal-subagents.ts",
+		];
+		const offenders: string[] = [];
+		for (const file of files) {
+			const source = stripComments(readFileSync(join(ROOT, "server/universal", file), "utf8"));
+			if (/\bactiveConvId\s*=(?!=)/.test(source)) offenders.push(file);
+		}
+		expect(offenders).toEqual([]);
+	});
+
 	it("P2-5：multi-engine 的 open_shared_conversation 不再写死 pi", () => {
 		const source = readFileSync(join(ROOT, "server/multi-engine.ts"), "utf8");
 		expect(source).not.toContain('const targetEngine: EngineId = "pi"');
