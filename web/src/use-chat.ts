@@ -724,7 +724,7 @@ export function useChat() {
 			homeDir: chat.state?.homeDir ?? "",
 			desktopDir: chat.state?.desktopDir ?? "",
 			chatUploadMaxMb: chat.settings?.chatUploadMaxMb ?? 20,
-			workspaceUploadMaxMb: chat.settings?.workspaceUploadMaxMb ?? 100,
+			workspaceUploadMaxMb: chat.settings?.workspaceUploadMaxMb ?? 2048,
 			folderUploadMaxMb: chat.settings?.folderUploadMaxMb ?? 32,
 			hiddenEngines: chat.settings?.hiddenEngines ?? defaultHiddenEngines(),
 			...(chat.state?.engineCapabilities ? { engineCapabilities: chat.state.engineCapabilities } : {}),

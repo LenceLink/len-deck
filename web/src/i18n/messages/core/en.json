@@ -2034,6 +2034,7 @@
 	"workspaceUploadMaxMb": "Workspace upload size limit (MB)",
 	"folderUploadMaxMb": "Folder upload per-file size limit (MB)",
 	"uploadMaxMbHint": "Maximum size per file, an integer from 1 to 100 MB.",
+	"workspaceUploadMaxMbHint": "Maximum size per file, an integer from 1 to 2048 MB (2 GB).",
 	"thinkingWrap": "Show full thinking",
 	"thinkingWrapDesc": "On: thinking always expands fully and wraps (live reasoning visible while streaming); Off: collapses to a one-line summary with the latest text shown live while streaming",
 	"toolsWrap": "Show full tools",

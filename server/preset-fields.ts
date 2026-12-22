@@ -307,8 +307,8 @@ export const PRESET_FIELD_META = {
 	workspaceUploadMaxMb: {
 		labelZh: "文件面板上传大小上限",
 		labelEn: "File panel upload size limit",
-		hintZh: "单个文件大小，单位 MB（1–100）",
-		hintEn: "Per-file limit in MB (1–100)",
+		hintZh: "单个文件大小，单位 MB（1–2048）",
+		hintEn: "Per-file limit in MB (1–2048)",
 	},
 	folderUploadMaxMb: {
 		labelZh: "文件夹上传大小上限",

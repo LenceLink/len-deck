@@ -20,7 +20,7 @@ afterEach(() => {
 	for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-const defaults = { chatUploadMaxMb: 20, workspaceUploadMaxMb: 100, folderUploadMaxMb: 32 };
+const defaults = { chatUploadMaxMb: 20, workspaceUploadMaxMb: 2048, folderUploadMaxMb: 32 };
 
 describe("upload limit normalization", () => {
 	it.each([
@@ -47,8 +47,8 @@ describe("upload limit normalization", () => {
 		expect(uploadLimitBytes({}, kind)).toBe(defaults[`${kind}UploadMaxMb`] * 1024 * 1024);
 	});
 	it.each([
-		[{ chatUploadMaxMb: 7.9, workspaceUploadMaxMb: 48, folderUploadMaxMb: 99 }, [7, 48, 99]],
-		[{ chatUploadMaxMb: -1, workspaceUploadMaxMb: 101, folderUploadMaxMb: NaN }, [1, 100, 32]],
+		[{ chatUploadMaxMb: 7.9, workspaceUploadMaxMb: 512, folderUploadMaxMb: 99 }, [7, 512, 99]],
+		[{ chatUploadMaxMb: -1, workspaceUploadMaxMb: 2049, folderUploadMaxMb: NaN }, [1, 2048, 32]],
 	])("applies each category's own normalized cap", (settings, expected) => {
 		for (const [index, kind] of (["chat", "workspace", "folder"] as const).entries()) {
 			expect(uploadLimitBytes(settings, kind)).toBe(expected[index] * 1024 * 1024);

@@ -55,7 +55,7 @@ export const DEFAULT_APP_GLOBALS: AppGlobals = {
 	homeDir: "",
 	desktopDir: "",
 	chatUploadMaxMb: 20,
-	workspaceUploadMaxMb: 100,
+	workspaceUploadMaxMb: 2048,
 	folderUploadMaxMb: 32,
 	engineCapabilities: DEFAULT_ENGINE_CAPABILITIES,
 	hiddenEngines: defaultHiddenEngines(),

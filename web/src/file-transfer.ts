@@ -130,3 +130,59 @@ export async function uploadFolder(
 		});
 	}
 }
+
+export interface WorkspaceFileUploadOptions {
+	signal?: AbortSignal;
+	onProgress?: (state: { percent: number; phase: "uploading" | "waiting" }) => void;
+}
+
+/**
+ * 通过 HTTP 流式接口上传单个文件到工作区（scope=workspace），避免 base64 与 WS 单帧内存开销。
+ */
+export async function uploadWorkspaceFile(
+	dir: string,
+	file: File,
+	options: WorkspaceFileUploadOptions = {},
+): Promise<{ ok: true } | { ok: false; error: string }> {
+	const endpoint = url("upload", { scope: "workspace", dir, name: file.name, kind: "file" });
+	return new Promise((resolve) => {
+		const xhr = new XMLHttpRequest();
+		const onAbort = () => xhr.abort();
+		let settled = false;
+		const finish = (result: { ok: true } | { ok: false; error: string }) => {
+			if (settled) return;
+			settled = true;
+			options.signal?.removeEventListener("abort", onAbort);
+			resolve(result);
+		};
+		if (options.signal?.aborted) {
+			finish({ ok: false, error: "Upload aborted" });
+			return;
+		}
+		options.signal?.addEventListener("abort", onAbort, { once: true });
+		xhr.open("POST", endpoint.href);
+		xhr.setRequestHeader("Content-Type", "application/octet-stream");
+		xhr.setRequestHeader("X-File-Operation", "1");
+		xhr.upload.onprogress = (event) => {
+			if (event.lengthComputable && event.total > 0) {
+				const percent = Math.min(100, Math.floor((event.loaded / event.total) * 100));
+				options.onProgress?.({ percent, phase: event.loaded >= event.total ? "waiting" : "uploading" });
+			}
+		};
+		xhr.upload.onload = () => {
+			options.onProgress?.({ percent: 100, phase: "waiting" });
+		};
+		xhr.onload = () => {
+			if (xhr.status >= 200 && xhr.status < 300) {
+				finish({ ok: true });
+				return;
+			}
+			finish({ ok: false, error: xhr.responseText || `HTTP ${xhr.status}` });
+		};
+		xhr.onerror = () => finish({ ok: false, error: "Network error" });
+		xhr.onabort = () => finish({ ok: false, error: "Upload aborted" });
+		xhr.ontimeout = () => finish({ ok: false, error: "Upload timed out" });
+		options.onProgress?.({ percent: 0, phase: file.size === 0 ? "waiting" : "uploading" });
+		xhr.send(file);
+	});
+}

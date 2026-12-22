@@ -390,7 +390,7 @@ export class DshClientSession implements DispatchSession {
 			getCwd: () => this.cwd,
 			getActiveCwd: () => this.cwd,
 			getUploadMaxBytes: () =>
-				(this.stateStore.getSettingsSnapshot(this.clientId).workspaceUploadMaxMb ?? 100) * 1024 * 1024,
+				(this.stateStore.getSettingsSnapshot(this.clientId).workspaceUploadMaxMb ?? 2048) * 1024 * 1024,
 		});
 		this.modelAdmin = new ModelAdminService({
 			agentDir: this.agentDir,

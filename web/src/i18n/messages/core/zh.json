@@ -2034,6 +2034,7 @@
 	"workspaceUploadMaxMb": "工作区上传大小上限（MB）",
 	"folderUploadMaxMb": "文件夹上传单文件大小上限（MB）",
 	"uploadMaxMbHint": "每个文件的大小上限，整数 1–100 MB。",
+	"workspaceUploadMaxMbHint": "每个文件的大小上限，整数 1–2048 MB（2 GB）。",
 	"thinkingWrap": "完整显示思考",
 	"thinkingWrapDesc": "开启：思考内容始终完整展开并自动换行（流式推理过程也实时可见）；关闭：折叠成一行摘要，流式中一行实时显示最新文本",
 	"toolsWrap": "完整显示工具",

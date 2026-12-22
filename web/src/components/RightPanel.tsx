@@ -6,7 +6,7 @@ import { useT } from "../i18n";
 import { useAppField } from "../app-globals";
 import { downloadFile, DOWNLOAD_FILE_NOT_FOUND } from "../download";
 import type { FileTransferRequest } from "./FileTransferDialog";
-import { isExtractableArchive } from "../file-transfer";
+import { isExtractableArchive, uploadWorkspaceFile } from "../file-transfer";
 import { applySashDrag, parseWeights } from "../panel-sash";
 import { visibleTreeEntries } from "../file-tree-hidden";
 import type { UiSlotEntry } from "../ui-slots";
@@ -316,30 +316,14 @@ export const RightPanel = memo(function RightPanel({
 				: rows,
 		);
 	}, [connectionStatus]);
-	const uploadReaders = useRef(new Map<string, FileReader>());
+	const uploadControllers = useRef(new Map<string, AbortController>());
 	useEffect(() => {
-		const onResult = (event: Event) => {
-			const result = (event as CustomEvent<unknown>).detail;
-			if (!result || typeof result !== "object") return;
-			const { uploadId, ok, error } = result as Record<string, unknown>;
-			if (typeof uploadId !== "string" || typeof ok !== "boolean") return;
-			setFileUploads((rows) =>
-				rows.map((row) =>
-					row.id === uploadId && (row.phase === "waiting" || row.phase === "unknown")
-						? { ...row, phase: ok ? "success" : "error", error: typeof error === "string" ? error : undefined }
-						: row,
-				),
-			);
-		};
-		window.addEventListener("pi:file-upload-result", onResult);
-		const readers = uploadReaders.current;
+		const controllers = uploadControllers.current;
 		return () => {
-			window.removeEventListener("pi:file-upload-result", onResult);
-			for (const reader of readers.values()) {
-				reader.onload = reader.onprogress = reader.onerror = reader.onabort = null;
-				reader.abort();
+			for (const controller of controllers.values()) {
+				controller.abort();
 			}
-			readers.clear();
+			controllers.clear();
 		};
 	}, []);
 	const uploadFilesTo = useCallback(
@@ -350,40 +334,27 @@ export const RightPanel = memo(function RightPanel({
 					continue;
 				}
 				const id = randomUuid();
+				const controller = new AbortController();
+				uploadControllers.current.set(id, controller);
 				const update = (patch: Partial<FileUploadProgress>) =>
 					setFileUploads((rows) => rows.map((row) => (row.id === id ? { ...row, ...patch } : row)));
 				setFileUploads((rows) => [...rows, { id, name: f.name, dir, phase: "reading", percent: 0 }]);
-				const fr = new FileReader();
-				uploadReaders.current.set(id, fr);
-				const readFailed = () => {
-					uploadReaders.current.delete(id);
-					update({ phase: "error", error: t("fileUploadReadFailed", { name: f.name }) });
-				};
-				fr.onprogress = (event) => {
-					if (event.lengthComputable && event.total > 0) {
-						update({ percent: Math.min(100, Math.floor((event.loaded / event.total) * 100)) });
+				void uploadWorkspaceFile(dir, f, {
+					signal: controller.signal,
+					onProgress: ({ percent, phase }) => {
+						update({ phase: phase === "waiting" ? "waiting" : "reading", percent });
+					},
+				}).then((result) => {
+					uploadControllers.current.delete(id);
+					if (result.ok) {
+						update({ phase: "success", percent: 100 });
+						onNotice("info", `${t("fileUploadConfirmed")}: ${f.name}`);
+						panelSend({ type: "list_files", path: dir === "" ? undefined : dir });
+					} else {
+						update({ phase: "error", error: result.error });
+						onNotice("error", result.error);
 					}
-				};
-				fr.onerror = readFailed;
-				fr.onabort = readFailed;
-				fr.onload = () => {
-					uploadReaders.current.delete(id);
-					if (typeof fr.result !== "string" || !fr.result.includes(",")) {
-						readFailed();
-						return;
-					}
-					const b64 = fr.result.slice(fr.result.indexOf(",") + 1);
-					update({ phase: "waiting", percent: 100 });
-					try {
-						if (panelSend({ type: "upload_file", dirPath: dir, name: f.name, data: b64, uploadId: id })) return;
-					} catch {}
-					update({ phase: "error", error: t("fileUploadSendFailed", { name: f.name }) });
-				};
-				try {
-					fr.readAsDataURL(f);
-				} catch {
-					readFailed();
-				}
+				});
 			}
 		},
 		[panelSend, onNotice, t, WS_UPLOAD_MAX_BYTES],

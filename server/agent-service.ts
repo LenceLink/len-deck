@@ -888,7 +888,7 @@ export class ClientSession implements DispatchSession {
 		getCwd: () => this.cwd,
 		getActiveCwd: () => this.convs.get(this.activeId)?.cwd ?? this.cwd,
 		getLang: () => this.getLang(),
-		getUploadMaxBytes: () => (this.settingsSvc.current.workspaceUploadMaxMb ?? 100) * 1024 * 1024,
+		getUploadMaxBytes: () => (this.settingsSvc.current.workspaceUploadMaxMb ?? 2048) * 1024 * 1024,
 	});
 	private readonly jobs = new JobRegistry({
 		logDir: () => join(resolveDataDir(this.stateStore?.dataDir), "jobs"),

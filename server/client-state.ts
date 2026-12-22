@@ -13,7 +13,7 @@ import {
 	setAgyMagpieGatewayUrl,
 } from "./domains/agy-magpie-route.js";
 import { normalizeNativeCliInheritModel, isEngineId, type NativeCliInheritModel } from "./engine-catalog.js";
-import { normalizeUploadMaxMb } from "./payload-limits.js";
+import { normalizeUploadMaxMb, WORKSPACE_UPLOAD_DEFAULT_MB, WORKSPACE_UPLOAD_MAX_MB } from "./payload-limits.js";
 import * as fsPromises from "node:fs/promises";
 import { dirname, isAbsolute, resolve } from "node:path";
 import { readFileRetry, writeAtomic } from "./atomic-file.js";
@@ -721,7 +721,7 @@ export const DEFAULT_DARK_MINIMAL_SETTINGS: ClientSettings = Object.freeze({
 	skillsMaxFileBytes: 8192,
 	skillsFullTextMaxBytes: 32768,
 	chatUploadMaxMb: 20,
-	workspaceUploadMaxMb: 100,
+	workspaceUploadMaxMb: WORKSPACE_UPLOAD_DEFAULT_MB,
 	folderUploadMaxMb: 32,
 	visionBridgeEnabled: true,
 	visionBridgeModel: null,
@@ -1738,7 +1738,11 @@ export class ClientStateStore {
 			skillsMaxFileBytes: normalizeSkillsMaxFileBytes(stored?.skillsMaxFileBytes),
 			skillsFullTextMaxBytes: normalizeSkillsFullTextMaxBytes(stored?.skillsFullTextMaxBytes),
 			chatUploadMaxMb: normalizeUploadMaxMb(stored?.chatUploadMaxMb, 20),
-			workspaceUploadMaxMb: normalizeUploadMaxMb(stored?.workspaceUploadMaxMb, 100),
+			workspaceUploadMaxMb: normalizeUploadMaxMb(
+				stored?.workspaceUploadMaxMb,
+				WORKSPACE_UPLOAD_DEFAULT_MB,
+				WORKSPACE_UPLOAD_MAX_MB,
+			),
 			folderUploadMaxMb: normalizeUploadMaxMb(stored?.folderUploadMaxMb, 32),
 			visionBridgeEnabled: stored?.visionBridgeEnabled ?? (stored ? true : DEFAULT_CLIENT_SETTINGS.visionBridgeEnabled),
 			visionBridgeModel: stored?.visionBridgeModel ?? null,
@@ -1903,7 +1907,11 @@ export class ClientStateStore {
 				settings.skillsFullTextMaxBytes ?? cur.skillsFullTextMaxBytes ?? DEFAULT_SKILLS_FULL_TEXT_MAX_BYTES,
 			),
 			chatUploadMaxMb: normalizeUploadMaxMb(settings.chatUploadMaxMb ?? cur.chatUploadMaxMb, 20),
-			workspaceUploadMaxMb: normalizeUploadMaxMb(settings.workspaceUploadMaxMb ?? cur.workspaceUploadMaxMb, 100),
+			workspaceUploadMaxMb: normalizeUploadMaxMb(
+				settings.workspaceUploadMaxMb ?? cur.workspaceUploadMaxMb,
+				WORKSPACE_UPLOAD_DEFAULT_MB,
+				WORKSPACE_UPLOAD_MAX_MB,
+			),
 			folderUploadMaxMb: normalizeUploadMaxMb(settings.folderUploadMaxMb ?? cur.folderUploadMaxMb, 32),
 			visionBridgeEnabled: settings.visionBridgeEnabled ?? cur.visionBridgeEnabled ?? true,
 			visionBridgeModel:

@@ -1,6 +1,6 @@
 import { Dirent, existsSync, mkdirSync, readFileSync, statSync, watch } from "node:fs";
 import { saveFilePreservingMetadata } from "./file-save.js";
-import { isUploadDataTooLong, uploadLimitBytes } from "./payload-limits.js";
+import { MAX_UPLOAD_BYTES, isUploadDataTooLong, uploadLimitBytes } from "./payload-limits.js";
 import { writeUploadExclusiveSync, writeRemoteUploadExclusive } from "./uploads.js";
 import { homedir } from "node:os";
 import { parse, resolve, relative, sep, isAbsolute, posix } from "node:path";
@@ -1106,7 +1106,8 @@ export class FilesService {
 				}
 				uploadRel = rawRel.split(sep).join("/");
 			}
-			const maxBytes = this.host.getUploadMaxBytes?.() ?? uploadLimitBytes({}, "workspace");
+			// WS base64 通道会整块解码入内存，硬钳制到 MAX_UPLOAD_BYTES（100MB）；大文件走 HTTP 流式上传。
+			const maxBytes = Math.min(this.host.getUploadMaxBytes?.() ?? uploadLimitBytes({}, "workspace"), MAX_UPLOAD_BYTES);
 			if (isUploadDataTooLong(data.length, maxBytes)) {
 				emitErr(
 					`文件过大：${name}（上限 ${Math.round(maxBytes / 1024 / 1024)}MB）`,
@@ -2005,7 +2006,8 @@ export class FilesService {
 				emitErr(`文件名不合法：${name}`, `Invalid file name: ${name}`);
 				return;
 			}
-			const maxBytes = this.host.getUploadMaxBytes?.() ?? uploadLimitBytes({}, "workspace");
+			// WS base64 通道会整块解码入内存，硬钳制到 MAX_UPLOAD_BYTES（100MB）；大文件走 HTTP 流式上传。
+			const maxBytes = Math.min(this.host.getUploadMaxBytes?.() ?? uploadLimitBytes({}, "workspace"), MAX_UPLOAD_BYTES);
 			if (isUploadDataTooLong(data.length, maxBytes)) {
 				emitErr(`文件过大：${name}`, `File too large: ${name}`);
 				return;

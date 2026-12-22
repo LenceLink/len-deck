@@ -600,7 +600,7 @@ export class SettingsService {
 				defaultEngine: this.settings.defaultEngine,
 				openRecentSessionOnProjectSwitch: this.settings.openRecentSessionOnProjectSwitch ?? true,
 				chatUploadMaxMb: this.settings.chatUploadMaxMb ?? 20,
-				workspaceUploadMaxMb: this.settings.workspaceUploadMaxMb ?? 100,
+				workspaceUploadMaxMb: this.settings.workspaceUploadMaxMb ?? 2048,
 				folderUploadMaxMb: this.settings.folderUploadMaxMb ?? 32,
 				visionBridgeEnabled: this.settings.visionBridgeEnabled,
 				visionBridgeModel: this.settings.visionBridgeModel,

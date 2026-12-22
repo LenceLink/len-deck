@@ -317,6 +317,8 @@ const pkgRoot = getPkgRoot();
 	defaultCwd: CWD,
 	getMaxUploadBytes: (clientId) =>
 		(sharedStateStore.getSettingsSnapshot(clientId).folderUploadMaxMb ?? 32) * 1024 * 1024,
+	getWorkspaceMaxUploadBytes: (clientId) =>
+		uploadLimitBytes(sharedStateStore.getSettingsSnapshot(clientId), "workspace"),
 	getChatUploadMaxBytes: (clientId) => uploadLimitBytes(sharedStateStore.getSettingsSnapshot(clientId), "chat"),
 	isTerminalTabAllowed: () => isTabAllowed("terminal", TABS),
 	pkgRoot,

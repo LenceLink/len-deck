@@ -19,7 +19,7 @@ afterEach(() => {
 describe("app-globals", () => {
 	it("publishes each upload limit independently and preserves defaults", () => {
 		expect(getAppGlobals().chatUploadMaxMb).toBe(20);
-		expect(getAppGlobals().workspaceUploadMaxMb).toBe(100);
+		expect(getAppGlobals().workspaceUploadMaxMb).toBe(2048);
 		expect(getAppGlobals().folderUploadMaxMb).toBe(32);
 		let hits = 0;
 		const off = subscribeAppGlobals(() => hits++);

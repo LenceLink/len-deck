@@ -55,23 +55,23 @@ export function DisplayBehaviorSection({ settings, qaModels, setPartial }: Displ
 		<>
 			{(
 				[
-					["chatUploadMaxMb", 20],
-					["workspaceUploadMaxMb", 100],
-					["folderUploadMaxMb", 32],
+					["chatUploadMaxMb", 20, 100, "uploadMaxMbHint"],
+					["workspaceUploadMaxMb", 2048, 2048, "workspaceUploadMaxMbHint"],
+					["folderUploadMaxMb", 32, 100, "uploadMaxMbHint"],
 				] as const
-			).map(([key, fallback]) => (
-				<FieldRow key={key} label={t(key)} tip={t("uploadMaxMbHint")} htmlFor={key}>
+			).map(([key, fallback, maxMb, hintKey]) => (
+				<FieldRow key={key} label={t(key)} tip={t(hintKey)} htmlFor={key}>
 					<input
 						id={key}
 						className="set-input"
 						type="number"
 						min={1}
-						max={100}
+						max={maxMb}
 						step={1}
 						value={settings[key] ?? fallback}
 						onChange={(e) => {
 							const n = e.target.valueAsNumber;
-							if (Number.isInteger(n) && n >= 1 && n <= 100) setPartial({ [key]: n });
+							if (Number.isInteger(n) && n >= 1 && n <= maxMb) setPartial({ [key]: n });
 						}}
 					/>
 				</FieldRow>

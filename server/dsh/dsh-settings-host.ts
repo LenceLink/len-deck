@@ -332,7 +332,7 @@ export function pushSettingsHost(host: DshSettingsHost): void {
 		skillsMaxFileBytes: 8192,
 		skillsFullTextMaxBytes: 32768,
 		chatUploadMaxMb: host.stateStore.getSettingsSnapshot(host.clientId).chatUploadMaxMb ?? 20,
-		workspaceUploadMaxMb: host.stateStore.getSettingsSnapshot(host.clientId).workspaceUploadMaxMb ?? 100,
+		workspaceUploadMaxMb: host.stateStore.getSettingsSnapshot(host.clientId).workspaceUploadMaxMb ?? 2048,
 		folderUploadMaxMb: host.stateStore.getSettingsSnapshot(host.clientId).folderUploadMaxMb ?? 32,
 		visionBridgeEnabled: false,
 		visionBridgeModel: null,

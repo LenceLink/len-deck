@@ -13,6 +13,7 @@ import {
 	type ClientStateStore,
 } from "../client-state.js";
 import { normalizeBotDraftSettings } from "../bot-draft-settings.js";
+import { WORKSPACE_UPLOAD_DEFAULT_MB } from "../payload-limits.js";
 import { normalizeQuickAskSettings } from "../quick-ask-settings.js";
 import { listAllEnginesMcpServers } from "../domains/engine-mcp-config.js";
 import {
@@ -161,7 +162,7 @@ export function pushSettings(host: UniversalSettingsOpsHost): void {
 		skillsMaxFileBytes: 8192,
 		skillsFullTextMaxBytes: 32768,
 		chatUploadMaxMb: s?.chatUploadMaxMb ?? 20,
-		workspaceUploadMaxMb: s?.workspaceUploadMaxMb ?? 100,
+		workspaceUploadMaxMb: s?.workspaceUploadMaxMb ?? WORKSPACE_UPLOAD_DEFAULT_MB,
 		folderUploadMaxMb: s?.folderUploadMaxMb ?? 32,
 		visionBridgeEnabled: false,
 		visionBridgeModel: null,

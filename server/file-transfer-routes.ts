@@ -21,6 +21,7 @@ export function registerFileTransferRoutes(
 	getCwd: (clientId: string) => string | undefined,
 	temporaryRoot = tmpdir(),
 	getMaxUploadBytes: (clientId: string) => number = () => uploadLimitBytes({}, "folder"),
+	getWorkspaceMaxUploadBytes: (clientId: string) => number = () => uploadLimitBytes({}, "workspace"),
 ): void {
 	const busy = new Set<string>();
 	function root(req: Request): string {
@@ -204,10 +205,14 @@ export function registerFileTransferRoutes(
 		res.on("close", cancel);
 		try {
 			const cwd = root(req);
-			const maxBytes = getMaxUploadBytes(String(req.query.clientId));
+			const clientId = String(req.query.clientId);
+			const isWorkspaceScope = req.query.scope === "workspace";
+			const remote = isRemoteWorkspaceUri(cwd);
+			// 远程 SSH 分支目前在内存中聚合 chunks，限制在 maxInFlight（200 MiB）内避免 OOM。
+			const configuredMaxBytes = isWorkspaceScope ? getWorkspaceMaxUploadBytes(clientId) : getMaxUploadBytes(clientId);
+			const maxBytes = remote ? Math.min(configuredMaxBytes, maxInFlight) : configuredMaxBytes;
 			const name = safeEntryPath(typeof req.query.name === "string" ? req.query.name : "");
 			const directory = req.query.kind === "directory";
-			const remote = isRemoteWorkspaceUri(cwd);
 			const ssh = remote ? getGlobalRemoteSshService() : undefined;
 			if (remote && !ssh) throw new Error("Remote SSH service not available");
 			const dir = remote
@@ -224,13 +229,16 @@ export function registerFileTransferRoutes(
 				return;
 			}
 			const budget = length ?? (directory ? 0 : maxBytes);
-			if (uploads >= 4 || inFlight + budget > maxInFlight) {
+			// 仅远程内存缓冲、未知长度 chunked 流及默认文件夹上传计入 inFlight；
+			// 本地工作区已知长度流式直写磁盘（scope=workspace）不受 200 MiB 内存预算拦截。
+			const trackInFlight = remote || length === undefined || !isWorkspaceScope;
+			if (uploads >= 4 || (trackInFlight && inFlight + budget > maxInFlight)) {
 				res.status(429).send("Upload capacity exhausted; retry later");
 				return;
 			}
 			uploads++;
-			inFlight += budget;
-			reserved = budget;
+			if (trackInFlight) inFlight += budget;
+			reserved = trackInFlight ? budget : 0;
 			if (!remote && !directory) {
 				await mkdir(dirname(dest), { recursive: true });
 				await safeDestination(dir, name);

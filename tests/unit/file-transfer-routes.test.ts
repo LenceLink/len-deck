@@ -308,4 +308,54 @@ describe("file transfer HTTP routes", () => {
 		await expect.poll(async () => (await f.archive("compress")).status).toBe(400);
 		expect(await readFile(join(f.root, "a.txt"), "utf8")).toBe("archive me");
 	});
+	it("allows known-length local workspace uploads above 200 MiB without hitting the in-flight memory budget", async () => {
+		const f = await fixture(32 * 1024 * 1024);
+		const req = request(`${f.url}/upload?clientId=test-client&scope=workspace&dir=&name=big.mp4`, {
+			method: "POST",
+			headers: {
+				"X-File-Operation": "1",
+				"Content-Type": "application/octet-stream",
+				"Content-Length": String(250 * 1024 * 1024),
+			},
+		});
+		req.on("error", () => {});
+		req.write("x");
+		try {
+			await expect.poll(async () => (await readdir(f.root)).filter((n) => n.startsWith(".pi-upload-")).length).toBe(1);
+		} finally {
+			req.destroy();
+		}
+		await expect.poll(async () => (await readdir(f.root)).filter((n) => n.startsWith(".pi-upload-"))).toEqual([]);
+	});
+	it("caps remote SSH workspace uploads at 200 MiB before buffering in memory", async () => {
+		const remoteCwd = "ssh://tester@example.test/work";
+		const f = await fixture(32 * 1024 * 1024, remoteCwd);
+		const previous = getGlobalRemoteSshService();
+		setGlobalRemoteSshService({} as never);
+		try {
+			const response = await new Promise<number>((ok, fail) => {
+				const req = request(
+					`${f.url}/upload?clientId=test-client&scope=workspace&dir=&name=big.mp4`,
+					{
+						method: "POST",
+						headers: {
+							"X-File-Operation": "1",
+							"Content-Type": "application/octet-stream",
+							"Content-Length": String(200 * 1024 * 1024 + 1),
+						},
+					},
+					(res) => {
+						res.resume();
+						ok(res.statusCode!);
+						req.destroy();
+					},
+				);
+				req.on("error", fail);
+				req.flushHeaders();
+			});
+			expect(response).toBe(413);
+		} finally {
+			setGlobalRemoteSshService(previous);
+		}
+	});
 });

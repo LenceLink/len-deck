@@ -59,6 +59,8 @@ export interface HttpCoreCtx {
 	defaultCwd: string;
 	/** 单客户端最大上传字节数（文件传输用） */
 	getMaxUploadBytes: (clientId: string) => number;
+	/** 单客户端工作区单文件最大上传字节数（HTTP 流式上传用，最高 2048 MB） */
+	getWorkspaceMaxUploadBytes?: (clientId: string) => number;
 	/** 单客户端聊天附件最大上传字节数（HTTP 聊天上传用） */
 	getChatUploadMaxBytes?: (clientId: string) => number;
 	/** 终端 tab 是否启用（原生 CLI 发现用） */
@@ -144,7 +146,13 @@ export function registerHttpCoreRoutes(app: Express, ctx: HttpCoreCtx): { tokenO
 		nativeCliDiscoveryHandler(() => ctx.isTerminalTabAllowed()),
 	);
 
-	registerFileTransferRoutes(app, (clientId) => ctx.getService().get(clientId)?.cwd, undefined, ctx.getMaxUploadBytes);
+	registerFileTransferRoutes(
+		app,
+		(clientId) => ctx.getService().get(clientId)?.cwd,
+		undefined,
+		ctx.getMaxUploadBytes,
+		ctx.getWorkspaceMaxUploadBytes,
+	);
 	registerChatUploadRoutes(app, {
 		dataDir: ctx.dataDir,
 		getChatUploadMaxBytes: ctx.getChatUploadMaxBytes ?? (() => 20 * 1024 * 1024),

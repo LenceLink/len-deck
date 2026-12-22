@@ -371,7 +371,7 @@ describe("ARCH-02 · 三套引擎接入 WorkspaceFilesHost 与差异点静态守
 		expect(agentConfig).toContain("getActiveCwd: () => this.convs.get(this.activeId)?.cwd ?? this.cwd,");
 		expect(agentConfig).toContain("getLang: () => this.getLang(),");
 		expect(agentConfig).toContain(
-			"getUploadMaxBytes: () => (this.settingsSvc.current.workspaceUploadMaxMb ?? 100) * 1024 * 1024,",
+			"getUploadMaxBytes: () => (this.settingsSvc.current.workspaceUploadMaxMb ?? 2048) * 1024 * 1024,",
 		);
 		// Pi 的会话级文件宿主（createConversationFiles）不在 13 个方法范围内，保持原样
 		expect(agent).toContain(
@@ -397,7 +397,7 @@ describe("ARCH-02 · 三套引擎接入 WorkspaceFilesHost 与差异点静态守
 		expect(dshConfig).toContain("getCwd: () => this.cwd,");
 		expect(dshConfig).toContain("getActiveCwd: () => this.cwd,");
 		expect(dshConfig).toMatch(
-			/getUploadMaxBytes:\s*\(\)\s*=>\s*\(this\.stateStore\.getSettingsSnapshot\(this\.clientId\)\.workspaceUploadMaxMb \?\? 100\) \* 1024 \* 1024/,
+			/getUploadMaxBytes:\s*\(\)\s*=>\s*\(this\.stateStore\.getSettingsSnapshot\(this\.clientId\)\.workspaceUploadMaxMb \?\? 2048\) \* 1024 \* 1024/,
 		);
 		expect(dshConfig, "DSH 原配置不传 getLang").not.toContain("getLang");
 	});
