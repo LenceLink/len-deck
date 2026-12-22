@@ -3879,4 +3879,72 @@ describe("AgyNativeDriver", () => {
 		expect(String(events.find((e) => e.name === "onError")?.args?.[0])).toContain("forbidden");
 		driver.dispose();
 	});
+
+	it("非活跃长驻流空闲超 30 分钟自动退订并回收投影，活跃会话续期不误关且 detach 按活跃态回收投影", async () => {
+		vi.useFakeTimers();
+		try {
+			const signals = new Map<string, AbortSignal>();
+			const handlers = new Map<string, (env: Record<string, unknown>) => void>();
+			const streamAgentState = vi.fn(
+				(cascadeId: string, onFrame: (env: Record<string, unknown>) => void, opts?: { signal?: AbortSignal }) =>
+					new Promise<void>((resolve) => {
+						if (opts?.signal) signals.set(cascadeId, opts.signal);
+						handlers.set(cascadeId, onFrame);
+						opts?.signal?.addEventListener("abort", () => resolve(), { once: true });
+					}),
+			);
+			const client = {
+				streamAgentState,
+				getModelConfigData: vi.fn().mockResolvedValue({ clientModelConfigs: [] }),
+			} as unknown as AgyConnectClient;
+
+			const driver = new AgyNativeDriver("/tmp/proj", { client });
+			await driver.resumeSession("cas-active-1");
+			driver.attachExternalSession("cas-idle-1");
+			driver.attachExternalSession("cas-active-1");
+
+			// 各自推送一条带 step 的帧，建立投影水位
+			const stepFrame = (cid: string) => ({
+				update: {
+					cascadeId: cid,
+					status: "CASCADE_RUN_STATUS_IDLE",
+					mainTrajectoryUpdate: {
+						stepsUpdate: {
+							indices: [0],
+							steps: [{ type: "CORTEX_STEP_TYPE_USER_INPUT", userInput: { items: [{ text: "hi" }] } }],
+							totalLength: 1,
+						},
+					},
+				},
+			});
+			handlers.get("cas-idle-1")?.(stepFrame("cas-idle-1"));
+			handlers.get("cas-active-1")?.(stepFrame("cas-active-1"));
+
+			expect(driver.hasActiveSessionStream("cas-idle-1")).toBe(true);
+			expect(driver.getProjectionMaxStepIndex("cas-idle-1")).toBe(0);
+			expect(driver.hasActiveSessionStream("cas-active-1")).toBe(true);
+			expect(driver.getProjectionMaxStepIndex("cas-active-1")).toBe(0);
+
+			// 推进 30 分钟 + 1 秒：非活跃流自动退订并回收投影，活跃会话自动续期保持在线与投影
+			await vi.advanceTimersByTimeAsync(30 * 60 * 1000 + 1000);
+			expect(signals.get("cas-idle-1")?.aborted).toBe(true);
+			expect(driver.hasActiveSessionStream("cas-idle-1")).toBe(false);
+			expect(driver.getProjectionMaxStepIndex("cas-idle-1")).toBe(-1);
+
+			expect(signals.get("cas-active-1")?.aborted).toBe(false);
+			expect(driver.hasActiveSessionStream("cas-active-1")).toBe(true);
+			expect(driver.getProjectionMaxStepIndex("cas-active-1")).toBe(0);
+
+			// 活跃会话 detach 时保留投影；切走活跃会话再 detach 后回收投影
+			driver.detachExternalSession("cas-active-1");
+			expect(driver.getProjectionMaxStepIndex("cas-active-1")).toBe(0);
+			await driver.resumeSession("cas-other-1");
+			driver.detachExternalSession("cas-active-1");
+			expect(driver.getProjectionMaxStepIndex("cas-active-1")).toBe(-1);
+
+			driver.dispose();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
 });

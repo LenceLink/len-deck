@@ -198,6 +198,8 @@ interface SessionStreamEntry {
 	baselineResolvers: Array<() => void>;
 	/** 外部旁观快照节流定时器 */
 	externalTimer: NodeJS.Timeout | null;
+	/** 非活跃会话流空闲超时自动退订定时器 */
+	idleTimer: NodeJS.Timeout | null;
 	/** 本条流是否已被主动关闭（不自动重连） */
 	manualStop: boolean;
 	/** 流是否已退出 */
@@ -237,6 +239,8 @@ interface ActiveTurnState {
 
 /** 单驱动实例最多同时维持的长驻会话流数量（避免长周期切会话累积空闲连接） */
 const MAX_SESSION_STREAMS = 8;
+/** 非活跃长驻流（含外部旁观流）空闲超时阈值（毫秒）：超时无新帧自动退订并回收投影，避免长周期累积连接与内存 */
+const IDLE_SESSION_STREAM_TTL_MS = 30 * 60 * 1000;
 /** 长驻流异常断开后的重连退避参数（最大约 2 分钟窗口覆盖共享 cli-server 重启） */
 const STREAM_RECONNECT_BASE_MS = 500;
 const STREAM_RECONNECT_MAX_MS = 15_000;
@@ -734,6 +738,7 @@ export class AgyNativeDriver extends BaseAgentDriver {
 		const existing = this.sessionStreams.get(cascadeId);
 		if (existing && !existing.closed) {
 			existing.lastActiveAt = Date.now();
+			this.armIdleStreamTimer(existing);
 			return;
 		}
 		// 外部旁观不强制拉起离线 server（autoStart: false），仅当共享 cli-server 在线时直连
@@ -747,6 +752,7 @@ export class AgyNativeDriver extends BaseAgentDriver {
 		this.externalWatchedSessions.delete(cascadeId);
 		if (this.activeTurn?.cascadeId !== cascadeId) {
 			this.closeSessionStream(cascadeId);
+			this.deleteProjectionIfInactive(cascadeId);
 		}
 	}
 
@@ -920,6 +926,10 @@ export class AgyNativeDriver extends BaseAgentDriver {
 			clearTimeout(entry.externalTimer);
 			entry.externalTimer = null;
 		}
+		if (entry.idleTimer) {
+			clearTimeout(entry.idleTimer);
+			entry.idleTimer = null;
+		}
 		if (this.activeTurn?.cascadeId !== cascadeId) {
 			this.clearPendingInteractionsForSession(cascadeId, true);
 		}
@@ -955,7 +965,40 @@ export class AgyNativeDriver extends BaseAgentDriver {
 		if (candidate) {
 			this.externalWatchedSessions.delete(candidate);
 			this.closeSessionStream(candidate);
+			this.deleteProjectionIfInactive(candidate);
 		}
+	}
+
+	/** 仅在会话既非当前活跃会话也无进行中回合时回收投影缓存（保护 resolveRevertStepIndex / settlePendingLocalSteers） */
+	private deleteProjectionIfInactive(cascadeId: string): void {
+		if (cascadeId === this.activeSessionId || this.activeTurn?.cascadeId === cascadeId) return;
+		this.projections.delete(cascadeId);
+	}
+
+	/** 为长驻流刷新空闲超时定时器；非活跃会话超过 TTL 无新帧时主动退订并释放投影 */
+	private armIdleStreamTimer(entry: SessionStreamEntry): void {
+		if (entry.idleTimer) {
+			clearTimeout(entry.idleTimer);
+			entry.idleTimer = null;
+		}
+		if (entry.closed || this.disposed) return;
+		const timer = setTimeout(() => {
+			entry.idleTimer = null;
+			if (entry.closed || this.disposed || this.sessionStreams.get(entry.cascadeId) !== entry) return;
+			if (entry.cascadeId === this.activeSessionId || this.activeTurn?.cascadeId === entry.cascadeId) {
+				this.armIdleStreamTimer(entry);
+				return;
+			}
+			agyNativeLog.info("agy_native.stream.idle_closed", {
+				cascadeId: entry.cascadeId,
+				idleMs: Date.now() - entry.lastActiveAt,
+			});
+			this.externalWatchedSessions.delete(entry.cascadeId);
+			this.closeSessionStream(entry.cascadeId);
+			this.deleteProjectionIfInactive(entry.cascadeId);
+		}, IDLE_SESSION_STREAM_TTL_MS);
+		timer.unref?.();
+		entry.idleTimer = timer;
 	}
 
 	/** 建立指定会话的唯一长驻 StreamAgentStateUpdates 连接 */
@@ -966,6 +1009,7 @@ export class AgyNativeDriver extends BaseAgentDriver {
 		const existing = this.sessionStreams.get(cascadeId);
 		if (existing && !existing.closed && !existing.abortController.signal.aborted) {
 			existing.lastActiveAt = Date.now();
+			this.armIdleStreamTimer(existing);
 			return existing;
 		}
 		this.clearReconnectTimer(cascadeId);
@@ -980,11 +1024,13 @@ export class AgyNativeDriver extends BaseAgentDriver {
 			baselineReady: !options.expectBaseline,
 			baselineResolvers: [],
 			externalTimer: null,
+			idleTimer: null,
 			manualStop: false,
 			closed: false,
 			lastActiveAt: Date.now(),
 		};
 		this.sessionStreams.set(cascadeId, entry);
+		this.armIdleStreamTimer(entry);
 
 		void this.client
 			.streamAgentState(
@@ -992,6 +1038,7 @@ export class AgyNativeDriver extends BaseAgentDriver {
 				(envelope) => {
 					if (entry.closed || entry.abortController.signal.aborted || this.disposed) return;
 					entry.lastActiveAt = Date.now();
+					this.armIdleStreamTimer(entry);
 					this.connected = true;
 					this.streamReconnectAttempts.delete(cascadeId);
 					this.handleStreamEnvelope(entry, envelope);
@@ -1018,6 +1065,10 @@ export class AgyNativeDriver extends BaseAgentDriver {
 		if (entry.externalTimer) {
 			clearTimeout(entry.externalTimer);
 			entry.externalTimer = null;
+		}
+		if (entry.idleTimer) {
+			clearTimeout(entry.idleTimer);
+			entry.idleTimer = null;
 		}
 		this.markStreamBaselineReady(entry);
 		if (isCurrentStream) {

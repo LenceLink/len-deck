@@ -6,6 +6,7 @@
  * - 凭据隔离：csrfToken 仅在进程内存持有并写入 HTTP 请求头，严禁写入日志、错误文本或序列化输出。
  */
 import { readFile, readdir } from "node:fs/promises";
+import { Agent as UndiciAgent, fetch as undiciFetch, type RequestInit as UndiciRequestInit } from "undici";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { resolveAgyProxyEnv } from "../domains/billion-context-proxy.js";
@@ -23,6 +24,18 @@ const SEND_MEDIA_MESSAGE_TIMEOUT_MS = 120_000;
 const CANCEL_INVOCATION_TIMEOUT_MS = 5_000;
 /** ConnectRPC 订阅者 ID 递增序列号，防同毫秒内双源建流碰撞 */
 let subscriberSeq = 0;
+/** 长驻 ConnectRPC Server-Streaming 专用 undici Dispatcher 懒加载单例（禁用默认 5 分钟 bodyTimeout，防空闲断流重连风暴） */
+let longLivedStreamDispatcher: UndiciAgent | null = null;
+
+function getLongLivedStreamDispatcher(): UndiciAgent {
+	if (!longLivedStreamDispatcher) {
+		longLivedStreamDispatcher = new UndiciAgent({
+			bodyTimeout: 0,
+			headersTimeout: 30_000,
+		});
+	}
+	return longLivedStreamDispatcher;
+}
 
 const connectLog = createLogger("agy-connect");
 
@@ -549,6 +562,7 @@ export class AgyConnectClient {
 	private readonly cliServerMetaPath: string;
 	private readonly ideDaemonDir: string;
 	private readonly fetchImpl: typeof fetch;
+	private readonly usesDefaultFetch: boolean;
 	private readonly startServerImpl: () => Promise<void>;
 	private readonly startTimeoutMs: number;
 
@@ -567,6 +581,7 @@ export class AgyConnectClient {
 		this.cliServerMetaPath = options.cliServerMetaPath ?? defaultCliServerMetaPath();
 		this.ideDaemonDir = options.ideDaemonDir ?? defaultIdeDaemonDir();
 		this.fetchImpl = options.fetchImpl ?? fetch;
+		this.usesDefaultFetch = !options.fetchImpl;
 		this.startServerImpl = options.startServerImpl ?? spawnAgyServerStart;
 		this.startTimeoutMs = options.startTimeoutMs ?? 10_000;
 	}
@@ -1253,17 +1268,23 @@ export class AgyConnectClient {
 		const reqFrame = encodeConnectFrame(body, 0x00);
 
 		let res: Response;
+		const commonInit: RequestInit = {
+			method: "POST",
+			headers: {
+				"Content-Type": "application/connect+json",
+				"Connect-Protocol-Version": "1",
+				"x-codeium-csrf-token": meta.csrfToken,
+			},
+			body: new Uint8Array(reqFrame),
+			signal: options?.signal,
+		};
 		try {
-			res = await this.fetchImpl(url, {
-				method: "POST",
-				headers: {
-					"Content-Type": "application/connect+json",
-					"Connect-Protocol-Version": "1",
-					"x-codeium-csrf-token": meta.csrfToken,
-				},
-				body: new Uint8Array(reqFrame),
-				signal: options?.signal,
-			});
+			res = this.usesDefaultFetch
+				? ((await undiciFetch(url, {
+						...(commonInit as UndiciRequestInit),
+						dispatcher: getLongLivedStreamDispatcher(),
+					})) as unknown as Response)
+				: await this.fetchImpl(url, commonInit);
 		} catch (err) {
 			if (options?.signal?.aborted) return;
 			this.invalidateServerCache();

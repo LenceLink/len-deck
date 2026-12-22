@@ -48,9 +48,17 @@ function runProject(proj) {
 	if (!clean) {
 		args.push("--incremental", "--tsBuildInfoFile", join(cacheDir, `${proj.name}.tsbuildinfo`));
 	}
+	const cpuCount = typeof availableParallelism === "function" ? availableParallelism() : cpus().length;
+	const childEnv = { ...process.env };
+	// 低核 Linux 主机为 TypeScript 7 Go 原生 tsc 限制内存软上限与 GC 节奏，避免单次校验把整机打进 Swap
+	if (process.platform === "linux" && cpuCount > 0 && cpuCount <= 2) {
+		if (!childEnv.GOMEMLIMIT) childEnv.GOMEMLIMIT = "1500MiB";
+		if (!childEnv.GOGC) childEnv.GOGC = "50";
+	}
 	return new Promise((resolve) => {
 		const child = spawn(process.execPath, args, {
 			cwd: root,
+			env: childEnv,
 			stdio: ["ignore", "pipe", "pipe"],
 		});
 		if (process.platform !== "win32" && child.pid) {
