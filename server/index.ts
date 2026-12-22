@@ -45,6 +45,7 @@ import { delimiter, join, resolve } from "node:path";
 import { homedir } from "node:os";
 import { resolveDataDir, setConfiguredDataDir } from "./data-dir.js";
 import { createLogger, getLogFilePath, initLogger, installConsoleCapture } from "./logger.js";
+import { initProviderProcessGovernance } from "./provider-processes.js";
 import { startRuntimeHealthMonitor } from "./runtime-health-log.js";
 import { randomBytes, randomUUID } from "node:crypto";
 import express from "express";
@@ -492,6 +493,7 @@ if (KERNEL_LOCK.state === "held") {
 	process.once("exit", () => releaseKernelLock(DATA_DIR));
 	console.log(`[kernel] data dir lock held: ${KERNEL_LOCK.path}`);
 }
+void initProviderProcessGovernance(DATA_DIR);
 
 /** `/api/health` 里的内核块：每次请求现算，uptime 才是活的。 */
 function kernelInfo() {
@@ -1022,9 +1024,7 @@ httpServer.listen(PORT, HOST, () => {
 		kernelLock: KERNEL_LOCK.state,
 		buildId: buildId(),
 	});
-	stopRuntimeHealthMonitor = startRuntimeHealthMonitor({
-		getStats: () => ({ sockets: wss.clients.size }),
-	});
+	stopRuntimeHealthMonitor = startRuntimeHealthMonitor({ getStats: () => ({ sockets: wss.clients.size }) });
 	const bannerLines = formatStartupBannerLines({
 		port: PORT,
 		host: HOST,

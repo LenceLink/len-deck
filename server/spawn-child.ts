@@ -23,7 +23,11 @@
  */
 import { spawn, type ChildProcess, type ChildProcessWithoutNullStreams, type StdioOptions } from "node:child_process";
 import { sleep } from "./async-utils.js";
+import { createLogger } from "./logger.js";
 import { killPidTree, pidAlive } from "./process-utils.js";
+import { getDefaultProviderProcessRegistry } from "./provider-processes.js";
+
+const logger = createLogger("spawn-child");
 
 export interface SpawnChildOptions {
 	cmd: string;
@@ -47,6 +51,11 @@ export interface SpawnChildOptions {
 	detached?: boolean;
 	/** Windows 上经 `cmd.exe /d /s /c` 起（`.cmd` 包装器）。 */
 	windowsShell?: boolean;
+	/**
+	 * 是否登记为「父进程退出后启动清扫」的孤儿候选（默认 `detached !== true` 时开启；
+	 * 显式 `detached: true` 的火并即忘进程默认不登记）。
+	 */
+	trackOrphan?: boolean;
 }
 
 export interface StopOptions {
@@ -85,15 +94,30 @@ export function spawnChild(options: SpawnChildOptions): SpawnedChild {
 	if (options.keepColor) delete env.NO_COLOR;
 	else env.NO_COLOR = "1";
 	Object.assign(env, options.env);
+	// 默认：POSIX 建进程组（killPidTree 才有 -pgid 可杀），Windows 靠 taskkill /T；
+	// 显式 detached 优先（火并即忘的调用方要用）。
+	const detached = options.detached ?? (options.noProcessGroup !== true && process.platform !== "win32");
+	const processGroup = process.platform !== "win32" && detached;
 	const child = spawn(cmd, args, {
 		...(options.cwd ? { cwd: options.cwd } : {}),
 		env,
 		stdio: options.stdio ?? ["pipe", "pipe", "pipe"],
 		windowsHide: true,
-		// 默认：POSIX 建进程组（killPidTree 才有 -pgid 可杀），Windows 靠 taskkill /T；
-		// 显式 detached 优先（火并即忘的调用方要用）。
-		detached: options.detached ?? (options.noProcessGroup !== true && process.platform !== "win32"),
+		detached,
 	});
+
+	// 孤儿进程追踪单点接入：任何登记异常都不得影响子进程返回。
+	if (options.trackOrphan ?? options.detached !== true) {
+		try {
+			const registry = getDefaultProviderProcessRegistry();
+			if (registry) {
+				const handle = registry.trackChild(child, { cmd, processGroup });
+				void handle.ready.catch((error) => logger.debug("provider_process_ready_failed", { error }));
+			}
+		} catch (error) {
+			logger.warn("provider_process_track_attach_failed", { cmd, error });
+		}
+	}
 
 	const stop = async ({ graceMs = 0, timeoutMs = 2000 }: StopOptions = {}): Promise<boolean> => {
 		const pid = child.pid;
