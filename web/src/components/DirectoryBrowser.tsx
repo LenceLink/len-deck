@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { appConfirm } from "./AppDialog";
 import { createPortal } from "react-dom";
 import { useEscapeKey } from "../shortcut-stack";
+import { shouldAutoFocus } from "../touch-device";
 import {
 	FiArrowRight,
 	FiArrowUp,
@@ -210,6 +211,7 @@ export function DirectoryBrowser({
 	}, [currentCwd]);
 
 	useEffect(() => {
+		if (!shouldAutoFocus()) return;
 		const frame = requestAnimationFrame(() => {
 			inputRef.current?.focus();
 		});

@@ -1,4 +1,5 @@
 import { AppModals } from "./components/AppModals";
+import { shouldAutoFocus } from "./touch-device";
 import { useAppLocationSync } from "./hooks/useAppLocationSync";
 import { appModalActions, useAppModalState } from "./hooks/useAppModalState";
 import { useAppHostBridges } from "./hooks/useAppHostBridges";
@@ -1413,7 +1414,7 @@ export function App() {
 																className="dialog-input"
 																value={pluginDialogInput}
 																placeholder={pluginDialog.placeholder || t("inputPlaceholder")}
-																autoFocus
+																autoFocus={shouldAutoFocus()}
 																onChange={(e) => setPluginDialogInput(e.target.value)}
 																onKeyDown={(e) => {
 																	if (e.key === "Enter" && !e.nativeEvent.isComposing) {

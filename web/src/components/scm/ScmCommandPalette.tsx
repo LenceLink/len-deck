@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { FiSearch } from "react-icons/fi";
 import { useEscapeKey } from "../../shortcut-stack";
 import { useOverlayZIndex } from "../../overlay-stack";
+import { shouldAutoFocus } from "../../touch-device";
 import type { ScmPaletteAction } from "../../scm-palette-actions";
 
 /**
@@ -45,6 +46,7 @@ export function ScmCommandPalette({ open, onClose, labels, actions }: Props) {
 		if (!open) return;
 		setQuery("");
 		setCursor(0);
+		if (!shouldAutoFocus()) return;
 		const timer = window.setTimeout(() => inputRef.current?.focus(), 0);
 		return () => window.clearTimeout(timer);
 	}, [open]);

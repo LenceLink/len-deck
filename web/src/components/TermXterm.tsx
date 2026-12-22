@@ -4,6 +4,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import type { CommandDef } from "../types";
 import { buildTermTheme, THEME_CHANGE_EVENT } from "../theme";
+import { shouldAutoFocus } from "../touch-device";
 import { shouldStartTouchScroll, touchWheelDeltaY } from "../term-touch";
 import { useI18n } from "../i18n";
 import { appSend } from "../app-globals";
@@ -110,7 +111,7 @@ export function TermXterm({
 				return lines.join("\n");
 			},
 		});
-		if (active && !window.matchMedia?.("(pointer: coarse)").matches) term.focus();
+		if (active && shouldAutoFocus()) term.focus();
 
 		const onThemeChange = () => {
 			term.options.theme = buildTermTheme();
@@ -402,7 +403,7 @@ export function TermXterm({
 					});
 				} catch {}
 			}
-			if (!window.matchMedia?.("(pointer: coarse)").matches) {
+			if (shouldAutoFocus()) {
 				inst.term.focus();
 			}
 		});

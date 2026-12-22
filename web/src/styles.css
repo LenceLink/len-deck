@@ -8190,6 +8190,7 @@
 		max-width: min(1400px, calc(100vw - 48px));
 		height: min(90vh, 920px);
 		max-height: 94vh;
+		max-height: min(94dvh, calc(var(--vv-height, 100dvh) - 16px));
 		padding: 0;
 		gap: 0;
 		overflow: hidden;
@@ -8393,7 +8394,9 @@
 	@media (max-width: 640px) {
 		.modal.settings-modal {
 			height: 92vh;
+			height: min(92dvh, calc(var(--vv-height, 100dvh) - 16px));
 			max-height: 94vh;
+			max-height: min(94dvh, calc(var(--vv-height, 100dvh) - 16px));
 		}
 		.settings-modal .modal-head.settings-cmd-head {
 			flex-wrap: wrap;
@@ -8944,6 +8947,7 @@
 			bottom: calc(env(safe-area-inset-bottom, 0px) + 12px);
 			max-width: none;
 			max-height: 55vh;
+			max-height: min(55dvh, calc(var(--vv-height, 100dvh) * 0.55));
 			z-index: 90;
 		}
 		.dropdown.left .dd-menu {
@@ -9065,7 +9069,7 @@
 			gap: 6px;
 		}
 		.inputbox textarea {
-			font-size: calc(16px * var(--ui-font-scale, 1));
+			font-size: max(16px, calc(16px * var(--ui-font-scale, 1)));
 		}
 		.inputbox .btn {
 			width: 40px;
@@ -9092,6 +9096,7 @@
 
 		.dialog-inline {
 			max-height: 55vh;
+			max-height: min(55dvh, calc(var(--vv-height, 100dvh) * 0.55));
 		}
 		.question-conv-title {
 			max-width: 140px;
@@ -9101,6 +9106,7 @@
 			width: 100%;
 			max-width: 100%;
 			max-height: 94vh;
+			max-height: min(94dvh, calc(var(--vv-height, 100dvh) - 16px));
 			border-radius: 14px;
 		}
 		.fp {

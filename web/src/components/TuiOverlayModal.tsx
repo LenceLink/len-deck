@@ -4,6 +4,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import { Modal } from "./Modal";
 import { useT } from "../i18n";
+import { shouldAutoFocus } from "../touch-device";
 import { appSend } from "../app-globals";
 import { buildTermTheme } from "../theme";
 import { subscribeTuiOverlayRender } from "../tui-overlay-bridge";
@@ -87,7 +88,7 @@ export function TuiOverlayModal({ overlay }: TuiOverlayModalProps) {
 		ro.observe(container);
 
 		const timer = setTimeout(() => {
-			term.focus();
+			if (shouldAutoFocus()) term.focus();
 		}, 50);
 
 		return () => {

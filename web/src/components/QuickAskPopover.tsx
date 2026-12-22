@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { shouldAutoFocus } from "../touch-device";
 import {
 	FiArrowUp,
 	FiGlobe,
@@ -422,7 +423,7 @@ export function QuickAskPopover({
 		openRef.current = open;
 		if (open) {
 			setUnread(false);
-			(inputRef.current || closeRef.current)?.focus({ preventScroll: true });
+			(shouldAutoFocus() ? inputRef.current || closeRef.current : closeRef.current)?.focus({ preventScroll: true });
 			if (bodyRef.current) bodyRef.current.scrollTop = scrollTopRef.current;
 		} else if (document.activeElement === document.body) {
 			launcherRef.current?.focus({ preventScroll: true });

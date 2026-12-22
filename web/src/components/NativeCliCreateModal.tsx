@@ -4,6 +4,7 @@ import { ENGINE_CATALOG } from "../../../server/engine-catalog";
 import type { NativeCliConfig, NativeCliDiscoveryResult } from "../types";
 import { apiFetch } from "../api-client";
 import { parseRemoteWorkspaceUri } from "../remote-ssh-client";
+import { shouldAutoFocus } from "../touch-device";
 import { useT } from "../i18n";
 import { isNativeCliRemoteCwd, nativeCliArgumentLines } from "../native-cli";
 import { shortenPath } from "../tool-args";
@@ -310,7 +311,7 @@ function NativeCliCreateForm({ cwd, onClose, onCreate, disabled = false }: Nativ
 									onChange={(event) => setExecutable(event.target.value)}
 									disabled={disabled}
 									required
-									autoFocus
+									autoFocus={shouldAutoFocus()}
 									autoComplete="off"
 								/>
 							</label>

@@ -4,9 +4,7 @@ import { Modal } from "./Modal";
 import { useT } from "../i18n";
 import type { MessageKey } from "../i18n/catalog";
 import { formatGroupDisplayText, type GroupTask } from "../device-group-messages";
-import { detectTouchFirstDevice } from "../touch-device";
-
-const IS_TOUCH = detectTouchFirstDevice();
+import { shouldAutoFocus } from "../touch-device";
 
 export interface GroupSteerModalProps {
 	task: GroupTask;
@@ -54,7 +52,7 @@ export function GroupSteerModal({ task, botName, deviceName, onClose, onSubmit }
 	const textareaRef = useRef<HTMLTextAreaElement>(null);
 
 	useEffect(() => {
-		if (!IS_TOUCH) textareaRef.current?.focus();
+		if (shouldAutoFocus()) textareaRef.current?.focus();
 	}, []);
 
 	const handleApplyPreset = useCallback(
@@ -64,7 +62,7 @@ export function GroupSteerModal({ task, botName, deviceName, onClose, onSubmit }
 				if (!prev.trim()) return text;
 				return `${prev.trim()}\n${text}`;
 			});
-			if (!IS_TOUCH) textareaRef.current?.focus();
+			if (shouldAutoFocus()) textareaRef.current?.focus();
 		},
 		[t],
 	);

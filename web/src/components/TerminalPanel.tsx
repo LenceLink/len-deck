@@ -1,4 +1,5 @@
 import "../styles/terminal.css";
+import { shouldAutoFocus } from "../touch-device";
 import {
 	useEffect,
 	useMemo,
@@ -792,7 +793,7 @@ export function TerminalPanel({
 				className="cmd-input"
 				value={draft.name}
 				placeholder={t("exampleName")}
-				autoFocus
+				autoFocus={shouldAutoFocus()}
 				onChange={(e) => setDraft({ ...draft, name: e.target.value })}
 			/>
 			<label htmlFor="cmd-command">{t("command")}</label>

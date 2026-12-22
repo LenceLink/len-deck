@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { appConfirm } from "./AppDialog";
 import { copyTextToClipboard } from "../use-copy-feedback";
+import { shouldAutoFocus } from "../touch-device";
 import {
 	FiPlus,
 	FiCopy,
@@ -747,7 +748,7 @@ function WebhookEditModal({
 								value={name}
 								maxLength={80}
 								onChange={(e) => setName(e.target.value)}
-								autoFocus
+								autoFocus={shouldAutoFocus()}
 							/>
 						</div>
 

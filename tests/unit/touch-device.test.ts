@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { isTouchFirstDevice, type TouchEnv } from "../../web/src/touch-device.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { isTouchFirstDevice, shouldAutoFocus, type TouchEnv } from "../../web/src/touch-device.js";
 
 const env = (pointer: "coarse" | "fine", hover: "none" | "hover", userAgent: string, maxTouchPoints = 0): TouchEnv => ({
 	query: (media) =>
@@ -49,5 +49,72 @@ describe("touch-first device detection", () => {
 
 	it("拿不到 matchMedia 的环境一律按桌面（可发送）", () => {
 		expect(isTouchFirstDevice({ userAgent: IPHONE })).toBe(false);
+	});
+});
+
+describe("shouldAutoFocus 弹窗自动聚焦判定", () => {
+	afterEach(() => {
+		vi.unstubAllGlobals();
+	});
+
+	const mockBrowser = (
+		pointer: "coarse" | "fine",
+		hover: "none" | "hover",
+		ua: string,
+		touchUiClass: boolean,
+		maxTouchPoints = pointer === "coarse" ? 5 : 0,
+	) => {
+		vi.stubGlobal("window", {
+			matchMedia: (media: string) => ({
+				matches:
+					media === "(pointer: coarse)" ? pointer === "coarse" : media === "(hover: none)" ? hover === "none" : false,
+			}),
+		});
+		vi.stubGlobal("navigator", { userAgent: ua, maxTouchPoints });
+		vi.stubGlobal("document", {
+			documentElement: {
+				classList: { contains: (cls: string) => cls === "touch-ui" && touchUiClass },
+			},
+		});
+	};
+
+	it("桌面浏览器允许自动聚焦", () => {
+		mockBrowser("fine", "hover", MAC, false, 0);
+		expect(shouldAutoFocus()).toBe(true);
+	});
+
+	it("桌面浏览器被真实触控打上 html.touch-ui 时禁止自动聚焦", () => {
+		mockBrowser("fine", "hover", MAC, true, 0);
+		expect(shouldAutoFocus()).toBe(false);
+	});
+
+	it("手机与 iPad 触屏浏览器禁止自动聚焦", () => {
+		mockBrowser("coarse", "none", ANDROID, false, 5);
+		expect(shouldAutoFocus()).toBe(false);
+		mockBrowser("coarse", "none", IPAD, false, 5);
+		expect(shouldAutoFocus()).toBe(false);
+	});
+
+	it("Windows 触屏本未触发触控态时保持桌面聚焦，触发 html.touch-ui 后禁止自动聚焦", () => {
+		mockBrowser("coarse", "none", WIN, false, 10);
+		expect(shouldAutoFocus()).toBe(true);
+		mockBrowser("coarse", "none", WIN, true, 10);
+		expect(shouldAutoFocus()).toBe(false);
+	});
+
+	it("媒体查询误报 hover: hover 但已标记 html.touch-ui 时仍禁止自动聚焦", () => {
+		mockBrowser("coarse", "hover", ANDROID, true, 5);
+		expect(shouldAutoFocus()).toBe(false);
+	});
+
+	it("SSR 或缺失 matchMedia 环境按桌面处理允许自动聚焦", () => {
+		vi.stubGlobal("window", undefined);
+		vi.stubGlobal("document", undefined);
+		expect(shouldAutoFocus()).toBe(true);
+
+		vi.stubGlobal("window", {});
+		vi.stubGlobal("navigator", { userAgent: IPHONE, maxTouchPoints: 5 });
+		vi.stubGlobal("document", {});
+		expect(shouldAutoFocus()).toBe(true);
 	});
 });

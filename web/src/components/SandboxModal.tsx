@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { FiBookmark, FiCheck, FiClock, FiFilePlus, FiFolder, FiPackage, FiUpload, FiX } from "react-icons/fi";
 import { LuFlaskConical } from "./extra-icons";
 import { useT } from "../i18n";
+import { shouldAutoFocus } from "../touch-device";
 import { randomUuid } from "../uuid";
 import type { ClientMessage, ProjectSummary, SandboxDiffView, SandboxInfo } from "../types";
 
@@ -291,7 +292,7 @@ export function SandboxModal({
 								value={targetPath}
 								onChange={(e) => setTargetPath(e.target.value)}
 								placeholder={t("sandboxPromoteTargetPlaceholder")}
-								autoFocus
+								autoFocus={shouldAutoFocus()}
 								required
 							/>
 						</div>

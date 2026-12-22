@@ -1,3 +1,4 @@
+import { shouldAutoFocus } from "../touch-device";
 import {
 	useCallback,
 	useEffect,
@@ -284,7 +285,7 @@ export function UniversalModelPicker({
 				<input
 					className="dd-search"
 					type="text"
-					autoFocus={autoFocusSearch}
+					autoFocus={autoFocusSearch && shouldAutoFocus()}
 					placeholder={t("searchModels")}
 					value={modelFilter}
 					onChange={(e) => setModelFilter(e.target.value)}

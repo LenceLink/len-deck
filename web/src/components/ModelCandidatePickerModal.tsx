@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { FiSearch, FiX, FiZap } from "react-icons/fi";
 import { useT } from "../i18n";
+import { shouldAutoFocus } from "../touch-device";
 import type { UiModelConfigEntry } from "../types";
 
 export function ModelCandidatePickerModal({
@@ -87,7 +88,7 @@ export function ModelCandidatePickerModal({
 						placeholder={t("searchCandidatePlaceholder")}
 						value={search}
 						onChange={(e) => setSearch(e.target.value)}
-						autoFocus
+						autoFocus={shouldAutoFocus()}
 					/>
 					<div style={{ display: "flex", gap: 6, flexShrink: 0 }}>
 						<button type="button" className="btn sm" onClick={selectAll}>

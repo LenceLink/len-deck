@@ -59,3 +59,73 @@ html.touch-ui .side-dock .bar-item:not(.active):active {
 html.touch-ui .scroll-bottom:active {
 	border-color: var(--accent);
 }
+
+/* 触屏端主输入框字号保底 ≥16px，避免 iOS Safari / iOS Chrome（WKWebView）聚焦时自动放大整页；
+   同时覆盖 @media (pointer: coarse) 与 html.touch-ui（兜底误报媒体查询的手机浏览器）；
+   仅覆盖弹窗、搜索、设置等主文本输入框，避免误伤 .goalbar-round 等紧凑控件与非文本 input。 */
+html.touch-ui
+	:is(
+		.dialog-input,
+		.app-dialog-input,
+		.dd-search,
+		.candidate-search-input,
+		.sandbox-text-input,
+		.cmd-input,
+		.gwm-input,
+		.dc-input,
+		.set-input,
+		.set-prompt-input,
+		.settings-cmd-input,
+		.status-cwd-input,
+		.scm-pal-input,
+		.quick-ask-composer textarea,
+		.quick-ask-settings-textarea,
+		.modal
+			input:is(
+				:not([type]),
+				[type="text"],
+				[type="search"],
+				[type="email"],
+				[type="password"],
+				[type="url"],
+				[type="tel"],
+				[type="number"]
+			),
+		.modal textarea,
+		.modal select
+	) {
+	font-size: max(16px, calc(16px * var(--ui-font-scale, 1)));
+}
+
+@media (pointer: coarse) {
+	.dialog-input,
+	.app-dialog-input,
+	.dd-search,
+	.candidate-search-input,
+	.sandbox-text-input,
+	.cmd-input,
+	.gwm-input,
+	.dc-input,
+	.set-input,
+	.set-prompt-input,
+	.settings-cmd-input,
+	.status-cwd-input,
+	.scm-pal-input,
+	.quick-ask-composer textarea,
+	.quick-ask-settings-textarea,
+	.modal
+		input:is(
+			:not([type]),
+			[type="text"],
+			[type="search"],
+			[type="email"],
+			[type="password"],
+			[type="url"],
+			[type="tel"],
+			[type="number"]
+		),
+	.modal textarea,
+	.modal select {
+		font-size: max(16px, calc(16px * var(--ui-font-scale, 1)));
+	}
+}

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { shouldAutoFocus } from "../touch-device";
 import {
 	FiAlertTriangle,
 	FiCheck,
@@ -335,7 +336,7 @@ export function Dialog({ dialog }: DialogProps) {
 							className="dialog-input"
 							value={inputValue}
 							placeholder={message || t("inputPlaceholder")}
-							autoFocus
+							autoFocus={shouldAutoFocus()}
 							onChange={(e) => setInputValue(e.target.value)}
 							onKeyDown={(e) => {
 								if (e.key === "Enter" && !e.nativeEvent.isComposing) {

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { FiAlertTriangle, FiEdit3, FiHelpCircle, FiInfo } from "react-icons/fi";
 import { Modal } from "./Modal";
 import { useT } from "../i18n";
+import { shouldAutoFocus } from "../touch-device";
 
 export interface AppConfirmOptions {
 	title?: string;
@@ -123,6 +124,7 @@ export function AppDialogHost() {
 	useEffect(() => {
 		if (!current) return;
 		if (current.kind === "prompt") {
+			if (!shouldAutoFocus()) return;
 			const timer = requestAnimationFrame(() => {
 				const el = inputRef.current;
 				if (!el) return;
