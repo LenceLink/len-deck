@@ -22,7 +22,7 @@ import {
 	type DeliveryResult,
 } from "../conversation-delivery.js";
 import { assertTargetTurnable, guardDisposable, isRetiredTarget, SessionRetiredError } from "../session-turns.js";
-import type { AgentEventSink, BaseAgentDriver } from "./driver-base.js";
+import { ScopedAgentEventSink, type AgentEventSink, type BaseAgentDriver } from "./driver-base.js";
 import type { UniversalConversation } from "./universal-types.js";
 import { normalizePathKey } from "../client-state.js";
 import { randomUUID } from "node:crypto";
@@ -104,17 +104,9 @@ export function sendTurnPrompt(
 	const clearStarting = (): void => {
 		if (startingConv.promptInFlight) startingConv.promptInFlight = false;
 	};
-	// 首事件到达即结束 starting 窗口；函数回调原样转发并返回值，保证异步 sink 不悬空。
-	const touchedSink = new Proxy(sink, {
-		get: (target, key: keyof AgentEventSink) => {
-			const value = target[key];
-			if (typeof value !== "function") return value;
-			return (...args: unknown[]) => {
-				clearStarting();
-				return (value as (...a: unknown[]) => unknown).apply(target, args);
-			};
-		},
-	});
+	// 首事件到达即结束 starting 窗口；显式具名委托原样转发参数与返回值，
+	// 且未实现的可选方法保持 undefined（避免 Proxy 恒返函数导致驱动误判交互通道）。
+	const touchedSink = new ScopedAgentEventSink(sink, { onBeforeCall: clearStarting });
 	return driver.sendPrompt(text, attachments, touchedSink).finally(clearStarting);
 }
 

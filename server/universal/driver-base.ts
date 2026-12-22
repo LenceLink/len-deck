@@ -176,10 +176,9 @@ export interface AgentEventSink {
 	onError(err: Error | string): void;
 
 	/**
-	 * Explicit opt-in for permission prompts. A `typeof onApprovalRequest === "function"`
-	 * check is not reliable here: the session wraps the sink in a Proxy whose `get` trap
-	 * returns a function for *every* key, so a sink without approval wiring would still
-	 * look like it has one — the call is then silently dropped and the CLI waits forever.
+	 * Explicit opt-in for permission prompts. 会话包装改用 ScopedAgentEventSink 后，
+	 * 未实现的可选方法会严格保持 undefined（不再被 Proxy 的 `get` 陷阱恒返函数误判成
+	 * 已接通），但驱动仍应同时检查该标志与 `typeof onApprovalRequest === "function"`。
 	 */
 	supportsApproval?: boolean;
 
@@ -195,7 +194,7 @@ export interface AgentEventSink {
 		options?: { suggestions?: unknown[]; disableEdit?: boolean },
 	): void;
 
-	/** 显式声明支持交互式提问（如 ACP elicitation/create），避免被 Proxy 误判 */
+	/** 显式声明支持交互式提问（如 ACP elicitation/create）；ScopedAgentEventSink 已消除 Proxy 误判 */
 	supportsQuestion?: boolean;
 
 	/** 引擎向用户发起交互式问卷（如 ask_question -> elicitation/create），宿主须调用 respondQuestion 应答 */
@@ -204,6 +203,155 @@ export interface AgentEventSink {
 		questions: UiQuestion[],
 		options?: { toolCallId?: string; message?: string },
 	): void;
+}
+
+/** ScopedAgentEventSink 的包装选项。 */
+export interface ScopedAgentEventSinkOptions {
+	/** 返回 false 时视为迟到回调：直接丢弃，不触发 onBeforeCall，也不调用目标 sink。 */
+	isActive?: () => boolean;
+	/** 每次放行回调前执行（例如首事件到达时清除 starting 窗口）。 */
+	onBeforeCall?: () => void;
+}
+
+/**
+ * 显式具名委托 AgentEventSink（替代 Proxy 包装）。
+ *
+ * 仅当目标 sink 上对应可选方法是函数时才在实例上挂载包装方法，未实现的可选方法严格保持
+ * undefined；避免 Proxy 的 get 陷阱对任意键恒返函数，导致驱动误判存在审批/问卷通道而永久等待。
+ */
+export class ScopedAgentEventSink implements AgentEventSink {
+	private readonly target: AgentEventSink;
+	private readonly options: ScopedAgentEventSinkOptions;
+
+	/** 只读透传显式审批通道声明（保留原值，驱动按 `=== true` 判定）。 */
+	get supportsApproval(): boolean | undefined {
+		return this.target.supportsApproval;
+	}
+
+	/** 只读透传显式交互提问通道声明（保留原值）。 */
+	get supportsQuestion(): boolean | undefined {
+		return this.target.supportsQuestion;
+	}
+
+	// 可选方法仅在目标实现时挂载，因此只做类型声明、不生成实例字段（未挂载时严格为 undefined）。
+	declare onSessionStarted?: AgentEventSink["onSessionStarted"];
+	declare onUserMessageChunk?: AgentEventSink["onUserMessageChunk"];
+	declare onSteerRejected?: AgentEventSink["onSteerRejected"];
+	declare onToolArgsUpdate?: AgentEventSink["onToolArgsUpdate"];
+	declare onToolUpdate?: AgentEventSink["onToolUpdate"];
+	declare onHookEvent?: AgentEventSink["onHookEvent"];
+	declare onAskUser?: AgentEventSink["onAskUser"];
+	declare onAskUserQuestions?: AgentEventSink["onAskUserQuestions"];
+	declare onContextUsageUpdate?: AgentEventSink["onContextUsageUpdate"];
+	declare onPlanUpdate?: AgentEventSink["onPlanUpdate"];
+	declare onBackgroundTasksUpdate?: AgentEventSink["onBackgroundTasksUpdate"];
+	declare onTurnStatus?: AgentEventSink["onTurnStatus"];
+	declare onThinkingLevelsChanged?: AgentEventSink["onThinkingLevelsChanged"];
+	declare onApprovalRequest?: AgentEventSink["onApprovalRequest"];
+	declare onQuestionRequest?: AgentEventSink["onQuestionRequest"];
+
+	constructor(target: AgentEventSink, options: ScopedAgentEventSinkOptions = {}) {
+		this.target = target;
+		this.options = options;
+
+		// 逐个按目标实际实现挂载可选方法：未实现的属性绝不赋值，保持 undefined；
+		// 统一用 rest 参数转发，避免省略的可选参数被补成显式 undefined。
+		const onSessionStarted = target.onSessionStarted;
+		if (typeof onSessionStarted === "function") {
+			this.onSessionStarted = (...args) => this.invoke(onSessionStarted, args);
+		}
+		const onUserMessageChunk = target.onUserMessageChunk;
+		if (typeof onUserMessageChunk === "function") {
+			this.onUserMessageChunk = (...args) => this.invoke(onUserMessageChunk, args);
+		}
+		const onSteerRejected = target.onSteerRejected;
+		if (typeof onSteerRejected === "function") {
+			this.onSteerRejected = (...args) => this.invoke(onSteerRejected, args);
+		}
+		const onToolArgsUpdate = target.onToolArgsUpdate;
+		if (typeof onToolArgsUpdate === "function") {
+			this.onToolArgsUpdate = (...args) => this.invoke(onToolArgsUpdate, args);
+		}
+		const onToolUpdate = target.onToolUpdate;
+		if (typeof onToolUpdate === "function") {
+			this.onToolUpdate = (...args) => this.invoke(onToolUpdate, args);
+		}
+		const onHookEvent = target.onHookEvent;
+		if (typeof onHookEvent === "function") {
+			this.onHookEvent = (...args) => this.invoke(onHookEvent, args);
+		}
+		const onAskUser = target.onAskUser;
+		if (typeof onAskUser === "function") {
+			this.onAskUser = (...args) => this.invoke(onAskUser, args);
+		}
+		const onAskUserQuestions = target.onAskUserQuestions;
+		if (typeof onAskUserQuestions === "function") {
+			this.onAskUserQuestions = (...args) => this.invoke(onAskUserQuestions, args);
+		}
+		const onContextUsageUpdate = target.onContextUsageUpdate;
+		if (typeof onContextUsageUpdate === "function") {
+			this.onContextUsageUpdate = (...args) => this.invoke(onContextUsageUpdate, args);
+		}
+		const onPlanUpdate = target.onPlanUpdate;
+		if (typeof onPlanUpdate === "function") {
+			this.onPlanUpdate = (...args) => this.invoke(onPlanUpdate, args);
+		}
+		const onBackgroundTasksUpdate = target.onBackgroundTasksUpdate;
+		if (typeof onBackgroundTasksUpdate === "function") {
+			this.onBackgroundTasksUpdate = (...args) => this.invoke(onBackgroundTasksUpdate, args);
+		}
+		const onTurnStatus = target.onTurnStatus;
+		if (typeof onTurnStatus === "function") {
+			this.onTurnStatus = (...args) => this.invoke(onTurnStatus, args);
+		}
+		const onThinkingLevelsChanged = target.onThinkingLevelsChanged;
+		if (typeof onThinkingLevelsChanged === "function") {
+			this.onThinkingLevelsChanged = (...args) => this.invoke(onThinkingLevelsChanged, args);
+		}
+		const onApprovalRequest = target.onApprovalRequest;
+		if (typeof onApprovalRequest === "function") {
+			this.onApprovalRequest = (...args) => this.invoke(onApprovalRequest, args);
+		}
+		const onQuestionRequest = target.onQuestionRequest;
+		if (typeof onQuestionRequest === "function") {
+			this.onQuestionRequest = (...args) => this.invoke(onQuestionRequest, args);
+		}
+	}
+
+	/**
+	 * 统一调用闸门：迟到回调（isActive 为 false）直接返回 undefined 且不触发 onBeforeCall；
+	 * 放行时先触发 onBeforeCall，再以 target 为 this 调用目标方法并原样返回结果（含 Promise）。
+	 * 注意：异步方法被拦截时按契约返回 undefined，而非悬空 Promise。
+	 */
+	private invoke<A extends unknown[], R>(method: (...args: A) => R, args: A): R {
+		if (this.options.isActive && !this.options.isActive()) return undefined!;
+		this.options.onBeforeCall?.();
+		return method.apply(this.target, args);
+	}
+
+	onTextDelta(delta: string): void {
+		this.invoke(this.target.onTextDelta, [delta]);
+	}
+
+	onThinkingDelta(delta: string): void {
+		this.invoke(this.target.onThinkingDelta, [delta]);
+	}
+
+	onToolStart(callId: string, toolName: string, args: Record<string, unknown>): void {
+		this.invoke(this.target.onToolStart, [callId, toolName, args]);
+	}
+
+	onToolEnd(callId: string, result: { output?: string; error?: string }): void {
+		this.invoke(this.target.onToolEnd, [callId, result]);
+	}
+
+	onTurnComplete(...args: [meta?: AgentTurnMeta]): void {
+		this.invoke(this.target.onTurnComplete, args);
+	}
+
+	onError(err: Error | string): void {
+		this.invoke(this.target.onError, [err]);
+	}
 }
 
 export abstract class BaseAgentDriver {
