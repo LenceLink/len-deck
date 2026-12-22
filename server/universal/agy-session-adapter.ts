@@ -260,6 +260,58 @@ export function resetAgyRollbackSyncState(
  * 收尾后短退避补刷 agy 的 bili 样本与逐步骤用量（350/1000/2500ms），
  * 覆盖单步回复收尾竞态导致当轮缓存率与步骤明细缺失。
  */
+/** 汇总步骤明细中由 bili 代理内部循环产生的额外 token（agy 的 meta.usage 不含被覆盖的中间轮次） */
+function sumBiliStepTokens(
+	steps?: Array<{
+		source?: string;
+		inputTokens?: number;
+		outputTokens?: number;
+		cacheReadTokens?: number;
+		cacheWriteTokens?: number;
+	}>,
+): { input: number; output: number; cacheRead: number; cacheWrite: number } {
+	let input = 0;
+	let output = 0;
+	let cacheRead = 0;
+	let cacheWrite = 0;
+	if (Array.isArray(steps)) {
+		for (const s of steps) {
+			if (s.source !== "bili") continue;
+			input += s.inputTokens ?? 0;
+			output += s.outputTokens ?? 0;
+			cacheRead += s.cacheReadTokens ?? 0;
+			cacheWrite += s.cacheWriteTokens ?? 0;
+		}
+	}
+	return { input, output, cacheRead, cacheWrite };
+}
+
+/**
+ * AGY 回合收尾主路径同步统计结算：
+ * 必须在 queueWrite / flushSnapshot 之前同步执行（即使 host.disposed 也需落盘）。
+ */
+export function reconcileAgyTurnFinalizeStats(
+	host: AgySessionAdapterHost,
+	conv: UniversalConversation,
+	streamMsg: {
+		stepUsages?: Array<{
+			source?: string;
+			inputTokens?: number;
+			outputTokens?: number;
+			cacheReadTokens?: number;
+			cacheWriteTokens?: number;
+		}>;
+	},
+): void {
+	const billedBili = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+	applyTokenBillingDelta(conv.stats?.tokens, billedBili, sumBiliStepTokens(streamMsg.stepUsages));
+	host.reconcileAgyStatsFromMessages?.(conv);
+}
+
+/**
+ * 收尾后短退避补刷 agy 的 bili 样本与逐步骤用量（350/1000/2500ms），
+ * 覆盖单步回复收尾竞态导致当轮缓存率与步骤明细缺失。
+ */
 export function scheduleAgyTurnFinalizeRefresh(
 	host: AgySessionAdapterHost,
 	conv: UniversalConversation,
@@ -277,39 +329,20 @@ export function scheduleAgyTurnFinalizeRefresh(
 	turnCwd: string,
 	turnSid: string | null | undefined,
 	turnMaxStepRef: { value: number },
+	opts?: { skipSyncReconcile?: boolean },
 ): void {
-	// 汇总步骤明细中由 bili 代理内部循环产生的额外 token（agy 的 meta.usage 不含被覆盖的中间轮次）
-	const sumBiliStepTokens = (
-		steps?: Array<{
-			source?: string;
-			inputTokens?: number;
-			outputTokens?: number;
-			cacheReadTokens?: number;
-			cacheWriteTokens?: number;
-		}>,
-	) => {
-		let input = 0;
-		let output = 0;
-		let cacheRead = 0;
-		let cacheWrite = 0;
-		if (Array.isArray(steps)) {
-			for (const s of steps) {
-				if (s.source !== "bili") continue;
-				input += s.inputTokens ?? 0;
-				output += s.outputTokens ?? 0;
-				cacheRead += s.cacheReadTokens ?? 0;
-				cacheWrite += s.cacheWriteTokens ?? 0;
-			}
-		}
-		return { input, output, cacheRead, cacheWrite };
-	};
-	const billedBili = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+	const initialBili = sumBiliStepTokens(streamMsg.stepUsages);
+	const billedBili = opts?.skipSyncReconcile
+		? { ...initialBili }
+		: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 	const applyBiliStatsDelta = (next: { input: number; output: number; cacheRead: number; cacheWrite: number }) => {
 		applyTokenBillingDelta(conv.stats?.tokens, billedBili, next);
 	};
-	// 同步阶段若已合并进 bili 多轮子请求，先将差值计入会累计统计（后续补刷按差值防重）
-	applyBiliStatsDelta(sumBiliStepTokens(streamMsg.stepUsages));
-	host.reconcileAgyStatsFromMessages(conv);
+	// 主路径尚未做同步结算时（如 steer 分段封口或旧直接调用），先将差值计入会累计统计
+	if (!opts?.skipSyncReconcile) {
+		applyBiliStatsDelta(initialBili);
+		host.reconcileAgyStatsFromMessages?.(conv);
+	}
 
 	const sid = turnSid || conv.driverSessionId;
 	const curSteps = streamMsg.stepUsages?.length ?? 0;

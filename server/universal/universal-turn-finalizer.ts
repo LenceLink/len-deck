@@ -437,13 +437,45 @@ export function finalizeUniversalTurn(
 		host.extractLastStreamingAssistantStepUsage(conv),
 		turnMaxStepRef,
 	);
+	// 主路径同步统计结算：必须在 queueWrite / flushSnapshot 之前执行（即使 host.disposed 也需落盘）
+	if (streamMsg) {
+		try {
+			host.driverHooks.reconcileTurnFinalizeStats(host.hookHost, conv, convEngine, streamMsg);
+		} catch (err) {
+			sessionLog.warn("reconcile_turn_finalize_stats_failed", {
+				convId: conv.id,
+				sid: turnSid || conv.driverSessionId || undefined,
+				err: err instanceof Error ? err.message : String(err),
+			});
+		}
+	}
 	// 新回合已用新尾部覆盖 transcript：解除回滚期的一次性同步抑制，恢复正常后台同步
-	host.driverHooks.clearRollbackSyncSuppression(host.hookHost, conv.id);
+	try {
+		host.driverHooks.clearRollbackSyncSuppression(host.hookHost, conv.id);
+	} catch (err) {
+		sessionLog.warn("clear_rollback_sync_suppression_failed", {
+			convId: conv.id,
+			err: err instanceof Error ? err.message : String(err),
+		});
+	}
 	if (!conv.isEphemeral) {
 		// 收尾是同步契约（sink 的 onTurnComplete 不 await）：排队落盘，顺序由 store 写链保证。
 		host.store.queueWrite(turn.cwd, conv);
 	}
+	const runWatchTurnEnd = () => {
+		if (host.disposed) return;
+		try {
+			host.driverHooks.watchTurnEnd(host.hookHost, conv, turnDriver.id, turn.cwd);
+		} catch (err) {
+			sessionLog.warn("watch_turn_end_failed", {
+				convId: conv.id,
+				sid: turnSid || conv.driverSessionId || undefined,
+				err: err instanceof Error ? err.message : String(err),
+			});
+		}
+	};
 	if (!isFg) {
+		runWatchTurnEnd();
 		// 若后台轮次结束时用户正好停留在同工作区的该会话视图上，立即同步内存副本与前端快照
 		if (!host.disposed && normalizePathKey(turn.cwd) === normalizePathKey(host.cwd)) {
 			host.conversations.set(conv.id, conv);
@@ -474,6 +506,7 @@ export function finalizeUniversalTurn(
 			});
 		}
 	} else {
+		runWatchTurnEnd();
 		// 若流式期间用户曾切走并在浏览其他会话，后台完成后静默把底层 driver/model 同步到当前查看会话
 		if (host.activeConvId && host.activeConvId !== conv.id && !host.disposed) {
 			const viewed = host.activeConv;
@@ -491,7 +524,14 @@ export function finalizeUniversalTurn(
 						});
 					});
 					if (supportsTranscriptSync && !viewed.isEphemeral) {
-						host.driverHooks.syncConversationTranscript(host.hookHost, viewed, host.cwd);
+						try {
+							host.driverHooks.syncConversationTranscript(host.hookHost, viewed, host.cwd);
+						} catch (err) {
+							sessionLog.warn("sync_conversation_transcript_failed", {
+								convId: viewed.id,
+								err: err instanceof Error ? err.message : String(err),
+							});
+						}
 					}
 				}
 			}

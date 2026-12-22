@@ -482,6 +482,11 @@ describe("finalizeUniversalTurn 后置副作用隔离", () => {
 		host.streamingMessage = streamMsg;
 		host.streamingText = finalText;
 		const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+		const unhandled: unknown[] = [];
+		const onUnhandled = (reason: unknown) => {
+			unhandled.push(reason);
+		};
+		process.on("unhandledRejection", onUnhandled);
 		try {
 			finalizeUniversalTurn(host);
 
@@ -493,32 +498,36 @@ describe("finalizeUniversalTurn 后置副作用隔离", () => {
 			expect(host.markerOrigins.has(conv.id)).toBe(true);
 			expect(host.markerSvc.handleAssistantText).toHaveBeenCalledWith(conv.id, finalText);
 			expect(host.listModels).toHaveBeenCalledTimes(1);
-			// 等待异步拒绝被 catch 处理，避免未处理拒绝
-			await Promise.resolve();
-			await Promise.resolve();
+			// 等待异步拒绝被 catch 处理，实测零未处理拒绝
+			await new Promise((r) => setTimeout(r, 10));
+			expect(unhandled).toEqual([]);
 		} finally {
+			process.off("unhandledRejection", onUnhandled);
 			warnSpy.mockRestore();
 		}
 	});
 
-	it("宿主已销毁时后置副作用全部安全跳过", () => {
+	it("宿主已销毁时后置副作用全部安全跳过，但主路径同步统计结算仍执行并落盘", () => {
 		const driver = new MockAgentDriver("/tmp/universal-finalizer");
 		driver.fetchSessionTitle = vi.fn(async () => null);
 		const conv = makeConv();
+		const finalText = "完成 [[action:suggest:继续]]";
 		const streamMsg: UiMessage = {
 			id: "a-disposed",
 			role: "assistant",
-			content: [{ type: "text", text: "完成" }],
+			content: [{ type: "text", text: finalText }],
 			timestamp: Date.now() - 200,
 		};
 		const turn = makeTurn(conv, driver, {
 			streamingMessage: streamMsg,
-			streamingText: "完成",
+			streamingText: finalText,
 			isFirstTurn: true,
 		});
 		const baseHooks = createDriverSessionHooks("mock");
+		const reconcileTurnFinalizeStats = vi.fn();
 		const driverHooks: DriverSessionHooks = {
 			...baseHooks,
+			reconcileTurnFinalizeStats,
 			scheduleSessionTitleSync: vi.fn(),
 			schedulePostTurnUsageRefresh: vi.fn(),
 			watchTurnEnd: vi.fn(),
@@ -531,15 +540,128 @@ describe("finalizeUniversalTurn 后置副作用隔离", () => {
 			markerSvc: { handleAssistantText: vi.fn(async () => {}) },
 		});
 		host.streamingMessage = streamMsg;
-		host.streamingText = "完成";
+		host.streamingText = finalText;
 
 		finalizeUniversalTurn(host);
 
+		// 即使 disposed=true，主路径同步统计结算与 queueWrite 落盘仍必须执行
+		expect(reconcileTurnFinalizeStats).toHaveBeenCalledTimes(1);
+		expect(host.store.queueWrite).toHaveBeenCalledTimes(1);
 		expect(driverHooks.scheduleSessionTitleSync).not.toHaveBeenCalled();
 		expect(driverHooks.schedulePostTurnUsageRefresh).not.toHaveBeenCalled();
 		expect(driverHooks.watchTurnEnd).not.toHaveBeenCalled();
 		expect(host.listModels).not.toHaveBeenCalled();
 		expect(host.markerSvc.handleAssistantText).not.toHaveBeenCalled();
+	});
+
+	it("主路径同步统计结算（reconcileTurnFinalizeStats）严格发生在 queueWrite 与 flushSnapshot 之前", () => {
+		const driver = new MockAgentDriver("/tmp/universal-finalizer");
+		const conv = makeConv();
+		const streamMsg: UiMessage = {
+			id: "a-order",
+			role: "assistant",
+			content: [{ type: "text", text: "ok" }],
+			timestamp: Date.now() - 200,
+		};
+		const turn = makeTurn(conv, driver, {
+			streamingMessage: streamMsg,
+			streamingText: "ok",
+		});
+		const order: string[] = [];
+		const baseHooks = createDriverSessionHooks("mock");
+		const driverHooks: DriverSessionHooks = {
+			...baseHooks,
+			reconcileTurnFinalizeStats: vi.fn(() => order.push("reconcileStats")),
+			schedulePostTurnUsageRefresh: vi.fn((_h, p) => {
+				order.push(`postRefresh:skip=${String(p.skipSyncReconcile)}`);
+			}),
+		};
+		const host = makeFinalizerHost(conv, turn, driver, {
+			driverHooks,
+			store: { queueWrite: vi.fn(() => order.push("queueWrite")) },
+			flushSnapshot: vi.fn(() => order.push("flushSnapshot")),
+		});
+		host.streamingMessage = streamMsg;
+		host.streamingText = "ok";
+
+		finalizeUniversalTurn(host);
+
+		expect(order.indexOf("reconcileStats")).toBeGreaterThanOrEqual(0);
+		expect(order.indexOf("reconcileStats")).toBeLessThan(order.indexOf("queueWrite"));
+		expect(order.indexOf("reconcileStats")).toBeLessThan(order.indexOf("flushSnapshot"));
+		expect(order.indexOf("flushSnapshot")).toBeLessThan(order.indexOf("postRefresh:skip=true"));
+	});
+
+	it("默认引擎标题同步直接操作类实例原型方法与动态 getter（不展开丢失 this/disposed）", () => {
+		const conv = makeConv({ id: "uconv-proto", title: "" });
+		const calls: string[] = [];
+		class ProtoHookHost implements DriverHookHost {
+			readonly cwd = "/tmp/universal-finalizer";
+			readonly engine = "claude";
+			readonly clientId = "client-proto";
+			readonly driver = { id: "claude" };
+			readonly conversations = new Map<string, UniversalConversation>([[conv.id, conv]]);
+			readonly store = {
+				queueWrite: vi.fn(() => calls.push("queueWrite")),
+				saveConversation: vi.fn(),
+			};
+			private _disposed = false;
+			private _activeConvId = conv.id;
+			private readonly scheduler = { flush: () => calls.push("proto:flushSnapshot") };
+			get disposed(): boolean {
+				return this._disposed;
+			}
+			setDisposed(v: boolean): void {
+				this._disposed = v;
+			}
+			get activeConvId(): string {
+				return this._activeConvId;
+			}
+			isConvStreaming(): boolean {
+				return false;
+			}
+			flushSnapshot(): void {
+				this.scheduler.flush();
+			}
+			refreshSessions(): void {
+				calls.push("proto:refreshSessions");
+			}
+			emitNotice(): void {}
+		}
+
+		const host = new ProtoHookHost();
+		const hooks = createDriverSessionHooks("claude");
+		let onTitle: ((title: string) => void) | undefined;
+		hooks.scheduleSessionTitleSync(host, {
+			conv,
+			turnCwd: host.cwd,
+			sessionId: "sid-proto",
+			watchTitle: (_sid, cb) => {
+				onTitle = cb;
+				return () => {};
+			},
+		});
+		onTitle?.("原型标题");
+		expect(conv.title).toBe("原型标题");
+		expect(calls).toEqual(["queueWrite", "proto:flushSnapshot", "proto:refreshSessions"]);
+
+		// 动态感知 disposed 变更：销毁后晚到回调不写盘也不发帧
+		calls.length = 0;
+		const conv2 = makeConv({ id: "uconv-proto-2", title: "" });
+		let onTitle2: ((title: string) => void) | undefined;
+		hooks.scheduleSessionTitleSync(host, {
+			conv: conv2,
+			turnCwd: host.cwd,
+			sessionId: "sid-proto-2",
+			watchTitle: (_sid, cb) => {
+				onTitle2 = cb;
+				return () => {};
+			},
+		});
+		host.setDisposed(true);
+		onTitle2?.("晚到标题");
+		expect(conv2.title).toBe("");
+		expect(calls).toEqual([]);
 	});
 });
 

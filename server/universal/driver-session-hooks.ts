@@ -108,6 +108,8 @@ export interface PostTurnUsageRefreshParams {
 	turnSid: string | null | undefined;
 	turnMaxStepRef: { value: number };
 	turnUserMessageId?: string;
+	/** 主收口阶段已执行过 reconcileTurnFinalizeStats 时为 true，异步补刷阶段跳过重复同步重算 */
+	skipSyncReconcile?: boolean;
 }
 
 /** 首轮标题同步参数 */
@@ -160,7 +162,14 @@ export interface DriverSessionHooks {
 		cwd: string,
 		opts?: { codingOnly?: boolean },
 	): void;
-	/** 回合收尾后的用量/bili 补刷（各引擎实现自行判定适用范围） */
+	/** 回合主收口阶段同步统计结算（在 queueWrite / flushSnapshot 之前执行，即使 disposed 也需落盘） */
+	reconcileTurnFinalizeStats(
+		host: DriverHookHost,
+		conv: UniversalConversation,
+		convEngine: string,
+		streamMsg: PostTurnUsageRefreshParams["streamMsg"],
+	): void;
+	/** 回合收尾后的异步用量/bili 补刷（各引擎实现自行判定适用范围） */
 	schedulePostTurnUsageRefresh(host: DriverHookHost, params: PostTurnUsageRefreshParams): void;
 	/** 新建会话首轮收尾后的自动标题同步（所有实现 watchSessionTitle / fetchSessionTitle 的驱动均生效） */
 	scheduleSessionTitleSync(host: DriverHookHost, params: SessionTitleSyncParams): (() => void) | undefined;
@@ -200,6 +209,7 @@ function createDefaultDriverSessionHooks(engine: string): DriverSessionHooks {
 		bindNativeListeners: () => {},
 		notifyAvailability: () => {},
 		syncConversationTranscript: () => {},
+		reconcileTurnFinalizeStats: () => {},
 		schedulePostTurnUsageRefresh: (host, params) => scheduleDefaultPostTurnUsageRefresh(host, params),
 		scheduleSessionTitleSync: (host, params) => scheduleGenericSessionTitleSync(host, params),
 		syncTurnWatermark: () => {},

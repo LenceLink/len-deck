@@ -9,7 +9,7 @@ import {
 import type { QuestionAnswer, UiQuestion } from "../../server/protocol.js";
 import type { QuestionResult } from "../../server/pending-question.js";
 
-/** AgentEventSink 上全部可选方法名（用于逐一验证「未实现保持 undefined」）。 */
+/** AgentEventSink 上全部可选方法名（与编译期穷举类型互证，新增可选方法漏挂载即编译报错）。 */
 const OPTIONAL_METHOD_KEYS = [
 	"onSessionStarted",
 	"onUserMessageChunk",
@@ -26,7 +26,25 @@ const OPTIONAL_METHOD_KEYS = [
 	"onThinkingLevelsChanged",
 	"onApprovalRequest",
 	"onQuestionRequest",
-] as const satisfies readonly (keyof AgentEventSink)[];
+] as const;
+
+type NonOptionalSinkKeys =
+	| "onTextDelta"
+	| "onThinkingDelta"
+	| "onToolStart"
+	| "onToolEnd"
+	| "onTurnComplete"
+	| "onError"
+	| "supportsApproval"
+	| "supportsQuestion";
+type ExpectedOptionalMethodKeys = Exclude<keyof AgentEventSink, NonOptionalSinkKeys>;
+type AssertExhaustiveOptionalKeys<T> = [T] extends [ExpectedOptionalMethodKeys]
+	? [ExpectedOptionalMethodKeys] extends [T]
+		? true
+		: never
+	: never;
+const _exhaustiveOptionalKeysCheck: AssertExhaustiveOptionalKeys<(typeof OPTIONAL_METHOD_KEYS)[number]> = true;
+void _exhaustiveOptionalKeysCheck;
 
 /** 仅实现 6 个必需方法的最小 sink。 */
 function minimalSink(): AgentEventSink {
@@ -193,7 +211,7 @@ describe("ScopedAgentEventSink 显式具名委托", () => {
 		});
 	});
 
-	it("未实现的可选方法在实例上严格为 undefined（杜绝 Proxy 恒返函数）", () => {
+	it("未实现的可选方法在实例上严格为 undefined，且不泄漏内部私有字段", () => {
 		const wrapped = new ScopedAgentEventSink(minimalSink());
 		for (const key of OPTIONAL_METHOD_KEYS) {
 			expect(wrapped[key], `${key} 应保持 undefined`).toBeUndefined();
@@ -204,6 +222,33 @@ describe("ScopedAgentEventSink 显式具名委托", () => {
 		expect(wrapped.onQuestionRequest).toBeUndefined();
 		expect(wrapped.onAskUser).toBeUndefined();
 		expect(wrapped.onAskUserQuestions).toBeUndefined();
+		expect(Object.keys(wrapped)).toEqual([]);
+	});
+
+	it("省略可选参数时严格保留原始实参个数（不补显式 undefined）", () => {
+		const argCounts: Record<string, number> = {};
+		const target: AgentEventSink = {
+			...minimalSink(),
+			onTurnComplete() {
+				argCounts.onTurnComplete = arguments.length;
+			},
+			onAskUser() {
+				argCounts.onAskUser = arguments.length;
+				return Promise.resolve({ selected: [] });
+			},
+			onApprovalRequest() {
+				argCounts.onApprovalRequest = arguments.length;
+			},
+		};
+		const wrapped = new ScopedAgentEventSink(target);
+		wrapped.onTurnComplete();
+		void wrapped.onAskUser?.("q-1", "继续？");
+		wrapped.onApprovalRequest?.("req-1", "bash", { command: "ls" });
+		expect(argCounts).toEqual({
+			onTurnComplete: 0,
+			onAskUser: 2,
+			onApprovalRequest: 3,
+		});
 	});
 
 	it("isActive() 为 false 时拦截迟到回调：不触发 onBeforeCall 也不调用目标 sink", async () => {

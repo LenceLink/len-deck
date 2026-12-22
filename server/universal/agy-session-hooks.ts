@@ -12,6 +12,7 @@ import type {
 import {
 	bindAgyNativeDriverListeners,
 	notifyAgyAvailability,
+	reconcileAgyTurnFinalizeStats,
 	resolveAgySteerSettings,
 	scheduleAgySessionTitleSync,
 	scheduleAgyTurnFinalizeRefresh,
@@ -91,8 +92,12 @@ export function createAgyDriverSessionHooks(engine: string): DriverSessionHooks 
 		syncConversationTranscript: (host, conv, cwd, opts) => {
 			const agyHost = asAgyHost(host);
 			if (opts?.codingOnly && !isAgyCodingEngineId(agyHost.driver?.id)) return;
-			agyHost.syncAgyWakeupForConv(conv, cwd);
-			agyHost.watchAgyTranscript(conv, cwd);
+			agyHost.syncAgyWakeupForConv?.(conv, cwd);
+			agyHost.watchAgyTranscript?.(conv, cwd);
+		},
+		reconcileTurnFinalizeStats: (host, conv, convEngine, streamMsg) => {
+			if (!isAgyEngineId(convEngine)) return;
+			reconcileAgyTurnFinalizeStats(asAgyHost(host), conv, streamMsg);
 		},
 		schedulePostTurnUsageRefresh: (host: DriverHookHost, params: PostTurnUsageRefreshParams) => {
 			if (!isAgyEngineId(params.convEngine)) return;
@@ -103,6 +108,7 @@ export function createAgyDriverSessionHooks(engine: string): DriverSessionHooks 
 				params.turnCwd,
 				params.turnSid,
 				params.turnMaxStepRef,
+				{ skipSyncReconcile: params.skipSyncReconcile },
 			);
 		},
 		scheduleSessionTitleSync: (host: DriverHookHost, params: SessionTitleSyncParams) =>
@@ -111,7 +117,7 @@ export function createAgyDriverSessionHooks(engine: string): DriverSessionHooks 
 			syncAgyTurnWatermark(conv, turnDriver, finalText, lastStepUsage, turnMaxStepRef),
 		watchTurnEnd: (host, conv, turnDriverId, cwd) => watchAgyTurnEnd(asAgyHost(host), conv, turnDriverId, cwd),
 		clearRollbackSyncSuppression: (host, convId) => {
-			asAgyHost(host).agyRollbackSyncSuppressed.delete(convId);
+			asAgyHost(host).agyRollbackSyncSuppressed?.delete(convId);
 		},
 	};
 }

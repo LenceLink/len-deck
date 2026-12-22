@@ -176,9 +176,8 @@ export interface AgentEventSink {
 	onError(err: Error | string): void;
 
 	/**
-	 * Explicit opt-in for permission prompts. 会话包装改用 ScopedAgentEventSink 后，
-	 * 未实现的可选方法会严格保持 undefined（不再被 Proxy 的 `get` 陷阱恒返函数误判成
-	 * 已接通），但驱动仍应同时检查该标志与 `typeof onApprovalRequest === "function"`。
+	 * Explicit opt-in for permission prompts. 会话包装已改用显式具名委托 ScopedAgentEventSink
+	 * 替代动态 Proxy，未实现的可选方法严格保持 undefined；保留该标志以兼容现有驱动检查。
 	 */
 	supportsApproval?: boolean;
 
@@ -194,7 +193,7 @@ export interface AgentEventSink {
 		options?: { suggestions?: unknown[]; disableEdit?: boolean },
 	): void;
 
-	/** 显式声明支持交互式提问（如 ACP elicitation/create）；ScopedAgentEventSink 已消除 Proxy 误判 */
+	/** 显式声明支持交互式提问（如 ACP elicitation/create）；保留该标志以兼容现有驱动 */
 	supportsQuestion?: boolean;
 
 	/** 引擎向用户发起交互式问卷（如 ask_question -> elicitation/create），宿主须调用 respondQuestion 应答 */
@@ -214,23 +213,23 @@ export interface ScopedAgentEventSinkOptions {
 }
 
 /**
- * 显式具名委托 AgentEventSink（替代 Proxy 包装）。
+ * 显式具名委托 AgentEventSink（替代动态 Proxy 包装）。
  *
  * 仅当目标 sink 上对应可选方法是函数时才在实例上挂载包装方法，未实现的可选方法严格保持
- * undefined；避免 Proxy 的 get 陷阱对任意键恒返函数，导致驱动误判存在审批/问卷通道而永久等待。
+ * undefined；同时透传只读布尔能力位与同步/异步返回值，保持完整静态类型约束。
  */
 export class ScopedAgentEventSink implements AgentEventSink {
-	private readonly target: AgentEventSink;
-	private readonly options: ScopedAgentEventSinkOptions;
+	readonly #target: AgentEventSink;
+	readonly #options: ScopedAgentEventSinkOptions;
 
 	/** 只读透传显式审批通道声明（保留原值，驱动按 `=== true` 判定）。 */
 	get supportsApproval(): boolean | undefined {
-		return this.target.supportsApproval;
+		return this.#target.supportsApproval;
 	}
 
 	/** 只读透传显式交互提问通道声明（保留原值）。 */
 	get supportsQuestion(): boolean | undefined {
-		return this.target.supportsQuestion;
+		return this.#target.supportsQuestion;
 	}
 
 	// 可选方法仅在目标实现时挂载，因此只做类型声明、不生成实例字段（未挂载时严格为 undefined）。
@@ -251,8 +250,8 @@ export class ScopedAgentEventSink implements AgentEventSink {
 	declare onQuestionRequest?: AgentEventSink["onQuestionRequest"];
 
 	constructor(target: AgentEventSink, options: ScopedAgentEventSinkOptions = {}) {
-		this.target = target;
-		this.options = options;
+		this.#target = target;
+		this.#options = options;
 
 		// 逐个按目标实际实现挂载可选方法：未实现的属性绝不赋值，保持 undefined；
 		// 统一用 rest 参数转发，避免省略的可选参数被补成显式 undefined。
@@ -324,33 +323,33 @@ export class ScopedAgentEventSink implements AgentEventSink {
 	 * 注意：异步方法被拦截时按契约返回 undefined，而非悬空 Promise。
 	 */
 	private invoke<A extends unknown[], R>(method: (...args: A) => R, args: A): R {
-		if (this.options.isActive && !this.options.isActive()) return undefined!;
-		this.options.onBeforeCall?.();
-		return method.apply(this.target, args);
+		if (this.#options.isActive && !this.#options.isActive()) return undefined!;
+		this.#options.onBeforeCall?.();
+		return method.apply(this.#target, args);
 	}
 
 	onTextDelta(delta: string): void {
-		this.invoke(this.target.onTextDelta, [delta]);
+		this.invoke(this.#target.onTextDelta, [delta]);
 	}
 
 	onThinkingDelta(delta: string): void {
-		this.invoke(this.target.onThinkingDelta, [delta]);
+		this.invoke(this.#target.onThinkingDelta, [delta]);
 	}
 
 	onToolStart(callId: string, toolName: string, args: Record<string, unknown>): void {
-		this.invoke(this.target.onToolStart, [callId, toolName, args]);
+		this.invoke(this.#target.onToolStart, [callId, toolName, args]);
 	}
 
 	onToolEnd(callId: string, result: { output?: string; error?: string }): void {
-		this.invoke(this.target.onToolEnd, [callId, result]);
+		this.invoke(this.#target.onToolEnd, [callId, result]);
 	}
 
 	onTurnComplete(...args: [meta?: AgentTurnMeta]): void {
-		this.invoke(this.target.onTurnComplete, args);
+		this.invoke(this.#target.onTurnComplete, args);
 	}
 
 	onError(err: Error | string): void {
-		this.invoke(this.target.onError, [err]);
+		this.invoke(this.#target.onError, [err]);
 	}
 }
 

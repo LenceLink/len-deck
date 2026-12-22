@@ -566,7 +566,7 @@ describe("architecture boundaries", () => {
 		expect(violations).toEqual([]);
 	});
 
-	it("Stage B1 守卫：universal-turn-finalizer.ts 零 agy-* 依赖且不含 agyHost", () => {
+	it("Stage B1 守卫：universal-turn-finalizer.ts 零 agy-* 依赖且不含 agyHost，post-effects 不依赖 agy-session-adapter", () => {
 		const rel = "server/universal/universal-turn-finalizer.ts";
 		const fileAbs = join(root, rel);
 		const src = readFileSync(fileAbs, "utf8");
@@ -580,6 +580,15 @@ describe("architecture boundaries", () => {
 		if (/\bagyHost\b/.test(src)) {
 			violations.push(`${rel} 禁止出现 agyHost，请通过通用 hookHost/DriverSessionHooks 调用`);
 		}
+		const postEffectsRel = "server/universal/universal-turn-post-effects.ts";
+		const postEffectsAbs = join(root, postEffectsRel);
+		const postEffectsSrc = readFileSync(postEffectsAbs, "utf8");
+		for (const imp of extractImports(postEffectsSrc)) {
+			const resolved = resolveRepoImport(postEffectsAbs, imp.specifier);
+			if (resolved === "server/universal/agy-session-adapter.ts") {
+				violations.push(`${postEffectsRel} 禁止 import ${resolved}，通用标题同步须直接操作 DriverHookHost`);
+			}
+		}
 		expect(violations).toEqual([]);
 	});
 
@@ -588,10 +597,9 @@ describe("architecture boundaries", () => {
 		const src = readFileSync(join(root, rel), "utf8");
 		const ifaceMatch = src.match(/export interface DriverSessionHooks\s*\{[\s\S]*?\n\}/);
 		expect(ifaceMatch, `${rel} 必须导出 DriverSessionHooks 接口`).toBeTruthy();
-		const ifaceBody = ifaceMatch![0];
-		const forbidden = ["isAgyFamily", "isAgyCoding", "isAgyEngine", "isAgyCodingEngine", "agyHost"];
-		const hits = forbidden.filter((name) => new RegExp(`\\b${name}\\b`).test(ifaceBody));
-		expect(hits, `DriverSessionHooks 不得暴露引擎专属命名: ${hits.join(", ")}`).toEqual([]);
+		// 剥离注释后检查整个接口定义，禁止任何 agy 引擎命名回流
+		const ifaceCode = ifaceMatch![0].replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
+		expect(ifaceCode, "DriverSessionHooks 接口体不得出现引擎专属命名 (agy)").not.toMatch(/agy/i);
 	});
 
 	it("Stage B1 守卫：server/universal/ 禁止使用 new Proxy 包装 sink", () => {
@@ -599,7 +607,9 @@ describe("architecture boundaries", () => {
 		const violations: string[] = [];
 		for (const fileAbs of walkSourceFiles(universalDir, [".ts"])) {
 			const rel = relative(root, fileAbs).replace(/\\/g, "/");
-			const src = readFileSync(fileAbs, "utf8");
+			const src = readFileSync(fileAbs, "utf8")
+				.replace(/\/\*[\s\S]*?\*\//g, "")
+				.replace(/\/\/[^\n]*/g, "");
 			if (/\bnew\s+Proxy\s*\(/.test(src)) {
 				violations.push(`${rel} 禁止使用 new Proxy(...)，请改用显式委托类 ScopedAgentEventSink`);
 			}

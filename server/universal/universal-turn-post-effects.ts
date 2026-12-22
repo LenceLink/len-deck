@@ -4,7 +4,7 @@
  * - 通用首轮标题同步适配；
  * - `runPostTurnSideEffects`：逐项隔离异常与异步拒绝，保证任一后置失败不阻断主收口。
  */
-import { normalizeAgySteerDelaySec } from "../client-state.js";
+import { normalizeAgySteerDelaySec, normalizePathKey } from "../client-state.js";
 import { capEntries, MAX_MARKER_ORIGINS } from "../domains/session-common.js";
 import { isBillionContextEnabled } from "../domains/billion-context-proxy.js";
 import { finalizeTurnDiff, type TurnDiffCaptureState, type TurnDiffMeta } from "../domains/turn-diff.js";
@@ -24,7 +24,6 @@ import type {
 import type { UniversalConversation } from "./universal-types.js";
 import type { UniversalTurn } from "./universal-prompt-types.js";
 import type { UiMessage } from "../protocol.js";
-import { scheduleAgySessionTitleSync, type AgySessionAdapterHost } from "./agy-session-adapter.js";
 import { findCodebuddyTurnUsage, prefetchBiliCacheSamples } from "./agy-session-sync.js";
 
 const sessionLog = createLogger("universal-session");
@@ -39,38 +38,135 @@ export function resolveDefaultSteerSettings(host: SteerSettingsHost): SteerSetti
 }
 
 /**
- * 将通用钩子宿主适配为标题同步函数所需的完整适配层宿主。
- * 单测/最小宿主可能缺少部分 AGY 专属字段，此处补齐无副作用兜底，避免标题同步失败。
+ * 通用首轮标题同步：直接操作 DriverHookHost 活引用（绝不展开类实例，保留原型方法与动态 getter），
+ * 所有实现 watchSessionTitle / fetchSessionTitle 的非 AGY 驱动共用该实现，并对异步回调异常做完整隔离。
  */
-function adaptTitleSyncHost(host: DriverHookHost): AgySessionAdapterHost {
-	const source = host as unknown as Partial<AgySessionAdapterHost>;
-	const bgTasks = source.agyBgTasks ?? new Map<string, import("../protocol.js").BgServer>();
-	return {
-		...(source as AgySessionAdapterHost),
-		cwd: host.cwd,
-		engine: host.engine,
-		driver: host.driver,
-		activeConvId: host.activeConvId,
-		disposed: host.disposed,
-		conversations: host.conversations,
-		stateStore: host.stateStore as unknown as AgySessionAdapterHost["stateStore"],
-		store: host.store as unknown as AgySessionAdapterHost["store"],
-		agyBgTasks: bgTasks,
-		pushLocalBgTasksChanged: source.pushLocalBgTasksChanged ?? (() => {}),
-		isConvStreaming: host.isConvStreaming,
-		flushSnapshot: host.flushSnapshot,
-		refreshSessions: host.refreshSessions,
-		notifyPeerViewers: host.notifyPeerViewers,
-		emitNotice: (level, text, textEn) => host.emitNotice(level, text, textEn),
-	};
-}
-
-/** 通用首轮标题同步：所有实现 watchSessionTitle / fetchSessionTitle 的驱动共用同一实现 */
 export function scheduleGenericSessionTitleSync(
 	host: DriverHookHost,
 	params: SessionTitleSyncParams,
 ): (() => void) | undefined {
-	return scheduleAgySessionTitleSync(adaptTitleSyncHost(host), params);
+	const { conv, turnCwd, sessionId, watchTitle, fetchTitle, watchTimeoutMs = 90_000 } = params;
+	if (!sessionId || host.disposed || conv.titleManual) return undefined;
+
+	const applyTitle = (rawTitle: string | null | undefined, source: "summary_stream" | "poll"): boolean => {
+		try {
+			if (host.disposed || conv.titleManual) return true;
+			if (conv.driverSessionId && conv.driverSessionId !== sessionId) return true;
+			const title = typeof rawTitle === "string" ? rawTitle.trim() : "";
+			if (!title) return false;
+			if (conv.title !== title) {
+				conv.title = title;
+				if (!conv.isEphemeral) {
+					host.store.queueWrite(turnCwd, conv);
+				}
+				host.stateStore?.saveSessionTitle?.(turnCwd, conv.id, title);
+				if (host.activeConvId === conv.id && normalizePathKey(turnCwd) === normalizePathKey(host.cwd)) {
+					host.flushSnapshot();
+				}
+				void Promise.resolve(host.refreshSessions?.()).catch((err) => {
+					sessionLog.warn("generic_title_sync_refresh_failed", {
+						convId: conv.id,
+						sid: sessionId,
+						source,
+						err: err instanceof Error ? err.message : String(err),
+					});
+				});
+				host.notifyPeerViewers?.(turnCwd, conv.id, { conv, refreshSessions: true });
+			}
+			return true;
+		} catch (err) {
+			sessionLog.warn("generic_title_sync_apply_failed", {
+				convId: conv.id,
+				sid: sessionId,
+				source,
+				err: err instanceof Error ? err.message : String(err),
+			});
+			return true;
+		}
+	};
+
+	if (typeof watchTitle === "function") {
+		let unsub: (() => void) | null = null;
+		let timeoutTimer: NodeJS.Timeout | null = null;
+		const cleanup = () => {
+			if (timeoutTimer) {
+				clearTimeout(timeoutTimer);
+				timeoutTimer = null;
+			}
+			if (unsub) {
+				const fn = unsub;
+				unsub = null;
+				try {
+					fn();
+				} catch (err) {
+					sessionLog.warn("generic_title_sync_unsub_failed", {
+						convId: conv.id,
+						sid: sessionId,
+						err: err instanceof Error ? err.message : String(err),
+					});
+				}
+			}
+		};
+		unsub = watchTitle(sessionId, (title) => {
+			cleanup();
+			applyTitle(title, "summary_stream");
+		});
+		timeoutTimer = setTimeout(() => {
+			timeoutTimer = null;
+			cleanup();
+			if (typeof fetchTitle !== "function" || host.disposed || conv.titleManual) return;
+			if (conv.driverSessionId && conv.driverSessionId !== sessionId) return;
+			void fetchTitle(sessionId)
+				.then((title) => {
+					applyTitle(title, "poll");
+				})
+				.catch((err) => {
+					sessionLog.warn("generic_title_sync_fallback_fetch_failed", {
+						convId: conv.id,
+						sid: sessionId,
+						err: err instanceof Error ? err.message : String(err),
+					});
+				});
+		}, watchTimeoutMs);
+		timeoutTimer.unref?.();
+		return cleanup;
+	}
+
+	if (typeof fetchTitle !== "function") return undefined;
+	const delays = [1500, 5000, 12000];
+	let cancelled = false;
+	let timer: NodeJS.Timeout | null = null;
+	const scheduleFetch = (attempt: number) => {
+		if (cancelled || host.disposed || conv.titleManual) return;
+		timer = setTimeout(() => {
+			timer = null;
+			if (cancelled || host.disposed || conv.titleManual) return;
+			void fetchTitle(sessionId)
+				.then((title) => {
+					if (cancelled) return;
+					if (applyTitle(title, "poll")) return;
+					if (attempt + 1 < delays.length) scheduleFetch(attempt + 1);
+				})
+				.catch((err) => {
+					sessionLog.warn("generic_title_sync_poll_failed", {
+						convId: conv.id,
+						sid: sessionId,
+						attempt,
+						err: err instanceof Error ? err.message : String(err),
+					});
+					if (!cancelled && attempt + 1 < delays.length) scheduleFetch(attempt + 1);
+				});
+		}, delays[attempt]);
+		timer.unref?.();
+	};
+	scheduleFetch(0);
+	return () => {
+		cancelled = true;
+		if (timer) {
+			clearTimeout(timer);
+			timer = null;
+		}
+	};
 }
 
 /**
@@ -271,7 +367,7 @@ export function runPostTurnSideEffects(host: PostTurnSideEffectsHost, params: Po
 		});
 	});
 
-	// 后置用量 / bili 缓存样本补刷（各引擎实现自行判定适用范围）
+	// 后置异步用量 / bili 缓存样本补刷（同步统计已在主收口完成，此处跳过重复同步重算）
 	if (streamMsg) {
 		runSync("post_turn_usage_refresh", () => {
 			host.driverHooks.schedulePostTurnUsageRefresh(hookHost, {
@@ -282,6 +378,7 @@ export function runPostTurnSideEffects(host: PostTurnSideEffectsHost, params: Po
 				turnSid,
 				turnMaxStepRef,
 				turnUserMessageId: turn.userMessageId,
+				skipSyncReconcile: true,
 			});
 		});
 	}
@@ -333,9 +430,4 @@ export function runPostTurnSideEffects(host: PostTurnSideEffectsHost, params: Po
 			void Promise.resolve(host.listModels()).catch((err) => logFailure("list_models", err));
 		});
 	}
-
-	// 收尾后监听 transcript（后台任务完成后的自动唤醒回复依赖该监听）
-	runSync("watch_turn_end", () => {
-		host.driverHooks.watchTurnEnd(hookHost, conv, turnDriver.id, turn.cwd);
-	});
 }
