@@ -21,24 +21,17 @@ export const HEAVY_SUITE = [
 	"tests/unit/device-center-runtime-code-artifact.test.ts",
 ];
 
-/** 重型池的硬性上限：这些用例靠子进程与 fsync 吃饭，再抬并发只会互相拖累（实测 8 worker 即破预算）。 */
-export const HEAVY_MAX_WORKERS = 4;
-
-/** 重型单条的预算：单跑最慢 52s，满载实测 2–2.5× 膨胀，故 90s（与 task-workspace 的重用例对齐）。 */
-export const HEAVY_TIMEOUT_MS = 90_000;
-
-/** 默认池（除重型之外的全部单位单测）在 `npm test` 里应保持秒级反馈。
- *
- * 实测扫描（1023 文件 / 12383 条，Windows 12C/24T）：4 → 280s、8 → 186s、12 → 172s 但出现 1 条假红
- * （`canvas-scheduler` 内部的 `vi.waitFor({timeout: 15_000})` 被 12 路争抢拖过预算）。取 8：再高只能
- * 换 14s 壁钟，代价是开始撞各种写死的内部等待预算。 */
-export const FAST_MAX_WORKERS = workerBudget();
-
 /**
- * fork 数上限：8 是本机 12C/24T 的实测最优，但 GitHub 的 ubuntu-latest 只有 4 vCPU，
- * 8 个 fork 抢 4 个核时并行系数只有 1.66×（单测墙钟 392s / 用例累计 628s）。
- * 所以按实际核数收口：4 核 runner 用 4，开发机仍然用 8。
+ * 根据 CPU 核数计算快池默认 worker 上限：
+ * - <=2 核低配主机（如 2 核 ARM）降为 1，避免多路子代理同时跑 `npx vitest run` 时并发 fork 争抢 CPU 导致假死；
+ * - 4 核 CI runner 收口为 4；高核开发机封顶为 8（避免争抢内部等待预算）。
  */
+export function resolveFastMaxWorkers(cores) {
+	if (!Number.isFinite(cores) || cores <= 0) return 1;
+	if (cores <= 2) return 1;
+	return Math.min(8, Math.floor(cores));
+}
+
 function workerBudget() {
 	const cores = (() => {
 		try {
@@ -47,5 +40,18 @@ function workerBudget() {
 			return 8;
 		}
 	})();
-	return Math.max(2, Math.min(8, cores));
+	return resolveFastMaxWorkers(cores);
 }
+
+/** 默认池（除重型之外的全部单位单测）在 `npm test` 里应保持秒级反馈。
+ *
+ * 实测扫描（1023 文件 / 12383 条，Windows 12C/24T）：4 → 280s、8 → 186s、12 → 172s 但出现 1 条假红
+ * （`canvas-scheduler` 内部的 `vi.waitFor({timeout: 15_000})` 被 12 路争抢拖过预算）。取 8：再高只能
+ * 换 14s 壁钟，代价是开始撞各种写死的内部等待预算。 */
+export const FAST_MAX_WORKERS = workerBudget();
+
+/** 重型池的硬性上限：这些用例靠子进程与 fsync 吃饭，再抬并发只会互相拖累（实测 8 worker 即破预算）；低核机随快池收敛为 1。 */
+export const HEAVY_MAX_WORKERS = Math.min(4, FAST_MAX_WORKERS);
+
+/** 重型单条的预算：单跑最慢 52s，满载实测 2–2.5× 膨胀，故 90s（与 task-workspace 的重用例对齐）。 */
+export const HEAVY_TIMEOUT_MS = 90_000;

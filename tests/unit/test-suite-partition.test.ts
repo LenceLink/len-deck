@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
-import { HEAVY_MAX_WORKERS, HEAVY_SUITE, HEAVY_TIMEOUT_MS } from "../lib/suite-partition.mjs";
+import { HEAVY_MAX_WORKERS, HEAVY_SUITE, HEAVY_TIMEOUT_MS, resolveFastMaxWorkers } from "../lib/suite-partition.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const read = (relative: string) => readFileSync(join(root, relative), "utf8");
@@ -61,5 +61,12 @@ describe("单测分层（快池 / 重型集成池）", () => {
 		const ci = read(".github/workflows/ci.yml");
 		expect(ci).toMatch(/npx vitest run/);
 		expect(ci).toContain("npm run test:integration");
+	});
+
+	it("低核主机（<=2 核）默认收敛为 1 worker，高核机保持 4/8 上限", () => {
+		expect(resolveFastMaxWorkers(1)).toBe(1);
+		expect(resolveFastMaxWorkers(2)).toBe(1);
+		expect(resolveFastMaxWorkers(4)).toBe(4);
+		expect(resolveFastMaxWorkers(12)).toBe(8);
 	});
 });
