@@ -90,20 +90,25 @@ describe("Markdown 多列表格真浏览器横向滚动回归", () => {
 		expect(lastCellRect.right).toBeLessThanOrEqual(wrapRect.right + 1);
 	});
 
-	it("浅色主题下代码预览 .hljs 不被 github-dark.css 黑底反向覆盖", async () => {
+	it("浅色主题下代码预览 .fp-code-text.hljs 保持透明，不被 github-dark 或未归层主题 .hljs 实心底遮挡行选中高亮", async () => {
 		mount(
 			<div data-color-scheme="light" className="fp-code">
-				<code className="hljs" data-testid="hljs-light">
-					const x = 1;
-				</code>
+				{/* 模拟 themes/white.css 等通过 <link> 注入的未归层主题样式 */}
+				<style>{`.hljs { color: #1f2328; background: #f6f8fa; }`}</style>
+				<div className="fp-line sel">
+					<span className="fp-num">81</span>
+					<code className="fp-code-text hljs" data-testid="hljs-light">
+						const x = 1;
+					</code>
+				</div>
 			</div>,
 		);
 		await flushLayout();
 
 		const code = document.querySelector<HTMLElement>("[data-testid='hljs-light']")!;
 		const cs = getComputedStyle(code);
-		// github-dark.css 的 rgb(13, 17, 23) 不得盖过 code-content.css 的浅色透明底
-		expect(cs.backgroundColor).not.toBe("rgb(13, 17, 23)");
+		// 行内代码预览必须完全透明，不能被 github-dark (#0d1117) 或未归层主题 (#f6f8fa) 实心底覆盖
+		expect(cs.backgroundColor).toBe("rgba(0, 0, 0, 0)");
 		expect(cs.color).toBe("rgb(31, 35, 40)");
 	});
 });

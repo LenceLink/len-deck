@@ -13482,7 +13482,7 @@ td .path-pill {
 	background: transparent;
 }
 .turn-review-code.hljs {
-	background: transparent;
+	background: transparent !important;
 	padding: 0 10px 0 2px;
 	color: inherit;
 }

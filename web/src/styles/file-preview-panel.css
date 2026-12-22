@@ -932,9 +932,9 @@
 .fp-line.sel .fp-code-text {
 	color: var(--text);
 }
-/* 覆盖 github-dark.css 自带的 .hljs 背景色与内边距，避免遮挡行选中高亮 */
+/* 覆盖 github-dark.css 及主题 @layer theme 自带的 .hljs 实心背景色与内边距，避免遮挡整行选中高亮并消除行号旁色差空隙 */
 .fp-code-text.hljs {
-	background: transparent;
+	background: transparent !important;
 	color: var(--text-dim);
 	padding: 0;
 }
