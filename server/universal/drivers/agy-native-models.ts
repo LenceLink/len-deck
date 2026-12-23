@@ -6,7 +6,13 @@
  * 全部为无状态纯逻辑，不引入 I/O 或子进程调用。
  */
 import { AgyPermissionPreset, type AgyModelOrAlias, slugifyAgyModelLabel } from "../agy-connect-client.js";
+import {
+	canonicalModelAliasKey as canonicalAgyModelAliasKey,
+	normalizeModelVersionPunctuation as normalizeAgyModelVersionPunctuation,
+} from "../universal-model-stats.js";
 import type { AgyUsageData } from "./agy.js";
+
+export { canonicalAgyModelAliasKey, normalizeAgyModelVersionPunctuation };
 
 /** 原生驱动可用的思考档位全集 */
 export const AGY_NATIVE_THINKING_LEVELS = ["off", "low", "medium", "high", "xhigh", "max"];
@@ -41,40 +47,6 @@ export function resolveModelOrAliasId(modelOrAlias: AgyModelOrAlias | undefined)
 	if (typeof modelOrAlias.model === "string" && modelOrAlias.model.trim()) return modelOrAlias.model.trim();
 	if (typeof modelOrAlias.alias === "string" && modelOrAlias.alias.trim()) return modelOrAlias.alias.trim();
 	return "";
-}
-
-/**
- * 将同族模型 ID 的点号版本号统一转为横杠（如 `claude-sonnet-5.5-low` → `claude-sonnet-5-5-low`、
- * `gemini-3.8-flash-medium` → `gemini-3-8-flash-medium`）；含 `/` 的网关模型原样返回。
- */
-export function normalizeAgyModelVersionPunctuation(modelId: string): string {
-	const trimmed = (modelId ?? "").trim().toLowerCase();
-	if (!trimmed || trimmed.includes("/")) return trimmed;
-	return trimmed.replace(/(\d)\.(\d)/g, "$1-$2");
-}
-
-/**
- * 计算原生 Antigravity 模型的跨协议规范别名键（单源，供 agy-native 与 universal-model-stats 共用），
- * 双向兼容 Antigravity CLI（agy-acp）与共享 language server（agy-native）之间的已知命名差异：
- * - 点号/横杠版本号互转（`claude-sonnet-5.5-low` ↔ `claude-sonnet-5-5-low`、`gemini-3.8-flash-medium` ↔ `gemini-3-8-flash-medium`）
- * - Gemini 主版本号段（`gemini-4-neon-*` ↔ `gemini-neon-*`、`gemini-4-carbon-*` ↔ `gemini-carbon-*`、
- *   `gemini-4-hydrogen-*` ↔ `gemini-hydrogen-*`、`gemini-4-argon-*` ↔ `gemini-argon-*`、`gemini-4-helium-*` ↔ `gemini-helium-*`）
- * - Orchestrator 前缀（`gemini-pro-orchestrator-neon` ↔ `orchestrator-neon`、`gemini-pro-orchestrator` ↔ `orchestrator-carbon`）
- * 仅对原生扁平 ID 生效（含 `/` 的网关模型或空串返回 null）。
- */
-export function canonicalAgyModelAliasKey(modelId: string): string | null {
-	const normalized = normalizeAgyModelVersionPunctuation(modelId);
-	if (!normalized || normalized.includes("/")) return null;
-	if (normalized === "gemini-pro-orchestrator") return "orchestrator-carbon";
-	if (normalized.startsWith("gemini-pro-orchestrator-")) {
-		const suffix = normalized.slice("gemini-pro-".length);
-		return suffix || null;
-	}
-	const geminiVer = /^gemini-\d+(?:-\d+)?-([a-z][a-z0-9-]*)$/.exec(normalized);
-	if (geminiVer) {
-		return `gemini-${geminiVer[1]}`;
-	}
-	return normalized;
 }
 
 /**

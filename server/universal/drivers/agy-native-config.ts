@@ -132,9 +132,6 @@ export async function resolveCustomAgentConfig(params: {
 			}
 		}
 	} catch (err) {
-		console.warn(
-			`[agy-native] GetAgentScripts 解析自定义 Agent 失败（agentPath=${agentSource.agentPath}），回退默认配置: ${messageOf(err)}`,
-		);
 		agyNativeLog.warn("agy_native.agent_scripts.failed", { agentPath: agentSource.agentPath, error: messageOf(err) });
 	}
 	return undefined;

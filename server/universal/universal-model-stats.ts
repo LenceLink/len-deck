@@ -1,5 +1,4 @@
 import { readModelsJson } from "../model-resolver.js";
-import { canonicalAgyModelAliasKey, normalizeAgyModelVersionPunctuation } from "./drivers/agy-native-models.js";
 import type { UniversalConversation } from "./universal-types.js";
 
 /**
@@ -7,6 +6,38 @@ import type { UniversalConversation } from "./universal-types.js";
  * 只做模型 ID 归一化、模型信息解析、上下文用量与 token/费用重算，
  * 不持有会话状态、不参与流式与并发状态机。
  */
+
+/**
+ * 将同族扁平模型 ID 的点号版本号统一转为横杠（如 `claude-sonnet-5.5-low` → `claude-sonnet-5-5-low`、
+ * `gemini-3.8-flash-medium` → `gemini-3-8-flash-medium`）；含 `/` 的网关模型原样返回。
+ */
+export function normalizeModelVersionPunctuation(modelId: string): string {
+	const trimmed = (modelId ?? "").trim().toLowerCase();
+	if (!trimmed || trimmed.includes("/")) return trimmed;
+	return trimmed.replace(/(\d)\.(\d)/g, "$1-$2");
+}
+
+/**
+ * 计算同族扁平模型 ID 的跨协议规范别名键（单源，供 universal-model-stats 与驱动层共用）：
+ * - 点号/横杠版本号互转（`claude-sonnet-5.5-low` ↔ `claude-sonnet-5-5-low`、`gemini-3.8-flash-medium` ↔ `gemini-3-8-flash-medium`）
+ * - Gemini 主版本号段（`gemini-4-neon-*` ↔ `gemini-neon-*` 等）
+ * - Orchestrator 前缀（`gemini-pro-orchestrator-neon` ↔ `orchestrator-neon`、`gemini-pro-orchestrator` ↔ `orchestrator-carbon`）
+ * 仅对扁平 ID 生效（含 `/` 的网关模型或空串返回 null）。
+ */
+export function canonicalModelAliasKey(modelId: string): string | null {
+	const normalized = normalizeModelVersionPunctuation(modelId);
+	if (!normalized || normalized.includes("/")) return null;
+	if (normalized === "gemini-pro-orchestrator") return "orchestrator-carbon";
+	if (normalized.startsWith("gemini-pro-orchestrator-")) {
+		const suffix = normalized.slice("gemini-pro-".length);
+		return suffix || null;
+	}
+	const geminiVer = /^gemini-\d+(?:-\d+)?-([a-z][a-z0-9-]*)$/.exec(normalized);
+	if (geminiVer) {
+		return `gemini-${geminiVer[1]}`;
+	}
+	return normalized;
+}
 
 /** 模型信息最小结构（与 universal-session 内 modelsMap 的值保持一致） */
 export interface UniversalModelInfo {
@@ -69,14 +100,14 @@ export function normalizeModelForDriver(
 	if (modelsMap.has(bareId)) return canonical;
 	// 双向兼容 CLI（agy-acp）与 language server（agy-native）间的命名差异（版本号增删、点/横杠、orchestrator 前缀）；
 	// 仅在当前 driverId 的在线模型表中唯一命中时才归一化，多版本共存绝不猜测。
-	const dashBare = normalizeAgyModelVersionPunctuation(bareId);
+	const dashBare = normalizeModelVersionPunctuation(bareId);
 	if (dashBare && dashBare !== bareId) {
 		const dashCanonical = `${driverId}/${dashBare}`;
 		if (modelsMap.has(dashCanonical) || modelsMap.has(dashBare)) {
 			return dashCanonical;
 		}
 	}
-	const targetAliasKey = canonicalAgyModelAliasKey(bareId);
+	const targetAliasKey = canonicalModelAliasKey(bareId);
 	if (targetAliasKey) {
 		let uniqueMatchedCanonical: string | null = null;
 		let ambiguous = false;
@@ -90,7 +121,7 @@ export function normalizeModelForDriver(
 			} else {
 				continue;
 			}
-			if (canonicalAgyModelAliasKey(entryBare) === targetAliasKey) {
+			if (canonicalModelAliasKey(entryBare) === targetAliasKey) {
 				const candidate = `${driverId}/${entryBare}`;
 				if (uniqueMatchedCanonical === null) {
 					uniqueMatchedCanonical = candidate;
