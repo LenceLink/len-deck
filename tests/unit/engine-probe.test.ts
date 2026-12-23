@@ -28,6 +28,8 @@ describe("引擎探测与更新检测模块 (server/engine-probe.ts)", () => {
 		expect(ENGINE_PACKAGES.codex.installCommand).toBe("npm i -g @openai/codex");
 		expect(ENGINE_PACKAGES["qoder-acp"].packageName).toBe("@qoder-ai/qodercli");
 		expect(ENGINE_PACKAGES["qoder-acp"].installCommand).toBe("npm i -g @qoder-ai/qodercli");
+		expect(ENGINE_PACKAGES["codebuddy-acp"].packageName).toBe("@tencent-ai/codebuddy-code");
+		expect(ENGINE_PACKAGES["codebuddy-acp"].installCommand).toBe("npm i -g @tencent-ai/codebuddy-code");
 	});
 
 	it("probePi() 恒返回 installed: true 且带有包名和版本", () => {
@@ -80,6 +82,14 @@ describe("引擎探测与更新检测模块 (server/engine-probe.ts)", () => {
 		expect(typeof cursor.installed).toBe("boolean");
 		if (cursor.installed && cursor.version !== undefined) {
 			expect(cursor.version).toMatch(/^\d+\.\d+(?:\.\d+)?(?:[-+][0-9A-Za-z.-]+)?$/);
+		}
+
+		const codebuddy = await probeEngine("codebuddy-acp");
+		expect(codebuddy.id).toBe("codebuddy-acp");
+		expect(codebuddy.packageName).toBe("@tencent-ai/codebuddy-code");
+		expect(typeof codebuddy.installed).toBe("boolean");
+		if (codebuddy.installed && codebuddy.version !== undefined) {
+			expect(codebuddy.version).toMatch(/^\d+\.\d+(?:\.\d+)?(?:[-+][0-9A-Za-z.-]+)?$/);
 		}
 	}, 15000);
 
@@ -150,6 +160,12 @@ describe("引擎探测与更新检测模块 (server/engine-probe.ts)", () => {
 		expect(unknownRes.ok).toBe(false);
 		expect(unknownRes.error).toContain("unknown-engine");
 
+		// 已知但非 npm 托管的引擎（如 agy）应提示手动更新，而非误报「未知引擎」
+		const agyRes = await updateEngineBackground("agy");
+		expect(agyRes.ok).toBe(false);
+		expect(agyRes.error).toContain("不支持一键更新");
+		expect(agyRes.error).not.toContain("未知");
+
 		expect(isEngineUpdating("dsh")).toBe(false);
 		expect(isEngineUpdating("claude")).toBe(false);
 		const initialStatuses = getCachedEngineStatuses();
@@ -168,6 +184,12 @@ describe("引擎探测与更新检测模块 (server/engine-probe.ts)", () => {
 		const unknownRes = await uninstallEngineBackground("unknown-engine");
 		expect(unknownRes.ok).toBe(false);
 		expect(unknownRes.error).toContain("unknown-engine");
+
+		// 已知但非 npm 托管的引擎（如 agy）应提示手动卸载，而非误报「未知引擎」
+		const agyRes = await uninstallEngineBackground("agy");
+		expect(agyRes.ok).toBe(false);
+		expect(agyRes.error).toContain("不支持一键卸载");
+		expect(agyRes.error).not.toContain("未知");
 
 		expect(isEngineUninstalling("dsh")).toBe(false);
 		expect(isEngineUninstalling("claude")).toBe(false);

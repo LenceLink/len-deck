@@ -189,13 +189,7 @@ export interface AgentEngineCapabilities {
 }
 
 export type EngineId =
-	| import("../engine-catalog.js").BuiltinEngineId
-	| "agy"
-	| "agy-acp"
-	| "agy-quick"
-	| "agy-q"
-	| "codebuddy-acp"
-	| "cursor-acp";
+	import("../engine-catalog.js").BuiltinEngineId | "agy" | "agy-acp" | "agy-quick" | "agy-q" | "cursor-acp";
 
 export interface EngineStatus {
 	id: string;

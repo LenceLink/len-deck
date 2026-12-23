@@ -109,4 +109,24 @@ describe("ws-engine-routes", () => {
 			expect(deps.send).toHaveBeenCalledWith({ type: "engines_status", engines: [{ engine: "pi", installed: true }] }),
 		);
 	});
+
+	it("卸载/更新已知但非 npm 引擎提示手动操作，未知引擎仍报不支持或未知", async () => {
+		const { deps, send } = makeDeps();
+		const routes = createWsEngineRoutes(deps);
+
+		await routes.handleUninstallEngine({ type: "uninstall_engine", engineId: "agy" } as any);
+		expect(send).toHaveBeenLastCalledWith(
+			expect.objectContaining({ type: "notice", level: "error", text: expect.stringContaining("不支持一键卸载") }),
+		);
+
+		await routes.handleUninstallEngine({ type: "uninstall_engine", engineId: "nope" } as any);
+		expect(send).toHaveBeenLastCalledWith(
+			expect.objectContaining({ type: "notice", level: "error", text: "不支持或未知的引擎「nope」" }),
+		);
+
+		await routes.handleUpdateEngine({ type: "update_engine", engineId: "cursor-acp" } as any);
+		expect(send).toHaveBeenLastCalledWith(
+			expect.objectContaining({ type: "notice", level: "error", text: expect.stringContaining("不支持一键更新") }),
+		);
+	});
 });

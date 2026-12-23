@@ -176,7 +176,7 @@ export const ENGINE_CATALOG = {
 	"codebuddy-acp": {
 		id: "codebuddy-acp",
 		name: "CodeBuddy (ACP)",
-		packageName: null,
+		packageName: "@tencent-ai/codebuddy-code",
 		cliPackageName: null,
 		acpPackageName: null,
 		installCommand: "npm i -g @tencent-ai/codebuddy-code",
@@ -264,8 +264,8 @@ export function isNativeCliEngineId(value: unknown): value is NativeCliEngineId 
 
 /**
  * 引擎 id 白名单单源（P3-07）。收窄类型就是协议层的 `EngineId`：
- * `EngineId` = `BuiltinEngineId | "agy" | "agy-acp" | "agy-quick" | "agy-q" | "codebuddy-acp" | "cursor-acp"`，
- * 其中 `BuiltinEngineId` 已自动包含 `"qoder-acp"`（因其 `packageName` 非空）；
+ * `EngineId` = `BuiltinEngineId | "agy" | "agy-acp" | "agy-quick" | "agy-q" | "cursor-acp"`，
+ * 其中 `BuiltinEngineId` 已自动包含 `"qoder-acp"` 与 `"codebuddy-acp"`（因其 `packageName` 非空）；
  * 并集正好是 `ENGINE_CATALOG` 的 12 个 key（`NativeCliEngineId` 与它同构，见 tests/unit/phase2-backend.test.ts）。
  */
 export function isEngineId(value: unknown): value is EngineId {

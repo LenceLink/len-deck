@@ -162,7 +162,8 @@ export function ModelsTab({
 					const hasUpdate = Boolean(isInstalled && status?.hasUpdate && status?.latestVersion);
 					const pendingRestart = Boolean(isInstalled && status?.pendingRestart && !hasUpdate && !isUpdating);
 					const showUpdate = hasUpdate || isUpdating;
-					const canUninstall = item.id !== "pi" && isInstalled;
+					// 仅 npm 包托管的引擎支持一键卸载（agy 系列 / cursor-acp 无 packageName，需手动卸载）
+					const canUninstall = item.id !== "pi" && isInstalled && Boolean(item.packageName);
 
 					const handleToggleHide = (e: React.MouseEvent) => {
 						e.stopPropagation();

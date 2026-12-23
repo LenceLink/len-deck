@@ -459,11 +459,16 @@ export function createWsEngineRoutes(deps: WsEngineRoutesDeps): WsEngineRoutes {
 		const targetEngine = String(msg.engineId || "").trim();
 		const meta = ENGINE_PACKAGES[targetEngine];
 		if (!meta || !meta.packageName) {
+			// 区分未知引擎与已知但不走 npm 托管的引擎（agy 系列 / cursor-acp），避免误报「未知引擎」
+			const known = isEngineId(targetEngine);
+			const name = resolveEngineDisplayName(targetEngine);
 			send({
 				type: "notice",
 				level: "error",
-				text: `不支持或未知的引擎「${targetEngine}」`,
-				textEn: `Unsupported or unknown engine "${targetEngine}"`,
+				text: known ? `引擎「${name.zh}」不支持一键更新，请手动更新` : `不支持或未知的引擎「${targetEngine}」`,
+				textEn: known
+					? `Engine "${name.en}" does not support one-click update; please update it manually`
+					: `Unsupported or unknown engine "${targetEngine}"`,
 			});
 			return;
 		}
@@ -542,11 +547,16 @@ export function createWsEngineRoutes(deps: WsEngineRoutesDeps): WsEngineRoutes {
 
 		const meta = ENGINE_PACKAGES[targetEngine];
 		if (!meta || !meta.packageName) {
+			// 区分未知引擎与已知但不走 npm 托管的引擎（agy 系列 / cursor-acp），避免误报「未知引擎」
+			const known = isEngineId(targetEngine);
+			const name = resolveEngineDisplayName(targetEngine);
 			send({
 				type: "notice",
 				level: "error",
-				text: `不支持或未知的引擎「${targetEngine}」`,
-				textEn: `Unsupported or unknown engine "${targetEngine}"`,
+				text: known ? `引擎「${name.zh}」不支持一键卸载，请手动卸载` : `不支持或未知的引擎「${targetEngine}」`,
+				textEn: known
+					? `Engine "${name.en}" does not support one-click uninstall; please uninstall it manually`
+					: `Unsupported or unknown engine "${targetEngine}"`,
 			});
 			return;
 		}

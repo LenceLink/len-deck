@@ -12,7 +12,7 @@ import {
 	type LocalPackage,
 } from "./update-check.js";
 import { probeGlobalPackage } from "./global-loader.js";
-import { ENGINE_CATALOG, ENGINE_IDS, type BuiltinEngineId } from "./engine-catalog.js";
+import { ENGINE_CATALOG, ENGINE_IDS, isEngineId, type BuiltinEngineId } from "./engine-catalog.js";
 import { probeEngineCliVersion } from "./engine-cli.js";
 import { sdkCopies, type SdkCopy } from "./sdk-origin.js";
 
@@ -102,18 +102,6 @@ const engineRegistry = new Map<string, EngineEntry>([
 		{
 			status: {
 				id: "agy-q",
-				installed: false,
-			},
-			probedAt: 0,
-			updating: false,
-			uninstalling: false,
-		},
-	],
-	[
-		"codebuddy-acp",
-		{
-			status: {
-				id: "codebuddy-acp",
 				installed: false,
 			},
 			probedAt: 0,
@@ -336,11 +324,14 @@ export async function probeEngine(id: string, force = false): Promise<EngineStat
 				version: probe.version,
 			};
 		} else if (id === "codebuddy-acp") {
-			const probe = await probeEngineCliVersion("codebuddy-acp");
+			const probe = await probeEngineCliVersion("codebuddy-acp", undefined, force);
+			// 清洗可能带命令前缀的版本输出，避免 npm 更新比较误判 hasUpdate
+			const version = probe.version?.match(/(\d+\.\d+(?:\.\d+)?(?:[-+][0-9A-Za-z.-]+)?)/)?.[1] ?? probe.version;
 			result = {
 				id,
 				installed: probe.available,
-				version: probe.version,
+				version,
+				packageName: ENGINE_PACKAGES["codebuddy-acp"].packageName,
 			};
 		} else if (id === "qoder-acp") {
 			const probe = await probeEngineCliVersion("qoder-acp", undefined, force);
@@ -441,6 +432,9 @@ export async function uninstallEngineBackground(
 	}
 	const meta = ENGINE_PACKAGES[engineId];
 	if (!meta || !meta.packageName) {
+		if (isEngineId(engineId)) {
+			return { ok: false, error: `引擎「${ENGINE_CATALOG[engineId].name}」不支持一键卸载，请手动卸载` };
+		}
 		return { ok: false, error: `不支持或未知的引擎「${engineId}」` };
 	}
 	const currentEntry = engineRegistry.get(engineId);
@@ -482,6 +476,9 @@ export async function updateEngineBackground(
 ): Promise<{ ok: boolean; error?: string; output?: string }> {
 	const meta = ENGINE_PACKAGES[engineId];
 	if (!meta || !meta.packageName) {
+		if (isEngineId(engineId)) {
+			return { ok: false, error: `引擎「${ENGINE_CATALOG[engineId].name}」不支持一键更新，请手动更新` };
+		}
 		return { ok: false, error: `不支持或未知的引擎「${engineId}」` };
 	}
 	const currentEntry = engineRegistry.get(engineId);
