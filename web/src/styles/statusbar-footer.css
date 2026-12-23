@@ -920,7 +920,7 @@
 .engine-picker-item-tag ~ .engine-picker-hide-btn {
 	margin-left: 6px;
 }
-/* 设置页引擎卡片操作组：窄卡片下允许按钮自动换行，防止「更新 + 卸载 + 隐藏」横向溢出被裁切 */
+/* 设置页引擎卡片操作组：窄卡片下允许按钮自动换行，防止「更新 + 卸载 + 隐藏」横向溢出被裁切；始终左对齐 */
 .set-engine-actions {
 	display: inline-flex;
 	align-items: center;
@@ -928,7 +928,7 @@
 	gap: 6px;
 	min-width: 0;
 	max-width: 100%;
-	margin-left: auto;
+	margin-left: 0;
 }
 .set-engine-actions > .engine-picker-install-btn,
 .set-engine-actions > .engine-picker-update-btn,

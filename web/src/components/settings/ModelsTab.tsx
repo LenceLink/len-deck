@@ -229,7 +229,7 @@ export function ModelsTab({
 								style={{
 									display: "flex",
 									alignItems: "center",
-									justifyContent: "space-between",
+									justifyContent: "flex-start",
 									flexWrap: "wrap",
 									gap: 6,
 								}}
