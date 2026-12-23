@@ -24,11 +24,11 @@ FROM node:22-bookworm-slim
 WORKDIR /app
 ENV NODE_ENV=production
 COPY --from=installer /usr/local /usr/local
-ENV PI_WEB_PORT=18787
+ENV PI_WEB_PORT=8788
 ENV PI_WEB_HOST=0.0.0.0
 ENV PI_WEB_DATA_DIR=/app/.len
 RUN mkdir -p /app/.len && chown -R node:node /app
-EXPOSE 18787
+EXPOSE 8788
 VOLUME ["/app/.len"]
 USER node
 ENTRYPOINT ["pi-web-ui"]

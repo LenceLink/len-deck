@@ -37,7 +37,7 @@ pi 引擎在 `stats.contextUsage.categories` 中提供分类估算：系统提�
 
 ```bash
 npm run dev          # 并行：node --watch --import tsx 后端(:8788，dev:server 脚本，cross-env 固定 PI_WEB_PORT=8788，
-#                     避开全局 pi-web-ui 的默认 :18787) + vite 前端(:5173，代理 /ws 到 :8788)。
+#                     与默认端口一致) + vite 前端(:5173，代理 /ws 到 :8788)。
 #                     写接口（设备中心 POST）在 dev 下靠同源例外放行：dev:server 已设
 #                     PI_WEB_ALLOW_ORIGINS=http://localhost:5173,http://127.0.0.1:5173（Vite 代理会改写 Host）。
 #                     注意：不要用 `tsx watch` 起后端——它在 Windows 下、stdio 为管道（concurrently 的 spawn 方式）
@@ -235,9 +235,9 @@ GitHub Actions ubuntu-latest（`.github/workflows/ci.yml`，push/PR → main 触
 
 ### 全局 vs 本地
 
-用户日常可能正用**全局安装**的 `pi-web-ui`（`npm root -g` 下的 `pi-web-ui`，默认端口 `18787`）跑着对话/工作。开发改造对象永远是**本地仓库**（clone 下来的 pi-web-ui 目录）。用户会在自己测试时手动关闭全局 dev、切到本地。
+用户日常可能正用**全局安装**的 `pi-web-ui`（`npm root -g` 下的 `pi-web-ui`，默认端口 `8788`）跑着对话/工作。开发改造对象永远是**本地仓库**（clone 下来的 pi-web-ui 目录）。用户会在自己测试时手动关闭全局 dev、切到本地。
 
-**绝对不要杀全局进程/占 18787**：禁止 `pkill -f "dist/server/index.js"`——它会命中全局 server（端口 18787），把用户正在用的会话打断。清理只针对**自己启动的测试 server**。
+**绝对不要杀全局进程/占 8788**：禁止 `pkill -f "dist/server/index.js"`——它会命中全局 server（端口 8788），把用户正在用的会话打断。清理只针对**自己启动的测试 server**。
 
 ### 单测并发与浏览器等待
 
@@ -245,7 +245,7 @@ GitHub Actions ubuntu-latest（`.github/workflows/ci.yml`，push/PR → main 触
 
 ### 隔离端口
 
-每个 `*-test.mjs` 用独立端口（≥8900，避开 18787/5173/3300），并在启动 server 前先 `lsof -ti :PORT -sTCP:LISTEN` 确认空闲；若被占，改端口而非硬杀。
+每个 `*-test.mjs` 用独立端口（≥8900，避开 8788/5173/3300），并在启动 server 前先 `lsof -ti :PORT -sTCP:LISTEN` 确认空闲；若被占，改端口而非硬杀。
 
 ### 精确清理自己起的进程
 

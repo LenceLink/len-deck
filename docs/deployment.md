@@ -103,7 +103,7 @@ CapabilityBoundingSet=CAP_NET_BIND_SERVICE
 AmbientCapabilities=CAP_NET_BIND_SERVICE
 ```
 
-默认端口 18787 等非特权端口不会增加 capability。安装器在提权前生成配置，随后仅对安装文件
+默认端口 8788 等非特权端口不会增加 capability。安装器在提权前生成配置，随后仅对安装文件
 及 `systemctl` 操作使用 sudo，因此不会因 sudo 清理环境而丢失端口、host、token、PATH 或用户工作目录。
 示例（在普通用户的 Bash 中运行，无需在整条命令前加 sudo）：
 
@@ -182,7 +182,7 @@ server {
 
     # 子路径 WebSocket：前端在 /pi/ 基础路径下连接 /pi/ws，剥离前缀转发到 /ws
     location /pi/ws {
-        proxy_pass http://127.0.0.1:18787/ws;
+        proxy_pass http://127.0.0.1:8788/ws;
         proxy_http_version 1.1;
         proxy_set_header Host $http_host;
         proxy_set_header Upgrade $http_upgrade;
@@ -193,9 +193,9 @@ server {
         proxy_set_header X-Forwarded-Proto $scheme;
     }
 
-    # 关键是 proxy_pass 末尾的 /：剥离 /pi 前缀后透传给后端（18787 为默认端口）
+    # 关键是 proxy_pass 末尾的 /：剥离 /pi 前缀后透传给后端（8788 为默认端口）
     location /pi/ {
-        proxy_pass http://127.0.0.1:18787/;
+        proxy_pass http://127.0.0.1:8788/;
         proxy_http_version 1.1;
         # WebSocket 升级头必须透传
         proxy_set_header Upgrade $http_upgrade;
@@ -216,7 +216,7 @@ server {
 - **长连接超时**：WebSocket 需要显式声明 `proxy_read_timeout 3600s;`，避免终端或长时间 AI 回答因 nginx 默认 60s 超时而意外断连。
 - 官方 dist 的静态资源是根绝对路径（`/assets/...`），与 JS 里的应用根推导无关。
   要让 HTML 在 /pi/ 下渲染，二选一：① 另加一条 `location /assets/ { proxy_pass
-http://127.0.0.1:18787; }` 转发静态资源；② 用 `vite build --base=/pi/` 重新构建
+http://127.0.0.1:8788; }` 转发静态资源；② 用 `vite build --base=/pi/` 重新构建
   （产物里 assets 引用与 `import.meta.env.BASE_URL` 均为 /pi/，与 baseURI 推导
   结果一致，两种方式可混用）。
 - 插件目录（`<dataDir>/plugins/`）不需要在 nginx 单独配置——客户端请求

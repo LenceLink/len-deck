@@ -7,7 +7,7 @@
  *   protocol defined in protocol.ts.
  *
  * Env:
- *   PI_WEB_PORT     HTTP port (default 18787)
+ *   PI_WEB_PORT     HTTP port (default 8788)
  *   PI_WEB_CWD      workspace the agent operates in (default: process.cwd())
  *   PI_WEB_DATA_DIR where per-client UI state is stored (client-state.json,
  *   default: <home>/.len). Chat sessions are NOT stored here — they live
@@ -165,7 +165,7 @@ try {
 }
 serverLog.info("server_init", { cwd: CWD, dataDir: DATA_DIR, logFile: getLogFilePath() });
 const FILE_CFG = loadServerFileConfig(DATA_DIR);
-const PORT = Number(cliFlag("--port") ?? process.env.PI_WEB_PORT ?? FILE_CFG.port ?? 18787);
+const PORT = Number(cliFlag("--port") ?? process.env.PI_WEB_PORT ?? FILE_CFG.port ?? 8788);
 if (!Number.isInteger(PORT) || PORT <= 0 || PORT > 65535) {
 	console.error(`无效端口: ${cliFlag("--port") ?? process.env.PI_WEB_PORT} (--port / PI_WEB_PORT)`);
 	console.error(`Invalid port: ${cliFlag("--port") ?? process.env.PI_WEB_PORT} (--port / PI_WEB_PORT)`);

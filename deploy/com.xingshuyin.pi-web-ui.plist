@@ -35,7 +35,7 @@
   <key>EnvironmentVariables</key>
   <dict>
     <key>PI_WEB_PORT</key>
-    <string>18787</string>
+    <string>8788</string>
     <key>PI_WEB_CWD</key>
     <string>/Users/YOUR_USER</string>
   </dict>

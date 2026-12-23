@@ -3,9 +3,9 @@ services:
     build: .
     image: pi-web-ui:latest
     ports:
-      - "18787:18787"
+      - "8788:8788"
     environment:
-      PI_WEB_PORT: "18787"
+      PI_WEB_PORT: "8788"
       PI_WEB_TOKEN: "change-me"
       PI_WEB_HOST: "0.0.0.0"
     volumes:

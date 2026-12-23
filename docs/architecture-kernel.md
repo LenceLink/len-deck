@@ -156,7 +156,7 @@ pi-web-ui"），公网绑定场景不该把本机路径吐给任何人。要路�
 ## 7. 运维与排障
 
 ```bash
-curl -s localhost:18787/api/health | jq .kernel   # 谁是内核、谁在托管、跑了多久
+curl -s localhost:8788/api/health | jq .kernel   # 谁是内核、谁在托管、跑了多久
 cat ~/.len/kernel.lock                        # 谁持着这份数据目录
 pi-web-ui server status                          # 服务装没装、起没起
 ```

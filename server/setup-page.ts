@@ -435,8 +435,8 @@ input:focus {
 
 			<div class="field-group">
 				<label for="port">端口（Port）</label>
-				<input id="port" inputmode="numeric" placeholder="18787">
-				<p class="field-hint">默认 18787。保存后需重启生效。</p>
+				<input id="port" inputmode="numeric" placeholder="8788">
+				<p class="field-hint">默认 8788。保存后需重启生效。</p>
 			</div>
 		</div>
 

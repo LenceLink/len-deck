@@ -96,7 +96,7 @@ const HELP_ZH = `pi-web-ui v${pkg.version} — web chat for the pi coding agent
   pi-web-ui --version / --help
 
 server 选项:
-  --port <n>        端口（默认 18787，或 $PI_WEB_PORT）
+  --port <n>        端口（默认 8788，或 $PI_WEB_PORT）
   --cwd <dir>       工作目录（默认 $PI_WEB_CWD 或用户主目录；前台启动默认当前目录）
   --data-dir <dir>  数据目录（默认 ~/.len）
   --engine <pi|dsh|claude|codex|durable> 智能体引擎（默认 $PI_WEB_ENGINE 或 pi）
@@ -163,7 +163,7 @@ Usage (pwu / piwebui / pi-web-ui are equivalent):
   pi-web-ui --version / --help
 
 Server options:
-  --port <n>        Port (default 18787, or $PI_WEB_PORT)
+  --port <n>        Port (default 8788, or $PI_WEB_PORT)
   --cwd <dir>       Working directory (default $PI_WEB_CWD or home dir; foreground uses current dir)
   --data-dir <dir>  Data directory (default ~/.len)
   --engine <pi|dsh|claude|codex|durable> Agent engine (default $PI_WEB_ENGINE or pi)
@@ -1184,7 +1184,7 @@ function ensureRootForSystemctl() {
 }
 
 function effectivePort(opts) {
-	return String(opts.port ?? process.env.PI_WEB_PORT ?? "18787");
+	return String(opts.port ?? process.env.PI_WEB_PORT ?? "8788");
 }
 
 function serviceName(opts) {

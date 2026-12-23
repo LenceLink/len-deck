@@ -10,8 +10,8 @@ import yauzl from "yauzl";
 
 export const DEFAULT_FRP_VERSION = "0.61.1";
 export const DEFAULT_SERVER_PORT = 7000;
-export const DEFAULT_LOCAL_PORT = 18787;
-export const DEFAULT_REMOTE_PORT = 18787;
+export const DEFAULT_LOCAL_PORT = 8788;
+export const DEFAULT_REMOTE_PORT = 8788;
 export const DEFAULT_SSH_PORT = 22;
 export const DEFAULT_SSH_USER = "root";
 
@@ -1282,8 +1282,8 @@ const FRP_HELP_ZH = `pi-web-ui frp — FRP 内网穿透自动部署与管理
 
 deploy / script 选项:
   --server, -s <host>        远程服务器公网 IP 或域名
-  --remote-port, -rp <port>  外网访问端口（默认 18787 或等于 localPort）
-  --local-port, -lp <port>   本地 pi-web-ui 服务端口（默认 18787 或 $PI_WEB_PORT）
+  --remote-port, -rp <port>  外网访问端口（默认 8788 或等于 localPort）
+  --local-port, -lp <port>   本地 pi-web-ui 服务端口（默认 8788 或 $PI_WEB_PORT）
   --server-port, -sp <port>  FRP 通信端口（默认 7000）
   --token, -t <secret>       认证 Token（不提供则自动随机生成）
   --ssh-user, -u <user>      远程 SSH 用户名（默认 root）
@@ -1313,8 +1313,8 @@ Usage:
 
 deploy / script options:
   --server, -s <host>        Remote server public IP or hostname
-  --remote-port, -rp <port>  Remote public access port (default 18787 or same as localPort)
-  --local-port, -lp <port>   Local pi-web-ui port (default 18787 or $PI_WEB_PORT)
+  --remote-port, -rp <port>  Remote public access port (default 8788 or same as localPort)
+  --local-port, -lp <port>   Local pi-web-ui port (default 8788 or $PI_WEB_PORT)
   --server-port, -sp <port>  FRP bind port (default 7000)
   --token, -t <secret>       Auth token (auto-generated if omitted)
   --ssh-user, -u <user>      Remote SSH username (default root)
