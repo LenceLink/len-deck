@@ -106,6 +106,7 @@ describe("native CLI discovery endpoint", () => {
 			"agy-q",
 			"codebuddy-acp",
 			"qoder-acp",
+			"cursor-acp",
 		]);
 		expect(discoverRemoteNativeClis).not.toHaveBeenCalled();
 	});

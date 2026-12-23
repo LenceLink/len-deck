@@ -96,6 +96,7 @@ describe("remote CLI resolution", () => {
 			"",
 			"/remote/bin/codebuddy",
 			"/remote/bin/qodercli",
+			"",
 		]);
 		const controller = new AbortController();
 		const result = await discoverRemoteNativeClis(service, uri, controller.signal);
@@ -110,6 +111,7 @@ describe("remote CLI resolution", () => {
 			"agy-q",
 			"codebuddy-acp",
 			"qoder-acp",
+			"cursor-acp",
 		]);
 		expect(result[0]).toEqual({ preset: "pi", available: true, executable: "/remote/bin/pi" });
 		expect(result[1].available).toBe(false);
@@ -202,9 +204,10 @@ describe("remote discovery scripts in a local POSIX shell", () => {
 		const claude = await executable(".npm-global/bin/claude");
 		const codex = await executable(".nvm/versions/node/v24/bin/codex");
 		const agy = await executable(".agy/bin/agy");
-		// agy-acp / agy-quick / agy-q 与 agy 共用 cliCommand；codebuddy-acp / qoder-acp 单独探测
+		// agy-acp / agy-quick / agy-q 与 agy 共用 cliCommand；codebuddy-acp / qoder-acp / cursor-acp 单独探测
 		const codebuddy = await executable(".local/bin/codebuddy");
 		const qodercli = await executable(".local/bin/qodercli");
+		const cursor = await executable(".local/bin/agent");
 		const service = { execInWorkspace: vi.fn((_uri: string, command: string) => run(command)) };
 		const result = await discoverRemoteNativeClis(service, uri);
 		expect(result.map((item) => item.executable)).toEqual([
@@ -218,6 +221,7 @@ describe("remote discovery scripts in a local POSIX shell", () => {
 			agy,
 			codebuddy,
 			qodercli,
+			cursor,
 		]);
 		expect(result.every((item) => item.available)).toBe(true);
 	});

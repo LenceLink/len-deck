@@ -139,6 +139,16 @@ const EXPECTED_META: Record<
 		hostsNativeCli: false,
 		supportsTakeover: false,
 	},
+	"cursor-acp": {
+		storageGroup: null,
+		storageGroupPriority: 0,
+		storageGroupDelegateWhenHidden: false,
+		mountPriority: 0,
+		supportsElsewhere: false,
+		alwaysInstalled: false,
+		hostsNativeCli: false,
+		supportsTakeover: false,
+	},
 };
 
 describe("ENGINE_CATALOG 声明式元数据与查询辅助函数", () => {
@@ -181,6 +191,7 @@ describe("selectBackgroundMountEngines", () => {
 			"durable",
 			"codebuddy-acp",
 			"qoder-acp",
+			"cursor-acp",
 			"agy-quick",
 			"agy-q",
 		]);
@@ -198,6 +209,7 @@ describe("selectBackgroundMountEngines", () => {
 			"durable",
 			"codebuddy-acp",
 			"qoder-acp",
+			"cursor-acp",
 			"agy-quick",
 			"agy-q",
 		]);

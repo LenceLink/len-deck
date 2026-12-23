@@ -96,6 +96,27 @@ describe("shared engine CLI discovery", () => {
 		vi.mocked(findNativeCliExecutable).mockImplementation((cmd) => (cmd === "dst" ? process.execPath : undefined));
 		expect(resolveEngineCliLaunch("dsh")).toEqual({ file: process.execPath, args: [] });
 	});
+	it("prefers cursor agent and falls back to cursor-agent when agent is not found", () => {
+		vi.mocked(findNativeCliExecutable).mockImplementation((cmd) => (cmd === "agent" ? process.execPath : undefined));
+		expect(resolveEngineCliLaunch("cursor-acp", { args: ["acp"] })).toEqual({
+			file: process.execPath,
+			args: ["acp"],
+		});
+		expect(vi.mocked(findNativeCliExecutable).mock.calls.map((call) => call[0])).toEqual(["agent"]);
+		vi.mocked(findNativeCliExecutable).mockReset();
+		vi.mocked(findNativeCliExecutable).mockImplementation((cmd) =>
+			cmd === "cursor-agent" ? process.execPath : undefined,
+		);
+		expect(resolveEngineCliLaunch("cursor-acp")).toEqual({ file: process.execPath, args: [] });
+		expect(vi.mocked(findNativeCliExecutable).mock.calls.map((call) => call[0])).toEqual(["agent", "cursor-agent"]);
+		expect(probeGlobalPackage).not.toHaveBeenCalled();
+	});
+	it("probes cursor-acp version through cursor-agent fallback when agent is absent", async () => {
+		const script = join(root, "cursor-cli.cjs");
+		writeFileSync(script, 'console.log("0.46.0");');
+		vi.mocked(findNativeCliExecutable).mockImplementation((cmd) => (cmd === "cursor-agent" ? script : undefined));
+		expect(await probeEngineCliVersion("cursor-acp")).toEqual({ available: true, version: "0.46.0" });
+	});
 	it("launches Antigravity's native binary without an npm package or forced noninteractive mode", () => {
 		vi.mocked(findNativeCliExecutable).mockReturnValue(process.execPath);
 		expect(resolveEngineCliLaunch("agy")).toEqual({ file: process.execPath, args: [] });

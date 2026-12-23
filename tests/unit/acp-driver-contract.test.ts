@@ -51,6 +51,7 @@ import { CodebuddyAcpDriver } from "../../server/universal/drivers/codebuddy-acp
 import { ClaudeAcpDriver } from "../../server/universal/drivers/claude-acp-driver.js";
 import { CodexAcpDriver, setCodexPermissionMode } from "../../server/universal/drivers/codex-acp-driver.js";
 import { QoderAcpDriver } from "../../server/universal/drivers/qoder-acp.js";
+import { CursorAcpDriver } from "../../server/universal/drivers/cursor-acp.js";
 import { AgyAcpDriver } from "../../server/universal/drivers/agy-acp.js";
 import { setClaudePermissionMode } from "../../server/universal/drivers/claude-code.js";
 import { UniversalSession as UniversalSessionClass } from "../../server/universal/universal-session.js";
@@ -66,7 +67,7 @@ import {
 	type DriverContractHarness,
 } from "../helpers/driver-contract.js";
 
-type DriverName = "codebuddy" | "claude" | "codex" | "qoder" | "agy";
+type DriverName = "codebuddy" | "claude" | "codex" | "qoder" | "cursor" | "agy";
 
 interface PendingServerRequest {
 	kind: "permission" | "question";
@@ -433,6 +434,11 @@ function buildDriver(opts: HarnessOptions): BaseAgentDriver {
 		driver.setPermissionMode("default");
 		return driver;
 	}
+	if (driverName === "cursor") {
+		const driver = new CursorAcpDriver(workspaceDir, { executablePath: "fake-acp" });
+		driver.setPermissionMode("default");
+		return driver;
+	}
 	const driver = new QoderAcpDriver(workspaceDir, { executablePath: "fake-acp" });
 	driver.setPermissionMode("default");
 	return driver;
@@ -559,6 +565,20 @@ defineDriverContract("QoderAcpDriver (ACP)", {
 		symlinkCwd: true,
 	},
 	createHarness: async ({ tempDir, workspaceDir }) => createAcpHarness({ driverName: "qoder", tempDir, workspaceDir }),
+});
+
+defineDriverContract("CursorAcpDriver (ACP)", {
+	capabilities: {
+		multiTurn: true,
+		abort: true,
+		steer: { unsupported: "Cursor ACP 声明 steerAsQueue=true，流式中发送由宿主排队而非中途插队" },
+		approval: true,
+		question: true,
+		crashRecovery: true,
+		handshakeTimeout: true,
+		symlinkCwd: true,
+	},
+	createHarness: async ({ tempDir, workspaceDir }) => createAcpHarness({ driverName: "cursor", tempDir, workspaceDir }),
 });
 
 defineDriverContract("AgyAcpDriver (ACP)", {

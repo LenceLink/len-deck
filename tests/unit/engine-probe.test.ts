@@ -74,6 +74,13 @@ describe("引擎探测与更新检测模块 (server/engine-probe.ts)", () => {
 			// 探测版本号应已清洗为纯版本格式（不含 `qodercli ` 等命令前缀）
 			expect(qoder.version).toMatch(/^\d+\.\d+(?:\.\d+)?(?:[-+][0-9A-Za-z.-]+)?$/);
 		}
+
+		const cursor = await probeEngine("cursor-acp");
+		expect(cursor.id).toBe("cursor-acp");
+		expect(typeof cursor.installed).toBe("boolean");
+		if (cursor.installed && cursor.version !== undefined) {
+			expect(cursor.version).toMatch(/^\d+\.\d+(?:\.\d+)?(?:[-+][0-9A-Za-z.-]+)?$/);
+		}
 	}, 15000);
 
 	it("probeAllEngines() 批量获取全量引擎状态并支持缓存与同步获取", async () => {
@@ -83,6 +90,7 @@ describe("引擎探测与更新检测模块 (server/engine-probe.ts)", () => {
 		expect(list.some((e) => e.id === "dsh")).toBe(true);
 		expect(list.some((e) => e.id === "claude")).toBe(true);
 		expect(list.some((e) => e.id === "codex" && e.packageName === "@openai/codex")).toBe(true);
+		expect(list.some((e) => e.id === "cursor-acp")).toBe(true);
 
 		const cached = getCachedEngineStatuses();
 		expect(cached).toEqual(list);
