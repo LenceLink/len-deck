@@ -104,7 +104,7 @@ describe("ws-engine-routes", () => {
 		const { deps } = makeDeps();
 		const routes = createWsEngineRoutes(deps);
 		routes.handleCheckEngines(true);
-		await vi.waitFor(() => expect(probeAllEngines).toHaveBeenCalledWith(true));
+		await vi.waitFor(() => expect(probeAllEngines).toHaveBeenCalledWith(true, false));
 		await vi.waitFor(() =>
 			expect(deps.send).toHaveBeenCalledWith({ type: "engines_status", engines: [{ engine: "pi", installed: true }] }),
 		);

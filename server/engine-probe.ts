@@ -290,7 +290,7 @@ export async function probeDurable(force = false): Promise<EngineStatus> {
 
 const inFlightProbes = new Map<string, Promise<EngineStatus>>();
 
-export async function probeEngine(id: string, force = false): Promise<EngineStatus> {
+export async function probeEngine(id: string, force = false, refreshRegistry = force): Promise<EngineStatus> {
 	const entry = engineRegistry.get(id);
 	if (!force && entry && entry.probedAt > 0 && Date.now() - entry.probedAt < CACHE_TTL_MS) {
 		return toPublicStatus(entry);
@@ -307,7 +307,7 @@ export async function probeEngine(id: string, force = false): Promise<EngineStat
 		} else if (id === "claude") {
 			result = await probeClaude(force);
 		} else if (id === "codex") {
-			const probe = await probeEngineCliVersion("codex");
+			const probe = await probeEngineCliVersion("codex", undefined, force);
 			result = {
 				id: "codex",
 				installed: probe.available,
@@ -317,7 +317,7 @@ export async function probeEngine(id: string, force = false): Promise<EngineStat
 		} else if (id === "durable") {
 			result = await probeDurable(force);
 		} else if (id === "agy" || id === "agy-acp" || id === "agy-quick" || id === "agy-q") {
-			const probe = await probeEngineCliVersion("agy");
+			const probe = await probeEngineCliVersion("agy", undefined, force);
 			result = {
 				id,
 				installed: probe.available,
@@ -354,7 +354,7 @@ export async function probeEngine(id: string, force = false): Promise<EngineStat
 		} else {
 			result = { id: id as any, installed: false };
 		}
-		await enrichWithUpdateInfo(result, force);
+		await enrichWithUpdateInfo(result, refreshRegistry);
 		const prevEntry = engineRegistry.get(id);
 		const updatedEntry: EngineEntry = {
 			status: result,
@@ -375,14 +375,14 @@ export async function probeEngine(id: string, force = false): Promise<EngineStat
 	}
 }
 
-export async function probeAllEngines(force = false): Promise<EngineStatus[]> {
+export async function probeAllEngines(force = false, refreshRegistry = force): Promise<EngineStatus[]> {
 	const now = Date.now();
 	const entries = Array.from(engineRegistry.values());
 	const allFresh = entries.every((e) => e.probedAt > 0 && now - e.probedAt < CACHE_TTL_MS);
 	if (!force && allFresh && entries.length > 0) {
 		return entries.map(toPublicStatus);
 	}
-	await Promise.all(ENGINE_IDS.map((id) => probeEngine(id, force)));
+	await Promise.all(ENGINE_IDS.map((id) => probeEngine(id, force, refreshRegistry)));
 	return Array.from(engineRegistry.values()).map(toPublicStatus);
 }
 

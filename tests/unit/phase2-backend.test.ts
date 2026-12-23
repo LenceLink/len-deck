@@ -83,7 +83,9 @@ describe("P3-07 引擎白名单单源（server/engine-catalog.ts）", () => {
 		expect(source("server/routes/ws-engine-routes.ts")).toContain("isEngineId(msg.engine)");
 		expect(source("server/routes/ws-engine-routes.ts")).toContain("ENGINE_IDS.join");
 		expect(source("server/client-state.ts")).toMatch(/normalizeStoredEngineId[\s\S]{0,200}isEngineId\(raw\)/);
-		expect(source("server/engine-probe.ts")).toContain("ENGINE_IDS.map((id) => probeEngine(id, force))");
+		expect(source("server/engine-probe.ts")).toContain(
+			"ENGINE_IDS.map((id) => probeEngine(id, force, refreshRegistry))",
+		);
 		// 旧写法（逐条 === 链）必须彻底消失，否则新增引擎时又会被漏掉。
 		for (const rel of [
 			"server/engine-runtime.ts",

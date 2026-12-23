@@ -626,7 +626,8 @@ export function createWsEngineRoutes(deps: WsEngineRoutesDeps): WsEngineRoutes {
 		}
 	};
 	const handleCheckEngines = (force?: boolean): void => {
-		void probeAllEngines(force).then((engines) => {
+		// 强制重探安装状态但沿用 npm registry 版本缓存，避免设置页轮询反复请求外部网络
+		void probeAllEngines(force, false).then((engines) => {
 			if (!deps.isClosed()) deps.send({ type: "engines_status", engines });
 		});
 	};

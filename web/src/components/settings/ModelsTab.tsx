@@ -69,8 +69,20 @@ export function ModelsTab({
 	const [showHiddenEngines, setShowHiddenEngines] = useState(false);
 	const [confirmEngineUninstallId, setConfirmEngineUninstallId] = useState<string | null>(null);
 	useEffect(() => {
-		// 打开模型/引擎分区时强制刷新安装状态：外部终端刚装完的引擎（如 curl 安装的 cursor-acp）无需刷新页面即可显示已安装
-		appSend({ type: "check_engines", force: true });
+		// 打开模型/引擎分区期间自动刷新安装状态（含外部终端刚装完的引擎），页面重新可见/聚焦时立即刷新
+		const refreshEngines = () => {
+			if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+			appSend({ type: "check_engines", force: true });
+		};
+		refreshEngines();
+		const timer = window.setInterval(refreshEngines, 4000);
+		window.addEventListener("focus", refreshEngines);
+		document.addEventListener("visibilitychange", refreshEngines);
+		return () => {
+			window.clearInterval(timer);
+			window.removeEventListener("focus", refreshEngines);
+			document.removeEventListener("visibilitychange", refreshEngines);
+		};
 	}, [appSend]);
 	const [engineIdleTimeoutDraft, setEngineIdleTimeoutDraft] = useState<string>(
 		String(settings?.engineIdleTimeoutMin ?? 120),
