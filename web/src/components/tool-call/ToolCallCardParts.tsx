@@ -366,7 +366,8 @@ export function ToolCallCardHead({
 					⏱ {hints.timeout}
 				</span>
 			)}
-			<span className="toolcall-spacer" />
+			{/* 命令行预览自身会占满剩余宽度（与思考块头部对齐），无需 spacer 再抢占空白 */}
+			{headline?.className !== "toolcall-cmd" && <span className="toolcall-spacer" />}
 			{isBashRunning && onKillBash && (
 				<button
 					type="button"

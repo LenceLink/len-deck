@@ -132,12 +132,16 @@ export interface ToolHeadline {
 	className: string;
 }
 
+/** 折叠态命令预览的单行上限：与思考块预览上限（300）保持一致，超出容器宽度由 CSS 单行省略。 */
+const COLLAPSED_COMMAND_PREVIEW_MAX = 300;
+
 export function formatCollapsedBashCommand(command: string): string | undefined {
 	const lines = command.split("\n");
 	const first = lines[0].replace(/\s+/g, " ").trim();
 	if (!first) return undefined;
 	const rest = lines.length - 1;
-	const short = first.length > 80 ? `${first.slice(0, 80)}…` : first;
+	const short =
+		first.length > COLLAPSED_COMMAND_PREVIEW_MAX ? `${first.slice(0, COLLAPSED_COMMAND_PREVIEW_MAX)}…` : first;
 	return rest > 0 ? `${short} +${rest}` : short;
 }
 

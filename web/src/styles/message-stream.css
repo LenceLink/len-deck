@@ -3630,9 +3630,10 @@ div.chead[role="button"]:focus-visible,
 }
 
 .toolcall-cmd {
-	flex: 0 4 auto;
+	/* 与思考块头部一致：占满卡头剩余宽度，仅在右侧按钮前按容器宽度单行省略；
+	   shrink 权重保持低于 .toolcall-path，窄屏仍让路径先让位。 */
+	flex: 1 4 auto;
 	min-width: 0;
-	max-width: min(60ch, 40vw);
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;

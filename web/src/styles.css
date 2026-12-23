@@ -9612,9 +9612,6 @@
 
 			min-width: 7ch;
 		}
-		.toolcall-cmd {
-			max-width: min(28ch, 44%);
-		}
 
 		.chead {
 			gap: 2px;
