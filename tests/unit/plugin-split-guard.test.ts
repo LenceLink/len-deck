@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { countEffectiveCodeLines } from "../helpers/effective-lines.js";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -51,9 +52,9 @@ afterEach(() => {
 });
 
 describe("plugin split guard", () => {
-	it("server/plugins.ts 行数保持在 4100 行以内", () => {
-		const lines = readFileSync(join(root, "server", "plugins.ts"), "utf8").split("\n").length;
-		expect(lines).toBeLessThanOrEqual(4100);
+	it("server/plugins.ts 有效代码行数保持在 4000 行以内（排除空行与注释）", () => {
+		const lines = countEffectiveCodeLines(readFileSync(join(root, "server", "plugins.ts"), "utf8"));
+		expect(lines).toBeLessThanOrEqual(4000);
 	});
 
 	it("三个新建子模块不得反向导入 ./plugins.js", () => {

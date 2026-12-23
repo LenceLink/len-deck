@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { countEffectiveCodeLines } from "../helpers/effective-lines.js";
 
 const { spawnMock } = vi.hoisted(() => ({ spawnMock: vi.fn() }));
 vi.mock("node:child_process", async (importOriginal) => ({
@@ -1185,16 +1186,6 @@ describe("AcpAdapterFlavor 与共享文件 RPC", () => {
 });
 
 describe("ACP 内核分层守卫", () => {
-	/** 统计有效代码行数（排除空行、块注释与单行注释，避免为凑行数被迫删注释或挤单行）。 */
-	const countEffectiveCodeLines = (src: string): number =>
-		src
-			.replace(/\/\*[\s\S]*?\*\//g, "")
-			.split(/\r?\n/)
-			.filter((line) => {
-				const trimmed = line.trim();
-				return trimmed.length > 0 && !trimmed.startsWith("//");
-			}).length;
-
 	it("5 个核心文件有效代码行数在上限内且零具体引擎字面量", () => {
 		const limits: Record<string, number> = {
 			"acp-driver.ts": 1000,

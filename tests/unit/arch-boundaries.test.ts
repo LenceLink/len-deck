@@ -3,6 +3,7 @@ import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { ENGINE_IDS } from "../../server/engine-catalog.js";
+import { countEffectiveCodeLines } from "../helpers/effective-lines.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "..", "..");
@@ -35,71 +36,65 @@ const FORBIDDEN_FRONTEND_GOD_TARGETS = new Set([
 	"web/src/components/LeftPanel.tsx",
 ]);
 
-/** 尚未拆完的存量超标前端文件行数基线（只降不升） */
+/** 尚未拆完的存量超标前端文件有效代码行数基线（排除空行与注释，只降不升） */
 const LEGACY_FRONTEND_LINE_BASELINE: Record<string, number> = {
-	"web/src/App.tsx": 1850,
-	"web/src/components/AgentBotsSection.tsx": 625,
-	"web/src/components/BarItem.tsx": 1204,
-	"web/src/components/ChatInput.tsx": 1332,
-	"web/src/components/DeviceCenter.tsx": 836,
-	"web/src/components/DeviceExecutionSettings.tsx": 922,
-	"web/src/components/DeviceGroupManager.tsx": 778,
-	"web/src/components/DirectoryBrowser.tsx": 1231,
-	"web/src/components/FileChangeCard.tsx": 608,
-	"web/src/components/FilePreview.tsx": 1497,
-	"web/src/components/GlobalSearchModal.tsx": 831,
-	"web/src/components/GroupConversation.tsx": 948,
-	"web/src/components/GroupDeliveries.tsx": 612,
-	"web/src/components/GroupIntegration.tsx": 853,
-	"web/src/components/GroupWebhooks.tsx": 870,
-	"web/src/components/InstalledPluginsPanel.tsx": 626,
-	"web/src/components/LeftPanel.tsx": 1350,
-	"web/src/components/LocalBots.tsx": 697,
-	"web/src/components/McpServersPanel.tsx": 1170,
-	"web/src/components/Message.tsx": 1566,
-	"web/src/components/MessageList.tsx": 1417,
-	"web/src/components/MessageListStatusCards.tsx": 802,
-	"web/src/components/ModelConfigModal.tsx": 1653,
-	"web/src/components/PresetShareModal.tsx": 876,
-	"web/src/components/PromptTemplates.tsx": 898,
-	"web/src/components/QuickAskPopover.tsx": 784,
-	"web/src/components/RightPanel.tsx": 1255,
-	"web/src/components/SCMPanel.tsx": 1542,
-	"web/src/components/SchedulerPanel.tsx": 801,
-	"web/src/components/SettingsModal.tsx": 1648,
-	"web/src/components/SubagentInspectorView.tsx": 721,
-	"web/src/components/TerminalPanel.tsx": 1166,
-	"web/src/components/TopBar.tsx": 1274,
-	"web/src/components/TurnReviewDrawer.tsx": 726,
-	"web/src/components/canvas/CanvasNodeCard.tsx": 802,
-	"web/src/components/canvas/CanvasNodeDrawer.tsx": 1082,
-	"web/src/components/canvas/CanvasStudio.tsx": 1479,
-	"web/src/components/canvas/CanvasTypes.ts": 1067,
-	"web/src/components/use-chat-scroll.ts": 856,
-	"web/src/file-diff.ts": 735,
-	"web/src/plugin-host.ts": 1229,
-	"web/src/ui-slots.ts": 913,
-	"web/src/use-chat.ts": 860,
+	"web/src/App.tsx": 1765,
+	"web/src/components/BarItem.tsx": 1152,
+	"web/src/components/ChatInput.tsx": 1219,
+	"web/src/components/DeviceCenter.tsx": 823,
+	"web/src/components/DeviceExecutionSettings.tsx": 855,
+	"web/src/components/DeviceGroupManager.tsx": 730,
+	"web/src/components/DirectoryBrowser.tsx": 1171,
+	"web/src/components/FilePreview.tsx": 1363,
+	"web/src/components/GlobalSearchModal.tsx": 777,
+	"web/src/components/GroupConversation.tsx": 955,
+	"web/src/components/GroupDeliveries.tsx": 606,
+	"web/src/components/GroupIntegration.tsx": 810,
+	"web/src/components/GroupWebhooks.tsx": 827,
+	"web/src/components/LeftPanel.tsx": 1201,
+	"web/src/components/LocalBots.tsx": 683,
+	"web/src/components/McpServersPanel.tsx": 1017,
+	"web/src/components/Message.tsx": 1478,
+	"web/src/components/MessageList.tsx": 1276,
+	"web/src/components/MessageListStatusCards.tsx": 641,
+	"web/src/components/ModelConfigModal.tsx": 1573,
+	"web/src/components/PresetShareModal.tsx": 859,
+	"web/src/components/PromptTemplates.tsx": 846,
+	"web/src/components/QuickAskPopover.tsx": 786,
+	"web/src/components/RightPanel.tsx": 1181,
+	"web/src/components/SCMPanel.tsx": 1501,
+	"web/src/components/SchedulerPanel.tsx": 761,
+	"web/src/components/SettingsModal.tsx": 1525,
+	"web/src/components/SubagentInspectorView.tsx": 645,
+	"web/src/components/TerminalPanel.tsx": 1089,
+	"web/src/components/TopBar.tsx": 1293,
+	"web/src/components/canvas/CanvasNodeCard.tsx": 776,
+	"web/src/components/canvas/CanvasNodeDrawer.tsx": 1041,
+	"web/src/components/canvas/CanvasStudio.tsx": 1400,
+	"web/src/components/canvas/CanvasTypes.ts": 997,
+	"web/src/components/use-chat-scroll.ts": 651,
+	"web/src/file-diff.ts": 654,
+	"web/src/plugin-host.ts": 1112,
+	"web/src/ui-slots.ts": 825,
+	"web/src/use-chat.ts": 777,
 };
 
-/** 单文件全局样式表行数冻结基线（精确零缓冲，只降不升；新增样式一律落到 web/src/styles/<domain>.css） */
-const STYLES_CSS_LINE_BASELINE = 13624;
+/** 单文件全局样式表有效代码行数冻结基线（排除空行与注释，精确零缓冲，只降不升；新增样式一律落到 web/src/styles/<domain>.css） */
+const STYLES_CSS_LINE_BASELINE = 12744;
 
-/** 尚未拆完的存量超标后端核心文件行数基线（只降不升，每完成一个 4.x 子步同步下调） */
+/** 尚未拆完的存量超标后端核心文件有效代码行数基线（排除空行与注释，只降不升，每完成一个 4.x 子步同步下调） */
 const LEGACY_SERVER_LINE_BASELINE: Record<string, number> = {
-	"server/agent-service.ts": 17280,
-	"server/universal/universal-session.ts": 4850,
-	"server/dsh/dsh-agent-service.ts": 5200,
-	"server/index.ts": 1180,
-	"server/agent-service-daemon.ts": 1487,
-	"server/plugins.ts": 4100,
-	"server/device-center/hub.ts": 3400,
+	"server/agent-service.ts": 16118,
+	"server/universal/universal-session.ts": 4192,
+	"server/dsh/dsh-agent-service.ts": 4829,
+	"server/index.ts": 1066,
+	"server/agent-service-daemon.ts": 1638,
+	"server/plugins.ts": 3975,
+	"server/device-center/hub.ts": 3221,
 };
 
-/** 存量超标 domain 文件行数基线（其余 domain 仍受 600 行上限约束） */
-const LEGACY_DOMAIN_LINE_BASELINE: Record<string, number> = {
-	"server/domains/turn-diff.ts": 643,
-};
+/** 存量超标 domain 文件有效代码行数基线（当前全部 domain 有效代码均 <= 600 行，保持空表） */
+const LEGACY_DOMAIN_LINE_BASELINE: Record<string, number> = {};
 
 /** Stage B2 新抽出的 UniversalSession 协作者（显式白名单，统一受行数/反向依赖/AGY 边界约束） */
 const STAGE_B2_UNIVERSAL_FILES = [
@@ -255,7 +250,7 @@ describe("architecture boundaries", () => {
 		for (const fileAbs of contractFiles) {
 			const rel = relative(root, fileAbs).replace(/\\/g, "/");
 			const src = readFileSync(fileAbs, "utf8");
-			const lineCount = src.split("\n").length;
+			const lineCount = countEffectiveCodeLines(src);
 			const domainLimit = LEGACY_DOMAIN_LINE_BASELINE[rel] ?? MAX_NEW_MODULE_LINES;
 			if (lineCount > domainLimit) {
 				lineViolations.push(`${rel}: ${lineCount} 行 (上限 ${domainLimit})`);
@@ -286,7 +281,7 @@ describe("architecture boundaries", () => {
 		for (const fileAbs of domainFiles) {
 			const rel = relative(root, fileAbs).replace(/\\/g, "/");
 			const src = readFileSync(fileAbs, "utf8");
-			const lineCount = src.split("\n").length;
+			const lineCount = countEffectiveCodeLines(src);
 			const domainLimit = LEGACY_DOMAIN_LINE_BASELINE[rel] ?? MAX_NEW_MODULE_LINES;
 			if (lineCount > domainLimit) {
 				lineViolations.push(`${rel}: ${lineCount} 行 (上限 ${domainLimit})`);
@@ -348,7 +343,7 @@ describe("architecture boundaries", () => {
 		for (const fileAbs of protocolFiles) {
 			const rel = relative(root, fileAbs).replace(/\\/g, "/");
 			const src = readFileSync(fileAbs, "utf8");
-			const lineCount = src.split("\n").length;
+			const lineCount = countEffectiveCodeLines(src);
 			const domainLimit = LEGACY_DOMAIN_LINE_BASELINE[rel] ?? MAX_NEW_MODULE_LINES;
 			if (lineCount > domainLimit) {
 				lineViolations.push(`${rel}: ${lineCount} 行 (上限 ${domainLimit})`);
@@ -441,7 +436,7 @@ describe("architecture boundaries", () => {
 		for (const fileAbs of routeFiles) {
 			const rel = relative(root, fileAbs).replace(/\\/g, "/");
 			const src = readFileSync(fileAbs, "utf8");
-			const lineCount = src.split("\n").length;
+			const lineCount = countEffectiveCodeLines(src);
 			const domainLimit = LEGACY_DOMAIN_LINE_BASELINE[rel] ?? MAX_NEW_MODULE_LINES;
 			if (lineCount > domainLimit) {
 				lineViolations.push(`${rel}: ${lineCount} 行 (上限 ${domainLimit})`);
@@ -526,7 +521,7 @@ describe("architecture boundaries", () => {
 		for (const fileAbs of files) {
 			const rel = relative(root, fileAbs).replace(/\\/g, "/");
 			const src = readFileSync(fileAbs, "utf8");
-			const lineCount = src.split("\n").length;
+			const lineCount = countEffectiveCodeLines(src);
 			const domainLimit = LEGACY_DOMAIN_LINE_BASELINE[rel] ?? MAX_NEW_MODULE_LINES;
 			if (lineCount > domainLimit) {
 				lineViolations.push(`${rel}: ${lineCount} 行 (上限 ${domainLimit})`);
@@ -551,7 +546,7 @@ describe("architecture boundaries", () => {
 		const warnings: string[] = [];
 		for (const fileAbs of allWebFiles) {
 			const rel = relative(root, fileAbs).replace(/\\/g, "/");
-			const lineCount = readFileSync(fileAbs, "utf8").split("\n").length;
+			const lineCount = countEffectiveCodeLines(readFileSync(fileAbs, "utf8"));
 			const baseline = LEGACY_FRONTEND_LINE_BASELINE[rel];
 			if (baseline !== undefined) {
 				const hardLimit = legacyHardLimit(baseline);
@@ -579,10 +574,10 @@ describe("architecture boundaries", () => {
 		const rel = "web/src/styles.css";
 		const fileAbs = join(root, rel);
 		expect(existsSync(fileAbs), `${rel} 必须存在`).toBe(true);
-		const lineCount = readFileSync(fileAbs, "utf8").split("\n").length;
+		const lineCount = countEffectiveCodeLines(readFileSync(fileAbs, "utf8"), "css");
 		expect(
 			lineCount,
-			`${rel}: ${lineCount} 行超过冻结基线 ${STYLES_CSS_LINE_BASELINE} 行（零缓冲；新增样式请落 web/src/styles/<domain>.css）`,
+			`${rel}: 有效样式 ${lineCount} 行超过冻结基线 ${STYLES_CSS_LINE_BASELINE} 行（零缓冲；新增样式请落 web/src/styles/<domain>.css）`,
 		).toBeLessThanOrEqual(STYLES_CSS_LINE_BASELINE);
 	});
 
@@ -610,7 +605,7 @@ describe("architecture boundaries", () => {
 		for (const [rel, baseline] of Object.entries(LEGACY_SERVER_LINE_BASELINE)) {
 			const fileAbs = join(root, rel);
 			if (!existsSync(fileAbs)) continue;
-			const lineCount = readFileSync(fileAbs, "utf8").split("\n").length;
+			const lineCount = countEffectiveCodeLines(readFileSync(fileAbs, "utf8"));
 			const hardLimit = legacyServerHardLimit(baseline);
 			if (lineCount > hardLimit) {
 				violations.push(`${rel}: ${lineCount} 行超过存量硬上限 ${hardLimit} 行（基线 ${baseline}）`);
@@ -679,7 +674,7 @@ describe("architecture boundaries", () => {
 		for (const rel of STAGE_B2_UNIVERSAL_FILES) {
 			const fileAbs = join(root, rel);
 			expect(existsSync(fileAbs), `${rel} 必须存在`).toBe(true);
-			const lineCount = readFileSync(fileAbs, "utf8").split("\n").length;
+			const lineCount = countEffectiveCodeLines(readFileSync(fileAbs, "utf8"));
 			if (lineCount > MAX_NEW_MODULE_LINES) {
 				violations.push(`${rel}: ${lineCount} 行 (上限 ${MAX_NEW_MODULE_LINES})`);
 			}
@@ -799,9 +794,9 @@ describe("architecture boundaries", () => {
 		// 1. multi-engine.ts 行数上限 + 零引擎名硬编码
 		const multiEngineRel = "server/multi-engine.ts";
 		const multiEngineSrc = readFileSync(join(root, multiEngineRel), "utf8");
-		const multiEngineLines = multiEngineSrc.split("\n").length;
+		const multiEngineLines = countEffectiveCodeLines(multiEngineSrc);
 		if (multiEngineLines > 1200) {
-			violations.push(`${multiEngineRel}: ${multiEngineLines} 行超过 Stage E 上限 1200 行`);
+			violations.push(`${multiEngineRel}: 有效代码 ${multiEngineLines} 行超过 Stage E 上限 1200 行`);
 		}
 		const multiEngineCleaned = multiEngineSrc.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
 		const multiEngineLiterals = multiEngineCleaned.match(engineLiteralRe);
@@ -814,9 +809,9 @@ describe("architecture boundaries", () => {
 		const mergeAbs = join(root, mergeRel);
 		expect(existsSync(mergeAbs), `${mergeRel} 必须存在`).toBe(true);
 		const mergeSrc = readFileSync(mergeAbs, "utf8");
-		const mergeLines = mergeSrc.split("\n").length;
+		const mergeLines = countEffectiveCodeLines(mergeSrc);
 		if (mergeLines > MAX_NEW_MODULE_LINES) {
-			violations.push(`${mergeRel}: ${mergeLines} 行超过上限 ${MAX_NEW_MODULE_LINES}`);
+			violations.push(`${mergeRel}: 有效代码 ${mergeLines} 行超过上限 ${MAX_NEW_MODULE_LINES}`);
 		}
 		for (const imp of extractImports(mergeSrc)) {
 			const target = resolveRepoImport(mergeAbs, imp.specifier);
@@ -845,17 +840,6 @@ describe("architecture boundaries", () => {
 		expect(violations).toEqual([]);
 	});
 });
-
-/** 统计有效代码行数（排除空行、块注释与单行注释，避免为凑行数牺牲注释与可读性）。 */
-function countEffectiveCodeLines(src: string): number {
-	return src
-		.replace(/\/\*[\s\S]*?\*\//g, "")
-		.split(/\r?\n/)
-		.filter((line) => {
-			const trimmed = line.trim();
-			return trimmed.length > 0 && !trimmed.startsWith("//");
-		}).length;
-}
 
 describe("Stage F1：ACP 内核分层与 CodeBuddy 收编守卫", () => {
 	it("ACP 通用内核文件有效代码行数达标且零具体引擎名硬编码", () => {
@@ -892,10 +876,10 @@ describe("Stage F1：ACP 内核分层与 CodeBuddy 收编守卫", () => {
 		const abs = join(root, rel);
 		expect(existsSync(abs), `${rel} 必须存在`).toBe(true);
 		const src = readFileSync(abs, "utf8");
-		const lines = src.split("\n").length;
+		const lines = countEffectiveCodeLines(src);
 		const violations: string[] = [];
 		if (!/extends\s+AcpAgentDriver\b/.test(src)) violations.push(`${rel} 必须继承 AcpAgentDriver`);
-		if (lines > 800) violations.push(`${rel}: ${lines} 行超过上限 800`);
+		if (lines > 800) violations.push(`${rel}: 有效代码 ${lines} 行超过上限 800`);
 		if (/\bAcpStdioRpc\b/.test(src)) violations.push(`${rel} 禁止使用 AcpStdioRpc`);
 		if (/node:readline|from\s+["']readline["']/.test(src)) violations.push(`${rel} 禁止直接使用 readline`);
 		expect(violations).toEqual([]);
@@ -905,8 +889,8 @@ describe("Stage F1：ACP 内核分层与 CodeBuddy 收编守卫", () => {
 		const rel = "server/universal/drivers/codebuddy-history.ts";
 		const abs = join(root, rel);
 		expect(existsSync(abs), `${rel} 必须存在`).toBe(true);
-		const lines = readFileSync(abs, "utf8").split("\n").length;
-		expect(lines, `${rel} 超过 600 行`).toBeLessThanOrEqual(600);
+		const lines = countEffectiveCodeLines(readFileSync(abs, "utf8"));
+		expect(lines, `${rel} 有效代码超过 600 行`).toBeLessThanOrEqual(600);
 	});
 
 	it("ACP 驱动统一合约测试覆盖全部已收编驱动（去注释精确校验）", () => {

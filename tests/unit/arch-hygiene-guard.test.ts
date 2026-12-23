@@ -4,11 +4,12 @@ import { join, relative, resolve } from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { countEffectiveCodeLines } from "../helpers/effective-lines.js";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 
 /**
- * 存量 >3000 行巨型 TS/TSX 文件白名单（只许变短，禁止新增，ARCH-03）。
+ * 存量 >3000 行有效代码的巨型 TS/TSX 文件白名单（排除空行与注释，只许变短，禁止新增，ARCH-03）。
  */
 const LEGACY_OVERSIZED_TS_FILES = new Set([
 	"server/agent-service.ts",
@@ -16,7 +17,6 @@ const LEGACY_OVERSIZED_TS_FILES = new Set([
 	"server/dsh/dsh-agent-service.ts",
 	"server/plugins.ts",
 	"server/device-center/hub.ts",
-	"server/terminals.ts",
 ]);
 
 const MAX_NEW_FILE_LINES = 3000;
@@ -44,7 +44,7 @@ function walkTsFiles(dir: string, out: string[]): void {
 }
 
 describe("ARCH-03 · 大文件增量红线、关键模块空 catch 守卫与工程脚本闭环", () => {
-	it("禁止新增超过 3000 行的 TS/TSX 源文件（仅存量白名单暂豁免）", () => {
+	it("禁止新增超过 3000 行有效代码的 TS/TSX 源文件（排除空行与注释，仅存量白名单暂豁免）", () => {
 		const roots = ["server", "web/src", "desktop", "browser"];
 		const files: string[] = [];
 		for (const r of roots) walkTsFiles(resolve(ROOT, r), files);
@@ -52,12 +52,12 @@ describe("ARCH-03 · 大文件增量红线、关键模块空 catch 守卫与工�
 		const offenders: Array<{ file: string; lines: number }> = [];
 		for (const full of files) {
 			const rel = relative(ROOT, full).replace(/\\/g, "/");
-			const lines = readFileSync(full, "utf8").split("\n").length;
+			const lines = countEffectiveCodeLines(readFileSync(full, "utf8"));
 			if (lines > MAX_NEW_FILE_LINES && !LEGACY_OVERSIZED_TS_FILES.has(rel)) {
 				offenders.push({ file: rel, lines });
 			}
 		}
-		expect(offenders, "发现新增 >3000 行的超大源文件，请拆分为领域模块").toEqual([]);
+		expect(offenders, "发现新增 >3000 行有效代码的超大源文件，请拆分为领域模块").toEqual([]);
 	});
 
 	it("新建核心单源模块禁止出现静默空 catch {}", () => {
