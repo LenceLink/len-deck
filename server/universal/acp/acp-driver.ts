@@ -75,7 +75,7 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 	}
 	/** Subclass must return the command & argv to spawn the ACP stdio server. */
 	protected abstract resolveLaunch(cwd: string): AcpLaunchSpec;
-	protected resolveLaunchAsync?(cwd: string): Promise<AcpLaunchSpec>;
+	protected resolveLaunchAsync?(cwd: string, options?: { model?: string }): Promise<AcpLaunchSpec>;
 	protected get acpLabel(): string {
 		return `${this.name} ACP`;
 	}
@@ -127,17 +127,13 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 	protected onTurnStarted(_ctx: { sessionId: string; prompt: string; sink: AgentEventSink }): void {}
 	protected onTurnActivity(_sessionId: string): void {}
 	protected onTurnFinished(_ctx: { sessionId: string; cancelled: boolean; errored: boolean }): void {}
-	/** 构造 `onTurnComplete` 载荷；默认保持既有 `{ usage?, model? }` 形状不变。 */
 	protected buildTurnCompletePayload(base: {
 		usage?: AgentTurnUsage;
 		model?: string;
 		sessionId?: string;
 		stopReason?: string;
 	}): Parameters<AgentEventSink["onTurnComplete"]>[0] {
-		return {
-			...(base.usage ? { usage: base.usage } : {}),
-			...(base.model !== undefined ? { model: base.model } : {}),
-		};
+		return { ...(base.usage ? { usage: base.usage } : {}), ...(base.model !== undefined ? { model: base.model } : {}) };
 	}
 	protected formatLaunchError(error: unknown): Error {
 		return error instanceof Error ? error : new Error(String(error));
@@ -145,50 +141,51 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 	protected formatSessionError(error: unknown): Error {
 		return error instanceof Error ? error : new Error(String(error));
 	}
-	/** 供子类 watchdog / 本地完成对账安全收口当前活跃回合（内部复用幂等 finishTurn，并断开卡死连接解除 prompt 阻塞）。 */
 	protected finishActiveTurnExternally(result: { error?: Error; stopReason?: string } = {}): boolean {
 		const run = this.active;
 		const settled = this.finishActiveTurn ? this.finishActiveTurn(result.error, result.stopReason) : false;
 		if (settled && run?.connection) {
-			this.slot.detachIfConnection(run.connection, this);
-			void run.connection.stop().catch(() => undefined);
+			if (this.slot.persistent?.connection === run.connection) void this.slot.stopPersistent(this);
+			else {
+				this.slot.detachIfConnection(run.connection, this);
+				void run.connection.stop().catch(() => undefined);
+			}
 		}
 		return settled;
 	}
 	protected async beforeSessionOpen(_connection: AcpConnection, _initResult: AcpInitializeResult): Promise<void> {}
 	protected onSessionInitialized(_initResult: AcpInitializeResult, _sessionResult: Record<string, any>): void {}
 	protected async configureSession(
-		_connection: AcpConnection,
-		_sessionId: string,
-		_initResult: AcpInitializeResult,
-		_sessionResult: Record<string, any>,
+		_conn: AcpConnection,
+		_sid: string,
+		_init: AcpInitializeResult,
+		_res: Record<string, any>,
 	): Promise<void> {}
 	protected trySetSessionModel(
-		connection: AcpConnection,
+		conn: AcpConnection,
 		sessionId: string,
 		modelId: string,
 		timeoutMs = DEFAULT_CONFIG_OPTION_TIMEOUT_MS,
 	): Promise<Record<string, any> | undefined> {
-		return this.enqueueConfigOp(() => trySetAcpSessionModel(connection, sessionId, modelId, timeoutMs));
+		return this.enqueueConfigOp(() => trySetAcpSessionModel(conn, sessionId, modelId, timeoutMs));
 	}
 	protected async trySetSessionMode(
-		connection: AcpConnection,
+		conn: AcpConnection,
 		sessionId: string,
 		modeId: string,
 		timeoutMs = DEFAULT_CONFIG_OPTION_TIMEOUT_MS,
 	): Promise<void> {
-		await this.enqueueConfigOp(() => trySetAcpSessionMode(connection, sessionId, modeId, timeoutMs));
+		await this.enqueueConfigOp(() => trySetAcpSessionMode(conn, sessionId, modeId, timeoutMs));
 	}
 	protected trySetConfigOption(
-		connection: AcpConnection,
+		conn: AcpConnection,
 		sessionId: string,
 		configId: string,
 		value: unknown,
 		timeoutMs = DEFAULT_CONFIG_OPTION_TIMEOUT_MS,
 	): Promise<Record<string, any> | undefined> {
-		return this.enqueueConfigOp(() => trySetAcpConfigOption(connection, sessionId, configId, value, timeoutMs));
+		return this.enqueueConfigOp(() => trySetAcpConfigOption(conn, sessionId, configId, value, timeoutMs));
 	}
-	/** 构造发送给 session/prompt 的内容块（方言可覆写附件/系统提示注入方式）。 */
 	protected buildPromptContent(
 		prompt: string,
 		attachments: PromptAttachment[] | undefined,
@@ -199,13 +196,13 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 			driverLabel: this.name,
 		});
 	}
-	/** 确保空闲常驻连接可用（串行去重，复用或新拉起并完成 initialize）。 */
-	protected ensurePersistentConnection(opts?: { allowBusyReuse?: boolean }): Promise<AcpConnection> {
+	protected ensurePersistentConnection(opts?: {
+		allowBusyReuse?: boolean;
+		model?: string;
+		canRestart?: () => boolean;
+	}): Promise<AcpConnection> {
 		const cwd = this.cwd;
-		const resolveSpec = async () => {
-			const launch = this.resolveLaunchAsync ? await this.resolveLaunchAsync(cwd) : this.resolveLaunch(cwd);
-			return { launch, launchKey: this.getLaunchReuseKey(launch), mcpKey: JSON.stringify(this.getMcpServers(cwd)) };
-		};
+		const launchOpts = opts?.model ? { model: opts.model } : undefined;
 		return ensureAcpPersistentConnection({
 			slot: this.slot,
 			host: this,
@@ -214,13 +211,19 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 			launch: { file: "", args: [] },
 			launchKey: "",
 			mcpKey: "",
-			resolveLaunch: resolveSpec,
+			resolveLaunch: async () => {
+				const launch = this.resolveLaunchAsync
+					? await this.resolveLaunchAsync(cwd, launchOpts)
+					: this.resolveLaunch(cwd);
+				return { launch, launchKey: this.getLaunchReuseKey(launch), mcpKey: JSON.stringify(this.getMcpServers(cwd)) };
+			},
 			initOptions: this.getInitializeOptions(),
 			beforeSessionOpen: (conn, init) => this.beforeSessionOpen(conn, init),
 			onIdleUpdate: (msg) => this.onIdleUpdate(msg),
 			keepAliveIdleMs: this.keepAliveIdleMs,
 			hasActiveTurn: () => this.hasActiveTurn(),
 			allowBusyReuse: opts?.allowBusyReuse,
+			canRestart: opts?.canRestart,
 		});
 	}
 	protected get autoAuthenticateOnSessionError(): boolean {
@@ -268,7 +271,6 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 	override hasLiveProcess(): boolean {
 		return Boolean(this.active?.connection.isAlive() || this.slot.isAlive());
 	}
-	/** 返回空闲常驻保活连接与已加载会话 ID（活跃回合中或存在挂起 RPC 时返回 undefined）。 */
 	protected getPersistentAcpConnection(
 		sessionId = this.sessionId,
 	): { connection: AcpConnection; sessionId: string } | undefined {
@@ -292,11 +294,20 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 	protected restoreIdleTimer(): void {
 		this.slot.restoreIdleTimerIfAlive(this.keepAliveIdleMs, this, () => this.hasActiveTurn());
 	}
+	protected acquireSlotWork(): void {
+		this.slot.acquireWork();
+	}
+	protected releaseSlotWork(): void {
+		this.slot.releaseWork();
+	}
+	protected get slotWorkLeases(): number {
+		return this.slot.activeWorkLeases;
+	}
 	protected withIdleRequestHandler<T>(
-		handler: (request: AcpServerRequest) => Promise<unknown>,
+		h: (req: AcpServerRequest) => Promise<unknown>,
 		fn: () => Promise<T>,
 	): Promise<T> {
-		return this.slot.withIdleRequestHandler(handler, fn);
+		return this.slot.withIdleRequestHandler(h, fn);
 	}
 	protected isStartingAcpTurn(): boolean {
 		return this.starting;
@@ -314,7 +325,7 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 		if (this.active) this.active.cancelled = true;
 	}
 	hasActiveTurn(): boolean {
-		return Boolean(this.active || this.starting);
+		return Boolean(this.active || this.starting || this.slot.activeWorkLeases > 0);
 	}
 	protected getActiveAcpRun(): ActiveAcpRun | undefined {
 		return this.active;
@@ -349,10 +360,14 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 		this.starting = true;
 		this.startAbortRequested = false;
 		try {
-			await this.runPromptTurn(prompt, attachments, sink);
+			try {
+				await this.runPromptTurn(prompt, attachments, sink);
+			} finally {
+				this.starting = false;
+				this.startAbortRequested = false;
+			}
 		} finally {
-			this.starting = false;
-			this.startAbortRequested = false;
+			await this.afterRunCleanup().catch(() => undefined);
 		}
 	}
 	private async runPromptTurn(
@@ -378,8 +393,8 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 			return;
 		}
 		let mcpServers = this.getMcpServers(cwd);
-		const launchKey = this.getLaunchReuseKey(launch);
-		const mcpKey = JSON.stringify(mcpServers);
+		let launchKey = this.getLaunchReuseKey(launch);
+		let mcpKey = JSON.stringify(mcpServers);
 		this.slot.clearIdleTimer();
 		const reusingConnection = this.slot.canReuse({
 			keepAlive,
@@ -522,7 +537,13 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 					}
 					persistentState = undefined;
 					launch = this.resolveLaunchAsync ? await this.resolveLaunchAsync(cwd) : this.resolveLaunch(cwd);
+					if (this.disposed || run.cancelled) {
+						runtime.finishTurn();
+						return;
+					}
 					mcpServers = this.getMcpServers(cwd);
+					launchKey = this.getLaunchReuseKey(launch);
+					mcpKey = JSON.stringify(mcpServers);
 					connection = createConnection();
 					run.connection = connection;
 				}
@@ -552,12 +573,17 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 				};
 				this.slot.scheduleIdleTimer(idleMs, this, isBusy);
 			} else {
-				this.slot.detachIfConnection(connection, this);
 				await this.stopRun(run, true);
-				this.onPersistentStopped();
+				await this.cleanupStoppedConnection(connection, true);
 			}
 			if (this.finishActiveTurn === runtime.finishTurn) this.finishActiveTurn = undefined;
-			await this.afterRunCleanup().catch(() => undefined);
+		}
+	}
+	private async cleanupStoppedConnection(connection: AcpConnection, alreadyStopped = false): Promise<void> {
+		if (this.slot.persistent?.connection === connection) {
+			await this.slot.stopPersistent(this, { skipConnectionStop: alreadyStopped });
+		} else {
+			this.slot.detachIfConnection(connection, this);
 		}
 	}
 	protected async afterRunCleanup(): Promise<void> {}
@@ -577,13 +603,8 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 		this.slot.clearIdleTimer();
 		const run = this.active;
 		run.cancelled = true;
-		const useGrace = !forceKill && !this.disposed && (this.adapterFlavor.gracefulAbortTimeoutMs ?? 0) > 0;
-		if (!useGrace) this.slot.detachIfConnection(run.connection, this);
 		const { keptAlive } = await this.stopRun(run, forceKill);
-		if (!keptAlive) {
-			this.slot.detachIfConnection(run.connection, this);
-			this.onPersistentStopped();
-		}
+		if (!keptAlive) await this.cleanupStoppedConnection(run.connection, true);
 	}
 	protected resetPersistent = (): Promise<void> => this.slot.stopPersistent(this);
 	async dispose(): Promise<void> {

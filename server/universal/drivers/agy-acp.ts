@@ -227,10 +227,11 @@ export class AgyAcpDriver extends AcpAgentDriver {
 		return { file: launch.file, args: [...launch.args, ...args] };
 	}
 
-	protected override async resolveLaunchAsync(cwd: string): Promise<AcpLaunchSpec> {
+	protected override async resolveLaunchAsync(cwd: string, options?: { model?: string }): Promise<AcpLaunchSpec> {
 		const proxyCfg = await resolveAgyProxyEnv();
 		const skipPermissions = agyUsesSkipPermissions(this.permissionMode);
-		const geminiRoute = resolveAgyGeminiRoute(stripAgyEnginePrefix(this.currentModel));
+		const targetModel = options?.model ?? this.currentModel;
+		const geminiRoute = resolveAgyGeminiRoute(stripAgyEnginePrefix(targetModel));
 		const args = buildAgyAcpSpawnArgsFor(this, cwd, skipPermissions, geminiRoute.geminiDir);
 		const launch = resolveEngineCliLaunch("agy", { executablePath: this.executablePath, cwd });
 		// 仅暂存待提交元数据，待旧连接 stop 完成且新连接 initialize 成功后于 beforeSessionOpen 落位
@@ -333,6 +334,15 @@ export class AgyAcpDriver extends AcpAgentDriver {
 			this.compactingPromise !== null ||
 			this.pendingPromptPrepares > 0
 		);
+	}
+	private hasOtherActiveWork(selfPrepareCount = 0, selfTurnSid?: string, excludeCompact = false): boolean {
+		if (this.getActiveAcpRun() || this.isStartingAcpTurn()) return true;
+		if (!excludeCompact && this.compactingPromise !== null) return true;
+		const otherTurns = selfTurnSid
+			? Array.from(this.activeTurns.keys()).filter((sid) => sid !== selfTurnSid).length
+			: this.activeTurns.size;
+		if (otherTurns > 0) return true;
+		return Math.max(this.pendingPromptPrepares, this.slotWorkLeases) > selfPrepareCount;
 	}
 
 	getActiveProxyKey(): string {
@@ -743,7 +753,26 @@ export class AgyAcpDriver extends AcpAgentDriver {
 		if (ctx.replaying) return true;
 		let turn = this.activeTurns.get(ctx.sessionId);
 		if (!turn && !ctx.sessionId && this.activeTurns.size === 1) turn = this.activeTurns.values().next().value;
-		if (turn && !turn.aborted) dispatchAgySessionUpdate(this.updateDeps(), update, turn);
+		if (turn && !turn.aborted) {
+			dispatchAgySessionUpdate(this.updateDeps(), update, turn);
+		} else if (update.sessionUpdate === "usage_update") {
+			// 会话打开与 configureSession 窗口期内尚未登记 activeTurn 时，先落位最新上下文用量避免丢失
+			let updated = false;
+			if (typeof update.used === "number" && update.used > 0) {
+				this.lastContextTokens = update.used;
+				updated = true;
+			}
+			if (typeof update.size === "number" && update.size > 0) {
+				this.lastContextWindow = update.size;
+				updated = true;
+			}
+			if (updated) {
+				ctx.sink.onContextUsageUpdate?.({
+					contextTokens: this.lastContextTokens > 0 ? this.lastContextTokens : undefined,
+					contextWindow: this.lastContextWindow > 0 ? this.lastContextWindow : undefined,
+				});
+			}
+		}
 		return true;
 	}
 
@@ -826,7 +855,7 @@ export class AgyAcpDriver extends AcpAgentDriver {
 				this.sessionId = sid;
 			},
 			getAgentVersion: () => this.agentVersion,
-			ensureConnection: () => this.ensurePersistentConnection(),
+			ensureConnection: () => this.ensurePersistentConnection({ allowBusyReuse: true }),
 			getMcpServers: () => this.getMcpServers(this.cwd),
 			buildSystemPromptMeta: () => this.buildSystemPromptMeta(),
 			markSessionLoaded: (sid) => this.setLoadedSession(sid),
@@ -874,12 +903,19 @@ export class AgyAcpDriver extends AcpAgentDriver {
 			buildSystemPromptMeta: (override) => this.buildSystemPromptMeta(override),
 			ensurePersistentConnection: (opts) => this.ensurePersistentConnection(opts),
 			stopPersistentProcess: () => this.stopPersistentProcess(),
+			stopPersistentAsync: () => this.stopPersistent(),
+			hasOtherActiveWork: (selfPrepares, selfTurnSid, excludeCompact) =>
+				this.hasOtherActiveWork(selfPrepares, selfTurnSid, excludeCompact),
+			resetSessionConfigRetry: () => {
+				this.sessionConfigRetryUsed = false;
+			},
 			beginPrepare: () => {
 				this.pendingPromptPrepares++;
-				this.clearIdleTimer();
+				this.acquireSlotWork();
 			},
 			endPrepare: () => {
 				this.pendingPromptPrepares = Math.max(0, this.pendingPromptPrepares - 1);
+				this.releaseSlotWork();
 				if (!this.hasActiveTurn()) this.restoreIdleTimer();
 			},
 			withCompactRequestHandler: (connection, sid, sink, fn) =>

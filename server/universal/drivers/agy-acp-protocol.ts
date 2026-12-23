@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { AcpRpcError } from "../acp/connection.js";
 import type { AgentEventSink } from "../driver-base.js";
 import type { PromptAttachment, QuestionAnswer, UiQuestion, UiQuestionOption } from "../../protocol.js";
 import { decodeInlineImage, describeCliAttachment } from "../../domains/attachments.js";
@@ -476,18 +477,23 @@ export async function handleAgyElicitationCreate(
 	ctx: AgyInteractionContext,
 ): Promise<Record<string, unknown>> {
 	const params = (request.params ?? {}) as Record<string, any>;
-	let turn = host.activeTurns.get(ctx.sessionId);
-	if (!turn && host.activeTurns.size === 1) turn = host.activeTurns.values().next().value;
+	const paramSid = typeof params.sessionId === "string" ? params.sessionId.trim() : "";
+	if (paramSid && ctx.sessionId && paramSid !== ctx.sessionId) {
+		throw new AcpRpcError(`elicitation/create session mismatch: ${paramSid} !== ${ctx.sessionId}`, -32601);
+	}
+	const targetSid = paramSid || ctx.sessionId;
+	let turn = targetSid ? host.activeTurns.get(targetSid) : undefined;
+	if (!turn && !paramSid && host.activeTurns.size === 1) turn = host.activeTurns.values().next().value;
 	if (!turn || turn.aborted || !turn.sink?.supportsQuestion || !turn.sink.onQuestionRequest) {
-		throw Object.assign(new Error("elicitation/create is not supported by the active turn sink"), { code: -32601 });
+		throw new AcpRpcError("elicitation/create is not supported by the active turn sink", -32601);
 	}
 	const schemaProps = params.requestedSchema?.properties;
 	if (!schemaProps || typeof schemaProps !== "object") {
-		throw Object.assign(new Error("elicitation/create missing requestedSchema.properties"), { code: -32601 });
+		throw new AcpRpcError("elicitation/create missing requestedSchema.properties", -32601);
 	}
 	const built = buildAgyElicitationQuestions(schemaProps);
 	if (!built) {
-		throw Object.assign(new Error("elicitation/create produced empty questions"), { code: -32601 });
+		throw new AcpRpcError("elicitation/create produced empty questions", -32601);
 	}
 	const requestId = `elicit-${++agyElicitSeq}-${String(request.id)}`;
 	const resultPromise = new Promise<Record<string, unknown>>((resolve) => {

@@ -390,8 +390,7 @@ function pickReusableAgyAcpDriver(): AgyAcpDriver {
 			const drv = (sess as unknown as { driver?: AgyAcpDriver })?.driver;
 			if (drv?.id !== "agy-acp") continue;
 			if (!firstDriver) firstDriver = drv;
-			const proc = (drv as unknown as { activeProcess?: { exitCode: number | null; killed: boolean } }).activeProcess;
-			if (proc && proc.exitCode === null && !proc.killed) {
+			if (drv.hasLiveProcess()) {
 				return drv;
 			}
 		}

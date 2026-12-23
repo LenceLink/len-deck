@@ -50,6 +50,8 @@ export interface ActiveAcpRun {
 	done: Promise<void>;
 	cancelled: boolean;
 	stopped?: Promise<void>;
+	/** 优雅取消宽限期的中断句柄：强制停止（forceKill/dispose）时立刻结束等待而非苦等超时。 */
+	cancelGrace?: () => void;
 	pendingApprovals: Map<string, PendingApprovalEntry>;
 	/** 当前回合运行时（供支持并发 steer 的方言复用 prompt 接管原语）。 */
 	runtime?: AcpTurnRuntime;
@@ -95,10 +97,26 @@ export interface AcpSlotReuseOptions {
 }
 export class AcpSessionSlot {
 	private state?: PersistentAcpState;
+	private generation = 0;
+	private workLeases = 0;
+	private idleRequestStack: Array<(request: AcpServerRequest) => Promise<unknown>> = [];
 	private readonly configQueue = new AcpConfigOptionQueue();
 	private ensureChain: Promise<unknown> = Promise.resolve();
 	get persistent(): PersistentAcpState | undefined {
 		return this.state;
+	}
+	get currentGeneration(): number {
+		return this.generation;
+	}
+	get activeWorkLeases(): number {
+		return this.workLeases;
+	}
+	acquireWork(): void {
+		this.workLeases++;
+		this.clearIdleTimer();
+	}
+	releaseWork(): void {
+		this.workLeases = Math.max(0, this.workLeases - 1);
 	}
 	runEnsureSerialized<T>(fn: () => Promise<T>): Promise<T> {
 		const next = this.ensureChain.then(fn, fn);
@@ -123,12 +141,16 @@ export class AcpSessionSlot {
 		return true;
 	}
 	attachPersistent(state: PersistentAcpState): void {
+		this.generation++;
 		this.state = state;
+		this.idleRequestStack = [];
 	}
 	detachIfConnection(connection: AcpConnection | undefined, host?: object): void {
 		if (this.state && this.state.connection === connection) {
+			this.generation++;
 			this.clearIdleTimer();
 			this.state = undefined;
+			this.idleRequestStack = [];
 			if (host) unregisterPersistentEngine(host);
 		}
 	}
@@ -163,12 +185,19 @@ export class AcpSessionSlot {
 	): Promise<T> {
 		const state = this.state;
 		if (!state) return fn();
-		const prev = state.onRequest;
+		const stack = this.idleRequestStack;
+		if (stack.length === 0) stack.push(state.onRequest);
+		stack.push(handler);
 		state.onRequest = handler;
 		try {
 			return await fn();
 		} finally {
-			if (state.onRequest === handler) state.onRequest = prev;
+			const idx = stack.lastIndexOf(handler);
+			if (idx >= 0) stack.splice(idx, 1);
+			if (this.state === state && stack.length > 0) {
+				state.onRequest = stack[stack.length - 1];
+			}
+			if (stack.length <= 1) stack.length = 0;
 		}
 	}
 	/** 登记常驻引擎池并安排空闲回收；touchPersistentEngine 可能同步 LRU 淘汰清空 state，需重新读取。 */
@@ -177,10 +206,11 @@ export class AcpSessionSlot {
 		this.clearIdleTimer();
 		touchPersistentEngine(host, { isBusy, stop: () => this.stopPersistent(host) });
 		const target = this.state;
+		const gen = this.generation;
 		if (!target || idleMs <= 0) return;
 		target.idleTimer = setTimeout(() => {
 			target.idleTimer = null;
-			if (this.state !== target) return;
+			if (this.state !== target || this.generation !== gen) return;
 			if (isBusy()) this.scheduleIdleTimer(idleMs, host, isBusy);
 			else void this.stopPersistent(host);
 		}, idleMs);
@@ -191,14 +221,19 @@ export class AcpSessionSlot {
 		if (!target || !target.connection.isAlive()) return;
 		this.scheduleIdleTimer(idleMs, host, isBusy);
 	}
-	async stopPersistent(host: object): Promise<void> {
+	async stopPersistent(host: object, opts?: { skipConnectionStop?: boolean }): Promise<void> {
 		const state = this.state;
+		this.generation++;
 		this.clearIdleTimer();
 		this.state = undefined;
+		this.idleRequestStack = [];
 		unregisterPersistentEngine(host);
-		if (state) await state.connection.stop().catch(() => undefined);
-		const hook = (host as { onPersistentStopped?: () => void }).onPersistentStopped;
-		if (typeof hook === "function") hook.call(host);
+		// 在 await connection.stop() 之前同步通知宿主清理旧连接关联状态，避免异步醒来后误清新连接/新回合
+		if (state) {
+			const hook = (host as { onPersistentStopped?: () => void }).onPersistentStopped;
+			if (typeof hook === "function") hook.call(host);
+			if (!opts?.skipConnectionStop) await state.connection.stop().catch(() => undefined);
+		}
 	}
 }
 type AcpTurnCompleteBase = { usage?: AgentTurnUsage; model?: string; sessionId?: string; stopReason?: string };
@@ -235,6 +270,8 @@ export class AcpTurnRuntime {
 	private activePromptPromise?: Promise<AcpPromptResult>;
 	/** 被并发 prompt 接管后旧 RPC 结束时的回调（用于释放确认窗/气泡落位）。 */
 	private replacedPromptCallbacks = new WeakMap<Promise<AcpPromptResult>, () => void>();
+	/** 已结算过用量与交棒回调的旧 RPC 集合（支持任意次连续 steer 独立结算且绝不重复计费）。 */
+	private settledReplacedPrompts = new WeakSet<Promise<AcpPromptResult>>();
 	private usage: AgentTurnUsage | undefined;
 	private contextWindow: number | undefined;
 	constructor(
@@ -251,14 +288,45 @@ export class AcpTurnRuntime {
 		this.host.setSessionId(sessionId);
 		this.sink.onSessionStarted?.(sessionId);
 	}
-	/** 通用并发 prompt 接管原语：用新 session/prompt 替换当前活跃等待链，并兜底消费被覆盖链的异常防未处理拒绝。 */
+	private settleReplacedPrompt(
+		prev: Promise<AcpPromptResult>,
+		res: AcpPromptResult | undefined,
+		onReplaced?: () => void,
+	): void {
+		if (this.settledReplacedPrompts.has(prev)) return;
+		this.settledReplacedPrompts.add(prev);
+		if (res?.usage) {
+			const parsed = parseAcpUsage(res.usage, this.contextWindow, {
+				inputExcludesCached: this.host.inputTokensExcludeCached,
+			});
+			this.usage = mergeAcpUsage(this.usage, parsed);
+		}
+		onReplaced?.();
+	}
+	/** 通用并发 prompt 接管原语：用新 session/prompt 替换当前活跃等待链，并为每个被替换的旧 RPC 独立绑定结算。 */
 	replaceActivePrompt(promise: Promise<AcpPromptResult>, onReplaced?: () => void): { restore: () => void } {
 		promise.catch(() => undefined);
 		const prev = this.activePromptPromise;
-		if (prev && onReplaced) this.replacedPromptCallbacks.set(prev, onReplaced);
+		let restored = false;
+		if (prev) {
+			if (onReplaced) this.replacedPromptCallbacks.set(prev, onReplaced);
+			void prev.then(
+				(res) => {
+					if (restored || this.activePromptPromise === prev) return;
+					this.settleReplacedPrompt(prev, res, this.replacedPromptCallbacks.get(prev));
+					this.replacedPromptCallbacks.delete(prev);
+				},
+				() => {
+					if (restored || this.activePromptPromise === prev) return;
+					this.settleReplacedPrompt(prev, undefined, this.replacedPromptCallbacks.get(prev));
+					this.replacedPromptCallbacks.delete(prev);
+				},
+			);
+		}
 		this.activePromptPromise = promise;
 		return {
 			restore: () => {
+				restored = true;
 				if (this.activePromptPromise === promise) {
 					this.activePromptPromise = prev;
 					if (prev) this.replacedPromptCallbacks.delete(prev);
@@ -375,9 +443,8 @@ export class AcpTurnRuntime {
 		const update = params?.update ?? {};
 		const kind = update.sessionUpdate;
 		if (isMismatchedAcpSession(params?.sessionId, run.sessionId)) {
-			if (kind === "available_commands_update" || kind === "session_info_update") {
-				this.host.onCrossSessionUpdate?.({ method, params });
-			}
+			// 非主回合 sessionId 统一交由宿主跨会话出口分拣（单回合驱动默认空实现即丢弃，多会话驱动按 sid 精确认领）
+			this.host.onCrossSessionUpdate?.({ method, params });
 			return;
 		}
 		this.host.onTurnActivity(run.sessionId);
@@ -408,6 +475,7 @@ export class AcpTurnRuntime {
 		while (nextPromptContent && !this.run.cancelled && !this.settled) {
 			this.promptInFlight = true;
 			let promptResult: AcpPromptResult;
+			let finalPromise!: Promise<AcpPromptResult>;
 			try {
 				const params = { sessionId: this.run.sessionId, prompt: nextPromptContent };
 				const initial = connection.request<AcpPromptResult>("session/prompt", params, 0);
@@ -419,21 +487,18 @@ export class AcpTurnRuntime {
 					} catch (error) {
 						// 被并发 steer 接管后旧 RPC 的迟到异常直接忽略，继续等待最新活跃 prompt
 						if (this.activePromptPromise !== current) {
-							this.replacedPromptCallbacks.get(current)?.();
+							this.settleReplacedPrompt(current, undefined, this.replacedPromptCallbacks.get(current));
 							this.replacedPromptCallbacks.delete(current);
 							continue;
 						}
 						throw error;
 					}
 					if (this.activePromptPromise !== current) {
-						const parsedOld = parseAcpUsage(promptResult.usage, this.contextWindow, {
-							inputExcludesCached: this.host.inputTokensExcludeCached,
-						});
-						this.usage = mergeAcpUsage(this.usage, parsedOld);
-						this.replacedPromptCallbacks.get(current)?.();
+						this.settleReplacedPrompt(current, promptResult, this.replacedPromptCallbacks.get(current));
 						this.replacedPromptCallbacks.delete(current);
 						continue;
 					}
+					finalPromise = current;
 					break;
 				}
 			} finally {
@@ -441,10 +506,12 @@ export class AcpTurnRuntime {
 				this.activePromptPromise = undefined;
 			}
 			this.lastStopReason = promptResult.stopReason;
-			const parsed = parseAcpUsage(promptResult.usage, this.contextWindow, {
-				inputExcludesCached: this.host.inputTokensExcludeCached,
-			});
-			this.usage = mergeAcpUsage(this.usage, parsed);
+			if (!this.settledReplacedPrompts.has(finalPromise)) {
+				const parsed = parseAcpUsage(promptResult.usage, this.contextWindow, {
+					inputExcludesCached: this.host.inputTokensExcludeCached,
+				});
+				this.usage = mergeAcpUsage(this.usage, parsed);
+			}
 			nextPromptContent = null;
 			if (this.run.cancelled || promptResult.stopReason === "cancelled") break;
 			if (this.pendingAsyncElicitations.size > 0) {

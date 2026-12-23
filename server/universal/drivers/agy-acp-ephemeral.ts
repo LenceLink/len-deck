@@ -34,8 +34,15 @@ export interface AgyEphemeralHost {
 	hasActiveTurn(): boolean;
 	getMcpServers(): any[];
 	buildSystemPromptMeta(overridePrompt?: string): Record<string, unknown> | undefined;
-	ensurePersistentConnection(opts?: { allowBusyReuse?: boolean }): Promise<AcpConnection>;
+	ensurePersistentConnection(opts?: {
+		allowBusyReuse?: boolean;
+		model?: string;
+		canRestart?: () => boolean;
+	}): Promise<AcpConnection>;
 	stopPersistentProcess(): void;
+	stopPersistentAsync(): Promise<void>;
+	hasOtherActiveWork(selfPrepareCount?: number, selfTurnSid?: string, excludeCompact?: boolean): boolean;
+	resetSessionConfigRetry(): void;
 	beginPrepare(): void;
 	endPrepare(): void;
 	withCompactRequestHandler<T>(
@@ -62,7 +69,9 @@ export async function prepareIdleSessionWithHost(
 	host: AgyEphemeralHost,
 	connection: AcpConnection,
 	sink: AgentEventSink,
+	allowRestartRetry = true,
 ): Promise<{ sid: string; connection: AcpConnection }> {
+	if (allowRestartRetry) host.resetSessionConfigRetry();
 	let activeConn = connection;
 	let sid = host.getSessionId();
 	let entry = sid ? host.loadedSessions.get(sid) : undefined;
@@ -101,11 +110,12 @@ export async function prepareIdleSessionWithHost(
 	try {
 		await host.configureIdleSession(activeConn, sid, sink);
 	} catch (err) {
-		if (err instanceof AcpSessionRestartRequested) {
-			host.stopPersistentProcess();
-			activeConn = await host.ensurePersistentConnection();
-			const resumed = await prepareIdleSessionWithHost(host, activeConn, sink);
-			return resumed;
+		if (allowRestartRetry && err instanceof AcpSessionRestartRequested) {
+			await host.stopPersistentAsync();
+			activeConn = await host.ensurePersistentConnection({
+				canRestart: () => !host.hasOtherActiveWork(1, undefined, true),
+			});
+			return prepareIdleSessionWithHost(host, activeConn, sink, false);
 		}
 		throw err;
 	}
@@ -148,7 +158,9 @@ export async function compactSessionWithHost(host: AgyEphemeralHost, instruction
 		let compactTurn: AgyTurnState | undefined;
 		try {
 			try {
-				connection = await host.ensurePersistentConnection();
+				connection = await host.ensurePersistentConnection({
+					canRestart: () => !host.hasOtherActiveWork(1, undefined, true),
+				});
 				({ sid, connection } = await host.prepareIdleSession(connection, compactSink));
 			} catch (err) {
 				const msg = err instanceof Error ? err.message : String(err);
@@ -244,7 +256,11 @@ export async function runEphemeralPromptWithHost(
 	let onAbort: (() => void) | undefined;
 	let abortHardTimer: ReturnType<typeof setTimeout> | undefined;
 	try {
-		connection = await host.ensurePersistentConnection({ allowBusyReuse: true });
+		connection = await host.ensurePersistentConnection({
+			allowBusyReuse: true,
+			model: resolvedModel,
+			canRestart: () => !host.hasOtherActiveWork(1),
+		});
 		signal?.throwIfAborted?.();
 		const ephemeralMeta = host.buildSystemPromptMeta(systemPrompt);
 		const ephemeralNewPayload: Record<string, unknown> = { cwd: qaCwd, mcpServers: [] };
@@ -256,9 +272,13 @@ export async function runEphemeralPromptWithHost(
 			try {
 				await connection.request("session/set_model", { sessionId: sid, modelId: resolvedModel }, 20_000);
 			} catch (err) {
-				if (host.activeTurns.size === 0 && isMagpieGatewayModelId(resolvedModel)) {
-					host.stopPersistentProcess();
-					connection = await host.ensurePersistentConnection({ allowBusyReuse: true });
+				if (!host.hasOtherActiveWork(1) && isMagpieGatewayModelId(resolvedModel)) {
+					await host.stopPersistentAsync();
+					connection = await host.ensurePersistentConnection({
+						allowBusyReuse: true,
+						model: resolvedModel,
+						canRestart: () => !host.hasOtherActiveWork(1),
+					});
 					signal?.throwIfAborted?.();
 					const retryCreated = await connection.request<{ sessionId?: string }>(
 						"session/new",
@@ -348,8 +368,8 @@ export async function runEphemeralPromptWithHost(
 				turn.aborted = true;
 				activeConn.notify("session/cancel", { sessionId: activeSid });
 				abortHardTimer = setTimeout(() => {
-					// 取消宽限超时说明该连接已卡死或存在孤立挂起 RPC，主动重置连接避免污染后续请求
-					if (host.activeTurns.size <= 1) host.stopPersistentProcess();
+					// 仅当不存在其他并发回合或准备中请求时才重置共享连接，避免误杀并发随手问/SCM
+					if (!host.hasOtherActiveWork(1, activeSid)) host.stopPersistentProcess();
 					reject(new Error("ACP 随手问已取消（等待引擎中止超时）"));
 				}, 3000);
 				abortHardTimer.unref?.();
@@ -383,8 +403,9 @@ export async function runEphemeralPromptWithHost(
 				);
 			}
 		}
+		// 先释放本调用的 prepare 租约再触发收尾清理，确保 billion-context 与权限变更清理不被自身租约阻塞
+		host.endPrepare();
 		host.afterAgyTurnCleanup();
 		host.maybeCleanupAfterPermissionChange();
-		host.endPrepare();
 	}
 }

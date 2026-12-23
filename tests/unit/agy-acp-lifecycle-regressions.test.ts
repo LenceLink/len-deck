@@ -3,9 +3,15 @@ import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentEventSink } from "../../server/universal/driver-base.js";
 
-const { spawnMock, resolveProxyMock } = vi.hoisted(() => ({
+const { spawnMock, resolveProxyMock, maybeCleanupMock, resolveGeminiRouteMock } = vi.hoisted(() => ({
 	spawnMock: vi.fn(),
 	resolveProxyMock: vi.fn(async () => ({ proxyKey: "proxy-a", env: { TEST_PROXY: "1" } })),
+	maybeCleanupMock: vi.fn(),
+	resolveGeminiRouteMock: vi.fn((model?: string) =>
+		model && model.includes("magpie")
+			? { routeKey: "magpie", geminiDir: "/tmp/.gemini-magpie" }
+			: { routeKey: "official", geminiDir: null },
+	),
 }));
 
 vi.mock("../../server/spawn-child.js", () => ({
@@ -21,9 +27,17 @@ vi.mock("../../server/engine-cli.js", () => ({
 
 vi.mock("../../server/domains/billion-context-proxy.js", () => ({
 	registerBillionContextDriver: () => () => {},
-	maybeCleanupAfterAgyTurn: () => {},
+	maybeCleanupAfterAgyTurn: (driver: unknown) => maybeCleanupMock(driver),
 	resolveAgyProxyEnv: () => resolveProxyMock(),
 }));
+
+vi.mock("../../server/domains/agy-magpie-route.js", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("../../server/domains/agy-magpie-route.js")>();
+	return {
+		...actual,
+		resolveAgyGeminiRoute: (model?: string) => resolveGeminiRouteMock(model),
+	};
+});
 
 import { AgyAcpDriver } from "../../server/universal/drivers/agy-acp.js";
 
@@ -127,6 +141,8 @@ describe("AgyAcpDriver 真实生命周期回归（经真实 AcpAgentDriver + 假
 	beforeEach(() => {
 		spawnMock.mockReset();
 		resolveProxyMock.mockResolvedValue({ proxyKey: "proxy-a", env: { TEST_PROXY: "1" } });
+		maybeCleanupMock.mockReset();
+		resolveGeminiRouteMock.mockClear();
 	});
 
 	afterEach(() => {
@@ -404,5 +420,329 @@ describe("AgyAcpDriver 真实生命周期回归（经真实 AcpAgentDriver + 假
 		// dispose 才会强杀常驻进程
 		await driver.dispose();
 		expect(fake.child.killed).toBe(true);
+	});
+
+	it("R2-P0-1：旧连接延迟退出时，setPermissionMode 后立刻开启的新回合状态不被旧 stopPersistent 回调清空", async () => {
+		const first = makeFakeChild((msg) => {
+			if (msg.method === "initialize") return { protocolVersion: 1 };
+			if (msg.method === "session/new") return { sessionId: "s-r2p01" };
+			if (msg.method === "session/set_mode") return {};
+			if (msg.method === "session/prompt") return { stopReason: "end_turn" };
+			return undefined;
+		});
+		// 模拟旧进程停止需要 60ms（远慢于新回合拉起）
+		let releaseOldStop!: () => void;
+		first.child.stdin.removeAllListeners("end");
+		first.stop.mockImplementation(
+			() =>
+				new Promise<void>((resolve) => {
+					releaseOldStop = () => {
+						first.child.killed = true;
+						first.child.exitCode = 0;
+						first.child.emit("close", 0, null);
+						resolve();
+					};
+				}),
+		);
+		let finishSecondPrompt!: () => void;
+		const second = makeFakeChild((msg, c) => {
+			if (msg.method === "initialize") return { protocolVersion: 1 };
+			if (msg.method === "session/resume") return { sessionId: "s-r2p01" };
+			if (msg.method === "session/set_mode") return {};
+			if (msg.method === "session/prompt") {
+				return new Promise((resolve) => {
+					finishSecondPrompt = () => {
+						c.emitJson({
+							method: "session/update",
+							params: {
+								sessionId: "s-r2p01",
+								update: { sessionUpdate: "agent_message_chunk", content: { text: "after-old-stop" } },
+							},
+						});
+						resolve({ stopReason: "end_turn" });
+					};
+				});
+			}
+			return undefined;
+		});
+		spawnMock.mockReturnValueOnce(first).mockReturnValueOnce(second);
+
+		const driver = new AgyAcpDriver("/tmp/ws-r2p01");
+		await driver.sendPrompt("turn 1", undefined, makeSink());
+
+		// 切权限触发异步 stopPersistent（不等待旧进程退出），紧接着发起新回合
+		driver.setPermissionMode("default");
+		const sink2 = makeSink();
+		const turn2 = driver.sendPrompt("turn 2", undefined, sink2);
+		await vi.waitFor(() => expect(finishSecondPrompt).toBeDefined());
+
+		// 此时释放旧进程停止 promise，旧回调绝不能清空新回合的 activeTurns
+		releaseOldStop?.();
+		await new Promise((r) => setTimeout(r, 20));
+		finishSecondPrompt();
+		await turn2;
+		expect(sink2.texts.join("")).toBe("after-old-stop");
+		expect(sink2.completes).toHaveLength(1);
+		await driver.dispose();
+	});
+
+	it("R2-P0-2 + P0-3：随手问空闲连续复用同进程不重拉，切 Magpie 模型时透传 resolvedModel 路由并切进程", async () => {
+		const spawnArgsList: string[][] = [];
+		const makeQaChild = (prefix: string) =>
+			makeFakeChild((msg, c) => {
+				if (msg.method === "initialize") return { protocolVersion: 1 };
+				if (msg.method === "session/new") return { sessionId: `${prefix}-${Date.now()}` };
+				if (msg.method === "session/set_model") return {};
+				if (msg.method === "session/close") return {};
+				if (msg.method === "session/prompt") {
+					c.emitJson({
+						method: "session/update",
+						params: {
+							sessionId: msg.params.sessionId,
+							update: { sessionUpdate: "agent_message_chunk", content: { text: `ans-${prefix}` } },
+						},
+					});
+					return { stopReason: "end_turn" };
+				}
+				return undefined;
+			});
+		const officialChild = makeQaChild("official");
+		const magpieChild = makeQaChild("magpie");
+		spawnMock.mockImplementation((opts: { args: string[] }) => {
+			spawnArgsList.push(opts.args);
+			return spawnArgsList.length === 1 ? officialChild : magpieChild;
+		});
+
+		const driver = new AgyAcpDriver("/tmp/ws-r2p02", { extraArgs: ["--agent", "quick-ask"] });
+		// 连续两次官方随手问：空闲状态下必须复用同一进程（只 spawn 1 次）
+		const r1 = await driver.runEphemeralPrompt({ messages: [{ role: "user", content: "q1" }] });
+		const r2 = await driver.runEphemeralPrompt({ messages: [{ role: "user", content: "q2" }] });
+		expect(r1.text).toBe("ans-official");
+		expect(r2.text).toBe("ans-official");
+		expect(spawnMock).toHaveBeenCalledTimes(1);
+
+		// 切 Magpie 模型：必须按 resolvedModel 计算路由，重启并带入 --gemini-dir
+		const r3 = await driver.runEphemeralPrompt({
+			messages: [{ role: "user", content: "q3" }],
+			model: "agy-acp/magpie-pro",
+		});
+		expect(r3.text).toBe("ans-magpie");
+		expect(spawnMock).toHaveBeenCalledTimes(2);
+		expect(spawnArgsList[1]).toContain("/tmp/.gemini-magpie");
+		await driver.dispose();
+	});
+
+	it("R2-P0-3 + P0-5：主回合流式生成期间，并发 forkSession 与 runEphemeralPrompt 不误杀进程且随手问完整收到正文", async () => {
+		let finishMain!: () => void;
+		const fake = makeFakeChild((msg, c) => {
+			if (msg.method === "initialize") return { protocolVersion: 1 };
+			if (msg.method === "session/new") {
+				return { sessionId: msg.params?.cwd === "/tmp/ws-r2p05" ? "s-main" : "s-ephemeral" };
+			}
+			if (msg.method === "session/set_mode") return {};
+			if (msg.method === "session/fork") return { sessionId: "s-forked" };
+			if (msg.method === "session/close") return {};
+			if (msg.method === "session/prompt") {
+				if (msg.params.sessionId === "s-main") {
+					return new Promise((resolve) => {
+						finishMain = () => {
+							c.emitJson({
+								method: "session/update",
+								params: {
+									sessionId: "s-main",
+									update: { sessionUpdate: "agent_message_chunk", content: { text: "main-reply" } },
+								},
+							});
+							resolve({ stopReason: "end_turn" });
+						};
+					});
+				}
+				c.emitJson({
+					method: "session/update",
+					params: {
+						sessionId: msg.params.sessionId,
+						update: { sessionUpdate: "agent_message_chunk", content: { text: "qa-concurrent-ok" } },
+					},
+				});
+				return { stopReason: "end_turn" };
+			}
+			return undefined;
+		});
+		spawnMock.mockReturnValue(fake);
+
+		const driver = new AgyAcpDriver("/tmp/ws-r2p05");
+		const mainSink = makeSink();
+		const mainPromise = driver.sendPrompt("main prompt", undefined, mainSink);
+		await vi.waitFor(() => expect(finishMain).toBeDefined());
+
+		// 主回合运行期间并发 forkSession + runEphemeralPrompt
+		const forked = await driver.forkSession("s-main");
+		expect(forked).toBe("s-forked");
+		const qaRes = await driver.runEphemeralPrompt({ messages: [{ role: "user", content: "side question" }] });
+		expect(qaRes.text).toBe("qa-concurrent-ok");
+		expect(spawnMock).toHaveBeenCalledTimes(1);
+		expect(fake.child.killed).toBe(false);
+
+		finishMain();
+		await mainPromise;
+		expect(mainSink.texts.join("")).toBe("main-reply");
+		expect(mainSink.completes).toHaveLength(1);
+		await driver.dispose();
+	});
+
+	it("R2-P0-4：abort(false) 优雅宽限期内调用 dispose() 立即强杀子进程，不遗留孤儿连接", async () => {
+		let resolvePrompt!: (v: unknown) => void;
+		const fake = makeFakeChild((msg) => {
+			if (msg.method === "initialize") return { protocolVersion: 1 };
+			if (msg.method === "session/new") return { sessionId: "s-r2p04" };
+			if (msg.method === "session/set_mode") return {};
+			if (msg.method === "session/prompt") {
+				return new Promise((resolve) => {
+					resolvePrompt = resolve;
+				});
+			}
+			// 延迟 40ms 才响应 cancel，使 abort(false) 处于优雅宽限等待中
+			if (msg.method === "session/cancel") {
+				setTimeout(() => resolvePrompt?.({ stopReason: "cancelled" }), 40);
+			}
+			return undefined;
+		});
+		spawnMock.mockReturnValue(fake);
+
+		const driver = new AgyAcpDriver("/tmp/ws-r2p04");
+		const turnPromise = driver.sendPrompt("long", undefined, makeSink());
+		await vi.waitFor(() => expect(resolvePrompt).toBeDefined());
+
+		const gracefulAbort = driver.abort(false);
+		await new Promise((r) => setTimeout(r, 5));
+		await driver.dispose();
+		await Promise.all([gracefulAbort, turnPromise]);
+
+		expect(fake.child.killed).toBe(true);
+		expect(driver.hasLiveProcess()).toBe(false);
+	});
+
+	it("R2-P1-1：主 RPC 未返回时快速连续双 steer，中间 RPC 的用量与两次插话气泡全部保留", async () => {
+		let promptCount = 0;
+		let finish1!: () => void;
+		let finish2!: () => void;
+		let finish3!: () => void;
+		const fake = makeFakeChild((msg) => {
+			if (msg.method === "initialize") return { protocolVersion: 1 };
+			if (msg.method === "session/new") return { sessionId: "s-r2p11" };
+			if (msg.method === "session/set_mode") return {};
+			if (msg.method === "session/prompt") {
+				promptCount++;
+				if (promptCount === 1) {
+					return new Promise((resolve) => {
+						finish1 = () => resolve({ stopReason: "end_turn", usage: { inputTokens: 100, outputTokens: 10 } });
+					});
+				}
+				if (promptCount === 2) {
+					return new Promise((resolve) => {
+						finish2 = () => resolve({ stopReason: "end_turn", usage: { inputTokens: 200, outputTokens: 20 } });
+					});
+				}
+				return new Promise((resolve) => {
+					finish3 = () => resolve({ stopReason: "end_turn", usage: { inputTokens: 300, outputTokens: 30 } });
+				});
+			}
+			return undefined;
+		});
+		spawnMock.mockReturnValue(fake);
+
+		const userChunks: string[] = [];
+		const sink = makeSink({ onUserMessageChunk: (text) => userChunks.push(text) });
+		const driver = new AgyAcpDriver("/tmp/ws-r2p11");
+		const turnDone = driver.sendPrompt("base", undefined, sink);
+		await vi.waitFor(() => expect(promptCount).toBe(1));
+
+		const s1 = driver.steerTurn("s-r2p11", "插话一");
+		await vi.waitFor(() => expect(promptCount).toBe(2));
+		const s2 = driver.steerTurn("s-r2p11", "插话二");
+		await vi.waitFor(() => expect(promptCount).toBe(3));
+
+		// 主 RPC 返回后中间 steer1 也随后返回，最后 steer2 结束
+		finish1();
+		await new Promise((r) => setTimeout(r, 10));
+		finish2();
+		await new Promise((r) => setTimeout(r, 10));
+		finish3();
+		await Promise.all([s1, s2, turnDone]);
+
+		expect(userChunks).toEqual(["插话一", "插话二"]);
+		expect(sink.completes).toHaveLength(1);
+		expect(sink.completes[0].usage).toMatchObject({ inputTokens: 600, outputTokens: 60 });
+		await driver.dispose();
+	});
+
+	it("R2-P1-2：elicitation/create 携带不匹配 sessionId 时返回 -32601 拒绝，不弹给当前活跃会话", async () => {
+		let finishPrompt!: () => void;
+		const fake = makeFakeChild((msg, c) => {
+			if (msg.method === "initialize") return { protocolVersion: 1 };
+			if (msg.method === "session/new") return { sessionId: "s-active" };
+			if (msg.method === "session/set_mode") return {};
+			if (msg.method === "session/prompt") {
+				c.emitJson({
+					id: 901,
+					method: "elicitation/create",
+					params: {
+						sessionId: "s-other-session",
+						requestedSchema: { properties: { choice: { type: "string", enum: ["a", "b"] } } },
+					},
+				});
+				return new Promise((resolve) => {
+					finishPrompt = () => resolve({ stopReason: "end_turn" });
+				});
+			}
+			return undefined;
+		});
+		spawnMock.mockReturnValue(fake);
+
+		const onQuestionRequest = vi.fn();
+		const sink = makeSink({ supportsQuestion: true, onQuestionRequest });
+		const driver = new AgyAcpDriver("/tmp/ws-r2p12");
+		const turnPromise = driver.sendPrompt("hello", undefined, sink);
+		await vi.waitFor(() => expect(finishPrompt).toBeDefined());
+		await vi.waitFor(() =>
+			expect(fake.child.messages.some((m) => m.id === 901 && m.error?.code === -32601)).toBe(true),
+		);
+		expect(onQuestionRequest).not.toHaveBeenCalled();
+
+		finishPrompt();
+		await turnPromise;
+		await driver.dispose();
+	});
+
+	it("R2-P1-3：主回合与随手问收尾调用 maybeCleanupAfterAgyTurn 时 hasActiveTurn 均已为 false", async () => {
+		const fake = makeFakeChild((msg, c) => {
+			if (msg.method === "initialize") return { protocolVersion: 1 };
+			if (msg.method === "session/new") return { sessionId: "s-r2p13" };
+			if (msg.method === "session/set_mode") return {};
+			if (msg.method === "session/close") return {};
+			if (msg.method === "session/prompt") {
+				c.emitJson({
+					method: "session/update",
+					params: {
+						sessionId: msg.params.sessionId,
+						update: { sessionUpdate: "agent_message_chunk", content: { text: "ok" } },
+					},
+				});
+				return { stopReason: "end_turn" };
+			}
+			return undefined;
+		});
+		spawnMock.mockReturnValue(fake);
+
+		const activeStatesAtCleanup: boolean[] = [];
+		const driver = new AgyAcpDriver("/tmp/ws-r2p13");
+		maybeCleanupMock.mockImplementation((drv: AgyAcpDriver) => {
+			activeStatesAtCleanup.push(drv.hasActiveTurn());
+		});
+
+		await driver.sendPrompt("hello", undefined, makeSink());
+		await driver.runEphemeralPrompt({ messages: [{ role: "user", content: "qa" }] });
+		expect(activeStatesAtCleanup).toEqual([false, false]);
+		await driver.dispose();
 	});
 });

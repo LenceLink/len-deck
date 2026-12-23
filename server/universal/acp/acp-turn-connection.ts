@@ -222,13 +222,15 @@ export interface EnsureAcpPersistentConnectionOptions extends OpenAcpPersistentC
 	readonly host: object;
 	readonly keepAliveIdleMs: number;
 	readonly hasActiveTurn: () => boolean;
-	/** 允许在存在并发多会话活跃回合（如独立子会话）时复用已有存活连接。 */
+	/** 允许在存在并发活跃回合或挂起 RPC 时复用已有存活连接（配置一致时绝不杀连接）。 */
 	readonly allowBusyReuse?: boolean;
+	/** 配置变化需要重建进程时，判断是否允许停旧重建（默认 `!hasActiveTurn()`）。 */
+	readonly canRestart?: () => boolean;
 	/** 当连接配置变化需要新建进程时，延迟解析最新启动参数，确保在旧连接 stop 之后再计算。 */
 	readonly resolveLaunch?: () => Promise<{ launch: AcpLaunchSpec; launchKey: string; mcpKey: string }>;
 }
 
-/** 复用或拉起空闲常驻连接并挂载 slot / 注册保活定时器（并发建连严格串行去重，防止泄漏与串线）。 */
+/** 复用或拉起空闲常驻连接并挂载 slot / 注册保活定时器（并发建连严格串行去重，严禁误杀活跃连接）。 */
 export async function ensureAcpPersistentConnection(
 	opts: EnsureAcpPersistentConnectionOptions,
 ): Promise<AcpConnection> {
@@ -237,16 +239,21 @@ export async function ensureAcpPersistentConnection(
 			? await opts.resolveLaunch()
 			: { launch: opts.launch, launchKey: opts.launchKey, mcpKey: opts.mcpKey };
 		const existing = opts.slot.persistent;
-		const busyOk = opts.allowBusyReuse ? opts.hasActiveTurn() : existing?.connection.pendingRequestCount === 0;
-		if (
-			existing &&
-			existing.connection.isAlive() &&
-			existing.cwd === opts.cwd &&
-			existing.launchKey === spec.launchKey &&
-			existing.mcpKey === spec.mcpKey &&
-			busyOk
-		) {
-			return existing.connection;
+		const existingAlive = Boolean(existing?.connection.isAlive());
+		const sameConfig =
+			existingAlive &&
+			existing!.cwd === opts.cwd &&
+			existing!.launchKey === spec.launchKey &&
+			existing!.mcpKey === spec.mcpKey;
+		const hasPendingRpc = existingAlive && existing!.connection.pendingRequestCount > 0;
+		const allowRestart = opts.canRestart ? opts.canRestart() : !opts.hasActiveTurn();
+		if (sameConfig && (!hasPendingRpc || opts.allowBusyReuse === true || opts.hasActiveTurn())) {
+			return existing!.connection;
+		}
+		if (existingAlive && (hasPendingRpc || !allowRestart)) {
+			// 连接正在服务活跃回合或挂起 RPC：配置一致则安全复用，配置冲突则拒绝重建而非误杀活跃进程
+			if (sameConfig) return existing!.connection;
+			throw new Error(`${opts.acpLabel} 常驻进程正忙，无法在活跃请求期间切换配置重建连接`);
 		}
 		if (existing) await opts.slot.stopPersistent(opts.host);
 		const freshSpec = opts.resolveLaunch ? await opts.resolveLaunch() : spec;
@@ -326,35 +333,49 @@ export interface StopAcpRunOptions {
 	onBeforeAbort?: () => void;
 }
 
-/** 统一收口一次 ACP 活跃回合：支持优雅 cancel 宽限保留常驻连接，超时或强杀路径再停止进程并等待 run.done。 */
+/** 统一收口一次 ACP 活跃回合：支持优雅 cancel 宽限保留常驻连接，强制停止或超时路径确保彻底停止进程。 */
 export async function stopAcpRun(
 	run: ActiveAcpRun,
 	cancelMode: AcpCancelMode,
 	opts?: StopAcpRunOptions,
 ): Promise<{ keptAlive: boolean }> {
+	const wantForceKill = !opts?.keepConnectionOnGraceful || (opts?.gracefulAbortTimeoutMs ?? 0) <= 0;
 	if (run.stopped) {
+		if (wantForceKill) run.cancelGrace?.();
 		await run.stopped;
+		if (wantForceKill && run.connection?.isAlive()) {
+			await run.connection.stop().catch(() => undefined);
+			await run.done;
+			return { keptAlive: false };
+		}
 		return { keptAlive: Boolean(run.connection?.isAlive()) };
 	}
 	let keptAlive = false;
+	let forceKilledDuringGrace = false;
 	run.stopped = (async () => {
 		if (run.cancelled) {
 			opts?.onBeforeAbort?.();
 			for (const entry of Array.from(run.pendingApprovals.values())) entry.resolve("cancel");
 			run.pendingApprovals.clear();
 			const graceMs = opts?.gracefulAbortTimeoutMs ?? 0;
-			if (graceMs > 0 && opts?.keepConnectionOnGraceful && run.connection?.isAlive() && run.sessionId) {
+			if (!wantForceKill && graceMs > 0 && run.connection?.isAlive() && run.sessionId) {
 				await run.connection.cancel(run.sessionId, cancelMode);
 				let graceTimer: ReturnType<typeof setTimeout> | undefined;
-				const completedInGrace = await Promise.race([
-					run.done.then(() => true),
-					new Promise<boolean>((resolve) => {
-						graceTimer = setTimeout(() => resolve(false), graceMs);
-						graceTimer.unref?.();
-					}),
-				]);
+				let finishGrace: ((completed: boolean) => void) | undefined;
+				const gracePromise = new Promise<boolean>((resolve) => {
+					finishGrace = resolve;
+					graceTimer = setTimeout(() => resolve(false), graceMs);
+					graceTimer.unref?.();
+				});
+				run.cancelGrace = () => {
+					forceKilledDuringGrace = true;
+					if (graceTimer) clearTimeout(graceTimer);
+					finishGrace?.(false);
+				};
+				const completedInGrace = await Promise.race([run.done.then(() => true), gracePromise]);
+				run.cancelGrace = undefined;
 				if (graceTimer) clearTimeout(graceTimer);
-				if (completedInGrace && run.connection.isAlive()) {
+				if (completedInGrace && !forceKilledDuringGrace && run.connection.isAlive()) {
 					keptAlive = true;
 					return;
 				}
@@ -367,6 +388,11 @@ export async function stopAcpRun(
 		await run.done;
 	})();
 	await run.stopped;
+	if (wantForceKill && run.connection?.isAlive()) {
+		await run.connection.stop().catch(() => undefined);
+		await run.done;
+		return { keptAlive: false };
+	}
 	return { keptAlive };
 }
 
