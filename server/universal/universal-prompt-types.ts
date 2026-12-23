@@ -54,7 +54,7 @@ export type UniversalTurn = {
 	segStartAt: number | null;
 	segLastAt: number | null;
 	activeGenMs: number;
-	/** 驱动层直接上报的服务端真实首字延迟与纯生成耗时（存在时优先于本地 delta 墙钟） */
+	/** 驱动层直接上报的服务端真实首字延迟与模型生成耗时（存在时优先于本地 delta 墙钟） */
 	driverTtftMs?: number;
 	driverGenDurationMs?: number;
 	/** 本轮实时费用（USD，来自引擎流式 costSummary） */

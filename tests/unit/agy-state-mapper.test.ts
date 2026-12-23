@@ -469,7 +469,7 @@ describe("AgyCascadeProjection", () => {
 								type: "CORTEX_STEP_TYPE_USER_INPUT",
 								userInput: { items: [{ text: "new" }], clientMessageId: "msg-new" },
 							},
-							// 第 1 个规划步：TTFT=1200ms，纯生成=2500ms
+							// 第 1 个规划步：TTFT=1200ms，完整模型调用耗时=3700ms
 							{
 								type: "CORTEX_STEP_TYPE_PLANNER_RESPONSE",
 								metadata: {
@@ -479,7 +479,7 @@ describe("AgyCascadeProjection", () => {
 								},
 								plannerResponse: { response: "step1" },
 							},
-							// 第 2 个规划步：TTFT=800ms（非首步不覆盖本轮 ttftMs），纯生成=1500ms
+							// 第 2 个规划步：TTFT=800ms（非首步不覆盖本轮 ttftMs），完整模型调用耗时=2300ms
 							{
 								type: "CORTEX_STEP_TYPE_PLANNER_RESPONSE",
 								metadata: {
@@ -499,9 +499,46 @@ describe("AgyCascadeProjection", () => {
 		expect(userIdx).toBe(2);
 		expect(proj.getTurnStepTimingSummary(userIdx)).toEqual({
 			ttftMs: 1200,
-			genDurationMs: 4000,
+			genDurationMs: 6000,
 		});
 		expect(proj.findUserStepIndexByClientMessageId("non-existent")).toBe(-1);
+	});
+
+	it("getTurnStepTimingSummary：工具步 viewableAt 接近 completedAt 时按完整调用跨度计入生成耗时，避免思考 token 拉爆 tok/s", () => {
+		const proj = new AgyCascadeProjection("cas-timing-tool");
+		proj.applyEnvelope({
+			update: {
+				conversationId: "cas-timing-tool",
+				trajectoryId: "traj-timing-tool",
+				status: "CASCADE_RUN_STATUS_IDLE",
+				mainTrajectoryUpdate: {
+					stepsUpdate: {
+						totalLength: 2,
+						indices: [0, 1],
+						steps: [
+							{
+								type: "CORTEX_STEP_TYPE_USER_INPUT",
+								userInput: { items: [{ text: "new" }], clientMessageId: "msg-tool" },
+							},
+							{
+								type: "CORTEX_STEP_TYPE_PLANNER_RESPONSE",
+								metadata: {
+									createdAt: "2026-01-01T00:00:00.000Z",
+									viewableAt: "2026-01-01T00:00:06.716Z",
+									completedAt: "2026-01-01T00:00:06.797Z",
+								},
+								plannerResponse: { toolCalls: [{ id: "tc1", name: "search_web" }] },
+							},
+						],
+					},
+				},
+			},
+		});
+
+		expect(proj.getTurnStepTimingSummary(0)).toEqual({
+			ttftMs: 6716,
+			genDurationMs: 6797,
+		});
 	});
 
 	it("backgroundTasksUpdate 为 proto3 省略零值的空对象 {} 时清空活跃后台任务", () => {

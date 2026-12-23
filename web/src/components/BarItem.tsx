@@ -667,7 +667,7 @@ export function BarItem({
 								</li>
 								{genMs !== null && (
 									<li>
-										<span className="context-usage-label">纯生成耗时</span>
+										<span className="context-usage-label">模型耗时</span>
 										<span className="context-usage-value">{`${(genMs / 1000).toFixed(1)}s`}</span>
 									</li>
 								)}

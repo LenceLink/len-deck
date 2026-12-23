@@ -2984,7 +2984,7 @@ describe("AgyNativeDriver", () => {
 			});
 
 			await turnPromise;
-			expect(contextUpdates).toEqual([{ contextTokens: 1000, ttftMs: 1500, genDurationMs: 3500 }]);
+			expect(contextUpdates).toEqual([{ contextTokens: 1000, ttftMs: 1500, genDurationMs: 5000 }]);
 		} finally {
 			driver.dispose();
 		}

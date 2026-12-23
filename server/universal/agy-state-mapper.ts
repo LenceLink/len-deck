@@ -643,7 +643,9 @@ export class AgyCascadeProjection {
 	/**
 	 * 汇总指定水位之后（afterStepIndex 之后）本轮所有 PLANNER_RESPONSE 步骤的真实服务端耗时：
 	 * - ttftMs：首个带有效 viewableAt 的规划步首字延迟
-	 * - genDurationMs：各已完成规划步纯生成耗时（completedAt/finishedGeneratingAt - viewableAt）累加值
+	 * - genDurationMs：各已完成规划步完整模型调用耗时（completedAt/finishedGeneratingAt - createdAt）累加值。
+	 *   agy 的 output_tokens 包含隐藏思考 token，且工具调用步的 viewableAt 往往接近 completedAt；
+	 *   若按 completedAt - viewableAt 计算，会把思考 token 除以几十毫秒导致 tok/s 虚高，故统一用完整调用跨度。
 	 */
 	getTurnStepTimingSummary(afterStepIndex: number): { genDurationMs?: number; ttftMs?: number } | null {
 		const indices = [...this.steps.keys()].filter((idx) => idx > afterStepIndex).sort((a, b) => a - b);
@@ -656,8 +658,9 @@ export class AgyCascadeProjection {
 			if (firstTtftMs === undefined && typeof timing.ttftMs === "number") {
 				firstTtftMs = timing.ttftMs;
 			}
-			if (typeof timing.genDurationMs === "number" && timing.genDurationMs > 0) {
-				totalGenMs += timing.genDurationMs;
+			const stepSpanMs = timing.durationMs ?? timing.genDurationMs;
+			if (typeof stepSpanMs === "number" && stepSpanMs > 0) {
+				totalGenMs += stepSpanMs;
 			}
 		}
 		if (totalGenMs <= 0 && firstTtftMs === undefined) return null;
