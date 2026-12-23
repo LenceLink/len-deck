@@ -11,6 +11,7 @@ import type { UiContentBlock, UiMessage, UiThinkingBlock, UiToolCallBlock } from
 import { buildHookUiMessages, extractHookSystemMessage } from "../domains/hook-observer.js";
 import { formatStepToolLabel } from "../domains/bili-samples.js";
 import { createLogger } from "../logger.js";
+import { classifyModelError, modelErrorReport } from "../model-error.js";
 import { cleanAgyToolOutput } from "./drivers/agy.js";
 import type { AgyStateUpdateEnvelope } from "./agy-connect-client.js";
 
@@ -1299,6 +1300,7 @@ export class AgyCascadeProjection {
 					timestamp: ts ?? 0,
 					stopReason: "error",
 					errorMessage: msg,
+					errorInfo: modelErrorReport(classifyModelError(msg)),
 				});
 				continue;
 			}

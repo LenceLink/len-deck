@@ -326,9 +326,33 @@ describe("finalizeUniversalTurn 回合收尾", () => {
 
 		expect(streamMsg.stopReason).toBe("error");
 		expect(streamMsg.errorMessage).toBe("上游断连");
+		expect(streamMsg.errorInfo).toEqual({ kind: "unknown", summary: "上游断连" });
 		expect(conv.messages.some((m) => m.id === "a-error")).toBe(true);
 		expect(conv.messages.some((m) => m.role === "user" && m.id !== "u-1")).toBe(true);
 		expect(host.cancelPendingQuestions).toHaveBeenCalledWith("turn_finished", conv.id);
+	});
+
+	it("网关 HTML 错误页按单源分类写入 errorInfo（原文保留在 errorMessage）", () => {
+		const driver = new MockAgentDriver("/tmp/universal-finalizer");
+		const conv = makeConv();
+		const raw =
+			"408 <html><body><h1>408 Request Time-out</h1>\nYour browser didn't send a complete request in time.\n</body></html>";
+		const streamMsg: UiMessage = {
+			id: "a-gateway",
+			role: "assistant",
+			content: [],
+			timestamp: Date.now() - 200,
+		};
+		const turn = makeTurn(conv, driver, { streamingMessage: streamMsg });
+		const host = makeFinalizerHost(conv, turn, driver);
+		host.streamingMessage = streamMsg;
+
+		finalizeUniversalTurn(host, undefined, undefined, { errorMessage: raw, stopReason: "error" });
+
+		expect(streamMsg.errorMessage).toBe(raw);
+		expect(streamMsg.errorInfo).toMatchObject({ kind: "gateway", status: 408 });
+		expect(streamMsg.errorInfo?.summary).not.toContain("<");
+		expect(streamMsg.errorInfo?.summary).toContain("Request Time-out");
 	});
 
 	it("空输出边界：无实质内容正常结束生成可见错误并推送通知", () => {
@@ -352,6 +376,8 @@ describe("finalizeUniversalTurn 回合收尾", () => {
 
 		expect(streamMsg.stopReason).toBe("error");
 		expect(streamMsg.errorMessage).toContain("未收到模型任何输出");
+		expect(streamMsg.errorInfo?.kind).toBe("unknown");
+		expect(streamMsg.errorInfo?.summary).toContain("未收到模型任何输出");
 		expect(conv.messages.some((m) => m.id === "a-empty")).toBe(true);
 		expect(host.emitNotice).toHaveBeenCalledWith(
 			"error",

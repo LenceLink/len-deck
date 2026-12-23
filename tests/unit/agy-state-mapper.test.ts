@@ -792,4 +792,26 @@ describe("AgyCascadeProjection", () => {
 		expect(p.isWorking()).toBe(false);
 		expect(p.buildSnapshot().isWorking).toBe(false);
 	});
+
+	it("CORTEX_STEP_TYPE_ERROR_MESSAGE 映射带 errorInfo 分类（原文保留在 errorMessage）", () => {
+		const p = new AgyCascadeProjection("conv-err");
+		const raw = "408 <html><body><h1>408 Request Time-out</h1></body></html>";
+		p.applyEnvelope(
+			stepsEnvelope(
+				[0],
+				[
+					{
+						type: "CORTEX_STEP_TYPE_ERROR_MESSAGE",
+						errorMessage: { error: { userErrorMessage: raw } },
+					},
+				],
+				1,
+			),
+		);
+		const msg = p.buildSnapshot().messages[0];
+		expect(msg.role).toBe("assistant");
+		expect(msg.errorMessage).toBe(raw);
+		expect(msg.errorInfo).toMatchObject({ kind: "gateway", status: 408 });
+		expect(msg.errorInfo?.summary).not.toContain("<");
+	});
 });

@@ -16,6 +16,7 @@ import {
 import { normalizePathKey } from "../client-state.js";
 import { createQueuedEntry, type QueuedMessageEntry } from "../queue-utils.js";
 import { createLogger } from "../logger.js";
+import { classifyModelError, modelErrorReport } from "../model-error.js";
 import { formatMessageModelForEngine } from "./universal-model-stats.js";
 import type { AgentTurnMeta, BaseAgentDriver } from "./driver-base.js";
 import type { PlanState, PromptAttachment, UiMessage } from "../protocol.js";
@@ -313,6 +314,10 @@ export function finalizeUniversalTurn(
 				aborted: opts?.aborted,
 				errorMessage: opts?.errorMessage,
 			});
+			// 错误分类单源（issue #978）：与 Pi / DSH 气泡同口径，原文保留在 errorMessage，分类投影写入 errorInfo。
+			if (typeof streamMsg.errorMessage === "string" && streamMsg.errorMessage.trim()) {
+				streamMsg.errorInfo = modelErrorReport(classifyModelError(streamMsg.errorMessage));
+			}
 			conv.messages.push(streamMsg);
 		}
 		turn.streamingMessage = null;
