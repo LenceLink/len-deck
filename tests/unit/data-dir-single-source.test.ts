@@ -10,18 +10,12 @@
  *      禁直读 `process.env.PI_WEB_DATA_DIR`，禁 `join(..., ".len")` 自拼默认数据目录——
  *      一旦各处自拼，`--data-dir` 覆盖就只对一部分子系统生效。
  */
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { readFileSync, readdirSync } from "node:fs";
+import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import {
-	DATA_DIR_NAME,
-	getConfiguredDataDir,
-	migrateLegacyDefaultDataDir,
-	resolveDataDir,
-	setConfiguredDataDir,
-} from "../../server/data-dir.js";
+import { DATA_DIR_NAME, getConfiguredDataDir, resolveDataDir, setConfiguredDataDir } from "../../server/data-dir.js";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 
@@ -42,26 +36,6 @@ describe("resolveDataDir 优先级", () => {
 	it("默认落到 ~/.len", () => {
 		expect(resolveDataDir()).toBe(resolve(join(homedir(), DATA_DIR_NAME)));
 		expect(DATA_DIR_NAME).toBe(".len");
-	});
-
-	it("migrateLegacyDefaultDataDir 将旧 ~/.pi-web 迁移到 ~/.len（显式指定目录时不迁移）", () => {
-		const home = mkdtempSync(join(tmpdir(), "data-dir-migrate-"));
-		try {
-			mkdirSync(join(home, ".pi-web"));
-			writeFileSync(join(home, ".pi-web", "client-state.json"), "{}");
-			expect(migrateLegacyDefaultDataDir(home)).toBe(true);
-			expect(existsSync(join(home, ".len", "client-state.json"))).toBe(true);
-			expect(existsSync(join(home, ".pi-web"))).toBe(false);
-			// 目标已存在时不再迁移
-			expect(migrateLegacyDefaultDataDir(home)).toBe(false);
-			// 显式指定数据目录时不碰默认旧目录
-			mkdirSync(join(home, ".pi-web"));
-			process.env.PI_WEB_DATA_DIR = "/tmp/pi-web-env";
-			expect(migrateLegacyDefaultDataDir(home)).toBe(false);
-			expect(existsSync(join(home, ".pi-web"))).toBe(true);
-		} finally {
-			rmSync(home, { recursive: true, force: true });
-		}
 	});
 
 	it("PI_WEB_DATA_DIR 覆盖默认值", () => {
@@ -228,7 +202,6 @@ describe("数据目录单源静态守卫", () => {
 		const index = read("server/index.ts");
 		expect(index).toContain("setConfiguredDataDir(cliDataDir)");
 		expect(index).toContain("const DATA_DIR = resolveDataDir();");
-		expect(index).toContain("migrateLegacyDefaultDataDir()");
 		expect(index).not.toContain('join(homedir(), ".pi-web")');
 	});
 

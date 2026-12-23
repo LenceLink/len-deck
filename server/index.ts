@@ -43,7 +43,7 @@ import { createWsConnectionHandler } from "./boot/ws-connection.js";
 import { createConnection } from "node:net";
 import { delimiter, join, resolve } from "node:path";
 import { homedir } from "node:os";
-import { migrateLegacyDefaultDataDir, resolveDataDir, setConfiguredDataDir } from "./data-dir.js";
+import { resolveDataDir, setConfiguredDataDir } from "./data-dir.js";
 import { createLogger, getLogFilePath, initLogger, installConsoleCapture } from "./logger.js";
 import { initProviderProcessGovernance } from "./provider-processes.js";
 import { startRuntimeHealthMonitor } from "./runtime-health-log.js";
@@ -148,8 +148,6 @@ const CWD = resolve(cliFlag("--cwd") ?? process.env.PI_WEB_CWD ?? process.cwd())
 // 其余子系统一律 resolveDataDir() 取同一份，避免 CLI 覆盖只对部分模块生效。
 const cliDataDir = cliFlag("--data-dir");
 if (cliDataDir?.trim()) setConfiguredDataDir(cliDataDir);
-// 默认数据目录由 ~/.pi-web 改为 ~/.len：未显式指定目录时一次性迁移旧目录，避免升级后数据丢失
-if (!process.env.VITEST && process.env.NODE_ENV !== "test") migrateLegacyDefaultDataDir();
 const DATA_DIR = resolveDataDir();
 try {
 	mkdirSync(DATA_DIR, { recursive: true });
