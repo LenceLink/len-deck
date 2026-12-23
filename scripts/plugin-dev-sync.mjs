@@ -15,8 +15,8 @@
  *   node scripts/plugin-dev-sync.mjs bili-scroll --no-copy    # 目录已用 npm run plugins:link 链接时
  *
  * 选项：
- *   --port <n>      宿主端口（默认 $PI_WEB_PORT ?? 8787）
- *   --data-dir <p>  数据目录（默认 $PI_WEB_DATA_DIR ?? ~/.pi-web）
+ *   --port <n>      宿主端口（默认 $PI_WEB_PORT ?? 18787）
+ *   --data-dir <p>  数据目录（默认 $PI_WEB_DATA_DIR ?? ~/.len）
  *   --once          只同步并重载一次
  *   --no-copy       只触发重载，不复制文件
  *   --no-reload     只复制文件，不触发重载
@@ -55,8 +55,8 @@ const EXCLUDED = (rel) => SKIP.some((re) => re.test(rel));
 function parseArgs(argv) {
 	const opts = {
 		id: "",
-		port: Number(process.env.PI_WEB_PORT) || 8787,
-		dataDir: process.env.PI_WEB_DATA_DIR || join(homedir(), ".pi-web"),
+		port: Number(process.env.PI_WEB_PORT) || 18787,
+		dataDir: process.env.PI_WEB_DATA_DIR || join(homedir(), ".len"),
 		once: false,
 		copy: true,
 		reload: true,
@@ -90,7 +90,7 @@ function parseArgs(argv) {
 
 function readme() {
 	const self = relative(process.cwd(), fileURLToPath(import.meta.url)) || "scripts/plugin-dev-sync.mjs";
-	return `用法: node ${self} <pluginId> [--port 8787] [--once] [--no-copy] [--no-reload] [--debounce 400] [--verbose]`;
+	return `用法: node ${self} <pluginId> [--port 18787] [--once] [--no-copy] [--no-reload] [--debounce 400] [--verbose]`;
 }
 
 function log(msg) {

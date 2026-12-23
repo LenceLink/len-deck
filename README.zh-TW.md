@@ -22,7 +22,7 @@ len .
 
 `len`、`len-deck` 是等價命令，所有子命令與選項通用。使用 `len [目錄]` 即可在指定專案目錄啟動。
 
-預設開啟瀏覽器，網址為 `http://127.0.0.1:8787`。在工作台設定中配置模型供應商、憑證與模型，再開始對話。安裝完成不代表模型已經可用。
+預設開啟瀏覽器，網址為 `http://127.0.0.1:18787`。在工作台設定中配置模型供應商、憑證與模型，再開始對話。安裝完成不代表模型已經可用。
 
 不安裝全域命令也可在專案目錄執行：
 
@@ -89,7 +89,7 @@ len-deck server uninstall
 macOS 使用使用者 launchd，Linux 使用 systemd，Windows 使用目前使用者登入自啟動 Run 登錄機碼。Windows 的實作不等同於系統層級 Windows Service；Linux 安裝所需權限取決於系統設定。
 
 - 服務預設工作區為 **`~/len-deck`**；前景預設目前目錄。
-- CLI 服務資料預設放在 **`~/.pi-web`**，以執行帳戶的家目錄為準。
+- CLI 服務資料預設放在 **`~/.len`**，以執行帳戶的家目錄為準。
 - pi Agent 設定預設放在 **`~/.pi/agent`**，與工作區、服務資料目錄不同。
 - 建議明確固定工作區與資料目錄；服務環境未必繼承互動式終端機中的憑證和環境變數。
 - `server install --print` 可預覽設定；使用 `--name my-pi` 安裝多個實例時，後續管理命令帶相同名稱。
@@ -101,9 +101,9 @@ macOS 使用使用者 launchd，Linux 使用 systemd，Windows 使用目前使�
 | 參數                   | 用途與預設值                                                 |
 | ---------------------- | ------------------------------------------------------------ |
 | `--cwd <dir>`          | 專案工作區；包含空格的路徑請加引號                           |
-| `--port <n>`           | HTTP / WebSocket 連接埠，預設 `8787`                         |
+| `--port <n>`           | HTTP / WebSocket 連接埠，預設 `18787`                         |
 | `--host <addr>`        | 監聽位址，預設 `127.0.0.1`；`0.0.0.0` 監聽所有 IPv4 網路介面 |
-| `--data-dir <dir>`     | 服務資料目錄，預設 `~/.pi-web`                               |
+| `--data-dir <dir>`     | 服務資料目錄，預設 `~/.len`                               |
 | `--agent-dir <dir>`    | pi Agent 設定目錄，預設 `~/.pi/agent`                        |
 | `--engine <pi\|dsh>`   | 執行引擎，預設 `pi`；DSH 需滿足其執行與模型設定要求          |
 | `--no-browser`         | 前景啟動時不自動開啟瀏覽器                                   |
@@ -113,12 +113,12 @@ macOS 使用使用者 launchd，Linux 使用 systemd，Windows 使用目前使�
 
 ### 本機設定入口
 
-啟動後，在執行服務的機器上開啟 **`http://127.0.0.1:8787/setup`**，連接埠按實際設定替換。`/setup` 是瀏覽器路徑，用來設定存取通行碼與網路；模型 API Key、登入與模型選擇在工作台設定中完成。
+啟動後，在執行服務的機器上開啟 **`http://127.0.0.1:18787/setup`**，連接埠按實際設定替換。`/setup` 是瀏覽器路徑，用來設定存取通行碼與網路；模型 API Key、登入與模型選擇在工作台設定中完成。
 
 `/setup` 僅接受回環連線和本機 Host，區域網路 IP、公開網域及帶代理轉送標頭的請求會被拒絕。遠端伺服器可透過 SSH 本機轉送存取：
 
 ```bash
-ssh -N -L 18787:127.0.0.1:8787 user@your-server
+ssh -N -L 18787:127.0.0.1:18787 user@your-server
 # 保持連線，在本機瀏覽器開啟 http://127.0.0.1:18787/setup
 ```
 
@@ -148,8 +148,8 @@ docker compose logs --tail=100 len-deck
 
 Compose 使用 `build: .` 從本機原始碼建置，`len-deck:latest` 是本機映像標籤。首次啟動前，將 存取通行碼環境變數 的範例值 `change-me` 換成自己的通行碼。
 
-- 服務對映連接埠為 `8787:8787`，容器監聽 `0.0.0.0`；透過主機位址存取。
-- 具名磁碟區 `pi-web-data` 掛載到 **`/app/.pi-web`**，儲存服務資料。
+- 服務對映連接埠為 `18787:18787`，容器監聽 `0.0.0.0`；透過主機位址存取。
+- 具名磁碟區 `pi-web-data` 掛載到 **`/app/.len`**，儲存服務資料。
 - 操作主機專案時，新增綁定掛載，例如 `/host/project:/workspace`，並設定 `PI_WEB_CWD: /workspace`。
 - 如需重用 pi 設定，可按 Compose 註解掛載 Agent 目錄，並設定 `PI_CODING_AGENT_DIR`；模型憑證另行準備。
 
@@ -213,7 +213,7 @@ npm run build
 npm start
 ```
 
-原始碼執行預設連接埠為 `8787`，`npm start` 不自動開啟瀏覽器。開發規範、測試與架構入口見 [AGENTS.md](AGENTS.md) 和[開發指南](docs/development.md)；桌面開發見 [desktop/README.md](desktop/README.md)。
+原始碼執行預設連接埠為 `18787`，`npm start` 不自動開啟瀏覽器。開發規範、測試與架構入口見 [AGENTS.md](AGENTS.md) 和[開發指南](docs/development.md)；桌面開發見 [desktop/README.md](desktop/README.md)。
 
 歡迎透過 [Issues](https://github.com/LenceLink/len-deck/issues) 回報問題或提出需求，透過 Pull Request 提交改進。回報問題時請附版本、系統、安裝方式、重現步驟與移除敏感資訊的日誌。
 

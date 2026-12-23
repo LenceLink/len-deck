@@ -679,7 +679,7 @@ describe("native CLI event observation", () => {
 		ctx.service = { execInWorkspace: execute } as any;
 		ctx.cwd = "ssh://fixture/work";
 		const launch = await prepare("pi");
-		const directory = join(os.home, ".pi-web", "native-cli", key);
+		const directory = join(os.home, ".len", "native-cli", key);
 		await writeFile(join(directory, "events", "100.json"), '{"eventId":"100","type":"done"}');
 		launch.start();
 		await vi.waitFor(() => expect(received).toEqual([{ type: "done", eventId: "100" }]));

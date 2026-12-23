@@ -12,7 +12,7 @@
 | 来源                                                         | 数据目录          | 常驻                                               | 谁更新              |
 | ------------------------------------------------------------ | ----------------- | -------------------------------------------------- | ------------------- |
 | 桌面壳拉起的 sidecar（`desktop/main.ts:startServerSidecar`） | `<userData>/data` | ❌ 退出壳即杀（`will-quit` → `serverProc.kill()`） | 壳的 runtime 自更新 |
-| `pi-web-ui server install` 装的服务                          | `~/.pi-web` 默认  | ✅ 系统托管                                        | 全局 npm 包         |
+| `pi-web-ui server install` 装的服务                          | `~/.len` 默认  | ✅ 系统托管                                        | 全局 npm 包         |
 
 由此有三类事故（都是"修不了，只能不让它发生"）：
 
@@ -156,8 +156,8 @@ pi-web-ui"），公网绑定场景不该把本机路径吐给任何人。要路�
 ## 7. 运维与排障
 
 ```bash
-curl -s localhost:8787/api/health | jq .kernel   # 谁是内核、谁在托管、跑了多久
-cat ~/.pi-web/kernel.lock                        # 谁持着这份数据目录
+curl -s localhost:18787/api/health | jq .kernel   # 谁是内核、谁在托管、跑了多久
+cat ~/.len/kernel.lock                        # 谁持着这份数据目录
 pi-web-ui server status                          # 服务装没装、起没起
 ```
 

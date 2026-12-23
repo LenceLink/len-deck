@@ -5,7 +5,7 @@ import { homedir } from "node:os";
 import { dirname, join, relative } from "node:path";
 
 const SRC = "plugins/qq";
-const DST = join(homedir(), ".pi-web", "plugins", "qq");
+const DST = join(homedir(), ".len", "plugins", "qq");
 // 用户态 / 开发态文件：绝不从仓库拷过去（仓库里的 secrets.bin 是别的机器的旧密钥）
 const EXCLUDE = new Set(["storage.json", "secrets.bin", ".pi-approved"]);
 const EXCLUDE_PATH = /(^|[\\/])(\.git|node_modules)([\\/]|$)|\.tmp$/;

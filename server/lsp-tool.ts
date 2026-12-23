@@ -759,7 +759,7 @@ class LspServerPool {
 
 			if (attempts.length === 0) {
 				const installGateHint = autoPkg
-					? `\nOr retry this tool call with { "allowInstall": true } to install \`${autoPkg}\` into ~/.pi-web/lsp-servers (user-space, no sudo) automatically.`
+					? `\nOr retry this tool call with { "allowInstall": true } to install \`${autoPkg}\` into ~/.len/lsp-servers (user-space, no sudo) automatically.`
 					: "";
 				return {
 					error: `Language server for ${langInfo.config.languageId} not found.\nPlease install it: \`${hint}\`${installGateHint}`,

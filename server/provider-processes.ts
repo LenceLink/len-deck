@@ -535,7 +535,7 @@ export async function sweepOrphanProviderProcesses(options: SweepOrphanOptions =
 
 let defaultRegistry: ProviderProcessRegistry | null = null;
 
-/** 配置全局默认 registry；未显式配置前为 null（VITEST 环境不会误写宿主 ~/.pi-web）。 */
+/** 配置全局默认 registry；未显式配置前为 null（VITEST 环境不会误写宿主 ~/.len）。 */
 export function configureDefaultProviderProcessRegistry(registry: ProviderProcessRegistry | null): void {
 	defaultRegistry = registry;
 }

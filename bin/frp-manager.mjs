@@ -10,8 +10,8 @@ import yauzl from "yauzl";
 
 export const DEFAULT_FRP_VERSION = "0.61.1";
 export const DEFAULT_SERVER_PORT = 7000;
-export const DEFAULT_LOCAL_PORT = 8787;
-export const DEFAULT_REMOTE_PORT = 8787;
+export const DEFAULT_LOCAL_PORT = 18787;
+export const DEFAULT_REMOTE_PORT = 18787;
 export const DEFAULT_SSH_PORT = 22;
 export const DEFAULT_SSH_USER = "root";
 
@@ -36,7 +36,7 @@ export function getFrpDataDir(customDataDir) {
 	const base =
 		customDataDir ||
 		process.env.PI_WEB_DATA_DIR ||
-		(process.platform === "win32" ? join(process.env.APPDATA || homedir(), "pi-web-ui") : join(homedir(), ".pi-web"));
+		(process.platform === "win32" ? join(process.env.APPDATA || homedir(), "pi-web-ui") : join(homedir(), ".len"));
 	return join(base, "frp");
 }
 
@@ -1282,8 +1282,8 @@ const FRP_HELP_ZH = `pi-web-ui frp — FRP 内网穿透自动部署与管理
 
 deploy / script 选项:
   --server, -s <host>        远程服务器公网 IP 或域名
-  --remote-port, -rp <port>  外网访问端口（默认 8787 或等于 localPort）
-  --local-port, -lp <port>   本地 pi-web-ui 服务端口（默认 8787 或 $PI_WEB_PORT）
+  --remote-port, -rp <port>  外网访问端口（默认 18787 或等于 localPort）
+  --local-port, -lp <port>   本地 pi-web-ui 服务端口（默认 18787 或 $PI_WEB_PORT）
   --server-port, -sp <port>  FRP 通信端口（默认 7000）
   --token, -t <secret>       认证 Token（不提供则自动随机生成）
   --ssh-user, -u <user>      远程 SSH 用户名（默认 root）
@@ -1292,7 +1292,7 @@ deploy / script 选项:
   --ssh-pass <pass>          SSH 登录密码
   --local-only               仅配置并启动本地 frpc（不连接远程 SSH）
   --remote-only              仅在远程服务器部署 frps（不配置本地）
-  --data-dir <dir>           本地配置数据目录（默认 ~/.pi-web）
+  --data-dir <dir>           本地配置数据目录（默认 ~/.len）
   --frp-version <ver>        指定 FRP 版本（默认 ${DEFAULT_FRP_VERSION}）
 `;
 
@@ -1313,8 +1313,8 @@ Usage:
 
 deploy / script options:
   --server, -s <host>        Remote server public IP or hostname
-  --remote-port, -rp <port>  Remote public access port (default 8787 or same as localPort)
-  --local-port, -lp <port>   Local pi-web-ui port (default 8787 or $PI_WEB_PORT)
+  --remote-port, -rp <port>  Remote public access port (default 18787 or same as localPort)
+  --local-port, -lp <port>   Local pi-web-ui port (default 18787 or $PI_WEB_PORT)
   --server-port, -sp <port>  FRP bind port (default 7000)
   --token, -t <secret>       Auth token (auto-generated if omitted)
   --ssh-user, -u <user>      Remote SSH username (default root)
@@ -1323,7 +1323,7 @@ deploy / script options:
   --ssh-pass <pass>          SSH password
   --local-only               Only configure and start local frpc (skip remote SSH)
   --remote-only              Only deploy frps on remote server
-  --data-dir <dir>           Local data directory (default ~/.pi-web)
+  --data-dir <dir>           Local data directory (default ~/.len)
   --frp-version <ver>        Specify FRP version (default ${DEFAULT_FRP_VERSION})
 `;
 

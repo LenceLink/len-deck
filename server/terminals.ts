@@ -48,7 +48,7 @@ export interface CommandsFile {
 
 /**
  * 全局命令文件路径：所有工作区、引擎、客户端（手机/电脑）共用同一份快捷命令列表。
- * 数据目录与服务端其它持久化数据一致（单源 server/data-dir.ts，缺省 ~/.pi-web）。
+ * 数据目录与服务端其它持久化数据一致（单源 server/data-dir.ts，缺省 ~/.len）。
  */
 export function globalCommandsFilePath(): string {
 	const dataDir = resolveDataDir();

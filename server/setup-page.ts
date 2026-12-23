@@ -435,8 +435,8 @@ input:focus {
 
 			<div class="field-group">
 				<label for="port">端口（Port）</label>
-				<input id="port" inputmode="numeric" placeholder="8787">
-				<p class="field-hint">默认 8787。保存后需重启生效。</p>
+				<input id="port" inputmode="numeric" placeholder="18787">
+				<p class="field-hint">默认 18787。保存后需重启生效。</p>
 			</div>
 		</div>
 
@@ -469,7 +469,7 @@ input:focus {
 	</div>
 
 	<div class="footer-text">
-		配置文件: <code id="config-path">~/.pi-web/server-config.json</code><br>
+		配置文件: <code id="config-path">~/.len/server-config.json</code><br>
 		提示：命令行参数与环境变量的优先级高于此界面的持久化配置。
 	</div>
 </div>

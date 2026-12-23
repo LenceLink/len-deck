@@ -10,7 +10,7 @@
 
 pi-web-ui 是编码智能体的 Web 界面。设备中心（Hub）是它的独立服务，负责账号、设备连接、群聊和跨设备协作。各台运行 pi-web-ui 的电脑主动连接 Hub，因此无需给每台电脑开放公网入站端口。
 
-本指南部署的是 Hub，不是聊天主服务。Hub 默认端口为 **8790**，聊天主服务默认端口为 8787。运行 Hub 不需要配置模型 API Key，也不需要启动聊天主服务。
+本指南部署的是 Hub，不是聊天主服务。Hub 默认端口为 **8790**，聊天主服务默认端口为 18787。运行 Hub 不需要配置模型 API Key，也不需要启动聊天主服务。
 
 公网 Linux 默认使用自动 HTTPS，域名不是必需项，公网 IPv4 也可申请可信证书。新部署运行 `pi-web-ui hub install --public-url https://实际公网IPv4或域名 --allow-registration`；已有 Hub 更新后运行 `pi-web-ui hub https`。安装器管理证书、HTTPS/WebSocket 网关及自动续期，不依赖固定服务器。前置条件及兼容迁移见 [公网 HTTPS 自动部署](device-center.md#公网-https-自动部署)。
 

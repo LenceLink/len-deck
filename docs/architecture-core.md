@@ -76,7 +76,7 @@
 - 设置状态推送、资源发现与运行时重载分离：`SettingsService.push()` 只读取已保存配置和当前会话内存目录，新建/切换对话不扫描磁盘、不清理配置、不触发 reload；打开设置的 `get_settings` 经 `refreshSettings()` → `refreshResources()` 显式扫描技能并清理失效偏好，只更新目录，不自动应用到运行时。设置修改和 `reloadExtensions()` 才走 `applyRuntime()`，流式期间延后；重载完成后刷新资源目录。外部安装/删除技能在重新打开设置后反映，运行态通过显式重载更新；目录缓存按项目 cwd 隔离。
 - 原子写只允许同目录临时文件替换；重命名失败有限重试后报错，禁止回退截断原文件。设置/草稿保存失败必须反馈，内存与磁盘不得假装同时成功。
 - 历史窗口携带 historyGeneration；历史重写或缓存重建使旧分页请求失效，锚点不存在/错位返回 resyncRequired，客户端请求全量同步。重复全量快照保留字符预算确定的窗口，只有翻页向前扩展。旧 socket 回调必须先验证身份，才可清理共享终端桥。
-- **数据目录只有一个答案（`server/data-dir.ts`）**：解析顺序固定为显式入参 > 进程级 `--data-dir` 覆盖 > `PI_WEB_DATA_DIR` > `~/.pi-web`，结果统一 `resolve()`。其它模块禁止直读 `PI_WEB_DATA_DIR` 或自行拼 `homedir()/.pi-web`——否则 `--data-dir` 只对一部分子系统生效，会话、终端、上传会散落到两个目录。守卫：`tests/unit/data-dir-single-source.test.ts`。
+- **数据目录只有一个答案（`server/data-dir.ts`）**：解析顺序固定为显式入参 > 进程级 `--data-dir` 覆盖 > `PI_WEB_DATA_DIR` > `~/.len`，结果统一 `resolve()`。其它模块禁止直读 `PI_WEB_DATA_DIR` 或自行拼 `homedir()/.len`——否则 `--data-dir` 只对一部分子系统生效，会话、终端、上传会散落到两个目录。守卫：`tests/unit/data-dir-single-source.test.ts`。
 
 ## 命令、搜索与恢复状态
 

@@ -7,10 +7,10 @@
  *   protocol defined in protocol.ts.
  *
  * Env:
- *   PI_WEB_PORT     HTTP port (default 8787)
+ *   PI_WEB_PORT     HTTP port (default 18787)
  *   PI_WEB_CWD      workspace the agent operates in (default: process.cwd())
  *   PI_WEB_DATA_DIR where per-client UI state is stored (client-state.json,
- *   default: <home>/.pi-web). Chat sessions are NOT stored here — they live
+ *   default: <home>/.len). Chat sessions are NOT stored here — they live
  *   in the pi agent's global TUI session dir (~/.pi/agent/sessions/--<cwd>--/)
  *   via the SDK default, so this web UI, the dev instance, and the pi CLI/TUI
  *   all share one conversation list per project.
@@ -43,7 +43,7 @@ import { createWsConnectionHandler } from "./boot/ws-connection.js";
 import { createConnection } from "node:net";
 import { delimiter, join, resolve } from "node:path";
 import { homedir } from "node:os";
-import { resolveDataDir, setConfiguredDataDir } from "./data-dir.js";
+import { migrateLegacyDefaultDataDir, resolveDataDir, setConfiguredDataDir } from "./data-dir.js";
 import { createLogger, getLogFilePath, initLogger, installConsoleCapture } from "./logger.js";
 import { initProviderProcessGovernance } from "./provider-processes.js";
 import { startRuntimeHealthMonitor } from "./runtime-health-log.js";
@@ -148,6 +148,8 @@ const CWD = resolve(cliFlag("--cwd") ?? process.env.PI_WEB_CWD ?? process.cwd())
 // 其余子系统一律 resolveDataDir() 取同一份，避免 CLI 覆盖只对部分模块生效。
 const cliDataDir = cliFlag("--data-dir");
 if (cliDataDir?.trim()) setConfiguredDataDir(cliDataDir);
+// 默认数据目录由 ~/.pi-web 改为 ~/.len：未显式指定目录时一次性迁移旧目录，避免升级后数据丢失
+if (!process.env.VITEST && process.env.NODE_ENV !== "test") migrateLegacyDefaultDataDir();
 const DATA_DIR = resolveDataDir();
 try {
 	mkdirSync(DATA_DIR, { recursive: true });
@@ -165,7 +167,7 @@ try {
 }
 serverLog.info("server_init", { cwd: CWD, dataDir: DATA_DIR, logFile: getLogFilePath() });
 const FILE_CFG = loadServerFileConfig(DATA_DIR);
-const PORT = Number(cliFlag("--port") ?? process.env.PI_WEB_PORT ?? FILE_CFG.port ?? 8787);
+const PORT = Number(cliFlag("--port") ?? process.env.PI_WEB_PORT ?? FILE_CFG.port ?? 18787);
 if (!Number.isInteger(PORT) || PORT <= 0 || PORT > 65535) {
 	console.error(`无效端口: ${cliFlag("--port") ?? process.env.PI_WEB_PORT} (--port / PI_WEB_PORT)`);
 	console.error(`Invalid port: ${cliFlag("--port") ?? process.env.PI_WEB_PORT} (--port / PI_WEB_PORT)`);

@@ -2,20 +2,26 @@
  * 数据目录单源守卫（事实源 `server/data-dir.ts`）。
  *
  * 判据三条：
- *   1. 优先级固定：显式入参 > 进程级 `--data-dir` 覆盖（`setConfiguredDataDir`）> `PI_WEB_DATA_DIR` > `~/.pi-web`；
+ *   1. 优先级固定：显式入参 > 进程级 `--data-dir` 覆盖（`setConfiguredDataDir`）> `PI_WEB_DATA_DIR` > `~/.len`；
  *      空白字符串一律视为「没给」，继续向下回退。
  *   2. 返回值统一 `resolve()` 归一化，调用方不必再 `resolve()` 一次。
  *   3. `server/**` 下除 `data-dir.ts`（唯一读环境变量的地方）与两个显式例外
  *      （`env-registry.ts` 只登记变量名、`plugin-installer.ts` 只透传给子进程 env）外，
- *      禁直读 `process.env.PI_WEB_DATA_DIR`，禁 `join(..., ".pi-web")` 自拼默认数据目录——
+ *      禁直读 `process.env.PI_WEB_DATA_DIR`，禁 `join(..., ".len")` 自拼默认数据目录——
  *      一旦各处自拼，`--data-dir` 覆盖就只对一部分子系统生效。
  */
-import { readFileSync, readdirSync } from "node:fs";
-import { homedir } from "node:os";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { DATA_DIR_NAME, getConfiguredDataDir, resolveDataDir, setConfiguredDataDir } from "../../server/data-dir.js";
+import {
+	DATA_DIR_NAME,
+	getConfiguredDataDir,
+	migrateLegacyDefaultDataDir,
+	resolveDataDir,
+	setConfiguredDataDir,
+} from "../../server/data-dir.js";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 
@@ -33,9 +39,29 @@ afterEach(() => {
 });
 
 describe("resolveDataDir 优先级", () => {
-	it("默认落到 ~/.pi-web", () => {
+	it("默认落到 ~/.len", () => {
 		expect(resolveDataDir()).toBe(resolve(join(homedir(), DATA_DIR_NAME)));
-		expect(DATA_DIR_NAME).toBe(".pi-web");
+		expect(DATA_DIR_NAME).toBe(".len");
+	});
+
+	it("migrateLegacyDefaultDataDir 将旧 ~/.pi-web 迁移到 ~/.len（显式指定目录时不迁移）", () => {
+		const home = mkdtempSync(join(tmpdir(), "data-dir-migrate-"));
+		try {
+			mkdirSync(join(home, ".pi-web"));
+			writeFileSync(join(home, ".pi-web", "client-state.json"), "{}");
+			expect(migrateLegacyDefaultDataDir(home)).toBe(true);
+			expect(existsSync(join(home, ".len", "client-state.json"))).toBe(true);
+			expect(existsSync(join(home, ".pi-web"))).toBe(false);
+			// 目标已存在时不再迁移
+			expect(migrateLegacyDefaultDataDir(home)).toBe(false);
+			// 显式指定数据目录时不碰默认旧目录
+			mkdirSync(join(home, ".pi-web"));
+			process.env.PI_WEB_DATA_DIR = "/tmp/pi-web-env";
+			expect(migrateLegacyDefaultDataDir(home)).toBe(false);
+			expect(existsSync(join(home, ".pi-web"))).toBe(true);
+		} finally {
+			rmSync(home, { recursive: true, force: true });
+		}
 	});
 
 	it("PI_WEB_DATA_DIR 覆盖默认值", () => {
@@ -202,6 +228,7 @@ describe("数据目录单源静态守卫", () => {
 		const index = read("server/index.ts");
 		expect(index).toContain("setConfiguredDataDir(cliDataDir)");
 		expect(index).toContain("const DATA_DIR = resolveDataDir();");
+		expect(index).toContain("migrateLegacyDefaultDataDir()");
 		expect(index).not.toContain('join(homedir(), ".pi-web")');
 	});
 

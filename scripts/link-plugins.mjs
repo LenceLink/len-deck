@@ -20,7 +20,7 @@ const repoRoot = resolve(__dirname, "..");
 const repoPluginsDir = join(repoRoot, "plugins");
 const catalogPath = join(repoPluginsDir, "catalog.json");
 
-const dataDir = process.env.PI_WEB_DATA_DIR || join(homedir(), ".pi-web");
+const dataDir = process.env.PI_WEB_DATA_DIR || join(homedir(), ".len");
 const userPluginsDir = join(dataDir, "plugins");
 
 const isWin = process.platform === "win32";

@@ -6,6 +6,7 @@ describe("file tree hidden entries (web/src/file-tree-hidden.ts)", () => {
 		expect(isHiddenEntryName(".bashrc")).toBe(true);
 		expect(isHiddenEntryName(".git")).toBe(true);
 		expect(isHiddenEntryName(".pi-web")).toBe(true);
+		expect(isHiddenEntryName(".len")).toBe(true);
 		expect(isHiddenEntryName("README.md")).toBe(false);
 		expect(isHiddenEntryName("src")).toBe(false);
 		expect(isHiddenEntryName("..")).toBe(false);

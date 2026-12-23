@@ -62,6 +62,19 @@ const SERVER_ENTRY = join(BIN_DIR, "..", "dist", "server", "index.js");
 const SDK_HOOK = join(BIN_DIR, "..", "dist", "server", "resolve-global-sdk.js");
 const HAS_SDK_HOOK = existsSync(SDK_HOOK);
 const NODE = process.execPath;
+const DEFAULT_DATA_DIR_NAME = ".len";
+const LEGACY_DATA_DIR_NAME = ".pi-web";
+
+/**
+ * CLI 默认数据目录：优先 ~/.len；服务端尚未重启迁移时回退读取旧 ~/.pi-web（避免 CLI 在运行中的服务下方挪动目录）。
+ * 真正的 ~/.pi-web → ~/.len 一次性迁移由服务端启动时执行。
+ */
+function defaultDataDir() {
+	const target = join(homedir(), DEFAULT_DATA_DIR_NAME);
+	if (existsSync(target)) return target;
+	const legacy = join(homedir(), LEGACY_DATA_DIR_NAME);
+	return existsSync(legacy) ? legacy : target;
+}
 let pkg = { version: "0.0.0" };
 try {
 	pkg = JSON.parse(readFileSync(join(BIN_DIR, "..", "package.json"), "utf8"));
@@ -96,9 +109,9 @@ const HELP_ZH = `pi-web-ui v${pkg.version} — web chat for the pi coding agent
   pi-web-ui --version / --help
 
 server 选项:
-  --port <n>        端口（默认 8787，或 $PI_WEB_PORT）
+  --port <n>        端口（默认 18787，或 $PI_WEB_PORT）
   --cwd <dir>       工作目录（默认 $PI_WEB_CWD 或用户主目录；前台启动默认当前目录）
-  --data-dir <dir>  会话数据目录（默认 <cwd>/.pi-web）
+  --data-dir <dir>  数据目录（默认 ~/.len）
   --engine <pi|dsh|claude|codex|durable> 智能体引擎（默认 $PI_WEB_ENGINE 或 pi）
   --host <addr>     监听地址（默认 $PI_WEB_HOST 或 127.0.0.1；0.0.0.0 供局域网/容器）
   --agent-dir <dir> pi 配置目录（默认 $PI_CODING_AGENT_DIR 或 ~/.pi/agent）
@@ -121,7 +134,7 @@ server 选项:
           URL 带 /tree/<分支>/<子目录> 可指定分支与仓库内子目录；任意写法
           末尾加 #<分支或tag> 也可指定分支（如 owner/repo#v1.2）
   install 选项: --name <id> 自定义插件目录名（默认取仓库名）
-                --data-dir <dir> 数据目录（默认 ~/.pi-web）
+                --data-dir <dir> 数据目录（默认 ~/.len）
                 --force 目标已存在时覆盖
                 --build 强制源码构建（隔离目录编译，见下；不加 --build 时若插件只有
                         源码，交互终端会询问是否构建并需输入 y 确认，非交互环境跳过）
@@ -163,9 +176,9 @@ Usage (pwu / piwebui / pi-web-ui are equivalent):
   pi-web-ui --version / --help
 
 Server options:
-  --port <n>        Port (default 8787, or $PI_WEB_PORT)
+  --port <n>        Port (default 18787, or $PI_WEB_PORT)
   --cwd <dir>       Working directory (default $PI_WEB_CWD or home dir; foreground uses current dir)
-  --data-dir <dir>  Session data directory (default <cwd>/.pi-web)
+  --data-dir <dir>  Data directory (default ~/.len)
   --engine <pi|dsh|claude|codex|durable> Agent engine (default $PI_WEB_ENGINE or pi)
   --host <addr>     Listen address (default $PI_WEB_HOST or 127.0.0.1; 0.0.0.0 for LAN/containers)
   --agent-dir <dir> pi config directory (default $PI_CODING_AGENT_DIR or ~/.pi/agent)
@@ -188,7 +201,7 @@ UI plugins (installed into <data-dir>/plugins/; refresh browser to activate whil
                   URL with /tree/<branch>/<subdir> to specify branch and sub-directory;
                   append #<branch-or-tag> to any source to pin a branch (e.g. owner/repo#v1.2)
   install options: --name <id>   Custom plugin directory name (default: repo name)
-                   --data-dir <dir>  Data directory (default: ~/.pi-web)
+                   --data-dir <dir>  Data directory (default: ~/.len)
                    --force       Overwrite if target already exists
                    --build       Force a source build (isolated build, see below). Without it,
                                  a source-only plugin asks for confirmation on a TTY (answer y to
@@ -432,7 +445,7 @@ function loadStoredFileToken(dataDir) {
 function resolveCliAuthToken(opts) {
 	const envToken = (process.env.PI_WEB_TOKEN || "").trim();
 	if (envToken) return envToken;
-	const dataDir = resolve(opts?.dataDir ?? process.env.PI_WEB_DATA_DIR ?? join(homedir(), ".pi-web"));
+	const dataDir = resolve(opts?.dataDir ?? process.env.PI_WEB_DATA_DIR ?? defaultDataDir());
 	return loadStoredFileToken(dataDir);
 }
 
@@ -1184,7 +1197,7 @@ function ensureRootForSystemctl() {
 }
 
 function effectivePort(opts) {
-	return String(opts.port ?? process.env.PI_WEB_PORT ?? "8787");
+	return String(opts.port ?? process.env.PI_WEB_PORT ?? "18787");
 }
 
 function serviceName(opts) {
@@ -1400,7 +1413,7 @@ function installWindows(opts) {
 	// 幂等：先停掉**这份数据目录的持有者**（本地 sidecar / 旧内核）与遗留看门狗，再写配置并拉起。
 	// 不停就会留下两个看门狗抢同一份数据目录：被拒的那个每 10s 空转一次，
 	// 而且它退出时会顺手删掉活着的那个的 pid 文件（实机 2026-11-21）。
-	stopKernelHoldingDataDir(dataDir ?? join(homedir(), ".pi-web"));
+	stopKernelHoldingDataDir(dataDir ?? defaultDataDir());
 	stopWinInstance(name);
 	stopStrayWindowsWatchdogs(name);
 	writeFileSync(ps1Path, "\uFEFF" + ps1, "utf8");
@@ -1469,7 +1482,7 @@ function controlPath(opts) {
 		? resolve(opts.dataDir)
 		: process.env.PI_WEB_DATA_DIR
 			? resolve(process.env.PI_WEB_DATA_DIR)
-			: join(homedir(), ".pi-web");
+			: defaultDataDir();
 	return isWin ? `\\\\.\\pipe\\pi-web-ui-${effectivePort(opts)}` : join(dir, "pi-web-ui.sock");
 }
 
@@ -1884,7 +1897,7 @@ const PLUGIN_HELP = ZH
   /path/to/catalog.json               本地目录文档（绝对路径）
   install 选项:
   --name <id>       插件目录名/id（默认取仓库名或 manifest.id，仅限字母数字-_）
-  --data-dir <dir>  数据目录（默认 ~/.pi-web 或 $PI_WEB_DATA_DIR）
+  --data-dir <dir>  数据目录（默认 ~/.len 或 $PI_WEB_DATA_DIR）
   --force           目标目录已存在时覆盖（覆盖前自动备份旧版本）
   --remote          强制从远端拉取最新代码（跳过本地随包内置插件快速路径）
   --build           强制源码构建：在隔离临时目录里按插件声明安装构建依赖并编译
@@ -1929,7 +1942,7 @@ Source formats (choose one):
   /path/to/catalog.json               local catalog document (absolute path)
   install options:
   --name <id>       plugin directory name/id (default: repo name or manifest.id; alphanumeric -_ only)
-  --data-dir <dir>  data directory (default ~/.pi-web or $PI_WEB_DATA_DIR)
+  --data-dir <dir>  data directory (default ~/.len or $PI_WEB_DATA_DIR)
   --force           overwrite if target directory exists (auto-backup before overwrite)
   --remote          force pulling from remote (skip local bundled builtin fast path)
   --build           force source build: install build deps and compile in an isolated temp directory
@@ -1956,7 +1969,7 @@ plugins options:
 `;
 
 function pluginDataDir(opts) {
-	return resolve(opts.dataDir ?? process.env.PI_WEB_DATA_DIR ?? join(homedir(), ".pi-web"));
+	return resolve(opts.dataDir ?? process.env.PI_WEB_DATA_DIR ?? defaultDataDir());
 }
 
 function parsePluginSource(rawSpec) {

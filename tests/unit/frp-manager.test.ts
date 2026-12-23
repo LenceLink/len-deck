@@ -70,6 +70,15 @@ describe("FRP Configuration Generation", () => {
 		expect(token).toMatch(/^[0-9a-f]{32}$/);
 	});
 
+	it("generates frpc.toml with 18787 defaults when ports omitted", () => {
+		const toml = generateFrpcToml({
+			serverAddr: "example.com",
+			token: "test-secret-token",
+		});
+		expect(toml).toContain("localPort = 18787");
+		expect(toml).toContain("remotePort = 18787");
+	});
+
 	it("generates valid frps.toml", () => {
 		const toml = generateFrpsToml({
 			bindPort: 7000,

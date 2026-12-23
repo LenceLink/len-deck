@@ -44,9 +44,9 @@ if (!compatibility?.compatible) {
 				`  1. 全局安装匹配版本的运行时：\n` +
 				`     npm i -g @deepseek-ai/dsh@${expectedVersion}\n` +
 				`  2. 或通过独立前缀安装并配置环境变量（推荐，不影响全局 CLI）：\n` +
-				`     npm i -g @deepseek-ai/dsh@${expectedVersion} --prefix ~/.pi-web/dsh-runtime-${expectedFamily}\n` +
+				`     npm i -g @deepseek-ai/dsh@${expectedVersion} --prefix ~/.len/dsh-runtime-${expectedFamily}\n` +
 				`     并在启动 pi-web-ui 时设置环境变量：\n` +
-				`     PI_WEB_DSH_RUNTIME=~/.pi-web/dsh-runtime-${expectedFamily}/lib/node_modules\n\n` +
+				`     PI_WEB_DSH_RUNTIME=~/.len/dsh-runtime-${expectedFamily}/lib/node_modules\n\n` +
 				`详见文档 docs/dsh-engine.md。\n`,
 		);
 		process.exit(1);

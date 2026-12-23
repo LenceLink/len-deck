@@ -33,7 +33,7 @@ describe("Dockerfile structure and hermetic packaging guard", () => {
 		expect(chownIndex).toBeGreaterThan(-1);
 		expect(userNodeIndex).toBeGreaterThan(-1);
 		expect(chownIndex).toBeLessThan(userNodeIndex);
-		expect(runtimeStage).toContain("/app/.pi-web");
+		expect(runtimeStage).toContain("/app/.len");
 	});
 
 	it("sets default PI_WEB_HOST to 0.0.0.0 for container networking", () => {

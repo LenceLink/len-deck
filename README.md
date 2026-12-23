@@ -42,7 +42,7 @@ Then run `len .` from any project directory (`len` and `len-deck` are equivalent
 
 > Once published to npm, you will also be able to install with `npm install -g len-deck@latest`.
 
-Open `http://127.0.0.1:8787` if the browser does not open automatically.
+Open `http://127.0.0.1:18787` if the browser does not open automatically.
 In workspace settings, configure a model provider and its credentials, select a model, and send your first task.
 
 Prefer a packaged app? Choose an [Electron desktop build or Windows portable package](https://github.com/LenceLink/len-deck/releases).

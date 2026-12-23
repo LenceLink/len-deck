@@ -204,7 +204,7 @@ it.skipIf(!enabled)(
 			};
 			const key = randomUUID();
 			ownedSessions.add(`pi-web-cli-${key}`);
-			expect(Buffer.byteLength(`${remoteHome}/.pi-web/native-cli/tmux/${key}.sock`)).toBeGreaterThan(107);
+			expect(Buffer.byteLength(`${remoteHome}/.len/native-cli/tmux/${key}.sock`)).toBeGreaterThan(107);
 			const options = { key, cols: 100, rows: 40 };
 			const [initial, concurrent] = await Promise.all([
 				openPersistentRemoteNativeCli(first.service, uri, launch, options),

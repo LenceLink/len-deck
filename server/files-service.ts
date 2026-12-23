@@ -141,6 +141,7 @@ const IGNORED_ENTRIES = new Set([
 	"venv",
 	"__pycache__",
 	"coverage",
+	".len",
 	".pi-web",
 	".pi-materials",
 	".DS_Store",
@@ -150,6 +151,7 @@ const IGNORED_ENTRIES = new Set([
 const IGNORED_ENTRIES_WIN = new Set([
 	"node_modules",
 	".git",
+	".len",
 	".pi-web",
 	".pi-materials",
 	".DS_Store",
@@ -1802,7 +1804,7 @@ export class FilesService {
 				} catch {}
 			}
 
-			const cmd = `find . -maxdepth 8 \\( -name node_modules -o -name .git -o -name .pi-web \\) -prune -o -print 2>/dev/null | head -n 5000`;
+			const cmd = `find . -maxdepth 8 \\( -name node_modules -o -name .git -o -name .len -o -name .pi-web \\) -prune -o -print 2>/dev/null | head -n 5000`;
 			const res = await sshSvc.execInWorkspace(rawCwd, cmd, { timeoutMs: 8000 });
 			const lines = res.stdout.split(/\r?\n/);
 			for (const line of lines) {
