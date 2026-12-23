@@ -1,4 +1,4 @@
-import { formatStepToolLabel } from "../domains/bili-samples.js";
+import { formatStepToolLabel, getCachedBiliSamples } from "../domains/bili-samples.js";
 import { buildHookUiMessages, extractHookSystemMessage } from "../domains/hook-observer.js";
 import type { UiContentBlock, UiMessage, UiThinkingBlock } from "../protocol.js";
 import { cleanAgyToolOutput } from "./drivers/agy.js";
@@ -24,7 +24,6 @@ import {
 	preserveAgyAttachmentCards,
 	preserveAgyMessageMetrics,
 } from "./agy-transcript-metrics.js";
-import { getCachedBiliSamples } from "../domains/bili-samples.js";
 export function parseTranscriptWithWatermark(convId: string): {
 	messages: AgyUiMessage[];
 	maxStepIndex: number;
@@ -588,13 +587,8 @@ export function findLatestUnclosedGenericOutput(convId: string): string {
 	for (let i = steps.length - 1; i >= 0; i--) {
 		const st = steps[i];
 		if (st?.type === "USER_INPUT") break;
-		if (
-			st?.type === "GENERIC" &&
-			typeof st.content === "string" &&
-			st.content.includes("Tool is running as a background task")
-		) {
-			return cleanAgyToolOutput(st.content);
-		}
+		const body = st?.type === "GENERIC" && typeof st.content === "string" ? st.content : "";
+		if (body.includes("Tool is running as a background task")) return cleanAgyToolOutput(body);
 	}
 	return "";
 }

@@ -17,7 +17,6 @@ const LEGACY_OVERSIZED_TS_FILES = new Set([
 	"server/plugins.ts",
 	"server/device-center/hub.ts",
 	"server/terminals.ts",
-	"server/universal/drivers/agy-acp.ts",
 ]);
 
 const MAX_NEW_FILE_LINES = 3000;

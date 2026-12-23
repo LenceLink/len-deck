@@ -722,18 +722,20 @@ describe("architecture boundaries", () => {
 		expect(violations).toEqual([]);
 	});
 
-	it("Stage B2 守卫：server/universal/ 全目录 AGY 依赖棘轮只降不升（新文件默认 0）", () => {
+	it("Stage B2 守卫：server/universal/ 全目录 AGY 依赖棘轮只降不升（新文件默认 0；AGY 域内拆层互引由 Stage F2 守卫约束）", () => {
 		const universalDir = join(serverDir, "universal");
 		const agyFieldRe = /\b(?:agyBgTasks|agyWatchers|agyOneShotTimers|agyRollbackSyncSuppressed|agyHost)\b/g;
+		const isAgyDomainRel = (p: string) => /\/agy-[^/]+\.ts$/.test(p);
 		// 递归扫描 server/universal/（含 drivers/ 等子目录），防止新增子目录文件绕过棘轮
 		const files = walkSourceFiles(universalDir, [".ts"]);
 		expect(files.length).toBeGreaterThan(0);
 		const violations: string[] = [];
-		let totalImports = 0;
+		let totalNonAgyImports = 0;
 		let totalFields = 0;
 		for (const fileAbs of files) {
 			const rel = relative(root, fileAbs).replace(/\\/g, "/");
 			const src = readFileSync(fileAbs, "utf8");
+			const selfIsAgy = isAgyDomainRel(rel);
 			let agyImports = 0;
 			for (const imp of extractImports(src)) {
 				const target = resolveRepoImport(fileAbs, imp.specifier);
@@ -741,16 +743,18 @@ describe("architecture boundaries", () => {
 			}
 			const cleaned = src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
 			const agyFields = (cleaned.match(agyFieldRe) ?? []).length;
-			totalImports += agyImports;
 			totalFields += agyFields;
+			if (!selfIsAgy) {
+				totalNonAgyImports += agyImports;
+			}
 			const baseline = STAGE_B2_UNIVERSAL_AGY_BASELINE[rel];
 			if (!baseline) {
-				if (agyImports > 0 || agyFields > 0) {
+				if ((!selfIsAgy && agyImports > 0) || agyFields > 0) {
 					violations.push(`${rel} 未登记基线但出现 AGY 依赖 (import=${agyImports}, field=${agyFields})`);
 				}
 				continue;
 			}
-			if (agyImports > baseline.agyImports || agyFields > baseline.agyFields) {
+			if ((!selfIsAgy && agyImports > baseline.agyImports) || agyFields > baseline.agyFields) {
 				violations.push(
 					`${rel} AGY 依赖回涨 (import ${agyImports}>${baseline.agyImports} 或 field ${agyFields}>${baseline.agyFields})`,
 				);
@@ -761,13 +765,12 @@ describe("architecture boundaries", () => {
 				}
 			}
 		}
-		const baselineTotalImports = Object.values(STAGE_B2_UNIVERSAL_AGY_BASELINE).reduce(
-			(sum, v) => sum + v.agyImports,
-			0,
-		);
+		const baselineNonAgyImports = Object.entries(STAGE_B2_UNIVERSAL_AGY_BASELINE)
+			.filter(([rel]) => !isAgyDomainRel(rel))
+			.reduce((sum, [, v]) => sum + v.agyImports, 0);
 		const baselineTotalFields = Object.values(STAGE_B2_UNIVERSAL_AGY_BASELINE).reduce((sum, v) => sum + v.agyFields, 0);
-		if (totalImports > baselineTotalImports) {
-			violations.push(`AGY import 总量回涨 (${totalImports} > ${baselineTotalImports})`);
+		if (totalNonAgyImports > baselineNonAgyImports) {
+			violations.push(`非 AGY 通用层 AGY import 总量回涨 (${totalNonAgyImports} > ${baselineNonAgyImports})`);
 		}
 		if (totalFields > baselineTotalFields) {
 			violations.push(`AGY 字段总量回涨 (${totalFields} > ${baselineTotalFields})`);
@@ -835,6 +838,7 @@ describe("Stage F1：ACP 内核分层与 CodeBuddy 收编守卫", () => {
 		const files = [
 			"server/universal/acp/acp-driver.ts",
 			"server/universal/acp/acp-session-slot.ts",
+			"server/universal/acp/acp-turn-connection.ts",
 			"server/universal/acp/acp-flavor.ts",
 			"server/universal/acp/acp-fs-rpc.ts",
 		];
@@ -890,6 +894,103 @@ describe("Stage F1：ACP 内核分层与 CodeBuddy 收编守卫", () => {
 		const missing = ["CodebuddyAcpDriver", "ClaudeAcpDriver", "CodexAcpDriver", "QoderAcpDriver"].filter(
 			(name) => !contractMatches.some((label) => label.includes(name)),
 		);
+		expect(missing).toEqual([]);
+	});
+});
+
+describe("Stage F2：AGY ACP 收编与 AGY Native/Sync 拆层守卫", () => {
+	it("AgyAcpDriver 已收编继承 AcpAgentDriver 且行数与通信方式合规", () => {
+		const rel = "server/universal/drivers/agy-acp.ts";
+		const abs = join(root, rel);
+		expect(existsSync(abs), `${rel} 必须存在`).toBe(true);
+		const src = readFileSync(abs, "utf8");
+		const lines = src.split("\n").length;
+		const violations: string[] = [];
+		if (!/extends\s+AcpAgentDriver\b/.test(src)) violations.push(`${rel} 必须继承 AcpAgentDriver`);
+		if (lines > 950) violations.push(`${rel}: ${lines} 行超过上限 950`);
+		if (/\bAcpStdioRpc\b/.test(src)) violations.push(`${rel} 禁止使用 AcpStdioRpc`);
+		if (/node:readline|from\s+["']readline["']/.test(src)) violations.push(`${rel} 禁止直接使用 readline`);
+		expect(violations).toEqual([]);
+	});
+
+	it("Stage F2 新拆 AGY 协作者行数 <= 600 且严格单向依赖（禁止反向引用入口文件）", () => {
+		const groups: Array<{ entry: string; entryMaxLines: number; helpers: string[] }> = [
+			{
+				entry: "server/universal/drivers/agy-acp.ts",
+				entryMaxLines: 950,
+				helpers: [
+					"server/universal/drivers/agy-acp-protocol.ts",
+					"server/universal/drivers/agy-acp-hooks.ts",
+					"server/universal/drivers/agy-acp-history.ts",
+					"server/universal/drivers/agy-acp-steer.ts",
+					"server/universal/drivers/agy-acp-ephemeral.ts",
+				],
+			},
+			{
+				entry: "server/universal/drivers/agy-native.ts",
+				entryMaxLines: 1500,
+				helpers: [
+					"server/universal/drivers/agy-native-stream.ts",
+					"server/universal/drivers/agy-native-config.ts",
+					"server/universal/drivers/agy-native-revert.ts",
+				],
+			},
+			{
+				entry: "server/universal/agy-session-sync.ts",
+				entryMaxLines: 600,
+				helpers: [
+					"server/universal/agy-transcript-reader.ts",
+					"server/universal/agy-transcript-metrics.ts",
+					"server/universal/agy-transcript-wakeup.ts",
+				],
+			},
+		];
+		const violations: string[] = [];
+		for (const group of groups) {
+			const entryAbs = join(root, group.entry);
+			if (!existsSync(entryAbs)) {
+				violations.push(`${group.entry} 必须存在`);
+				continue;
+			}
+			const entryLines = readFileSync(entryAbs, "utf8").split("\n").length;
+			if (entryLines > group.entryMaxLines) {
+				violations.push(`${group.entry}: ${entryLines} 行超过上限 ${group.entryMaxLines}`);
+			}
+			for (const helperRel of group.helpers) {
+				const helperAbs = join(root, helperRel);
+				if (!existsSync(helperAbs)) {
+					violations.push(`${helperRel} 必须存在`);
+					continue;
+				}
+				const src = readFileSync(helperAbs, "utf8");
+				const lines = src.split("\n").length;
+				if (lines > MAX_NEW_MODULE_LINES) {
+					violations.push(`${helperRel}: ${lines} 行超过上限 ${MAX_NEW_MODULE_LINES}`);
+				}
+				for (const imp of extractImports(src)) {
+					const target = resolveRepoImport(helperAbs, imp.specifier);
+					if (target === group.entry) {
+						violations.push(`${helperRel} 禁止反向 import ${group.entry}`);
+					}
+				}
+			}
+		}
+		expect(violations).toEqual([]);
+	});
+
+	it("ACP 驱动统一合约测试覆盖全部五个已收编驱动（含 AgyAcpDriver）", () => {
+		const rel = "tests/unit/acp-driver-contract.test.ts";
+		const abs = join(root, rel);
+		expect(existsSync(abs), `${rel} 必须存在`).toBe(true);
+		const src = readFileSync(abs, "utf8");
+		const contractMatches = [...src.matchAll(/defineDriverContract\s*\(\s*["']([^"']+)["']/g)].map((m) => m[1]);
+		const missing = [
+			"CodebuddyAcpDriver",
+			"ClaudeAcpDriver",
+			"CodexAcpDriver",
+			"QoderAcpDriver",
+			"AgyAcpDriver",
+		].filter((name) => !contractMatches.some((label) => label.includes(name)));
 		expect(missing).toEqual([]);
 	});
 });
