@@ -7,7 +7,7 @@ import { isMagpieGatewayModelId } from "../../domains/agy-magpie-route.js";
 import { stripAgyEnginePrefix } from "./agy.js";
 import { ensureAgyQuickAskDir } from "../agy-quick-ask-prompt.js";
 import { quickAskAttachmentText } from "../../quick-ask-context.js";
-import { readLatestAgyCheckpoint } from "./agy-acp-hooks.js";
+import { clearAgyHookRetryTimers, finalizeAgyTurn, readLatestAgyCheckpoint } from "./agy-acp-hooks.js";
 import type { AgyCompactResult } from "./agy.js";
 import type { AgyTurnState } from "./agy-acp-protocol.js";
 
@@ -34,8 +34,17 @@ export interface AgyEphemeralHost {
 	hasActiveTurn(): boolean;
 	getMcpServers(): any[];
 	buildSystemPromptMeta(overridePrompt?: string): Record<string, unknown> | undefined;
-	ensurePersistentConnection(): Promise<AcpConnection>;
+	ensurePersistentConnection(opts?: { allowBusyReuse?: boolean }): Promise<AcpConnection>;
 	stopPersistentProcess(): void;
+	beginPrepare(): void;
+	endPrepare(): void;
+	withCompactRequestHandler<T>(
+		connection: AcpConnection,
+		sid: string,
+		sink: AgentEventSink,
+		fn: () => Promise<T>,
+	): Promise<T>;
+	cancelPendingElicitations(): void;
 	prepareIdleSession(
 		connection: AcpConnection,
 		sink: AgentEventSink,
@@ -135,72 +144,83 @@ export async function compactSessionWithHost(host: AgyEphemeralHost, instruction
 		};
 		let connection: AcpConnection;
 		let sid: string;
+		host.beginPrepare();
+		let compactTurn: AgyTurnState | undefined;
 		try {
-			connection = await host.ensurePersistentConnection();
-			({ sid, connection } = await host.prepareIdleSession(connection, compactSink));
-		} catch (err) {
-			const msg = err instanceof Error ? err.message : String(err);
-			agyAcpLog.warn("agy_acp.compact.prepare_failed", { sid: sessionId, error: msg });
-			return { ok: false, error: `启动或恢复 Antigravity ACP 失败: ${msg}` };
-		}
-		const compactTurn: AgyTurnState = {
-			sessionId: sid,
-			sink: compactSink,
-			aborted: false,
-			completed: false,
-			hadText: false,
-			inTextBlock: false,
-			contextTokens: 0,
-			contextWindow: host.lastContextWindow,
-			seenToolStarts: new Set(),
-			seenToolEnds: new Set(),
-			pendingToolOutputs: new Map(),
-			toolCallMeta: new Map(),
-		};
-		const cmdText = instructions?.trim() ? `/compact ${instructions.trim()}` : "/compact";
-		host.activeTurns.set(sid, compactTurn);
-		try {
-			const res = await connection.request<{ stopReason?: string; usage?: any }>(
-				"session/prompt",
-				{ sessionId: sid, prompt: [{ type: "text", text: cmdText }] },
-				180_000,
-			);
-			compactTurn.completed = true;
-			const postCheckpoint = readLatestAgyCheckpoint(sid);
-			const hasNewCheckpoint = postCheckpoint.stepIndex > preCheckpoint.stepIndex && Boolean(postCheckpoint.content);
-			const trimmedReply = replyText.trim();
-			if (compactError && !hasNewCheckpoint && !trimmedReply) return { ok: false, error: compactError };
-			if (!hasNewCheckpoint && !trimmedReply) return { ok: false, error: "ACP /compact 未生成新的压缩摘要" };
-			if (tokensBefore === undefined && firstObservedUsed !== undefined) tokensBefore = firstObservedUsed;
-			const usage = res?.usage;
-			const fallbackAfter =
-				usage?.totalTokens ??
-				(usage ? (usage.inputTokens ?? 0) + (usage.cachedReadTokens ?? 0) + (usage.outputTokens ?? 0) : 0);
-			const tokensAfter =
-				(compactTurn.contextTokens ?? 0) > 0
-					? compactTurn.contextTokens
-					: fallbackAfter > 0
-						? fallbackAfter
-						: undefined;
-			if (typeof tokensAfter === "number" && tokensAfter > 0) host.setContextTokens(tokensAfter);
-			const firstLine =
-				trimmedReply
-					.split(/\r?\n/)
-					.find((l) => l.trim())
-					?.trim() ?? "";
-			return {
-				ok: true,
-				summary: firstLine,
-				checkpointSummary: hasNewCheckpoint ? postCheckpoint.content : undefined,
-				tokensBefore,
-				tokensAfter,
+			try {
+				connection = await host.ensurePersistentConnection();
+				({ sid, connection } = await host.prepareIdleSession(connection, compactSink));
+			} catch (err) {
+				const msg = err instanceof Error ? err.message : String(err);
+				agyAcpLog.warn("agy_acp.compact.prepare_failed", { sid: sessionId, error: msg });
+				return { ok: false, error: `启动或恢复 Antigravity ACP 失败: ${msg}` };
+			}
+			compactTurn = {
+				sessionId: sid,
+				sink: compactSink,
+				aborted: false,
+				completed: false,
+				hadText: false,
+				inTextBlock: false,
+				contextTokens: 0,
+				contextWindow: host.lastContextWindow,
+				seenToolStarts: new Set(),
+				seenToolEnds: new Set(),
+				pendingToolOutputs: new Map(),
+				toolCallMeta: new Map(),
 			};
-		} catch (err) {
-			const msg = err instanceof Error ? err.message : String(err);
-			agyAcpLog.warn("agy_acp.compact.failed", { sid, error: msg });
-			return { ok: false, error: `ACP /compact 执行失败: ${msg}` };
+			const cmdText = instructions?.trim() ? `/compact ${instructions.trim()}` : "/compact";
+			host.activeTurns.set(sid, compactTurn);
+			try {
+				const res = await host.withCompactRequestHandler(connection, sid, compactSink, () =>
+					connection.request<{ stopReason?: string; usage?: any }>(
+						"session/prompt",
+						{ sessionId: sid, prompt: [{ type: "text", text: cmdText }] },
+						180_000,
+					),
+				);
+				finalizeAgyTurn(compactTurn);
+				compactTurn.completed = true;
+				const postCheckpoint = readLatestAgyCheckpoint(sid);
+				const hasNewCheckpoint = postCheckpoint.stepIndex > preCheckpoint.stepIndex && Boolean(postCheckpoint.content);
+				const trimmedReply = replyText.trim();
+				if (compactError && !hasNewCheckpoint && !trimmedReply) return { ok: false, error: compactError };
+				if (!hasNewCheckpoint && !trimmedReply) return { ok: false, error: "ACP /compact 未生成新的压缩摘要" };
+				if (tokensBefore === undefined && firstObservedUsed !== undefined) tokensBefore = firstObservedUsed;
+				const usage = res?.usage;
+				const fallbackAfter =
+					usage?.totalTokens ??
+					(usage ? (usage.inputTokens ?? 0) + (usage.cachedReadTokens ?? 0) + (usage.outputTokens ?? 0) : 0);
+				const tokensAfter =
+					(compactTurn.contextTokens ?? 0) > 0
+						? compactTurn.contextTokens
+						: fallbackAfter > 0
+							? fallbackAfter
+							: undefined;
+				if (typeof tokensAfter === "number" && tokensAfter > 0) host.setContextTokens(tokensAfter);
+				const firstLine =
+					trimmedReply
+						.split(/\r?\n/)
+						.find((l) => l.trim())
+						?.trim() ?? "";
+				return {
+					ok: true,
+					summary: firstLine,
+					checkpointSummary: hasNewCheckpoint ? postCheckpoint.content : undefined,
+					tokensBefore,
+					tokensAfter,
+				};
+			} catch (err) {
+				const msg = err instanceof Error ? err.message : String(err);
+				agyAcpLog.warn("agy_acp.compact.failed", { sid, error: msg });
+				return { ok: false, error: `ACP /compact 执行失败: ${msg}` };
+			} finally {
+				clearAgyHookRetryTimers(compactTurn);
+				if (host.activeTurns.get(sid) === compactTurn) host.activeTurns.delete(sid);
+				host.cancelPendingElicitations();
+			}
 		} finally {
-			if (host.activeTurns.get(sid) === compactTurn) host.activeTurns.delete(sid);
+			host.endPrepare();
 		}
 	};
 	const promise = run().finally(() => {
@@ -218,24 +238,27 @@ export async function runEphemeralPromptWithHost(
 	const qaCwd = ensureAgyQuickAskDir();
 	const askedModel = stripAgyEnginePrefix(model);
 	const resolvedModel = askedModel && askedModel !== "default" ? askedModel : stripAgyEnginePrefix(host.currentModel);
-	let connection = await host.ensurePersistentConnection();
-	signal?.throwIfAborted?.();
-	const ephemeralMeta = host.buildSystemPromptMeta(systemPrompt);
-	const ephemeralNewPayload: Record<string, unknown> = { cwd: qaCwd, mcpServers: [] };
-	if (ephemeralMeta) ephemeralNewPayload._meta = ephemeralMeta;
-	const created = await connection.request<{ sessionId?: string }>("session/new", ephemeralNewPayload, 30_000);
-	let sid = created?.sessionId;
-	if (!sid) throw new Error("ACP 随手问创建临时会话失败");
+	host.beginPrepare();
+	let connection: AcpConnection | undefined;
+	let sid: string | undefined;
 	let onAbort: (() => void) | undefined;
 	let abortHardTimer: ReturnType<typeof setTimeout> | undefined;
 	try {
+		connection = await host.ensurePersistentConnection({ allowBusyReuse: true });
+		signal?.throwIfAborted?.();
+		const ephemeralMeta = host.buildSystemPromptMeta(systemPrompt);
+		const ephemeralNewPayload: Record<string, unknown> = { cwd: qaCwd, mcpServers: [] };
+		if (ephemeralMeta) ephemeralNewPayload._meta = ephemeralMeta;
+		const created = await connection.request<{ sessionId?: string }>("session/new", ephemeralNewPayload, 30_000);
+		sid = created?.sessionId;
+		if (!sid) throw new Error("ACP 随手问创建临时会话失败");
 		if (resolvedModel && resolvedModel !== "default") {
 			try {
 				await connection.request("session/set_model", { sessionId: sid, modelId: resolvedModel }, 20_000);
 			} catch (err) {
-				if (!host.hasActiveTurn() && isMagpieGatewayModelId(resolvedModel)) {
+				if (host.activeTurns.size === 0 && isMagpieGatewayModelId(resolvedModel)) {
 					host.stopPersistentProcess();
-					connection = await host.ensurePersistentConnection();
+					connection = await host.ensurePersistentConnection({ allowBusyReuse: true });
 					signal?.throwIfAborted?.();
 					const retryCreated = await connection.request<{ sessionId?: string }>(
 						"session/new",
@@ -318,11 +341,15 @@ export async function runEphemeralPromptWithHost(
 			},
 		};
 		host.activeTurns.set(sid, turn);
+		const activeConn = connection;
+		const activeSid = sid;
 		const abortRacePromise = new Promise<never>((_resolve, reject) => {
 			onAbort = () => {
 				turn.aborted = true;
-				connection.notify("session/cancel", { sessionId: sid });
+				activeConn.notify("session/cancel", { sessionId: activeSid });
 				abortHardTimer = setTimeout(() => {
+					// 取消宽限超时说明该连接已卡死或存在孤立挂起 RPC，主动重置连接避免污染后续请求
+					if (host.activeTurns.size <= 1) host.stopPersistentProcess();
 					reject(new Error("ACP 随手问已取消（等待引擎中止超时）"));
 				}, 3000);
 				abortHardTimer.unref?.();
@@ -331,10 +358,9 @@ export async function runEphemeralPromptWithHost(
 			else signal?.addEventListener?.("abort", onAbort, { once: true });
 		});
 		abortRacePromise.catch(() => {});
-		await Promise.race([
-			connection.request("session/prompt", { sessionId: sid, prompt: promptBlocks }, 0),
-			abortRacePromise,
-		]);
+		const promptRpc = activeConn.request("session/prompt", { sessionId: activeSid, prompt: promptBlocks }, 0);
+		promptRpc.catch(() => undefined);
+		await Promise.race([promptRpc, abortRacePromise]);
 		signal?.throwIfAborted?.();
 		if (errState.error) throw errState.error;
 		const finalText = collectedText.trim();
@@ -348,14 +374,17 @@ export async function runEphemeralPromptWithHost(
 		if (onAbort) signal?.removeEventListener?.("abort", onAbort);
 		if (sid) {
 			host.activeTurns.delete(sid);
-			void connection.request("session/close", { sessionId: sid }, 5000).catch((err) =>
-				agyAcpLog.debug("agy_acp.ephemeral.close_failed", {
-					sid,
-					error: err instanceof Error ? err.message : String(err),
-				}),
-			);
+			if (connection?.isAlive()) {
+				void connection.request("session/close", { sessionId: sid }, 5000).catch((err) =>
+					agyAcpLog.debug("agy_acp.ephemeral.close_failed", {
+						sid,
+						error: err instanceof Error ? err.message : String(err),
+					}),
+				);
+			}
 		}
 		host.afterAgyTurnCleanup();
 		host.maybeCleanupAfterPermissionChange();
+		host.endPrepare();
 	}
 }

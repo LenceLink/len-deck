@@ -294,4 +294,99 @@ describe("AgyNativeStreamManager 流池状态机", () => {
 		expect(manager.streamReconnectAttempts.get("ext-1")).toBe(3);
 		manager.disposeStreams();
 	});
+
+	it("活跃轮次可恢复断流按上限重连，超限后置入 streamError 并调用 finish 结束等待", () => {
+		const finish = vi.fn();
+		const turn = {
+			seq: 1,
+			cascadeId: "act-1",
+			aborted: false,
+			finished: false,
+			streamError: null as string | null,
+			finish,
+		} as any;
+		const host = makeHost({
+			getActiveTurn: () => turn,
+		});
+		const manager = new AgyNativeStreamManager(host, {
+			maxStreams: 4,
+			idleTtlMs: 60_000,
+			reconnectBaseMs: 50,
+			reconnectMaxMs: 200,
+			reconnectMaxAttempts: 1,
+		});
+		vi.spyOn(console, "warn").mockImplementation(() => {});
+		const first = manager.openSessionStream("act-1", { autoStart: false, expectBaseline: false });
+
+		// 第 1 次可恢复断流：自动排期重连，不立即 finish
+		manager.handleStreamClosed(first, new Error("ECONNRESET"));
+		expect(finish).not.toHaveBeenCalled();
+		expect(manager.streamReconnectTimers.has("act-1")).toBe(true);
+		vi.advanceTimersByTime(50);
+		const second = manager.sessionStreams.get("act-1");
+		expect(second).toBeDefined();
+
+		// 第 2 次断流：超过 reconnectMaxAttempts(1)，记录 streamError 并调用 turn.finish 终止回合
+		manager.handleStreamClosed(second!, new Error("ECONNRESET"));
+		expect(finish).toHaveBeenCalledTimes(1);
+		expect(turn.streamError).toContain("ECONNRESET");
+		manager.disposeStreams();
+	});
+
+	it("waitForStreamBaseline 超时自动 resolve 并清理监听，收到基线信号后立刻 resolve", async () => {
+		const host = makeHost();
+		const manager = new AgyNativeStreamManager(host, { maxStreams: 4, idleTtlMs: 60_000 });
+		const entry = manager.openSessionStream("base-1", { autoStart: false, expectBaseline: true });
+
+		// 超时分支：未到 timeoutMs 前挂起，到期后 resolve 并清理 baselineResolvers
+		let timedOut = false;
+		const timeoutPromise = manager.waitForStreamBaseline(entry, 200).then(() => {
+			timedOut = true;
+		});
+		expect(entry.baselineResolvers).toHaveLength(1);
+		vi.advanceTimersByTime(199);
+		await Promise.resolve();
+		expect(timedOut).toBe(false);
+		vi.advanceTimersByTime(1);
+		await timeoutPromise;
+		expect(timedOut).toBe(true);
+		expect(entry.baselineResolvers).toHaveLength(0);
+
+		// 基线就绪分支
+		const entry2 = manager.openSessionStream("base-2", { autoStart: false, expectBaseline: true });
+		let resolved = false;
+		const readyPromise = manager.waitForStreamBaseline(entry2, 500).then(() => {
+			resolved = true;
+		});
+		entry2.baselineReady = true;
+		for (const done of entry2.baselineResolvers.splice(0)) done();
+		await readyPromise;
+		expect(resolved).toBe(true);
+		expect(entry2.baselineResolvers).toHaveLength(0);
+		manager.disposeStreams();
+	});
+
+	it("disposeStreams 清理全部活跃流、重连定时器与外部监听集", () => {
+		const host = makeHost();
+		const manager = new AgyNativeStreamManager(host, {
+			maxStreams: 4,
+			idleTtlMs: 60_000,
+			reconnectBaseMs: 500,
+			reconnectMaxAttempts: 3,
+		});
+		vi.spyOn(console, "warn").mockImplementation(() => {});
+		manager.externalWatchedSessions.add("ext-dispose");
+		const entry = manager.openSessionStream("ext-dispose", { autoStart: false, expectBaseline: true });
+		manager.handleStreamClosed(entry, new Error("terminated"));
+		expect(manager.streamReconnectTimers.has("ext-dispose")).toBe(true);
+
+		manager.disposeStreams();
+		expect(manager.sessionStreams.size).toBe(0);
+		expect(manager.streamReconnectTimers.size).toBe(0);
+		expect(manager.streamReconnectAttempts.size).toBe(0);
+		expect(manager.externalWatchedSessions.size).toBe(0);
+		// 推进时间不应重新拉起已销毁的流
+		vi.advanceTimersByTime(10_000);
+		expect(manager.sessionStreams.size).toBe(0);
+	});
 });

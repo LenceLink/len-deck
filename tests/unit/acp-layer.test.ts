@@ -1185,10 +1185,11 @@ describe("AcpAdapterFlavor 与共享文件 RPC", () => {
 });
 
 describe("ACP 内核分层守卫", () => {
-	it("4 个核心文件行数在上限内且零具体引擎字面量", () => {
+	it("5 个核心文件行数在上限内且零具体引擎字面量", () => {
 		const limits: Record<string, number> = {
 			"acp-driver.ts": 600,
 			"acp-session-slot.ts": 500,
+			"acp-turn-connection.ts": 600,
 			"acp-flavor.ts": 250,
 			"acp-fs-rpc.ts": 200,
 		};

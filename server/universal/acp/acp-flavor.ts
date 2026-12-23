@@ -70,6 +70,10 @@ export interface AcpAdapterFlavor {
 	beforeFinishTurn?: (ctx: { sessionId: string; sink: AgentEventSink; cancelled: boolean }) => void;
 	/** 恢复历史会话失败时是否重试一次 resume（绝不静默降级 session/new）。 */
 	retryResumeOnce?: boolean;
+	/** 非 dispose 的 abort 宽限毫秒数：先发 cancel 等回合优雅收口并保留常驻连接，超时再强杀。 */
+	gracefulAbortTimeoutMs?: number;
+	/** 取消活跃回合前释放方言自有挂起交互（如自定义问卷），避免阻塞 settleRequests。 */
+	onBeforeAbort?: () => void;
 }
 export const DEFAULT_ACP_FLAVOR: Readonly<AcpAdapterFlavor> = Object.freeze({});
 /** 从 `initialize` 结果推导通用能力（兼容 camelCase / snake_case），并应用方言增量修正。 */

@@ -12,6 +12,7 @@ import {
 	type AcpUpdateContext,
 } from "./acp-flavor.js";
 import { handleAcpFsRequest } from "./acp-fs-rpc.js";
+import { AcpConfigOptionQueue } from "./acp-turn-connection.js";
 import {
 	acpElicitationContent,
 	askAcpElicitationQuestions,
@@ -65,85 +66,8 @@ export interface PersistentAcpState {
 	onUpdate: (notification: { method: string; params: Record<string, any> }) => void;
 	onRequest: (request: AcpServerRequest) => Promise<unknown>;
 }
-export const DEFAULT_CONFIG_OPTION_TIMEOUT_MS = 20_000;
-type AcpRpcResult = Record<string, any> | undefined;
 type AcpUsage = AgentTurnUsage;
 type AcpPersistentConn = { connection: AcpConnection; sessionId: string };
-export function withConfigErrorContext(error: unknown, context: string): unknown {
-	if (!(error instanceof Error) || error.message.includes(`(${context})`)) return error;
-	return new Error(`${error.message} (${context})`, { cause: error });
-}
-export class AcpConfigOptionQueue {
-	private tail: Promise<void> = Promise.resolve();
-	enqueue<T>(op: () => Promise<T>): Promise<T> {
-		const run = this.tail.then(() => op());
-		this.tail = run.then(
-			() => undefined,
-			() => undefined,
-		);
-		return run;
-	}
-}
-async function configRpc(
-	conn: AcpConnection,
-	method: string,
-	params: Record<string, unknown>,
-	timeoutMs: number,
-	context: string,
-): Promise<AcpRpcResult> {
-	try {
-		return await conn.request<Record<string, any>>(method, params, timeoutMs);
-	} catch (error) {
-		if (error instanceof AcpRpcError && (error.code === -32601 || error.code === -32602)) return undefined;
-		throw withConfigErrorContext(error, context);
-	}
-}
-export function trySetAcpSessionModel(
-	conn: AcpConnection,
-	sessionId: string,
-	modelId: string,
-	timeoutMs = DEFAULT_CONFIG_OPTION_TIMEOUT_MS,
-): Promise<AcpRpcResult> {
-	if (!sessionId || !modelId || modelId === "default") return Promise.resolve(undefined);
-	return configRpc(
-		conn,
-		"session/set_model",
-		{ sessionId, modelId },
-		timeoutMs,
-		`modelId=${modelId}, timeoutMs=${timeoutMs}`,
-	);
-}
-export async function trySetAcpSessionMode(
-	conn: AcpConnection,
-	sessionId: string,
-	modeId: string,
-	timeoutMs = DEFAULT_CONFIG_OPTION_TIMEOUT_MS,
-): Promise<void> {
-	if (!sessionId || !modeId) return;
-	await configRpc(
-		conn,
-		"session/set_mode",
-		{ sessionId, modeId },
-		timeoutMs,
-		`modeId=${modeId}, timeoutMs=${timeoutMs}`,
-	);
-}
-export function trySetAcpConfigOption(
-	conn: AcpConnection,
-	sessionId: string,
-	configId: string,
-	value: unknown,
-	timeoutMs = DEFAULT_CONFIG_OPTION_TIMEOUT_MS,
-): Promise<AcpRpcResult> {
-	if (!sessionId || !configId || value === undefined) return Promise.resolve(undefined);
-	return configRpc(
-		conn,
-		"session/set_config_option",
-		{ sessionId, configId, value },
-		timeoutMs,
-		`configId=${configId}, timeoutMs=${timeoutMs}`,
-	);
-}
 export function mergeAcpUsage(prev: AcpUsage | undefined, next: AcpUsage | undefined): AcpUsage | undefined {
 	if (!next) return prev;
 	if (!prev) return next;
@@ -172,8 +96,17 @@ export interface AcpSlotReuseOptions {
 export class AcpSessionSlot {
 	private state?: PersistentAcpState;
 	private readonly configQueue = new AcpConfigOptionQueue();
+	private ensureChain: Promise<unknown> = Promise.resolve();
 	get persistent(): PersistentAcpState | undefined {
 		return this.state;
+	}
+	runEnsureSerialized<T>(fn: () => Promise<T>): Promise<T> {
+		const next = this.ensureChain.then(fn, fn);
+		this.ensureChain = next.then(
+			() => undefined,
+			() => undefined,
+		);
+		return next;
 	}
 	isAlive(): boolean {
 		return Boolean(this.state?.connection.isAlive());
@@ -192,10 +125,11 @@ export class AcpSessionSlot {
 	attachPersistent(state: PersistentAcpState): void {
 		this.state = state;
 	}
-	detachIfConnection(connection: AcpConnection | undefined): void {
+	detachIfConnection(connection: AcpConnection | undefined, host?: object): void {
 		if (this.state && this.state.connection === connection) {
 			this.clearIdleTimer();
 			this.state = undefined;
+			if (host) unregisterPersistentEngine(host);
 		}
 	}
 	invalidateLoadedSession(sessionId?: string): void {
@@ -223,6 +157,20 @@ export class AcpSessionSlot {
 	enqueueConfigOp<T>(op: () => Promise<T>): Promise<T> {
 		return this.configQueue.enqueue(op);
 	}
+	async withIdleRequestHandler<T>(
+		handler: (request: AcpServerRequest) => Promise<unknown>,
+		fn: () => Promise<T>,
+	): Promise<T> {
+		const state = this.state;
+		if (!state) return fn();
+		const prev = state.onRequest;
+		state.onRequest = handler;
+		try {
+			return await fn();
+		} finally {
+			if (state.onRequest === handler) state.onRequest = prev;
+		}
+	}
 	/** 登记常驻引擎池并安排空闲回收；touchPersistentEngine 可能同步 LRU 淘汰清空 state，需重新读取。 */
 	scheduleIdleTimer(idleMs: number, host: object, isBusy: () => boolean): void {
 		if (!this.state) return;
@@ -232,7 +180,9 @@ export class AcpSessionSlot {
 		if (!target || idleMs <= 0) return;
 		target.idleTimer = setTimeout(() => {
 			target.idleTimer = null;
-			if (!isBusy() && this.state === target) void this.stopPersistent(host);
+			if (this.state !== target) return;
+			if (isBusy()) this.scheduleIdleTimer(idleMs, host, isBusy);
+			else void this.stopPersistent(host);
 		}, idleMs);
 		target.idleTimer.unref?.();
 	}
@@ -243,13 +193,12 @@ export class AcpSessionSlot {
 	}
 	async stopPersistent(host: object): Promise<void> {
 		const state = this.state;
-		unregisterPersistentEngine(host);
-		const hook = (host as { onPersistentStopped?: () => void }).onPersistentStopped;
-		if (typeof hook === "function") hook.call(host);
-		if (!state) return;
 		this.clearIdleTimer();
 		this.state = undefined;
-		await state.connection.stop().catch(() => undefined);
+		unregisterPersistentEngine(host);
+		if (state) await state.connection.stop().catch(() => undefined);
+		const hook = (host as { onPersistentStopped?: () => void }).onPersistentStopped;
+		if (typeof hook === "function") hook.call(host);
 	}
 }
 type AcpTurnCompleteBase = { usage?: AgentTurnUsage; model?: string; sessionId?: string; stopReason?: string };
@@ -270,6 +219,7 @@ export interface AcpTurnHost {
 	onCustomRequest(request: AcpServerRequest, ctx: AcpRequestContext): Promise<AcpCustomRequestResult>;
 	onTurnActivity(sessionId: string): void;
 	onTurnFinished(ctx: AcpTurnFinishedCtx): void;
+	onCrossSessionUpdate?(notification: { method: string; params: Record<string, any> }): void;
 	setAvailableCommands(commands: AcpAvailableCommand[]): void;
 }
 export class AcpTurnRuntime {
@@ -301,8 +251,9 @@ export class AcpTurnRuntime {
 		this.host.setSessionId(sessionId);
 		this.sink.onSessionStarted?.(sessionId);
 	}
-	/** 通用并发 prompt 接管原语：用新 session/prompt 替换当前活跃等待链，旧链结果由循环累加用量后忽略。 */
+	/** 通用并发 prompt 接管原语：用新 session/prompt 替换当前活跃等待链，并兜底消费被覆盖链的异常防未处理拒绝。 */
 	replaceActivePrompt(promise: Promise<AcpPromptResult>, onReplaced?: () => void): { restore: () => void } {
+		promise.catch(() => undefined);
 		const prev = this.activePromptPromise;
 		if (prev && onReplaced) this.replacedPromptCallbacks.set(prev, onReplaced);
 		this.activePromptPromise = promise;
@@ -326,19 +277,28 @@ export class AcpTurnRuntime {
 			if (!run.cancelled) {
 				if (error) sink.onError(error);
 				else {
-					this.flavor.beforeFinishTurn?.({ sessionId: run.sessionId, sink, cancelled: run.cancelled });
-					sink.onTurnComplete(
-						this.host.buildTurnCompletePayload({
-							usage: this.usage,
-							model: this.host.getCurrentModel(),
-							sessionId: run.sessionId,
-							stopReason: stopReason ?? this.lastStopReason,
-						}),
-					);
+					let hookError: Error | undefined;
+					try {
+						this.flavor.beforeFinishTurn?.({ sessionId: run.sessionId, sink, cancelled: run.cancelled });
+					} catch (err) {
+						hookError = err instanceof Error ? err : new Error(String(err));
+					}
+					if (hookError) {
+						this.errored = true;
+						sink.onError(hookError);
+					} else {
+						sink.onTurnComplete(
+							this.host.buildTurnCompletePayload({
+								usage: this.usage,
+								model: this.host.getCurrentModel(),
+								sessionId: run.sessionId,
+								stopReason: stopReason ?? this.lastStopReason,
+							}),
+						);
+					}
 				}
 			}
 		} finally {
-			// 确保回调抛错不阻断清理与 run.done，避免 stopRun 永久挂起
 			try {
 				this.host.onTurnFinished({ sessionId: run.sessionId, cancelled: run.cancelled, errored: this.errored });
 			} finally {
@@ -412,10 +372,15 @@ export class AcpTurnRuntime {
 	onUpdate({ method, params }: { method: string; params: Record<string, any> }): void {
 		const { run, sink } = this;
 		if (run.cancelled || this.settled || method !== "session/update") return;
-		if (isMismatchedAcpSession(params?.sessionId, run.sessionId)) return;
-		this.host.onTurnActivity(run.sessionId);
-		const update = params.update ?? {};
+		const update = params?.update ?? {};
 		const kind = update.sessionUpdate;
+		if (isMismatchedAcpSession(params?.sessionId, run.sessionId)) {
+			if (kind === "available_commands_update" || kind === "session_info_update") {
+				this.host.onCrossSessionUpdate?.({ method, params });
+			}
+			return;
+		}
+		this.host.onTurnActivity(run.sessionId);
 		const ctx = (): AcpUpdateContext => ({ sessionId: run.sessionId, replaying: this.replaying, sink });
 		if (this.flavor.handleSessionUpdate?.(update, ctx())) return;
 		if (this.replaying && kind !== "available_commands_update") {
@@ -492,4 +457,13 @@ export class AcpTurnRuntime {
 		}
 	}
 }
-export { openAcpTurnSession, stopAcpRun } from "./acp-turn-connection.js";
+export {
+	AcpConfigOptionQueue,
+	DEFAULT_CONFIG_OPTION_TIMEOUT_MS,
+	openAcpTurnSession,
+	stopAcpRun,
+	trySetAcpConfigOption,
+	trySetAcpSessionMode,
+	trySetAcpSessionModel,
+	withConfigErrorContext,
+} from "./acp-turn-connection.js";

@@ -336,14 +336,18 @@ export async function steerAgyTurn(options: AgySteerOptions): Promise<{ ok: bool
 				if (!settled) {
 					finishAck({ ok: false, reason: msg });
 					if (!prevRpcResolved) restoreHandle?.restore();
-					throw err;
+					// 不再抛错，由 restoreHandle 恢复原活跃 prompt，避免快速连续双 steer 覆盖产生 unhandledRejection
+					return {} satisfies AcpPromptResult;
 				}
 				turn.sink?.onSteerRejected?.(text, msg);
-				if (!prevRpcResolved) restoreHandle?.restore();
+				if (!prevRpcResolved) {
+					restoreHandle?.restore();
+					return {} satisfies AcpPromptResult;
+				}
 				if (prevRpcResolved && turn.promptRpcId === nextPromptRpcId && !turn.aborted && !turn.completed) {
 					return { stopReason: "end_turn" } satisfies AcpPromptResult;
 				}
-				throw err;
+				return {} satisfies AcpPromptResult;
 			}
 			throw err;
 		},

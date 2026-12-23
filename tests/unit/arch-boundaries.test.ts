@@ -722,20 +722,35 @@ describe("architecture boundaries", () => {
 		expect(violations).toEqual([]);
 	});
 
-	it("Stage B2 守卫：server/universal/ 全目录 AGY 依赖棘轮只降不升（新文件默认 0；AGY 域内拆层互引由 Stage F2 守卫约束）", () => {
+	it("Stage B2 守卫：server/universal/ 全目录 AGY 依赖棘轮只降不升（新文件默认 0；仅显式登记的 Stage F2 拆层模块豁免域内互引）", () => {
 		const universalDir = join(serverDir, "universal");
 		const agyFieldRe = /\b(?:agyBgTasks|agyWatchers|agyOneShotTimers|agyRollbackSyncSuppressed|agyHost)\b/g;
-		const isAgyDomainRel = (p: string) => /\/agy-[^/]+\.ts$/.test(p);
-		// 递归扫描 server/universal/（含 drivers/ 等子目录），防止新增子目录文件绕过棘轮
+		// 显式白名单：仅限 Stage F2 拆分涉及的 AGY 入口与 11 个域内协作者，防止任意新文件绕过棘轮
+		const stageF2AgySplitAllowlist = new Set([
+			"server/universal/drivers/agy-acp.ts",
+			"server/universal/drivers/agy-acp-protocol.ts",
+			"server/universal/drivers/agy-acp-hooks.ts",
+			"server/universal/drivers/agy-acp-history.ts",
+			"server/universal/drivers/agy-acp-steer.ts",
+			"server/universal/drivers/agy-acp-ephemeral.ts",
+			"server/universal/drivers/agy-native.ts",
+			"server/universal/drivers/agy-native-stream.ts",
+			"server/universal/drivers/agy-native-config.ts",
+			"server/universal/drivers/agy-native-revert.ts",
+			"server/universal/agy-session-sync.ts",
+			"server/universal/agy-transcript-reader.ts",
+			"server/universal/agy-transcript-metrics.ts",
+			"server/universal/agy-transcript-wakeup.ts",
+		]);
 		const files = walkSourceFiles(universalDir, [".ts"]);
 		expect(files.length).toBeGreaterThan(0);
 		const violations: string[] = [];
-		let totalNonAgyImports = 0;
+		let totalRatchetImports = 0;
 		let totalFields = 0;
 		for (const fileAbs of files) {
 			const rel = relative(root, fileAbs).replace(/\\/g, "/");
 			const src = readFileSync(fileAbs, "utf8");
-			const selfIsAgy = isAgyDomainRel(rel);
+			const inF2Split = stageF2AgySplitAllowlist.has(rel);
 			let agyImports = 0;
 			for (const imp of extractImports(src)) {
 				const target = resolveRepoImport(fileAbs, imp.specifier);
@@ -744,17 +759,15 @@ describe("architecture boundaries", () => {
 			const cleaned = src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
 			const agyFields = (cleaned.match(agyFieldRe) ?? []).length;
 			totalFields += agyFields;
-			if (!selfIsAgy) {
-				totalNonAgyImports += agyImports;
-			}
+			if (!inF2Split) totalRatchetImports += agyImports;
 			const baseline = STAGE_B2_UNIVERSAL_AGY_BASELINE[rel];
 			if (!baseline) {
-				if ((!selfIsAgy && agyImports > 0) || agyFields > 0) {
+				if ((!inF2Split && agyImports > 0) || agyFields > 0) {
 					violations.push(`${rel} 未登记基线但出现 AGY 依赖 (import=${agyImports}, field=${agyFields})`);
 				}
 				continue;
 			}
-			if ((!selfIsAgy && agyImports > baseline.agyImports) || agyFields > baseline.agyFields) {
+			if ((!inF2Split && agyImports > baseline.agyImports) || agyFields > baseline.agyFields) {
 				violations.push(
 					`${rel} AGY 依赖回涨 (import ${agyImports}>${baseline.agyImports} 或 field ${agyFields}>${baseline.agyFields})`,
 				);
@@ -765,12 +778,12 @@ describe("architecture boundaries", () => {
 				}
 			}
 		}
-		const baselineNonAgyImports = Object.entries(STAGE_B2_UNIVERSAL_AGY_BASELINE)
-			.filter(([rel]) => !isAgyDomainRel(rel))
+		const baselineRatchetImports = Object.entries(STAGE_B2_UNIVERSAL_AGY_BASELINE)
+			.filter(([rel]) => !stageF2AgySplitAllowlist.has(rel))
 			.reduce((sum, [, v]) => sum + v.agyImports, 0);
 		const baselineTotalFields = Object.values(STAGE_B2_UNIVERSAL_AGY_BASELINE).reduce((sum, v) => sum + v.agyFields, 0);
-		if (totalNonAgyImports > baselineNonAgyImports) {
-			violations.push(`非 AGY 通用层 AGY import 总量回涨 (${totalNonAgyImports} > ${baselineNonAgyImports})`);
+		if (totalRatchetImports > baselineRatchetImports) {
+			violations.push(`AGY import 总量回涨 (${totalRatchetImports} > ${baselineRatchetImports})`);
 		}
 		if (totalFields > baselineTotalFields) {
 			violations.push(`AGY 字段总量回涨 (${totalFields} > ${baselineTotalFields})`);
@@ -885,14 +898,16 @@ describe("Stage F1：ACP 内核分层与 CodeBuddy 收编守卫", () => {
 		expect(lines, `${rel} 超过 600 行`).toBeLessThanOrEqual(600);
 	});
 
-	it("ACP 驱动统一合约测试覆盖全部四个已收编驱动", () => {
+	it("ACP 驱动统一合约测试覆盖全部已收编驱动（去注释精确校验）", () => {
 		const rel = "tests/unit/acp-driver-contract.test.ts";
 		const abs = join(root, rel);
 		expect(existsSync(abs), `${rel} 必须存在`).toBe(true);
-		const src = readFileSync(abs, "utf8");
-		const contractMatches = [...src.matchAll(/defineDriverContract\s*\(\s*["']([^"']+)["']/g)].map((m) => m[1]);
+		const cleaned = readFileSync(abs, "utf8")
+			.replace(/\/\*[\s\S]*?\*\//g, "")
+			.replace(/\/\/[^\n]*/g, "");
+		const contractMatches = [...cleaned.matchAll(/\bdefineDriverContract\s*\(\s*["']([^"']+)["']/g)].map((m) => m[1]);
 		const missing = ["CodebuddyAcpDriver", "ClaudeAcpDriver", "CodexAcpDriver", "QoderAcpDriver"].filter(
-			(name) => !contractMatches.some((label) => label.includes(name)),
+			(name) => !contractMatches.some((label) => new RegExp(`\\b${name}\\b`).test(label)),
 		);
 		expect(missing).toEqual([]);
 	});
@@ -913,7 +928,7 @@ describe("Stage F2：AGY ACP 收编与 AGY Native/Sync 拆层守卫", () => {
 		expect(violations).toEqual([]);
 	});
 
-	it("Stage F2 新拆 AGY 协作者行数 <= 600 且严格单向依赖（禁止反向引用入口文件）", () => {
+	it("Stage F2 新拆 AGY 协作者行数 <= 600、严格单向无环且禁被非 AGY 模块直接引用", () => {
 		const groups: Array<{ entry: string; entryMaxLines: number; helpers: string[] }> = [
 			{
 				entry: "server/universal/drivers/agy-acp.ts",
@@ -946,6 +961,8 @@ describe("Stage F2：AGY ACP 收编与 AGY Native/Sync 拆层守卫", () => {
 			},
 		];
 		const violations: string[] = [];
+		const allHelpers = new Set(groups.flatMap((g) => g.helpers));
+		const helperEdges = new Map<string, Set<string>>();
 		for (const group of groups) {
 			const entryAbs = join(root, group.entry);
 			if (!existsSync(entryAbs)) {
@@ -967,30 +984,69 @@ describe("Stage F2：AGY ACP 收编与 AGY Native/Sync 拆层守卫", () => {
 				if (lines > MAX_NEW_MODULE_LINES) {
 					violations.push(`${helperRel}: ${lines} 行超过上限 ${MAX_NEW_MODULE_LINES}`);
 				}
+				if (/\bnew\s+Proxy\b/.test(src)) {
+					violations.push(`${helperRel} 禁止使用 new Proxy`);
+				}
+				const edges = new Set<string>();
+				helperEdges.set(helperRel, edges);
 				for (const imp of extractImports(src)) {
 					const target = resolveRepoImport(helperAbs, imp.specifier);
 					if (target === group.entry) {
 						violations.push(`${helperRel} 禁止反向 import ${group.entry}`);
 					}
+					if (target && allHelpers.has(target) && target !== helperRel) {
+						edges.add(target);
+					}
+				}
+			}
+		}
+		// DFS 检测协作者间循环依赖
+		const visiting = new Set<string>();
+		const visited = new Set<string>();
+		const dfs = (node: string, stack: string[]) => {
+			if (visited.has(node)) return;
+			visiting.add(node);
+			for (const next of helperEdges.get(node) ?? []) {
+				if (visiting.has(next)) {
+					violations.push(`协作者存在循环依赖：${[...stack, node, next].join(" -> ")}`);
+					continue;
+				}
+				if (!visited.has(next)) dfs(next, [...stack, node]);
+			}
+			visiting.delete(node);
+			visited.add(node);
+		};
+		for (const h of allHelpers) dfs(h, []);
+		// 非 AGY 通用层与非 AGY 驱动禁止直接 import Stage F2 内部协作者
+		for (const fileAbs of walkSourceFiles(join(serverDir, "universal"), [".ts"])) {
+			const rel = relative(root, fileAbs).replace(/\\/g, "/");
+			if (/\/agy-[^/]+\.ts$/.test(rel)) continue;
+			const src = readFileSync(fileAbs, "utf8");
+			for (const imp of extractImports(src)) {
+				const target = resolveRepoImport(fileAbs, imp.specifier);
+				if (target && allHelpers.has(target)) {
+					violations.push(`${rel} 禁止直接依赖 Stage F2 内部协作者 ${target}`);
 				}
 			}
 		}
 		expect(violations).toEqual([]);
 	});
 
-	it("ACP 驱动统一合约测试覆盖全部五个已收编驱动（含 AgyAcpDriver）", () => {
+	it("ACP 驱动统一合约测试覆盖全部五个已收编驱动（含 AgyAcpDriver，去注释精确校验）", () => {
 		const rel = "tests/unit/acp-driver-contract.test.ts";
 		const abs = join(root, rel);
 		expect(existsSync(abs), `${rel} 必须存在`).toBe(true);
-		const src = readFileSync(abs, "utf8");
-		const contractMatches = [...src.matchAll(/defineDriverContract\s*\(\s*["']([^"']+)["']/g)].map((m) => m[1]);
+		const cleaned = readFileSync(abs, "utf8")
+			.replace(/\/\*[\s\S]*?\*\//g, "")
+			.replace(/\/\/[^\n]*/g, "");
+		const contractMatches = [...cleaned.matchAll(/\bdefineDriverContract\s*\(\s*["']([^"']+)["']/g)].map((m) => m[1]);
 		const missing = [
 			"CodebuddyAcpDriver",
 			"ClaudeAcpDriver",
 			"CodexAcpDriver",
 			"QoderAcpDriver",
 			"AgyAcpDriver",
-		].filter((name) => !contractMatches.some((label) => label.includes(name)));
+		].filter((name) => !contractMatches.some((label) => new RegExp(`\\b${name}\\b`).test(label)));
 		expect(missing).toEqual([]);
 	});
 });

@@ -30,6 +30,7 @@ import { getEngineIdleTimeoutMs } from "../../domains/engine-idle-timeout.js";
 import {
 	ACP_EFFORT_LEVELS,
 	AcpAgentDriver,
+	AcpRpcError,
 	type AcpConnection,
 	type AcpInitializeOptions,
 	type AcpInitializeResult,
@@ -166,6 +167,7 @@ export class AgyAcpDriver extends AcpAgentDriver {
 	private suppressReplaySessionIds = new Set<string>();
 	private sessionTitleListener?: (sessionId: string, title: string) => void;
 	private closingProcess = false;
+	private pendingLaunchMeta = { proxyKey: "", skipPermissions: true, geminiRouteKey: "" };
 	private permissionMode: string = AGY_DEFAULT_PERMISSION_MODE;
 	private sessionConfigRetryUsed = false;
 	private sessionReadyForTurn = false;
@@ -231,10 +233,12 @@ export class AgyAcpDriver extends AcpAgentDriver {
 		const geminiRoute = resolveAgyGeminiRoute(stripAgyEnginePrefix(this.currentModel));
 		const args = buildAgyAcpSpawnArgsFor(this, cwd, skipPermissions, geminiRoute.geminiDir);
 		const launch = resolveEngineCliLaunch("agy", { executablePath: this.executablePath, cwd });
-		this.activeProxyKey = proxyCfg.proxyKey;
-		this.activeSkipPermissions = skipPermissions;
-		this.activeGeminiRouteKey = geminiRoute.routeKey;
-		this.closingProcess = false;
+		// 仅暂存待提交元数据，待旧连接 stop 完成且新连接 initialize 成功后于 beforeSessionOpen 落位
+		this.pendingLaunchMeta = {
+			proxyKey: proxyCfg.proxyKey,
+			skipPermissions,
+			geminiRouteKey: geminiRoute.routeKey,
+		};
 		return { file: launch.file, args: [...launch.args, ...args], env: proxyCfg.env, inheritEnv: true };
 	}
 
@@ -243,9 +247,9 @@ export class AgyAcpDriver extends AcpAgentDriver {
 			file: launch.file,
 			args: launch.args,
 			env: launch.env ?? null,
-			proxyKey: this.activeProxyKey,
-			skipPermissions: this.activeSkipPermissions,
-			geminiRouteKey: this.activeGeminiRouteKey,
+			proxyKey: this.pendingLaunchMeta.proxyKey,
+			skipPermissions: this.pendingLaunchMeta.skipPermissions,
+			geminiRouteKey: this.pendingLaunchMeta.geminiRouteKey,
 		});
 	}
 
@@ -257,6 +261,8 @@ export class AgyAcpDriver extends AcpAgentDriver {
 		return {
 			retryResumeOnce: true,
 			disableApprovalEdit: true,
+			gracefulAbortTimeoutMs: 2_000,
+			onBeforeAbort: () => this.cancelPendingElicitations(),
 			pickPermissionOption: (options, decision) => {
 				if (decision === "deny") {
 					const reject =
@@ -307,6 +313,11 @@ export class AgyAcpDriver extends AcpAgentDriver {
 		this.activeSkipPermissions = true;
 		this.activeGeminiRouteKey = "";
 		this.loadedSessions.clear();
+		for (const turn of this.activeTurns.values()) {
+			clearAgyHookRetryTimers(turn);
+			turn.aborted = true;
+		}
+		this.activeTurns.clear();
 		this.mainTurnSessionId = null;
 		this.connectRpcCache.reset();
 		this.agentVersion = null;
@@ -316,7 +327,12 @@ export class AgyAcpDriver extends AcpAgentDriver {
 	}
 
 	hasActiveTurn(): boolean {
-		return super.hasActiveTurn() || this.activeTurns.size > 0 || this.compactingPromise !== null;
+		return (
+			super.hasActiveTurn() ||
+			this.activeTurns.size > 0 ||
+			this.compactingPromise !== null ||
+			this.pendingPromptPrepares > 0
+		);
 	}
 
 	getActiveProxyKey(): string {
@@ -326,6 +342,9 @@ export class AgyAcpDriver extends AcpAgentDriver {
 	/** 供 billion-context 代理同步与测试调用：主动停止常驻进程并按中断收口当前回合。 */
 	stopPersistentProcess(): void {
 		this.closingProcess = true;
+		if (this.isStartingAcpTurn() && !this.getActiveAcpRun()) {
+			this.requestStartAbort();
+		}
 		if (this.getActiveAcpRun()) {
 			this.finishActiveTurnExternally({ error: new Error("Antigravity ACP 进程已停止，本轮按中断处理") });
 		}
@@ -335,7 +354,7 @@ export class AgyAcpDriver extends AcpAgentDriver {
 	override setCwd(cwd: string): void {
 		if (this.cwd !== cwd) {
 			super.setCwd(cwd);
-			if (this.activeTurns.size === 0) this.stopPersistentProcess();
+			if (!this.hasActiveTurn() && !this.isStartingAcpTurn()) this.stopPersistentProcess();
 		}
 	}
 
@@ -515,6 +534,9 @@ export class AgyAcpDriver extends AcpAgentDriver {
 		attachments: PromptAttachment[] | undefined,
 		sink: AgentEventSink,
 	): Promise<void> {
+		if (this.compactingPromise) {
+			await this.compactingPromise.catch(() => {});
+		}
 		try {
 			await super.sendPrompt(prompt, attachments, sink);
 		} catch (error) {
@@ -552,6 +574,10 @@ export class AgyAcpDriver extends AcpAgentDriver {
 		_connection: AcpConnection,
 		initResult: AcpInitializeResult,
 	): Promise<void> {
+		this.activeProxyKey = this.pendingLaunchMeta.proxyKey;
+		this.activeSkipPermissions = this.pendingLaunchMeta.skipPermissions;
+		this.activeGeminiRouteKey = this.pendingLaunchMeta.geminiRouteKey;
+		this.closingProcess = false;
 		const version = (initResult as any)?.agentInfo?.version;
 		this.agentVersion = typeof version === "string" && version.trim() ? version.trim() : null;
 	}
@@ -565,8 +591,6 @@ export class AgyAcpDriver extends AcpAgentDriver {
 		_initResult: AcpInitializeResult,
 		_sessionResult: Record<string, any>,
 	): Promise<void> {
-		const sink = this.getActiveAcpRun()?.sink ?? null;
-		this.ensureAgyTurn(sessionId, sink);
 		const entry = this.ensureLoadedEntry(sessionId);
 		const bareModel = stripAgyEnginePrefix(this.currentModel);
 		if ((!bareModel || bareModel === "default") && entry.modelId) {
@@ -615,6 +639,8 @@ export class AgyAcpDriver extends AcpAgentDriver {
 			}
 		}
 		await this.applyEnginePermissionMode(connection, sessionId, true);
+		const sink = this.getActiveAcpRun()?.sink ?? null;
+		if (sink) this.ensureAgyTurn(sessionId, sink);
 		this.setLoadedSession(sessionId);
 		this.sessionReadyForTurn = true;
 	}
@@ -654,7 +680,7 @@ export class AgyAcpDriver extends AcpAgentDriver {
 	}
 	private ensureAgyTurn(sessionId: string, sink: AgentEventSink | null): AgyTurnState {
 		let turn = this.activeTurns.get(sessionId);
-		if (turn) {
+		if (turn && (!sink || !turn.sink || turn.sink === sink)) {
 			if (sink && !turn.sink) turn.sink = sink;
 			return turn;
 		}
@@ -846,8 +872,23 @@ export class AgyAcpDriver extends AcpAgentDriver {
 			hasActiveTurn: () => this.hasActiveTurn(),
 			getMcpServers: () => this.getMcpServers(),
 			buildSystemPromptMeta: (override) => this.buildSystemPromptMeta(override),
-			ensurePersistentConnection: () => this.ensurePersistentConnection(),
+			ensurePersistentConnection: (opts) => this.ensurePersistentConnection(opts),
 			stopPersistentProcess: () => this.stopPersistentProcess(),
+			beginPrepare: () => {
+				this.pendingPromptPrepares++;
+				this.clearIdleTimer();
+			},
+			endPrepare: () => {
+				this.pendingPromptPrepares = Math.max(0, this.pendingPromptPrepares - 1);
+				if (!this.hasActiveTurn()) this.restoreIdleTimer();
+			},
+			withCompactRequestHandler: (connection, sid, sink, fn) =>
+				this.withIdleRequestHandler(async (req) => {
+					const custom = await this.onCustomRequest(req, { connection, sessionId: sid, sink });
+					if (custom.handled) return custom.result;
+					throw new AcpRpcError(`Unsupported ${this.acpLabel} compact request: ${req.method}`, -32601);
+				}, fn),
+			cancelPendingElicitations: () => this.cancelPendingElicitations(),
 			prepareIdleSession: (conn, sink) => this.prepareIdleSession(conn, sink),
 			ensureLoadedEntry: (sid) => this.ensureLoadedEntry(sid),
 			configureIdleSession: async (conn, sid) => {

@@ -9,11 +9,156 @@ import type {
 	AcpInitializeOptions,
 	AcpInitializeResult,
 	AcpMcpServer,
+	AcpServerRequest,
 } from "./types.js";
 import type { AcpSessionSlot, ActiveAcpRun, PersistentAcpState } from "./acp-session-slot.js";
 import { spawnChildPiped } from "../../spawn-child.js";
 
 const connLog = createLogger("acp-turn-connection");
+
+export const DEFAULT_CONFIG_OPTION_TIMEOUT_MS = 20_000;
+type AcpRpcResult = Record<string, any> | undefined;
+
+export function withConfigErrorContext(error: unknown, context: string): unknown {
+	if (!(error instanceof Error) || error.message.includes(`(${context})`)) return error;
+	return new Error(`${error.message} (${context})`, { cause: error });
+}
+
+export class AcpConfigOptionQueue {
+	private tail: Promise<void> = Promise.resolve();
+	enqueue<T>(op: () => Promise<T>): Promise<T> {
+		const run = this.tail.then(() => op());
+		this.tail = run.then(
+			() => undefined,
+			() => undefined,
+		);
+		return run;
+	}
+}
+
+async function configRpc(
+	conn: AcpConnection,
+	method: string,
+	params: Record<string, unknown>,
+	timeoutMs: number,
+	context: string,
+): Promise<AcpRpcResult> {
+	try {
+		return await conn.request<Record<string, any>>(method, params, timeoutMs);
+	} catch (error) {
+		if (error instanceof AcpRpcError && (error.code === -32601 || error.code === -32602)) return undefined;
+		throw withConfigErrorContext(error, context);
+	}
+}
+
+export function trySetAcpSessionModel(
+	conn: AcpConnection,
+	sessionId: string,
+	modelId: string,
+	timeoutMs = DEFAULT_CONFIG_OPTION_TIMEOUT_MS,
+): Promise<AcpRpcResult> {
+	if (!sessionId || !modelId || modelId === "default") return Promise.resolve(undefined);
+	return configRpc(
+		conn,
+		"session/set_model",
+		{ sessionId, modelId },
+		timeoutMs,
+		`modelId=${modelId}, timeoutMs=${timeoutMs}`,
+	);
+}
+
+export async function trySetAcpSessionMode(
+	conn: AcpConnection,
+	sessionId: string,
+	modeId: string,
+	timeoutMs = DEFAULT_CONFIG_OPTION_TIMEOUT_MS,
+): Promise<void> {
+	if (!sessionId || !modeId) return;
+	await configRpc(
+		conn,
+		"session/set_mode",
+		{ sessionId, modeId },
+		timeoutMs,
+		`modeId=${modeId}, timeoutMs=${timeoutMs}`,
+	);
+}
+
+export function trySetAcpConfigOption(
+	conn: AcpConnection,
+	sessionId: string,
+	configId: string,
+	value: unknown,
+	timeoutMs = DEFAULT_CONFIG_OPTION_TIMEOUT_MS,
+): Promise<AcpRpcResult> {
+	if (!sessionId || !configId || value === undefined) return Promise.resolve(undefined);
+	return configRpc(
+		conn,
+		"session/set_config_option",
+		{ sessionId, configId, value },
+		timeoutMs,
+		`configId=${configId}, timeoutMs=${timeoutMs}`,
+	);
+}
+
+export interface CreateTurnConnectionOptions {
+	readonly existingState?: PersistentAcpState;
+	readonly keepAlive: boolean;
+	readonly cwd: string;
+	readonly acpLabel: string;
+	readonly launch: AcpLaunchSpec;
+	readonly launchKey: string;
+	readonly mcpKey: string;
+	readonly slot: AcpSessionSlot;
+	readonly onUpdate: (notification: { method: string; params: Record<string, any> }) => void;
+	readonly onRequest: (request: AcpServerRequest) => Promise<unknown>;
+}
+
+/** 复用常驻连接或按需拉起新 ACP 子进程连接（单源封装 spawn 与 persistentState 挂载）。 */
+export function createTurnAcpConnection(opts: CreateTurnConnectionOptions): {
+	connection: AcpConnection;
+	persistentState?: PersistentAcpState;
+} {
+	if (opts.existingState) {
+		opts.existingState.onUpdate = opts.onUpdate;
+		opts.existingState.onRequest = opts.onRequest;
+		return { connection: opts.existingState.connection, persistentState: opts.existingState };
+	}
+	const { launch } = opts;
+	const spawned = spawnChildPiped({
+		cmd: launch.file,
+		args: launch.args,
+		cwd: opts.cwd,
+		...(launch.env ? (launch.inheritEnv ? { inheritEnv: launch.env as NodeJS.ProcessEnv } : { env: launch.env }) : {}),
+	});
+	if (opts.keepAlive) {
+		const state: PersistentAcpState = {
+			connection: undefined as unknown as AcpConnection,
+			initResult: undefined as unknown as AcpInitializeResult,
+			cwd: opts.cwd,
+			launchKey: opts.launchKey,
+			mcpKey: opts.mcpKey,
+			loadedSessionId: "",
+			hasBoundSession: false,
+			idleTimer: null,
+			onUpdate: opts.onUpdate,
+			onRequest: opts.onRequest,
+		};
+		const conn = new AcpConnection(
+			spawned.child,
+			spawned,
+			opts.acpLabel,
+			(msg) => state.onUpdate(msg),
+			(req) => state.onRequest(req),
+		);
+		state.connection = conn;
+		opts.slot.attachPersistent(state);
+		return { connection: conn, persistentState: state };
+	}
+	return {
+		connection: new AcpConnection(spawned.child, spawned, opts.acpLabel, opts.onUpdate, opts.onRequest),
+		persistentState: undefined,
+	};
+}
 
 export interface OpenAcpPersistentConnectionOptions {
 	readonly cwd: string;
@@ -77,27 +222,44 @@ export interface EnsureAcpPersistentConnectionOptions extends OpenAcpPersistentC
 	readonly host: object;
 	readonly keepAliveIdleMs: number;
 	readonly hasActiveTurn: () => boolean;
+	/** 允许在存在并发多会话活跃回合（如独立子会话）时复用已有存活连接。 */
+	readonly allowBusyReuse?: boolean;
+	/** 当连接配置变化需要新建进程时，延迟解析最新启动参数，确保在旧连接 stop 之后再计算。 */
+	readonly resolveLaunch?: () => Promise<{ launch: AcpLaunchSpec; launchKey: string; mcpKey: string }>;
 }
 
-/** 复用或拉起空闲常驻连接并挂载 slot / 注册保活定时器（供通用基类统一调用）。 */
+/** 复用或拉起空闲常驻连接并挂载 slot / 注册保活定时器（并发建连严格串行去重，防止泄漏与串线）。 */
 export async function ensureAcpPersistentConnection(
 	opts: EnsureAcpPersistentConnectionOptions,
 ): Promise<AcpConnection> {
-	const existing = opts.slot.persistent;
-	if (
-		existing &&
-		existing.connection.isAlive() &&
-		existing.cwd === opts.cwd &&
-		existing.launchKey === opts.launchKey &&
-		existing.mcpKey === opts.mcpKey
-	) {
-		return existing.connection;
-	}
-	if (existing) await opts.slot.stopPersistent(opts.host);
-	const opened = await openAcpPersistentConnection(opts);
-	opts.slot.attachPersistent(opened.state);
-	opts.slot.scheduleIdleTimer(opts.keepAliveIdleMs, opts.host, opts.hasActiveTurn);
-	return opened.connection;
+	return opts.slot.runEnsureSerialized(async () => {
+		const spec = opts.resolveLaunch
+			? await opts.resolveLaunch()
+			: { launch: opts.launch, launchKey: opts.launchKey, mcpKey: opts.mcpKey };
+		const existing = opts.slot.persistent;
+		const busyOk = opts.allowBusyReuse ? opts.hasActiveTurn() : existing?.connection.pendingRequestCount === 0;
+		if (
+			existing &&
+			existing.connection.isAlive() &&
+			existing.cwd === opts.cwd &&
+			existing.launchKey === spec.launchKey &&
+			existing.mcpKey === spec.mcpKey &&
+			busyOk
+		) {
+			return existing.connection;
+		}
+		if (existing) await opts.slot.stopPersistent(opts.host);
+		const freshSpec = opts.resolveLaunch ? await opts.resolveLaunch() : spec;
+		const opened = await openAcpPersistentConnection({
+			...opts,
+			launch: freshSpec.launch,
+			launchKey: freshSpec.launchKey,
+			mcpKey: freshSpec.mcpKey,
+		});
+		opts.slot.attachPersistent(opened.state);
+		opts.slot.scheduleIdleTimer(opts.keepAliveIdleMs, opts.host, opts.hasActiveTurn);
+		return opened.connection;
+	});
 }
 
 /** 按协商能力与偏好打开/恢复一次 ACP 回合会话（支持认证重试与历史会话恢复失败单次重试）。 */
@@ -158,20 +320,54 @@ export async function openAcpTurnSession(
 	}
 }
 
-/** 统一收口一次 ACP 活跃回合：取消时先释放审批并通知引擎取消，再停止连接并等待 run.done。 */
-export async function stopAcpRun(run: ActiveAcpRun, cancelMode: AcpCancelMode): Promise<void> {
-	if (run.stopped) return run.stopped;
+export interface StopAcpRunOptions {
+	gracefulAbortTimeoutMs?: number;
+	keepConnectionOnGraceful?: boolean;
+	onBeforeAbort?: () => void;
+}
+
+/** 统一收口一次 ACP 活跃回合：支持优雅 cancel 宽限保留常驻连接，超时或强杀路径再停止进程并等待 run.done。 */
+export async function stopAcpRun(
+	run: ActiveAcpRun,
+	cancelMode: AcpCancelMode,
+	opts?: StopAcpRunOptions,
+): Promise<{ keptAlive: boolean }> {
+	if (run.stopped) {
+		await run.stopped;
+		return { keptAlive: Boolean(run.connection?.isAlive()) };
+	}
+	let keptAlive = false;
 	run.stopped = (async () => {
 		if (run.cancelled) {
+			opts?.onBeforeAbort?.();
 			for (const entry of Array.from(run.pendingApprovals.values())) entry.resolve("cancel");
 			run.pendingApprovals.clear();
-			await run.connection?.settleRequests();
-			if (run.sessionId) await run.connection?.cancel(run.sessionId, cancelMode);
+			const graceMs = opts?.gracefulAbortTimeoutMs ?? 0;
+			if (graceMs > 0 && opts?.keepConnectionOnGraceful && run.connection?.isAlive() && run.sessionId) {
+				await run.connection.cancel(run.sessionId, cancelMode);
+				let graceTimer: ReturnType<typeof setTimeout> | undefined;
+				const completedInGrace = await Promise.race([
+					run.done.then(() => true),
+					new Promise<boolean>((resolve) => {
+						graceTimer = setTimeout(() => resolve(false), graceMs);
+						graceTimer.unref?.();
+					}),
+				]);
+				if (graceTimer) clearTimeout(graceTimer);
+				if (completedInGrace && run.connection.isAlive()) {
+					keptAlive = true;
+					return;
+				}
+			} else {
+				await run.connection?.settleRequests();
+				if (run.sessionId) await run.connection?.cancel(run.sessionId, cancelMode);
+			}
 		}
 		if (run.connection) await run.connection.stop();
 		await run.done;
 	})();
-	return run.stopped;
+	await run.stopped;
+	return { keptAlive };
 }
 
 export interface AcpForkSessionOptions {
