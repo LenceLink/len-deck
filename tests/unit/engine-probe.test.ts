@@ -23,9 +23,11 @@ describe("引擎探测与更新检测模块 (server/engine-probe.ts)", () => {
 		expect(ENGINE_PACKAGES.dsh.packageName).toBe("@deepseek-ai/dsh");
 		expect(ENGINE_PACKAGES.dsh.installCommand).toBe("npm i -g @deepseek-ai/dsh @deepseek-harness-tui/dsh-tui");
 		expect(ENGINE_PACKAGES.claude.packageName).toBe("@anthropic-ai/claude-code");
-		expect(ENGINE_PACKAGES.claude.installCommand).toBe("npm i -g @anthropic-ai/claude-code");
+		expect(ENGINE_PACKAGES.claude.installCommand).toBe(
+			"npm i -g @anthropic-ai/claude-code @agentclientprotocol/claude-agent-acp",
+		);
 		expect(ENGINE_PACKAGES.codex.packageName).toBe("@openai/codex");
-		expect(ENGINE_PACKAGES.codex.installCommand).toBe("npm i -g @openai/codex");
+		expect(ENGINE_PACKAGES.codex.installCommand).toBe("npm i -g @openai/codex @agentclientprotocol/codex-acp");
 		expect(ENGINE_PACKAGES["qoder-acp"].packageName).toBe("@qoder-ai/qodercli");
 		expect(ENGINE_PACKAGES["qoder-acp"].installCommand).toBe("npm i -g @qoder-ai/qodercli");
 		expect(ENGINE_PACKAGES["codebuddy-acp"].packageName).toBe("@tencent-ai/codebuddy-code");

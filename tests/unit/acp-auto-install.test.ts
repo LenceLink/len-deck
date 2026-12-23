@@ -33,7 +33,20 @@ beforeEach(() => {
 });
 
 describe("ACP adapter auto-install and engine catalog coupling", () => {
-	it("auto-installs a missing ACP adapter once under concurrent calls and retries resolution", async () => {
+	it("does not auto-install by default when the adapter is missing", async () => {
+		findMock.mockReturnValue(undefined);
+		await expect(
+			ensureAcpAdapterLaunch({
+				label: "Claude ACP",
+				candidates: ["claude-agent-acp"],
+				installPackage: "@agentclientprotocol/claude-agent-acp",
+				installHint: "npm i -g @agentclientprotocol/claude-agent-acp",
+			}),
+		).rejects.toThrow("Claude ACP adapter executable not found");
+		expect(runProcessMock).not.toHaveBeenCalled();
+	});
+
+	it("auto-installs a missing ACP adapter once under concurrent calls only when explicitly enabled", async () => {
 		let installed = false;
 		findMock.mockImplementation(() => (installed ? "/usr/local/bin/claude-agent-acp" : undefined));
 		runProcessMock.mockImplementation(async () => {
@@ -47,6 +60,7 @@ describe("ACP adapter auto-install and engine catalog coupling", () => {
 			candidates: ["claude-agent-acp"],
 			installPackage: "@agentclientprotocol/claude-agent-acp",
 			installHint: "npm i -g @agentclientprotocol/claude-agent-acp",
+			autoInstall: true,
 		};
 		const [first, second] = await Promise.all([ensureAcpAdapterLaunch(opts), ensureAcpAdapterLaunch(opts)]);
 		expect(first).toEqual({ file: "/usr/local/bin/claude-agent-acp", args: [] });

@@ -20,7 +20,7 @@ export interface AcpAdapterResolveOptions extends Omit<NativeCliDiscoveryOptions
 	installHint?: string;
 	/** npm package installed via `npm i -g` when `ensureAcpAdapterLaunch` auto-installs a missing adapter. */
 	installPackage?: string;
-	/** Enable automatic `npm i -g <installPackage>` on first launch when the adapter is missing (default: true). */
+	/** Enable automatic `npm i -g <installPackage>` on first launch when the adapter is missing (default: false). */
 	autoInstall?: boolean;
 	/** Timeout in ms for automatic installation (default: 180_000). */
 	installTimeoutMs?: number;
@@ -129,14 +129,14 @@ async function installAcpAdapterPackage(pkgName: string, label: string, timeoutM
 }
 
 /**
- * Resolves an ACP adapter launch spec, automatically installing `options.installPackage`
- * via `npm i -g` when the adapter is missing and `autoInstall !== false`.
+ * Resolves an ACP adapter launch spec. Does NOT auto-install missing adapters by default;
+ * `npm i -g <installPackage>` only runs when the caller explicitly opts in via `autoInstall: true`.
  */
 export async function ensureAcpAdapterLaunch(options: AcpAdapterResolveOptions): Promise<CliLaunch> {
 	try {
 		return resolveAcpAdapterLaunch(options);
 	} catch (initialError) {
-		if (options.executablePath || options.autoInstall === false || !options.installPackage) {
+		if (options.executablePath || options.autoInstall !== true || !options.installPackage) {
 			throw initialError;
 		}
 		await installAcpAdapterPackage(options.installPackage, options.label, options.installTimeoutMs ?? 180_000);

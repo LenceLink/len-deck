@@ -26,7 +26,7 @@ const CLAUDE_ACP_INSTALL_HINT = `npm i -g ${CLAUDE_ACP_INSTALL_PACKAGE}`;
 export interface ClaudeAcpDriverOptions extends ClaudeCodeDriverOptions {
 	/** Explicit path to the Claude ACP adapter binary (`claude-agent-acp` / `claude-code-acp`). */
 	acpExecutablePath?: string;
-	/** Automatically install `@agentclientprotocol/claude-agent-acp` via `npm i -g` when missing (default: true). */
+	/** Automatically install `@agentclientprotocol/claude-agent-acp` via `npm i -g` when missing (default: false). */
 	autoInstall?: boolean;
 }
 

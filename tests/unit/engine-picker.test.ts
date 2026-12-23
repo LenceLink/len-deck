@@ -54,10 +54,10 @@ describe("引擎列表元数据与安装检测 (SUPPORTED_ENGINES & EnginePicker
 
 		expect(claude).toBeDefined();
 		expect(claude?.packageName).toBe("@anthropic-ai/claude-code");
-		expect(claude?.installCommand).toBe("npm i -g @anthropic-ai/claude-code");
+		expect(claude?.installCommand).toBe("npm i -g @anthropic-ai/claude-code @agentclientprotocol/claude-agent-acp");
 		const codex = SUPPORTED_ENGINES.find((e) => e.id === "codex");
 		expect(codex?.packageName).toBe("@openai/codex");
-		expect(codex?.installCommand).toBe("npm i -g @openai/codex");
+		expect(codex?.installCommand).toBe("npm i -g @openai/codex @agentclientprotocol/codex-acp");
 	});
 
 	it("包名与安装命令单一来源于引擎目录，界面不再手抄一份", () => {
@@ -79,9 +79,10 @@ describe("引擎列表元数据与安装检测 (SUPPORTED_ENGINES & EnginePicker
 		expect(isEngineLifecycleCommand("")).toBe(false);
 	});
 
-	it("未安装的引擎显示「未安装」标签与「安装」按钮，且点击无法切换引擎只能触发安装终端", () => {
+	it("未安装的引擎显示「未安装」标签与「安装」按钮，点击条目不会自动安装，只有点「安装」按钮才触发安装终端", () => {
 		setAppGlobals({
 			engine: "pi",
+			hiddenEngines: [],
 			engines: [
 				{ id: "pi", installed: true, packageName: "@earendil-works/pi-coding-agent" },
 				{ id: "dsh", installed: false, packageName: "@deepseek-ai/dsh" },
@@ -135,7 +136,8 @@ describe("引擎列表元数据与安装检测 (SUPPORTED_ENGINES & EnginePicker
 			newDshItem.click();
 		});
 		expect(sentMessages.filter((m) => m.type === "switch_engine")).toHaveLength(0);
-		expect(runCommandEvents).toHaveLength(2);
+		// 点击未安装条目只关闭面板，不再自动触发安装命令
+		expect(runCommandEvents).toHaveLength(1);
 	});
 
 	it("已安装的引擎显示特色定位标签、不显示安装按钮，点击正常触发 switch_engine 切换", () => {

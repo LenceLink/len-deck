@@ -288,21 +288,9 @@ export function EnginePicker({ direction, align, className, label, caret = false
 								};
 
 								const handleSelect = () => {
-									if (!isInstalled) {
-										setOpen(false);
-										if (item.installCommand) {
-											window.dispatchEvent(
-												new CustomEvent("pi-web-ui:plugin-run-command", {
-													detail: {
-														title: t("installEngineTabTitle", { name: item.badge }),
-														command: item.installCommand,
-													},
-												}),
-											);
-										}
-										return;
-									}
 									setOpen(false);
+									// 未安装引擎点击条目不自动安装，只有点「安装」按钮（handleInstall）才执行安装命令
+									if (!isInstalled) return;
 									if (!isSelected) {
 										appSend({ type: "switch_engine", engine: item.id as EngineId });
 									}

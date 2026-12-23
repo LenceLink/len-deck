@@ -59,7 +59,7 @@ export const CODEX_PERMISSION_MODE_OPTIONS = [...CODEX_PERMISSION_MODES];
 export interface CodexAcpDriverOptions extends CodexDriverOptions {
 	/** Explicit path to the Codex ACP adapter binary (`codex-acp`). */
 	acpExecutablePath?: string;
-	/** Automatically install `@agentclientprotocol/codex-acp` via `npm i -g` when missing (default: true). */
+	/** Automatically install `@agentclientprotocol/codex-acp` via `npm i -g` when missing (default: false). */
 	autoInstall?: boolean;
 }
 
