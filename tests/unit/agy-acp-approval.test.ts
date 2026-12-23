@@ -244,43 +244,93 @@ describe("全引擎权限模式选择器与审批语义统一", () => {
 		});
 	});
 
-	it("CodeBuddy autoPick 仅选 allow_once（不选 allow_always），bypassPermissions 无审批通道回 cancelled", () => {
-		const driver = new CodebuddyAcpDriver("/tmp/cb-approval-test");
-		const { proc, written } = createMockProc();
-		const handle = (
-			driver as unknown as { handleAcpMessage: (p: ChildProcess, m: unknown) => void }
-		).handleAcpMessage.bind(driver);
+	it("CodeBuddy autoPick 仅选 allow_once（不选 allow_always），bypassPermissions 无审批通道回 cancelled", async () => {
+		const { mkdtempSync, readFileSync, rmSync, writeFileSync } = await import("node:fs");
+		const { tmpdir } = await import("node:os");
+		const { join } = await import("node:path");
+		const tempDir = mkdtempSync(join(tmpdir(), "cb-approval-"));
+		const scriptPath = join(tempDir, "fake-acp.mjs");
+		const logPath = join(tempDir, "responses.jsonl");
+		// 用真实 node 假 ACP 子进程黑盒验证权限响应，不依赖任何内部私有字段。
+		writeFileSync(
+			scriptPath,
+			[
+				'import { appendFileSync } from "node:fs";',
+				"const logPath = process.argv[2];",
+				'let promptId = null; let buf = "";',
+				'const send = (msg) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...msg }) + "\\n");',
+				"function handle(msg) {",
+				'  if (msg.method === "initialize") return send({ id: msg.id, result: { protocolVersion: 1 } });',
+				'  if (msg.method === "session/new") return send({ id: msg.id, result: { sessionId: "sid-cb" } });',
+				'  if (["session/set_mode", "session/set_config_option", "session/set_model"].includes(msg.method)) return send({ id: msg.id, result: {} });',
+				'  if (msg.method === "session/prompt") {',
+				"    promptId = msg.id;",
+				'    const text = (msg.params?.prompt ?? []).map((b) => b?.text ?? "").join("");',
+				'    if (text.includes("bypass")) {',
+				'      send({ id: 202, method: "session/request_permission", params: { sessionId: "sid-cb", options: [{ optionId: "cb-once", kind: "allow_once" }] } });',
+				"    } else {",
+				'      send({ id: 201, method: "session/request_permission", params: { sessionId: "sid-cb", options: [{ optionId: "cb-always", kind: "allow_always" }, { optionId: "cb-once", kind: "allow_once" }] } });',
+				"    }",
+				"    return;",
+				"  }",
+				"  if (msg.id !== undefined && msg.method === undefined) {",
+				'    appendFileSync(logPath, JSON.stringify(msg) + "\\n");',
+				'    if (msg.id === 201 || msg.id === 202) send({ id: promptId, result: { stopReason: "end_turn" } });',
+				"  }",
+				"}",
+				'process.stdin.on("data", (chunk) => {',
+				"  buf += chunk.toString();",
+				"  let idx;",
+				'  while ((idx = buf.indexOf("\\n")) >= 0) {',
+				"    const line = buf.slice(0, idx).trim();",
+				"    buf = buf.slice(idx + 1);",
+				"    if (!line) continue;",
+				"    try { handle(JSON.parse(line)); } catch {}",
+				"  }",
+				"});",
+				'process.stdin.on("end", () => process.exit(0));',
+			].join("\n"),
+		);
+		const driver = new CodebuddyAcpDriver(tempDir);
+		(driver as unknown as { resolveLaunch: (cwd: string) => { file: string; args: string[] } }).resolveLaunch = () => ({
+			file: process.execPath,
+			args: [scriptPath, logPath],
+		});
+		try {
+			driver.setPermissionMode("autoPick");
+			const autoSink = createTurnSink(false);
+			await driver.sendPrompt("autoPick case", undefined, autoSink.sink);
+			expect(autoSink.onApprovalRequest).not.toHaveBeenCalled();
+			const first = readFileSync(logPath, "utf8")
+				.trim()
+				.split("\n")
+				.map((line) => JSON.parse(line));
+			expect(first).toEqual([
+				{
+					jsonrpc: "2.0",
+					id: 201,
+					result: { outcome: { outcome: "selected", optionId: "cb-once" } },
+				},
+			]);
 
-		driver.setPermissionMode("autoPick");
-		handle(proc, {
-			id: 201,
-			method: "session/request_permission",
-			params: {
-				options: [
-					{ optionId: "cb-always", kind: "allow_always" },
-					{ optionId: "cb-once", kind: "allow_once" },
-				],
-			},
-		});
-		expect(JSON.parse(written[0])).toEqual({
-			jsonrpc: "2.0",
-			id: 201,
-			result: { outcome: { outcome: "selected", optionId: "cb-once" } },
-		});
-
-		driver.setPermissionMode("bypassPermissions");
-		handle(proc, {
-			id: 202,
-			method: "session/request_permission",
-			params: {
-				options: [{ optionId: "cb-once", kind: "allow_once" }],
-			},
-		});
-		expect(JSON.parse(written[1])).toEqual({
-			jsonrpc: "2.0",
-			id: 202,
-			result: { outcome: { outcome: "cancelled" } },
-		});
+			driver.setPermissionMode("bypassPermissions");
+			const bypassSink = createTurnSink(false);
+			await driver.sendPrompt("bypass case", undefined, bypassSink.sink);
+			expect(bypassSink.onApprovalRequest).not.toHaveBeenCalled();
+			const all = readFileSync(logPath, "utf8")
+				.trim()
+				.split("\n")
+				.map((line) => JSON.parse(line));
+			expect(all[1]).toEqual({
+				jsonrpc: "2.0",
+				id: 202,
+				result: { outcome: { outcome: "cancelled" } },
+			});
+		} finally {
+			driver.setPermissionMode("autoPick");
+			await driver.dispose();
+			rmSync(tempDir, { recursive: true, force: true });
+		}
 	});
 
 	it("Claude Code 支持 autoPick 自动单次放行，且 bypassPermissions 下收到 can_use_tool 仍弹出审批", () => {

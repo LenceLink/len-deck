@@ -564,7 +564,6 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 			await this.afterRunCleanup().catch(() => undefined);
 		}
 	}
-	/** Optional cleanup hook invoked after each `sendPrompt` run settles. */
 	protected async afterRunCleanup(): Promise<void> {}
 	private stopRun(run: ActiveAcpRun): Promise<void> {
 		if (run.stopped) return run.stopped;
@@ -587,10 +586,7 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 		this.slot.detachIfConnection(this.active.connection);
 		await this.stopRun(this.active);
 	}
-	/** 供子类在修改底层磁盘会话状态后重置常驻子进程，确保下次请求重新 load 会话。 */
-	protected async resetPersistent(): Promise<void> {
-		await this.slot.stopPersistent(this);
-	}
+	protected resetPersistent = (): Promise<void> => this.slot.stopPersistent(this);
 	async dispose(): Promise<void> {
 		driverLog.debug("acp_dispose", { driver: this.name });
 		this.markDisposing();

@@ -829,3 +829,71 @@ describe("architecture boundaries", () => {
 		expect(violations).toEqual([]);
 	});
 });
+
+describe("Stage F1：ACP 内核分层与 CodeBuddy 收编守卫", () => {
+	it("ACP 通用内核文件行数达标且零具体引擎名硬编码", () => {
+		const files = [
+			"server/universal/acp/acp-driver.ts",
+			"server/universal/acp/acp-session-slot.ts",
+			"server/universal/acp/acp-flavor.ts",
+			"server/universal/acp/acp-fs-rpc.ts",
+		];
+		const violations: string[] = [];
+		for (const rel of files) {
+			const abs = join(root, rel);
+			if (!existsSync(abs)) {
+				violations.push(`${rel} 必须存在`);
+				continue;
+			}
+			const src = readFileSync(abs, "utf8");
+			const lines = src.split("\n").length;
+			if (lines > MAX_NEW_MODULE_LINES) {
+				violations.push(`${rel}: ${lines} 行超过上限 ${MAX_NEW_MODULE_LINES}`);
+			}
+			const cleaned = src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
+			const engineMatch = cleaned.match(/codebuddy|agy|claude|codex|qoder/i);
+			if (engineMatch) {
+				violations.push(`${rel} 禁止具体引擎名硬编码：${engineMatch[0]}`);
+			}
+		}
+		expect(violations).toEqual([]);
+	});
+
+	it("CodeBuddy ACP 驱动已收编继承 AcpAgentDriver 且行数与通信方式合规", () => {
+		const rel = "server/universal/drivers/codebuddy-acp.ts";
+		const abs = join(root, rel);
+		expect(existsSync(abs), `${rel} 必须存在`).toBe(true);
+		const src = readFileSync(abs, "utf8");
+		const lines = src.split("\n").length;
+		const violations: string[] = [];
+		if (!/extends\s+AcpAgentDriver\b/.test(src)) violations.push(`${rel} 必须继承 AcpAgentDriver`);
+		if (lines > 800) violations.push(`${rel}: ${lines} 行超过上限 800`);
+		if (/\bAcpStdioRpc\b/.test(src)) violations.push(`${rel} 禁止使用 AcpStdioRpc`);
+		if (/node:readline|from\s+["']readline["']/.test(src)) violations.push(`${rel} 禁止直接使用 readline`);
+		expect(violations).toEqual([]);
+	});
+
+	it("CodeBuddy 历史解析模块行数不超过 600 行", () => {
+		const rel = "server/universal/drivers/codebuddy-history.ts";
+		const abs = join(root, rel);
+		expect(existsSync(abs), `${rel} 必须存在`).toBe(true);
+		const lines = readFileSync(abs, "utf8").split("\n").length;
+		expect(lines, `${rel} 超过 600 行`).toBeLessThanOrEqual(600);
+	});
+
+	it("ACP 驱动统一合约测试覆盖全部四个已收编驱动", () => {
+		const rel = "tests/unit/acp-driver-contract.test.ts";
+		const abs = join(root, rel);
+		expect(existsSync(abs), `${rel} 必须存在`).toBe(true);
+		const src = readFileSync(abs, "utf8");
+		const required = [
+			"CodebuddyAcpDriver",
+			"ClaudeAcpDriver",
+			"CodexAcpDriver",
+			"QoderAcpDriver",
+			"defineDriverContract",
+		];
+		const missing = required.filter((name) => !src.includes(name));
+		expect(missing).toEqual([]);
+	});
+});

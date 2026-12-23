@@ -67,6 +67,8 @@ export interface AcpAdapterFlavor {
 	handleToolUpdate?: (update: Record<string, any>, ctx: AcpUpdateContext) => boolean;
 	/** 收到 `usage_update` 时的额外回调（基类已更新 contextWindow）。 */
 	onUsageUpdate?: (update: Record<string, any>, ctx: AcpUpdateContext) => void;
+	/** 收到 `agent_message_chunk` 文本增量时的只读观察回调（用于增量对账，不拦截默认 sink 投递）。 */
+	onTextDelta?: (text: string, ctx: AcpUpdateContext) => void;
 }
 export const DEFAULT_ACP_FLAVOR: Readonly<AcpAdapterFlavor> = Object.freeze({});
 /** 从 `initialize` 结果推导通用能力（兼容 camelCase / snake_case），并应用方言增量修正。 */

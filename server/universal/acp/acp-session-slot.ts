@@ -293,6 +293,8 @@ export class AcpTurnRuntime {
 		const { run, sink, flavor } = this;
 		this.host.onTurnActivity(run.sessionId);
 		const reqCtx: AcpRequestContext = { connection: run.connection, sessionId: run.sessionId, sink };
+		const custom = await this.host.onCustomRequest(request, reqCtx);
+		if (custom.handled) return custom.result;
 		if (request.method === "elicitation/create") {
 			if (isMismatchedAcpSession(request.params?.sessionId, run.sessionId)) return { action: "cancel" };
 			const controller = run.connection.createQuestionController();
@@ -338,8 +340,6 @@ export class AcpTurnRuntime {
 			const mode = this.host.currentPermissionMode;
 			return handleAcpPermissionRequest(params, reqCtx, flavor, sink, run, mode, () => this.host.nextApprovalId());
 		}
-		const custom = await this.host.onCustomRequest(request, reqCtx);
-		if (custom.handled) return custom.result;
 		if (flavor.enableWorkspaceFsRpc) {
 			const fsResult = await handleAcpFsRequest(request, reqCtx, this.host.cwd);
 			if (fsResult.handled) return fsResult.result;
@@ -359,8 +359,8 @@ export class AcpTurnRuntime {
 			return;
 		}
 		const text = typeof update.content?.text === "string" ? update.content.text : undefined;
-		if (kind === "agent_message_chunk" && text) sink.onTextDelta(text);
-		else if (kind === "agent_thought_chunk" && text) sink.onThinkingDelta(text);
+		if (kind === "agent_message_chunk" && text) return (this.flavor.onTextDelta?.(text, ctx()), sink.onTextDelta(text));
+		if (kind === "agent_thought_chunk" && text) sink.onThinkingDelta(text);
 		else if (kind === "tool_call" || kind === "tool_call_update") {
 			dispatchAcpToolUpdate(update, kind, ctx(), this.flavor, this.host.driverName, this.toolState);
 		} else if (kind === "usage_update") {
