@@ -454,6 +454,89 @@ describe("agy-acp revertToTurn 优先走原生按轮次 session/fork", () => {
 		}
 	});
 
+	it("分叉后发新消息生成增量 transcript.jsonl，仍能合并祖先链回滚到分叉前历史步骤且不混入已裁断旧分支", async () => {
+		const origSid = `test-fork-post-msg-${Date.now()}`;
+		const fork1Sid = `${origSid}-fork-1`;
+		const fork2Sid = `${origSid}-fork-2`;
+		const origDir = join(homedir(), ".gemini", "antigravity-cli", "brain", origSid, ".system_generated", "logs");
+		const fork1Dir = join(homedir(), ".gemini", "antigravity-cli", "brain", fork1Sid, ".system_generated", "logs");
+		mkdirSync(origDir, { recursive: true });
+		mkdirSync(fork1Dir, { recursive: true });
+		try {
+			// 原始会话包含 step 0..5（3 轮对话）
+			writeFileSync(
+				join(origDir, "transcript.jsonl"),
+				[
+					JSON.stringify({ step_index: 0, type: "USER_INPUT", content: "第一轮", created_at: "2026-12-23T05:43:45Z" }),
+					JSON.stringify({ step_index: 1, type: "PLANNER_RESPONSE", content: "答1" }),
+					JSON.stringify({
+						step_index: 2,
+						type: "USER_INPUT",
+						content: "当前是哪个项目",
+						created_at: "2026-12-23T05:44:00Z",
+					}),
+					JSON.stringify({ step_index: 3, type: "PLANNER_RESPONSE", content: "答2" }),
+					JSON.stringify({
+						step_index: 4,
+						type: "USER_INPUT",
+						content: "被裁掉的旧分支消息",
+						created_at: "2026-12-23T05:44:17Z",
+					}),
+					JSON.stringify({ step_index: 5, type: "PLANNER_RESPONSE", content: "旧答3" }),
+				].join("\n") + "\n",
+				"utf8",
+			);
+
+			const { driver, fakeProc, sendRpc } = createDriverStub(undefined, { pid: 22335 });
+			driver.loadedSessions.set(origSid, { cwd: "/tmp/agy-revert-test", modelId: "", effort: "" });
+			sendRpc.mockResolvedValueOnce({ sessionId: fork1Sid }).mockResolvedValueOnce({ sessionId: fork2Sid });
+
+			// 1. 首次回滚裁掉 step 4..5，截断到 step-3 得到 fork1Sid
+			const first = await driver.revertToTurn(origSid, {
+				messageId: "u-cut",
+				userTurnIndex: 2,
+				messageText: "被裁掉的旧分支消息",
+			});
+			expect(first).toEqual({ ok: true, newSessionId: fork1Sid });
+
+			// 2. 模拟用户在 fork1Sid 发了新消息，agy 只把分叉后的新步骤（step 4..5）写入 fork1 的增量 transcript.jsonl
+			writeFileSync(
+				join(fork1Dir, "transcript.jsonl"),
+				[
+					JSON.stringify({ step_index: 4, type: "USER_INPUT", content: "你好", created_at: "2026-12-23T05:46:53Z" }),
+					JSON.stringify({ step_index: 5, type: "PLANNER_RESPONSE", content: "你好！我在。" }),
+				].join("\n") + "\n",
+				"utf8",
+			);
+
+			// 3. 在 fork1Sid 上尝试回滚到更早的第 1 轮“当前是哪个项目”（位于祖先 origSid 的 step 2）
+			const second = await driver.revertToTurn(fork1Sid, {
+				messageId: "u-1798004640304-cc44d6",
+				userTurnIndex: 1,
+				messageText: "当前是哪个项目",
+			});
+			expect(second).toEqual({ ok: true, newSessionId: fork2Sid });
+			expect(sendRpc).toHaveBeenNthCalledWith(2, fakeProc, "session/fork", {
+				sessionId: fork1Sid,
+				cwd: "/tmp/agy-revert-test",
+				mcpServers: [],
+				_meta: { jetbrains: { air: { fork: { messageId: "step-1" } } } },
+			});
+
+			// 4. 祖先中被裁掉的“被裁掉的旧分支消息”绝不会泄漏到 fork2Sid 中被误命中
+			const stale = await driver.revertToTurn(fork2Sid, {
+				messageId: "u-stale",
+				userTurnIndex: 99,
+				messageText: "被裁掉的旧分支消息",
+				inclusive: true,
+			});
+			expect(stale.ok).toBe(false);
+		} finally {
+			rmSync(join(homedir(), ".gemini", "antigravity-cli", "brain", origSid), { recursive: true, force: true });
+			rmSync(join(homedir(), ".gemini", "antigravity-cli", "brain", fork1Sid), { recursive: true, force: true });
+		}
+	});
+
 	it("已知 agy 版本低于 1.6.0 时跳过 session/fork 直接走 ConnectRPC，防止旧版静默全量 fork 造成假回滚", async () => {
 		const fetchMock = vi.fn().mockResolvedValue(new Response("", { status: 200 }));
 		const { driver, sendRpc } = createDriverStub(fetchMock as unknown as typeof fetch, {

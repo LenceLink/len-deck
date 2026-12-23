@@ -41,8 +41,13 @@ export function clearForkSources(): void {
 	forkSourceMap.clear();
 }
 
-/** 定位会话对应的 transcript.jsonl；新分叉会话尚未落盘时沿 forkSourceMap 追溯祖先并施加步骤上限。 */
-export function resolveTranscriptSource(sessionId: string): { transcriptPath: string; maxStepIndex: number } | null {
+/**
+ * 沿 forkSourceMap 收集从最老祖先到当前会话的全部已落盘 transcript.jsonl（每层附带累积 maxStepIndex 上限）。
+ * agy 底层 session/fork 生成的新会话只会把分叉后的新步骤写入自己的 transcript.jsonl，
+ * 因此即使当前会话文件已存在，也必须与祖先链按 step_index 上限合并，才能回滚到分叉点之前的历史消息。
+ */
+export function resolveTranscriptSources(sessionId: string): Array<{ transcriptPath: string; maxStepIndex: number }> {
+	const chainNewestFirst: Array<{ transcriptPath: string; maxStepIndex: number }> = [];
 	let curSid = sessionId;
 	let maxStepIndex = Number.POSITIVE_INFINITY;
 	const visited = new Set<string>();
@@ -50,14 +55,20 @@ export function resolveTranscriptSource(sessionId: string): { transcriptPath: st
 		visited.add(curSid);
 		const transcriptPath = resolveAgyTranscriptPath(curSid);
 		if (transcriptPath && existsSync(transcriptPath)) {
-			return { transcriptPath, maxStepIndex };
+			chainNewestFirst.push({ transcriptPath, maxStepIndex });
 		}
 		const source = forkSourceMap.get(curSid);
 		if (!source) break;
 		maxStepIndex = Math.min(maxStepIndex, source.maxStepIndex);
 		curSid = source.sourceSessionId;
 	}
-	return null;
+	return chainNewestFirst.reverse();
+}
+
+/** 定位最新一层已落盘的 transcript.jsonl（保留既有单源接口兼容）。 */
+export function resolveTranscriptSource(sessionId: string): { transcriptPath: string; maxStepIndex: number } | null {
+	const sources = resolveTranscriptSources(sessionId);
+	return sources.length > 0 ? sources[sources.length - 1]! : null;
 }
 
 export interface AgyRevertOptions {
@@ -68,54 +79,55 @@ export interface AgyRevertOptions {
 	inclusive?: boolean;
 }
 
-/** 从 transcript.jsonl 解析目标 USER_INPUT 的 step_index，并计算需回滚到的目标步骤索引。 */
+/** 从当前会话及其 fork 祖先链的 transcript.jsonl 合并解析目标 USER_INPUT 的 step_index，并计算需回滚到的目标步骤索引。 */
 export function resolveRevertStepIndex(sessionId: string, options: AgyRevertOptions): number | "noop" | null {
-	const resolved = resolveTranscriptSource(sessionId);
-	if (!resolved) return null;
-	const { transcriptPath, maxStepIndex } = resolved;
-	let raw = "";
-	try {
-		raw = readFileSync(transcriptPath, "utf8");
-	} catch (error) {
-		agyAcpLog.warn("agy_acp.revert.transcript_read_failed", {
-			sid: sessionId,
-			file: transcriptPath,
-			error: error instanceof Error ? error.message : String(error),
-		});
-		return null;
-	}
+	const sources = resolveTranscriptSources(sessionId);
+	if (sources.length === 0) return null;
 	const extractUserRequestBody = (content: string): string => {
 		const m = /<USER_REQUEST>\r?\n([\s\S]*?)\r?\n<\/USER_REQUEST>/.exec(content);
 		return (m ? m[1] : content).trim();
 	};
 	const stepMap = new Map<number, { step_index: number; type?: string; createdAtMs?: number; userText?: string }>();
-	for (const line of raw.split("\n")) {
-		const trimmed = line.trim();
-		if (!trimmed) continue;
+	for (const { transcriptPath, maxStepIndex } of sources) {
+		let raw = "";
 		try {
-			const parsed = JSON.parse(trimmed) as {
-				step_index?: unknown;
-				type?: unknown;
-				created_at?: unknown;
-				content?: unknown;
-			};
-			if (typeof parsed.step_index === "number" && Number.isFinite(parsed.step_index)) {
-				if (parsed.step_index > maxStepIndex) continue;
-				// 同一 step_index 再次出现说明之前发生过回滚并重跑，覆盖为最新分支并清理更大序号的旧分叉残留
-				for (const k of stepMap.keys()) {
-					if (k > parsed.step_index) stepMap.delete(k);
+			raw = readFileSync(transcriptPath, "utf8");
+		} catch (error) {
+			agyAcpLog.warn("agy_acp.revert.transcript_read_failed", {
+				sid: sessionId,
+				file: transcriptPath,
+				error: error instanceof Error ? error.message : String(error),
+			});
+			return null;
+		}
+		for (const line of raw.split("\n")) {
+			const trimmed = line.trim();
+			if (!trimmed) continue;
+			try {
+				const parsed = JSON.parse(trimmed) as {
+					step_index?: unknown;
+					type?: unknown;
+					created_at?: unknown;
+					content?: unknown;
+				};
+				if (typeof parsed.step_index === "number" && Number.isFinite(parsed.step_index)) {
+					if (parsed.step_index > maxStepIndex) continue;
+					// 同一 step_index 再次出现说明之前发生过回滚并重跑，覆盖为最新分支并清理更大序号的旧分叉残留
+					for (const k of stepMap.keys()) {
+						if (k > parsed.step_index) stepMap.delete(k);
+					}
+					const createdAtMs = typeof parsed.created_at === "string" ? Date.parse(parsed.created_at) : Number.NaN;
+					const userText = typeof parsed.content === "string" ? extractUserRequestBody(parsed.content) : undefined;
+					stepMap.set(parsed.step_index, {
+						step_index: parsed.step_index,
+						type: typeof parsed.type === "string" ? parsed.type : undefined,
+						createdAtMs: Number.isFinite(createdAtMs) ? createdAtMs : undefined,
+						userText,
+					});
 				}
-				const createdAtMs = typeof parsed.created_at === "string" ? Date.parse(parsed.created_at) : Number.NaN;
-				const userText = typeof parsed.content === "string" ? extractUserRequestBody(parsed.content) : undefined;
-				stepMap.set(parsed.step_index, {
-					step_index: parsed.step_index,
-					type: typeof parsed.type === "string" ? parsed.type : undefined,
-					createdAtMs: Number.isFinite(createdAtMs) ? createdAtMs : undefined,
-					userText,
-				});
+			} catch {
+				// 忽略单行损坏的 JSON
 			}
-		} catch {
-			// 忽略单行损坏的 JSON
 		}
 	}
 	const userInputs = Array.from(stepMap.values())
