@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { ENGINE_CATALOG } from "../../../server/engine-catalog";
 import { getClientId } from "../chat/chat-storage";
 import { dismissBanner, dismissBannersWhere, showBanner } from "../banner-notice";
 import {
@@ -14,6 +15,31 @@ import { diffStreamingCues } from "../streaming-cues";
 import { assistantPlainText, saveTtsSettings, speak, type TtsSettings } from "../tts";
 import type { ClientMessage, ConversationSummary, TerminalInfo, UiState } from "../types";
 import { clearConversationUnread, markConversationsUnread } from "../unread-conversations";
+
+/** 引擎安装命令（只收可执行命令形态，排除官网文档链接），终端跑完后需要强制刷新引擎状态。 */
+const ENGINE_INSTALL_COMMANDS = new Set(
+	Object.values(ENGINE_CATALOG)
+		.map((engine) => engine.installCommand.trim())
+		.filter((command) => /^(?:curl|wget|npm|pnpm|yarn|bash|sh)\s/.test(command)),
+);
+
+/** 是否为引擎安装/更新/卸载命令（含非 npm 的 curl 安装与 agent/agy update）。 */
+export function isEngineLifecycleCommand(command: string): boolean {
+	const cmd = command.trim();
+	if (!cmd) return false;
+	if (ENGINE_INSTALL_COMMANDS.has(cmd)) return true;
+	if (
+		cmd.startsWith("npm i -g ") ||
+		cmd.startsWith("npm install -g ") ||
+		cmd.startsWith("npm uninstall -g ") ||
+		cmd.startsWith("npm remove -g ")
+	) {
+		return true;
+	}
+	return (
+		cmd === "agent update" || cmd.startsWith("agent update ") || cmd === "agy update" || cmd.startsWith("agy update ")
+	);
+}
 
 export interface UseAppNotificationEffectsOptions {
 	/** 当前引擎标识，用于识别引擎切换并重置流式提示基准 */
@@ -92,12 +118,12 @@ export function useAppNotificationEffects({
 		saveTtsSettings(tts);
 	}, [tts]);
 
-	// 终端命令（扩展/插件安装卸载、全局 npm 安装）结束后自动触发重载与更新检查
+	// 终端命令（扩展/插件安装卸载、引擎安装/更新）结束后自动触发重载与更新检查
 	useEffect(() => {
 		const prev = prevTerminalsRef.current;
 		prevTerminalsRef.current = terminals;
 		for (const tm of terminals) {
-			const cmd = tm.command?.command ?? "";
+			const cmd = (tm.command?.command ?? "").trim();
 			const before = prev.find((p) => p.id === tm.id);
 			if (!before?.running || tm.running) continue;
 			if (cmd.startsWith("pi remove ")) {
@@ -107,6 +133,10 @@ export function useAppNotificationEffects({
 			} else if (cmd.startsWith("npm i -g ")) {
 				send({ type: "extensions_reload" });
 				send({ type: "plugins_reload" });
+				send({ type: "check_updates_all", force: true });
+				send({ type: "check_engines", force: true });
+			} else if (isEngineLifecycleCommand(cmd)) {
+				// 非 npm 引擎（如 cursor 的 curl 安装脚本）或 update/uninstall 命令结束后刷新引擎状态
 				send({ type: "check_updates_all", force: true });
 				send({ type: "check_engines", force: true });
 			}

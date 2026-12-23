@@ -68,6 +68,10 @@ export function ModelsTab({
 	const t = useT();
 	const [showHiddenEngines, setShowHiddenEngines] = useState(false);
 	const [confirmEngineUninstallId, setConfirmEngineUninstallId] = useState<string | null>(null);
+	useEffect(() => {
+		// 打开模型/引擎分区时强制刷新安装状态：外部终端刚装完的引擎（如 curl 安装的 cursor-acp）无需刷新页面即可显示已安装
+		appSend({ type: "check_engines", force: true });
+	}, [appSend]);
 	const [engineIdleTimeoutDraft, setEngineIdleTimeoutDraft] = useState<string>(
 		String(settings?.engineIdleTimeoutMin ?? 120),
 	);

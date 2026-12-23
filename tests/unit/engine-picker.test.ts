@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { resetAppGlobals, setAppGlobals, setAppSend } from "../../web/src/app-globals.js";
 import { ENGINE_CATALOG } from "../../server/engine-catalog";
 import { EnginePicker, SUPPORTED_ENGINES } from "../../web/src/components/EnginePicker.js";
+import { isEngineLifecycleCommand } from "../../web/src/hooks/useAppNotificationEffects.js";
 import { LanguageProvider } from "../../web/src/i18n.js";
 
 describe("引擎列表元数据与安装检测 (SUPPORTED_ENGINES & EnginePicker)", () => {
@@ -66,6 +67,16 @@ describe("引擎列表元数据与安装检测 (SUPPORTED_ENGINES & EnginePicker
 			expect(item.packageName ?? null).toBe(engine.packageName);
 			expect(item.installCommand ?? null).toBe(engine.installCommand);
 		}
+	});
+
+	it("终端引擎安装/更新命令识别覆盖 curl 安装（cursor-acp）与 npm/update 命令", () => {
+		expect(isEngineLifecycleCommand("curl https://cursor.com/install -fsSL | bash")).toBe(true);
+		expect(isEngineLifecycleCommand("npm i -g @tencent-ai/codebuddy-code")).toBe(true);
+		expect(isEngineLifecycleCommand("npm uninstall -g @qoder-ai/qodercli")).toBe(true);
+		expect(isEngineLifecycleCommand("agent update")).toBe(true);
+		expect(isEngineLifecycleCommand("agy update")).toBe(true);
+		expect(isEngineLifecycleCommand("ls -la")).toBe(false);
+		expect(isEngineLifecycleCommand("")).toBe(false);
 	});
 
 	it("未安装的引擎显示「未安装」标签与「安装」按钮，且点击无法切换引擎只能触发安装终端", () => {

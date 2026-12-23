@@ -86,4 +86,8 @@ describe("设置面板多引擎动态自适应（分区条件隐藏与模型中�
 	it("设置面板引擎卡片不渲染冗余的「可更新」文字标签（已有更新按钮，避免挤压重叠）", () => {
 		expect(SETTINGS_SRC).not.toContain('t("engineUpdateAvailable")');
 	});
+
+	it("打开模型/引擎分区时强制刷新引擎安装状态（外部终端安装后无需刷新页面）", () => {
+		expect(SETTINGS_SRC).toContain('appSend({ type: "check_engines", force: true })');
+	});
 });
