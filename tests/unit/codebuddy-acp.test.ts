@@ -128,8 +128,12 @@ function makeFakeChild(handler: FakeHandler): FakeChild {
 			return child.messages.find((message) => message.method === "session/prompt");
 		},
 	});
+	let stdinBuf = "";
 	child.stdin.on("data", (chunk: Buffer) => {
-		for (const line of chunk.toString().split("\n")) {
+		stdinBuf += chunk.toString();
+		const lines = stdinBuf.split("\n");
+		stdinBuf = lines.pop() ?? "";
+		for (const line of lines) {
 			if (!line.trim()) continue;
 			const message = JSON.parse(line);
 			child.messages.push(message);
@@ -1293,7 +1297,7 @@ describe("CodeBuddy ACP sendPrompt 报错分类", () => {
 	it("恢复历史会话失败时明确报告恢复失败", async () => {
 		const child = makeFakeChild((message) => {
 			if (message.method === "initialize") return { protocolVersion: 1 };
-			if (message.method === "session/load") {
+			if (message.method === "session/resume") {
 				return { __rpcError: { code: -32000, message: "session not found" } };
 			}
 			return {};
@@ -1482,7 +1486,7 @@ describe("CodeBuddy ACP 进程防串会话与防卡死保护", () => {
 		const child1 = makeFakeChild(standardHandler("sid-old"));
 		const child2 = makeFakeChild((message) => {
 			if (message.method === "initialize") return { protocolVersion: 1 };
-			if (message.method === "session/load") return { sessionId: message.params?.sessionId };
+			if (message.method === "session/resume") return { sessionId: message.params?.sessionId };
 			if (message.method === "session/set_mode") return {};
 			if (message.method === "session/prompt") return { stopReason: "end_turn" };
 			return {};
@@ -1502,7 +1506,7 @@ describe("CodeBuddy ACP 进程防串会话与防卡死保护", () => {
 		expect(spawnMock).toHaveBeenCalledTimes(2);
 		expect(child1.stdin.writableEnded).toBe(true);
 		expect(child2.messages.some((m) => m.method === "session/new")).toBe(false);
-		expect(child2.messages.find((m) => m.method === "session/load")?.params).toEqual({
+		expect(child2.messages.find((m) => m.method === "session/resume")?.params).toEqual({
 			sessionId: "sid-new",
 			cwd: "/tmp",
 			mcpServers: [],
@@ -1551,7 +1555,7 @@ describe("CodeBuddy ACP 进程防串会话与防卡死保护", () => {
 		});
 		const child2 = makeFakeChild((message, c) => {
 			if (message.method === "initialize") return { protocolVersion: 1 };
-			if (message.method === "session/load") return { sessionId: message.params?.sessionId };
+			if (message.method === "session/resume") return { sessionId: message.params?.sessionId };
 			if (message.method === "session/set_mode") return {};
 			if (message.method === "session/prompt") {
 				c.emitUpdate({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "ok2" } }, "sid-1");
@@ -1571,12 +1575,11 @@ describe("CodeBuddy ACP 进程防串会话与防卡死保护", () => {
 		await driver.sendPrompt("second", undefined, makeSink().sink);
 		expect(spawnMock).toHaveBeenCalledTimes(2);
 		expect(child1.stdin.writableEnded).toBe(true);
-		expect(child2.messages.find((m) => m.method === "session/load")?.params?.sessionId).toBe("sid-1");
+		expect(child2.messages.find((m) => m.method === "session/resume")?.params?.sessionId).toBe("sid-1");
 		expect(child2.messages.filter((m) => m.method === "session/prompt")).toHaveLength(1);
 	});
 
-	it("abort 同步取消挂起的 AskUserQuestion 与 elicitation 问卷，且 5 秒兜底不误杀新对话", async () => {
-		vi.useFakeTimers();
+	it("abort 同步取消挂起的 AskUserQuestion 与 elicitation 问卷并隔离后续新对话", async () => {
 		const base = makeTempDir("cb-abort-");
 		const child1 = makeFakeChild((message, c) => {
 			if (message.method === "initialize") return { protocolVersion: 1 };
@@ -1636,20 +1639,249 @@ describe("CodeBuddy ACP 进程防串会话与防卡死保护", () => {
 		await waitReal(() => asked.length === 2, 2000, "pending questions");
 		await settleWithin(driver.abort(), 2000, "abort");
 		await settleWithin(done1, 2000, "aborted prompt");
+		expect(child1.stdin.writableEnded).toBe(true);
 		expect((await child1.waitForResponse(11)).result).toEqual({ outcome: { outcome: "cancelled" } });
 		expect((await child1.waitForResponse(12)).result).toEqual({ action: "cancel" });
 		expect(await driver.respondQuestion(asked[0]!, [{ id: "q_0", selected: ["继续"] }])).toBe(false);
 
-		// 模拟用户在 5 秒内发起新对话，兜底定时器不得误杀新进程
 		const { sink: sink2, callsOf: callsOf2 } = makeSink();
 		const done2 = driver.sendPrompt("new", undefined, sink2);
 		await child2.waitForPrompt();
-		await vi.advanceTimersByTimeAsync(5_100);
 		expect(spawnMock).toHaveBeenCalledTimes(2);
 		expect(child2.stdin.writableEnded).toBe(false);
 		expect(driver.hasLiveProcess()).toBe(true);
 		child2.emitJson({ id: child2.promptIds[0], result: { stopReason: "end_turn" } });
 		await settleWithin(done2, 2000, "new prompt");
 		expect(callsOf2("onError")).toEqual([]);
+	});
+
+	it("P0-1: listModels 始终走独立临时连接发 session/new，绝不污染已绑定常驻连接", async () => {
+		const child1 = makeFakeChild(standardHandler("sid-keep"));
+		const childProbe = makeFakeChild((message) => {
+			if (message.method === "initialize") return { protocolVersion: 1 };
+			if (message.method === "session/new") {
+				return {
+					sessionId: "sid-probe",
+					models: { availableModels: [{ modelId: "m-pro", name: "Pro" }] },
+				};
+			}
+			return {};
+		});
+		spawnMock.mockReturnValueOnce(child1).mockReturnValueOnce(childProbe);
+		const driver = makeDriver();
+		await driver.sendPrompt("hi", undefined, makeSink().sink);
+		const models = await driver.listModels(true);
+		expect(models.map((m) => m.id)).toEqual(["m-pro"]);
+		expect(spawnMock).toHaveBeenCalledTimes(2);
+		// 常驻连接只收到初次 1 次 session/new，未被 listModels 污染
+		expect(child1.messages.filter((m) => m.method === "session/new")).toHaveLength(1);
+		expect(childProbe.stdin.writableEnded).toBe(true);
+		// 下一轮继续复用原常驻连接
+		await driver.sendPrompt("next", undefined, makeSink().sink);
+		expect(spawnMock).toHaveBeenCalledTimes(2);
+		expect(child1.messages.filter((m) => m.method === "session/prompt")).toHaveLength(2);
+	});
+
+	it("P0-2: 无论 initialize 是否声明 resume 或 loadSession=false，恢复历史会话均走 session/resume", async () => {
+		const cases = [
+			{ name: "声明 resume", init: { protocolVersion: 1, agentCapabilities: { sessionCapabilities: { resume: {} } } } },
+			{ name: "未声明 resume", init: { protocolVersion: 1 } },
+			{ name: "loadSession=false", init: { protocolVersion: 1, agentCapabilities: { loadSession: false } } },
+		];
+		for (const item of cases) {
+			const child = makeFakeChild((message) => {
+				if (message.method === "initialize") return item.init;
+				if (message.method === "session/resume") return { sessionId: message.params?.sessionId };
+				if (message.method === "session/set_mode") return {};
+				if (message.method === "session/prompt") return { stopReason: "end_turn" };
+				return {};
+			});
+			spawnMock.mockReturnValueOnce(child);
+			const driver = makeDriver();
+			await driver.resumeSession("sid-hist");
+			await driver.sendPrompt("continue", undefined, makeSink().sink);
+			expect(
+				child.messages.some((m) => m.method === "session/resume" && m.params?.sessionId === "sid-hist"),
+				item.name,
+			).toBe(true);
+			expect(
+				child.messages.some((m) => m.method === "session/new"),
+				item.name,
+			).toBe(false);
+		}
+	});
+
+	it("P0-3: 普通审批挂起超过 90 秒时看门狗不得取消本轮", async () => {
+		vi.useFakeTimers();
+		const base = makeTempDir("cb-watchdog-approval-");
+		const child = makeFakeChild((message, c) => {
+			if (message.method === "initialize") return { protocolVersion: 1 };
+			if (message.method === "session/new") return { sessionId: "sid-ap-90" };
+			if (message.method === "session/set_mode") return {};
+			if (message.method === "session/prompt") {
+				c.emitJson({
+					id: 31,
+					method: "session/request_permission",
+					params: {
+						sessionId: "sid-ap-90",
+						options: [
+							{ kind: "allow_once", optionId: "allow" },
+							{ kind: "reject_once", optionId: "deny" },
+						],
+						toolCall: { toolCallId: "tc-bash-1", title: "Bash", rawInput: { command: "ls" } },
+					},
+				});
+				return undefined;
+			}
+			return {};
+		});
+		spawnMock.mockReturnValueOnce(child);
+		const driver = makeDriver("/tmp", { historyBaseDir: base });
+		driver.setPermissionMode("default");
+		const { sink, callsOf } = makeSink({ supportsApproval: true });
+		let pendingReqId = "";
+		sink.onApprovalRequest = (reqId) => {
+			pendingReqId = reqId;
+		};
+		const done = driver.sendPrompt("run", undefined, sink);
+		await waitReal(() => pendingReqId.length > 0, 2000, "approval requested");
+		await vi.advanceTimersByTimeAsync(95_000);
+		expect(callsOf("onError")).toEqual([]);
+		expect(child.messages.some((m) => m.method === "session/cancel")).toBe(false);
+		expect(await driver.respondApproval(pendingReqId, "approve")).toBe(true);
+		expect((await child.waitForResponse(31)).result).toEqual({ outcome: { outcome: "selected", optionId: "allow" } });
+		child.emitJson({ id: child.promptIds[0], result: { stopReason: "end_turn" } });
+		await settleWithin(done, 2000, "approval turn done");
+	});
+
+	it("P0-4: invalidateSession 失效已绑定会话后，下轮必须重新加载历史而非快捷复用", async () => {
+		const child1 = makeFakeChild(standardHandler("sid-inv"));
+		const child2 = makeFakeChild((message) => {
+			if (message.method === "initialize") return { protocolVersion: 1 };
+			if (message.method === "session/resume") return { sessionId: message.params?.sessionId };
+			if (message.method === "session/set_mode") return {};
+			if (message.method === "session/prompt") return { stopReason: "end_turn" };
+			return {};
+		});
+		spawnMock.mockReturnValueOnce(child1).mockReturnValueOnce(child2);
+		const driver = makeDriver();
+		await driver.sendPrompt("turn1", undefined, makeSink().sink);
+		driver.invalidateSession("sid-inv");
+		await driver.sendPrompt("turn2", undefined, makeSink().sink);
+		expect(spawnMock).toHaveBeenCalledTimes(2);
+		expect(child2.messages.some((m) => m.method === "session/resume" && m.params?.sessionId === "sid-inv")).toBe(true);
+	});
+
+	it("P1-1: revertToTurn 对非当前已绑定会话回滚时使用独立临时连接，不污染当前常驻连接", async () => {
+		const base = makeTempDir("cb-revert-other-");
+		mkdirSync(join(base, "tmp"), { recursive: true });
+		writeFileSync(
+			join(base, "tmp", "sid-other.jsonl"),
+			JSON.stringify({ id: "u-0", type: "message", role: "user", content: [{ type: "input_text", text: "hi" }] }),
+		);
+		const childMain = makeFakeChild(standardHandler("sid-main"));
+		const childTemp = makeFakeChild((message) => {
+			if (message.method === "initialize") return { protocolVersion: 1 };
+			if (message.method === "session/resume") return { sessionId: message.params?.sessionId };
+			if (message.method === "_codebuddy.ai/session/rollback") return { applied: true };
+			return {};
+		});
+		spawnMock.mockReturnValueOnce(childMain).mockReturnValueOnce(childTemp);
+		const driver = makeDriver("/tmp", { historyBaseDir: base });
+		await driver.sendPrompt("hi", undefined, makeSink().sink);
+		const res = await driver.revertToTurn("sid-other", { messageId: "m0", userTurnIndex: 0, messageText: "hi" });
+		expect(res).toEqual({ ok: true });
+		expect(childMain.messages.some((m) => m.method === "_codebuddy.ai/session/rollback")).toBe(false);
+		expect(childTemp.messages.some((m) => m.method === "session/resume" && m.params?.sessionId === "sid-other")).toBe(
+			true,
+		);
+		expect(childTemp.stdin.writableEnded).toBe(true);
+	});
+
+	it("P1-2: 仅收到 contextWindow(size) 且无真实 token 用量时，onTurnComplete 不伪造全零 usage", async () => {
+		const child = makeFakeChild((message, c) => {
+			if (message.method === "initialize") return { protocolVersion: 1 };
+			if (message.method === "session/new") return { sessionId: "sid-no-usage" };
+			if (message.method === "session/set_mode") return {};
+			if (message.method === "session/prompt") {
+				c.emitUpdate(
+					{ sessionUpdate: "usage_update", size: 200_000, used: 1200, _meta: { usageByCategory: { system: 1200 } } },
+					"sid-no-usage",
+				);
+				return { stopReason: "end_turn" };
+			}
+			return {};
+		});
+		spawnMock.mockReturnValueOnce(child);
+		const driver = makeDriver();
+		const { sink, callsOf } = makeSink();
+		await driver.sendPrompt("hi", undefined, sink);
+		const payload = callsOf("onTurnComplete")[0]?.args[0] as Record<string, unknown>;
+		expect(payload.usage).toBeUndefined();
+		expect(payload.contextWindow).toBe(200_000);
+	});
+
+	it("P1-4 & P1-8 & P2-10: 审批参数优先 rawInput 兜底缓存、跨会话 fork 不切活跃连接、steerTurn 拒跨会话", async () => {
+		const childActive = makeFakeChild((message, c) => {
+			if (message.method === "initialize") return { protocolVersion: 1 };
+			if (message.method === "session/new") return { sessionId: "sid-active" };
+			if (message.method === "session/set_mode") return {};
+			if (message.method === "session/prompt") {
+				// 先流式推送参数缓存，再发权限请求（input 为空对象，应优先 rawInput 或兜底缓存）
+				c.emitUpdate(
+					{
+						sessionUpdate: "tool_call",
+						toolCallId: "tc-cache-1",
+						title: "Bash",
+						rawInput: { command: "echo hi" },
+					},
+					"sid-active",
+				);
+				c.emitJson({
+					id: 41,
+					method: "session/request_permission",
+					params: {
+						sessionId: "sid-active",
+						options: [{ kind: "allow_once", optionId: "allow" }],
+						toolCall: { toolCallId: "tc-cache-1", title: "Bash", input: {} },
+					},
+				});
+				return undefined;
+			}
+			return {};
+		});
+		const childFork = makeFakeChild((message) => {
+			if (message.method === "initialize") return { protocolVersion: 1 };
+			if (message.method === "session/resume") return { sessionId: message.params?.sessionId };
+			if (message.method === "session/fork") return { sessionId: "sid-forked-b" };
+			return {};
+		});
+		spawnMock.mockReturnValueOnce(childActive).mockReturnValueOnce(childFork);
+		const driver = makeDriver();
+		driver.setPermissionMode("default");
+		const { sink } = makeSink({ supportsApproval: true });
+		let capturedArgs: Record<string, unknown> | undefined;
+		let reqId = "";
+		sink.onApprovalRequest = (id, _name, args) => {
+			reqId = id;
+			capturedArgs = args;
+		};
+		const done = driver.sendPrompt("work", undefined, sink);
+		await waitReal(() => reqId.length > 0, 2000, "approval with cached args");
+		expect(capturedArgs).toEqual({ command: "echo hi" });
+
+		// 跨会话 steerTurn 拒绝
+		const steerRes = await driver.steerTurn("sid-other", "interrupt");
+		expect(steerRes.ok).toBe(false);
+
+		// 活跃回合为 sid-active 时 fork sid-b 必须走临时连接，不往 childActive 发 session/resume
+		const forked = await driver.forkSession("sid-b");
+		expect(forked).toBe("sid-forked-b");
+		expect(childActive.messages.some((m) => m.method === "session/resume")).toBe(false);
+		expect(childFork.stdin.writableEnded).toBe(true);
+
+		await driver.respondApproval(reqId, "approve");
+		childActive.emitJson({ id: childActive.promptIds[0], result: { stopReason: "end_turn" } });
+		await settleWithin(done, 2000, "active turn done");
 	});
 });

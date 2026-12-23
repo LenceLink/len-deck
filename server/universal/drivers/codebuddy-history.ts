@@ -110,9 +110,10 @@ export function buildElicitationContent(
 		const mapped = selected.map((sel) => optMap?.get(sel) ?? sel);
 		const custom = typeof ans.custom === "string" ? ans.custom.trim() : "";
 		const hasOther = hasOwn(schemaProps, `${key}_other`);
-		const val = (prop as any).type === "array" ? mapped : mapped[0];
+		const isArray = (prop as any).type === "array";
+		const val = isArray ? mapped : mapped[0];
 		if (mapped.length) content[key] = val;
-		else if (custom && !hasOther) content[key] = custom;
+		else if (custom && !hasOther && !isArray) content[key] = custom;
 		if (custom && hasOther) content[`${key}_other`] = custom;
 	}
 	return content;
@@ -127,9 +128,19 @@ export interface CodebuddyTurnPayloadInput {
 	sessionId?: string;
 	stopReason?: string;
 }
+function hasRealTokenUsage(u: Record<string, any> | undefined): boolean {
+	if (!u || typeof u !== "object") return false;
+	return (
+		(typeof u.inputTokens === "number" && u.inputTokens > 0) ||
+		(typeof u.outputTokens === "number" && u.outputTokens > 0) ||
+		(typeof u.cacheReadTokens === "number" && u.cacheReadTokens > 0) ||
+		(typeof u.cacheWriteTokens === "number" && u.cacheWriteTokens > 0)
+	);
+}
 export function buildCodebuddyTurnPayload(input: CodebuddyTurnPayloadInput) {
 	const steps = input.steps ?? [];
-	let usage: Record<string, any> | undefined = input.baseUsage;
+	// 严禁把仅含 contextWindow 的全零 usage 伪造为真实用量上报
+	let usage: Record<string, any> | undefined = hasRealTokenUsage(input.baseUsage) ? input.baseUsage : undefined;
 	if (steps.length) {
 		usage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
 		for (const s of steps) {
@@ -155,9 +166,8 @@ export function buildCodebuddyContextUsagePayload(
 	stepUsage?: CodebuddyStepUsage,
 ): Record<string, unknown> {
 	const entries = [...stepUsages.entries()];
-	let idx = 1;
-	const stepList = entries.map(([key, s]) => ({
-		label: stepLabels.get(key) ?? `Step ${idx++}`,
+	const stepList = entries.map(([key, s], index) => ({
+		label: stepLabels.get(key) ?? `Step ${index + 1}`,
 		inputTokens: s.inputTokens,
 		outputTokens: s.outputTokens,
 		cacheReadTokens: s.cacheReadTokens,
@@ -194,7 +204,9 @@ export function formatCodebuddySessionError(msg: string, sessionReadyForTurn: bo
 	if (sessionReadyForTurn) return new Error(`CodeBuddy ACP 执行失败: ${msg}`);
 	if (/session\/new returned no sessionId/.test(msg))
 		return new Error("CodeBuddy ACP 会话初始化失败: ACP session/new 未返回 sessionId");
-	if (/initialize|protocol version|exited before completion|request timed out: initialize/i.test(msg))
+	if (/initialize|protocol version|request timed out: initialize/i.test(msg))
+		return new Error(`无法启动 CodeBuddy ACP: ${msg}。请确保已安装 codebuddy 并完成登录。`);
+	if (/exited before completion/i.test(msg) && !sessionId && !/session\/(new|load|resume)/i.test(msg))
 		return new Error(`无法启动 CodeBuddy ACP: ${msg}。请确保已安装 codebuddy 并完成登录。`);
 	if (sessionId && !/session\/new/.test(msg))
 		return new Error(`CodeBuddy ACP 会话初始化失败: 恢复历史会话失败（${sessionId}）：${msg}`);
@@ -402,7 +414,9 @@ export async function readCodebuddyCompletedRecovery(
 		});
 		const ts = typeof msg?.timestamp === "number" ? msg.timestamp : undefined;
 		const text = msg ? assistantTextOf(msg) : "";
-		return text ? { text, ...(ts !== undefined ? { timestampMs: ts } : {}) } : null;
+		if (!text) return null;
+		const delta = text === streamedText ? "" : text.startsWith(streamedText) ? text.slice(streamedText.length) : text;
+		return { text: delta, ...(ts !== undefined ? { timestampMs: ts } : {}) };
 	}
 	const ownMessages = ownPath ? await readJsonlMessages(ownPath) : [];
 	const lastUser = ownMessages.findLast((m) => m.type === "message" && m.role === "user");
@@ -419,7 +433,7 @@ export async function readCodebuddyCompletedRecovery(
 	const timeoutMs = options.timeoutMs ?? 90_000;
 	const windowStart = minTimestampMs - 60_000;
 	const windowEnd = minTimestampMs + timeoutMs;
-	const candidates: Array<{ result: { text: string; timestampMs?: number }; ts: number }> = [];
+	const candidates: Array<{ result: { text: string; timestampMs?: number }; ts: number; reqId: string | null }> = [];
 	try {
 		for (const entry of await readdir(historyBaseDir, { withFileTypes: true })) {
 			if (!entry.isDirectory()) continue;
@@ -439,7 +453,7 @@ export async function readCodebuddyCompletedRecovery(
 					const ts = typeof msg.timestamp === "number" ? msg.timestamp : 0;
 					if (ts < windowStart || ts > windowEnd) continue;
 					const found = finalDelta(messages, msg, streamedText);
-					if (found !== null) candidates.push({ result: found, ts });
+					if (found !== null) candidates.push({ result: found, ts, reqId: requestIdOf(msg) });
 				}
 			}
 		}
@@ -447,6 +461,13 @@ export async function readCodebuddyCompletedRecovery(
 		return null;
 	}
 	if (candidates.length === 0) return null;
+	// 若本会话已知 requestId 且无 assistant，仅在跨会话候选唯一时放行，避免多并发短 prompt 串话
+	if (ownRequestId && !ownHasAssistant && candidates.length > 1) {
+		const exact = candidates.filter((c) => c.reqId === ownRequestId);
+		if (exact.length === 0) return null;
+		exact.sort((a, b) => Math.abs(a.ts - minTimestampMs) - Math.abs(b.ts - minTimestampMs));
+		return exact[0]!.result;
+	}
 	candidates.sort((a, b) => Math.abs(a.ts - minTimestampMs) - Math.abs(b.ts - minTimestampMs));
 	return candidates[0]!.result;
 }

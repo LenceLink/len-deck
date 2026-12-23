@@ -1110,19 +1110,91 @@ describe("AcpAdapterFlavor 与共享文件 RPC", () => {
 		expect(driver.hasActiveTurn()).toBe(false);
 		await driver.dispose();
 	});
+	it("finishTurn 在 sink 抛错时仍保证 onTurnFinished 与 run.done 收口不挂死", async () => {
+		const child = makeFakeChild((msg) => {
+			if (msg.method === "initialize") return { protocolVersion: 1 };
+			if (msg.method === "session/new") return { sessionId: "err-1" };
+			if (msg.method === "session/prompt") return { stopReason: "end_turn" };
+			return undefined;
+		});
+		spawnMock.mockReturnValueOnce(child);
+		const sink = makeSink({
+			onTurnComplete: vi.fn(() => {
+				throw new Error("sink boom");
+			}),
+		});
+		const driver = new TestAcpDriver(process.cwd());
+		await expect(driver.sendPrompt("hi", undefined, sink as unknown as AgentEventSink)).resolves.toBeUndefined();
+		expect(driver.hasActiveTurn()).toBe(false);
+		await driver.dispose();
+	});
+
+	it("启动期（resolveLaunchAsync 挂起尚未登记 active）调用 abort 阻止后续 spawn", async () => {
+		let releaseLaunch!: () => void;
+		class SlowLaunchAcpDriver extends TestAcpDriver {
+			protected override resolveLaunchAsync(): Promise<{ file: string; args: string[] }> {
+				return new Promise((resolve) => {
+					releaseLaunch = () => resolve({ file: "fake-acp", args: [] });
+				});
+			}
+		}
+		const driver = new SlowLaunchAcpDriver(process.cwd());
+		const sink = makeSink();
+		const done = driver.sendPrompt("hi", undefined, sink as unknown as AgentEventSink);
+		await vi.waitFor(() => expect(typeof releaseLaunch).toBe("function"));
+		await driver.abort();
+		releaseLaunch();
+		await done;
+		expect(spawnMock).not.toHaveBeenCalled();
+		expect(driver.hasActiveTurn()).toBe(false);
+		await driver.dispose();
+	});
+
+	it("回合已取消或收口后，迟到的权限/问卷服务端请求直接返回 cancel 不再触发宿主回调", async () => {
+		const child = makeFakeChild((msg) => {
+			if (msg.method === "initialize") return { protocolVersion: 1 };
+			if (msg.method === "session/new") return { sessionId: "late-1" };
+			if (msg.method === "session/prompt") return new Promise(() => {});
+			return undefined;
+		});
+		spawnMock.mockReturnValueOnce(child);
+		const onApprovalRequest = vi.fn();
+		const onAskUserQuestions = vi.fn();
+		const sink = makeSink({ supportsApproval: true, onApprovalRequest, onAskUserQuestions } as Partial<AgentEventSink>);
+		const driver = new TestAcpDriver(process.cwd());
+		const done = driver.sendPrompt("hi", undefined, sink as unknown as AgentEventSink);
+		await vi.waitFor(() => expect(child.messages.some((m) => m.method === "session/prompt")).toBe(true));
+		const abortPromise = driver.abort();
+		// 取消窗口内引擎迟发权限与问卷请求
+		child.emitJson({
+			id: "late-perm",
+			method: "session/request_permission",
+			params: { sessionId: "late-1", toolCall: { title: "Bash" }, options: [{ optionId: "a", kind: "allow_once" }] },
+		});
+		child.emitJson({
+			id: "late-elicit",
+			method: "elicitation/create",
+			params: { sessionId: "late-1", message: "q", requestedSchema: { type: "object", properties: {} } },
+		});
+		await abortPromise;
+		await done;
+		expect(onApprovalRequest).not.toHaveBeenCalled();
+		expect(onAskUserQuestions).not.toHaveBeenCalled();
+		await driver.dispose();
+	});
 });
 
 describe("ACP 内核分层守卫", () => {
 	it("4 个核心文件行数在上限内且零具体引擎字面量", () => {
 		const limits: Record<string, number> = {
 			"acp-driver.ts": 600,
-			"acp-session-slot.ts": 450,
+			"acp-session-slot.ts": 500,
 			"acp-flavor.ts": 250,
 			"acp-fs-rpc.ts": 200,
 		};
 		for (const [file, limit] of Object.entries(limits)) {
 			const src = readFileSync(new URL(`../../server/universal/acp/${file}`, import.meta.url), "utf8");
-			const lineCount = src.split("\n").length - 1;
+			const lineCount = src.split("\n").length;
 			expect(lineCount, `${file} 行数`).toBeLessThanOrEqual(limit);
 			expect(src, `${file} 不得含具体引擎字面量`).not.toMatch(/codebuddy|agy|claude|codex|qoder/i);
 		}

@@ -75,49 +75,64 @@ export class AcpConfigOptionQueue {
 	}
 }
 async function configRpc(
-	connection: AcpConnection,
+	conn: AcpConnection,
 	method: string,
 	params: Record<string, unknown>,
 	timeoutMs: number,
 	context: string,
 ): Promise<AcpRpcResult> {
 	try {
-		return await connection.request<Record<string, any>>(method, params, timeoutMs);
+		return await conn.request<Record<string, any>>(method, params, timeoutMs);
 	} catch (error) {
 		if (error instanceof AcpRpcError && (error.code === -32601 || error.code === -32602)) return undefined;
 		throw withConfigErrorContext(error, context);
 	}
 }
-export async function trySetAcpSessionModel(
-	connection: AcpConnection,
+export function trySetAcpSessionModel(
+	conn: AcpConnection,
 	sessionId: string,
 	modelId: string,
 	timeoutMs = DEFAULT_CONFIG_OPTION_TIMEOUT_MS,
 ): Promise<AcpRpcResult> {
-	if (!sessionId || !modelId || modelId === "default") return undefined;
-	const context = `modelId=${modelId}, timeoutMs=${timeoutMs}`;
-	return configRpc(connection, "session/set_model", { sessionId, modelId }, timeoutMs, context);
+	if (!sessionId || !modelId || modelId === "default") return Promise.resolve(undefined);
+	return configRpc(
+		conn,
+		"session/set_model",
+		{ sessionId, modelId },
+		timeoutMs,
+		`modelId=${modelId}, timeoutMs=${timeoutMs}`,
+	);
 }
 export async function trySetAcpSessionMode(
-	connection: AcpConnection,
+	conn: AcpConnection,
 	sessionId: string,
 	modeId: string,
 	timeoutMs = DEFAULT_CONFIG_OPTION_TIMEOUT_MS,
 ): Promise<void> {
 	if (!sessionId || !modeId) return;
-	const context = `modeId=${modeId}, timeoutMs=${timeoutMs}`;
-	await configRpc(connection, "session/set_mode", { sessionId, modeId }, timeoutMs, context);
+	await configRpc(
+		conn,
+		"session/set_mode",
+		{ sessionId, modeId },
+		timeoutMs,
+		`modeId=${modeId}, timeoutMs=${timeoutMs}`,
+	);
 }
-export async function trySetAcpConfigOption(
-	connection: AcpConnection,
+export function trySetAcpConfigOption(
+	conn: AcpConnection,
 	sessionId: string,
 	configId: string,
 	value: unknown,
 	timeoutMs = DEFAULT_CONFIG_OPTION_TIMEOUT_MS,
 ): Promise<AcpRpcResult> {
-	if (!sessionId || !configId || value === undefined) return undefined;
-	const context = `configId=${configId}, timeoutMs=${timeoutMs}`;
-	return configRpc(connection, "session/set_config_option", { sessionId, configId, value }, timeoutMs, context);
+	if (!sessionId || !configId || value === undefined) return Promise.resolve(undefined);
+	return configRpc(
+		conn,
+		"session/set_config_option",
+		{ sessionId, configId, value },
+		timeoutMs,
+		`configId=${configId}, timeoutMs=${timeoutMs}`,
+	);
 }
 export function mergeAcpUsage(prev: AcpUsage | undefined, next: AcpUsage | undefined): AcpUsage | undefined {
 	if (!next) return prev;
@@ -154,14 +169,13 @@ export class AcpSessionSlot {
 		return Boolean(this.state?.connection.isAlive());
 	}
 	canReuse(opts: AcpSlotReuseOptions): boolean {
-		const state = this.state;
-		if (!opts.keepAlive || !state || !state.connection.isAlive()) return false;
-		if (state.cwd !== opts.cwd || state.launchKey !== opts.launchKey || state.mcpKey !== opts.mcpKey) return false;
-		// 存在未收尾 RPC 时禁止复用脏连接
-		if (state.connection.pendingRequestCount > 0) return false;
+		const s = this.state;
+		if (!opts.keepAlive || !s || !s.connection.isAlive()) return false;
+		if (s.cwd !== opts.cwd || s.launchKey !== opts.launchKey || s.mcpKey !== opts.mcpKey) return false;
+		if (s.connection.pendingRequestCount > 0) return false;
 		if (opts.requireCleanProcessOnSessionSwitch) {
-			const bound = state.hasBoundSession || Boolean(state.loadedSessionId);
-			if (bound && (!opts.targetSessionId || state.loadedSessionId !== opts.targetSessionId)) return false;
+			const bound = s.hasBoundSession || Boolean(s.loadedSessionId);
+			if (bound && (!opts.targetSessionId || s.loadedSessionId !== opts.targetSessionId)) return false;
 		}
 		return true;
 	}
@@ -174,11 +188,18 @@ export class AcpSessionSlot {
 			this.state = undefined;
 		}
 	}
+	invalidateLoadedSession(sessionId?: string): void {
+		if (!this.state) return;
+		// 仅清空 loadedSessionId、保留 hasBoundSession，确保 requireCleanProcessOnSessionSwitch 换干净进程重载
+		if (!sessionId || this.state.loadedSessionId === sessionId) {
+			this.state.loadedSessionId = "";
+		}
+	}
 	getPersistentConnection(expectedSessionId: string, expectedCwd: string): AcpPersistentConn | undefined {
-		const state = this.state;
-		if (!state || !state.connection.isAlive() || !state.loadedSessionId) return undefined;
-		if (state.loadedSessionId !== expectedSessionId || state.cwd !== expectedCwd) return undefined;
-		return { connection: state.connection, sessionId: state.loadedSessionId };
+		const s = this.state;
+		if (!s || !s.connection.isAlive() || !s.loadedSessionId || s.connection.pendingRequestCount > 0) return undefined;
+		if (s.loadedSessionId !== expectedSessionId || s.cwd !== expectedCwd) return undefined;
+		return { connection: s.connection, sessionId: s.loadedSessionId };
 	}
 	getPersistentInitResult(): AcpInitializeResult | undefined {
 		return this.state?.initResult;
@@ -270,28 +291,40 @@ export class AcpTurnRuntime {
 		this.settled = true;
 		if (error) this.errored = true;
 		const { run, sink } = this;
-		for (const entry of Array.from(run.pendingApprovals.values())) entry.resolve("cancel");
-		run.pendingApprovals.clear();
-		if (!run.cancelled) {
-			if (error) sink.onError(error);
-			else {
-				sink.onTurnComplete(
-					this.host.buildTurnCompletePayload({
-						usage: this.usage,
-						model: this.host.getCurrentModel(),
-						sessionId: run.sessionId,
-						stopReason: stopReason ?? this.lastStopReason,
-					}),
-				);
+		try {
+			for (const entry of Array.from(run.pendingApprovals.values())) entry.resolve("cancel");
+			run.pendingApprovals.clear();
+			if (!run.cancelled) {
+				if (error) sink.onError(error);
+				else {
+					sink.onTurnComplete(
+						this.host.buildTurnCompletePayload({
+							usage: this.usage,
+							model: this.host.getCurrentModel(),
+							sessionId: run.sessionId,
+							stopReason: stopReason ?? this.lastStopReason,
+						}),
+					);
+				}
+			}
+		} finally {
+			// 确保回调抛错不阻断清理与 run.done，避免 stopRun 永久挂起
+			try {
+				this.host.onTurnFinished({ sessionId: run.sessionId, cancelled: run.cancelled, errored: this.errored });
+			} finally {
+				this.end();
 			}
 		}
-		this.host.onTurnFinished({ sessionId: run.sessionId, cancelled: run.cancelled, errored: this.errored });
-		this.end();
 		return true;
 	};
 	async handleRequest(request: AcpServerRequest): Promise<unknown> {
 		const { run, sink, flavor } = this;
-		this.host.onTurnActivity(run.sessionId);
+		if (run.cancelled || this.settled) {
+			if (request.method === "session/request_permission") return { outcome: { outcome: "cancelled" } };
+			if (request.method === "elicitation/create") return { action: "cancel" };
+			throw new AcpRpcError(`Turn already settled for ${request.method}`, -32601);
+		}
+		if (!isMismatchedAcpSession(request.params?.sessionId, run.sessionId)) this.host.onTurnActivity(run.sessionId);
 		const reqCtx: AcpRequestContext = { connection: run.connection, sessionId: run.sessionId, sink };
 		const custom = await this.host.onCustomRequest(request, reqCtx);
 		if (custom.handled) return custom.result;

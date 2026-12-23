@@ -142,10 +142,33 @@ export class CodebuddyAcpDriver extends AcpAgentDriver {
 		return {
 			requireCleanProcessOnSessionSwitch: true,
 			disableApprovalEdit: true,
+			// CodeBuddy 原生支持 session/resume，强制优先走 resume 避免 initialize 未声明时漂移到 load/new
+			detectCapabilities: (_initResult, base) => ({ ...base, resumeSession: true }),
 			extractToolName: (update) => extractToolName(update),
-			extractToolArgs: (update) => {
-				const raw = update?.input ?? update?.rawInput ?? update?.args;
-				return raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+			extractToolArgs: (update, callId) => {
+				const isObj = (v: unknown): v is Record<string, unknown> =>
+					Boolean(v && typeof v === "object" && !Array.isArray(v));
+				const nonEmpty = (v: unknown): Record<string, unknown> | undefined =>
+					isObj(v) && Object.keys(v).length > 0 ? v : undefined;
+				const metaInput = update?._meta?.["codebuddy.ai/input"];
+				const cached = callId ? this.turnState?.pendingToolArgs?.get(callId) : undefined;
+				return (
+					nonEmpty(update?.rawInput) ??
+					nonEmpty(update?.input) ??
+					nonEmpty(update?.args) ??
+					nonEmpty(metaInput) ??
+					nonEmpty(cached) ??
+					(isObj(update?.rawInput) ? update.rawInput : undefined) ??
+					(isObj(update?.input) ? update.input : undefined) ??
+					(isObj(update?.args) ? update.args : undefined) ??
+					{}
+				);
+			},
+			pickPermissionOption: (options, decision) => {
+				const picked = pickAcpPermissionOption(options, decision);
+				if (picked || decision !== "deny" || !Array.isArray(options)) return picked;
+				const fallback = options.find((o) => /reject|deny/i.test(`${o?.kind ?? ""} ${o?.optionId ?? ""}`));
+				return fallback?.optionId;
 			},
 			extractToolOutput: (update, driverLabel) => {
 				const output = extractToolOutput(update);
@@ -177,6 +200,7 @@ export class CodebuddyAcpDriver extends AcpAgentDriver {
 	};
 	override invalidateSession = (sessionId: string): void => {
 		if (sessionId) this.configCache.delete(sessionId);
+		super.invalidateSession(sessionId);
 	};
 	override setCwd = (cwd: string): void => {
 		if (this.cwd === cwd) return;
@@ -188,7 +212,11 @@ export class CodebuddyAcpDriver extends AcpAgentDriver {
 	setPermissionMode(mode: string): void {
 		if (mode !== AUTOPICK_MODE && !PERM_MODES.includes(mode)) return;
 		codebuddyPermissionMode = mode;
-		const target = this.getPersistentAcpConnection();
+		const run = this.getActiveAcpRun();
+		const target =
+			run?.connection.isAlive() && run.sessionId
+				? { connection: run.connection, sessionId: run.sessionId }
+				: this.getPersistentAcpConnection();
 		if (target?.sessionId && target.connection.isAlive())
 			void this.applyPermissionMode(target.connection, target.sessionId);
 	}
@@ -287,12 +315,10 @@ export class CodebuddyAcpDriver extends AcpAgentDriver {
 		const recentFail = this.lastRefreshFailedAt > 0 && Date.now() - this.lastRefreshFailedAt < MODEL_FAIL_TTL_MS;
 		if (!forceRefresh && (this.cachedModels.length > 0 || recentFail)) return [...this.cachedModels];
 		try {
-			const probe = async (connection: AcpConnection) =>
-				this.parseModels(await connection.request("session/new", { cwd: this.cwd, mcpServers: [] }));
-			const persistent = this.getPersistentAcpConnection();
-			const models = persistent?.connection.isAlive()
-				? await probe(persistent.connection)
-				: await this.withTempConnection(probe);
+			// 一律走独立临时连接发 session/new 探测模型，严禁污染常驻进程 AcpView 或活跃回合
+			const models = await this.withTempConnection(async (connection) =>
+				this.parseModels(await connection.request("session/new", { cwd: this.cwd, mcpServers: [] })),
+			);
 			if (models.length > 0) this.cachedModels = models;
 			this.lastRefreshFailedAt = 0;
 			return [...this.cachedModels];
@@ -314,8 +340,8 @@ export class CodebuddyAcpDriver extends AcpAgentDriver {
 			connection.request("session/resume", { sessionId, cwd: this.cwd, mcpServers: [] }, 15_000).catch(() => undefined);
 		try {
 			const run = this.getActiveAcpRun();
-			if (run?.connection.isAlive()) {
-				if (run.sessionId !== sessionId) await resume(run.connection);
+			// 仅当活跃回合属于同一会话时复用连接；跨会话 fork 走独立临时连接避免切走 AcpView
+			if (run?.connection.isAlive() && run.sessionId === sessionId) {
 				return await this.forkOn(run.connection, sessionId);
 			}
 			return await this.withTempConnection(async (connection) => {
@@ -352,9 +378,9 @@ export class CodebuddyAcpDriver extends AcpAgentDriver {
 			...(options.inclusive ? { reason: "resend_edit" } : {}),
 		};
 		const run = this.getActiveAcpRun();
-		const persistent = this.getPersistentAcpConnection();
+		const persistent = this.getPersistentAcpConnection(sessionId);
 		const reused =
-			run?.connection.isAlive() && (!run.sessionId || run.sessionId === sessionId)
+			run?.connection.isAlive() && run.sessionId === sessionId
 				? run.connection
 				: persistent?.connection.isAlive()
 					? persistent.connection
@@ -365,13 +391,13 @@ export class CodebuddyAcpDriver extends AcpAgentDriver {
 				? await reused.request<{ applied?: boolean; error?: string }>("_codebuddy.ai/session/rollback", params)
 				: await this.withTempConnection(async (connection) => {
 						await connection
-							.request("session/load", { sessionId, cwd: this.cwd, mcpServers: [] }, 15_000)
+							.request("session/resume", { sessionId, cwd: this.cwd, mcpServers: [] }, 15_000)
 							.catch(() => undefined);
 						return connection.request<{ applied?: boolean; error?: string }>("_codebuddy.ai/session/rollback", params);
 					});
 			if (res?.applied === true) {
 				this.sessionId = sessionId;
-				this.configCache.delete(sessionId);
+				this.invalidateSession(sessionId);
 				if (usedPersistent && !this.hasActiveTurn()) await this.resetPersistent();
 				return { ok: true };
 			}
@@ -389,6 +415,7 @@ export class CodebuddyAcpDriver extends AcpAgentDriver {
 		const run = this.getActiveAcpRun();
 		if (!run?.connection || run.connection.isClosed || run.cancelled)
 			return { ok: false, reason: "CodeBuddy ACP 进程未运行" };
+		if (run.sessionId && run.sessionId !== sessionId) return { ok: false, reason: "当前活跃回合不属于目标会话" };
 		const contentBlocks = buildAcpPromptContent(text, attachments, {
 			driverLabel: this.name,
 			hasExistingSession: true,
@@ -449,10 +476,10 @@ export class CodebuddyAcpDriver extends AcpAgentDriver {
 		state.lastActivityAt = Date.now();
 		state.startupNotified = true;
 	}
-	protected override onTurnFinished(_ctx: { sessionId: string; cancelled: boolean; errored: boolean }): void {
+	protected override onTurnFinished(ctx: { sessionId: string; cancelled: boolean; errored: boolean }): void {
 		const state = this.turnState;
 		if (state?.activityTimer) clearInterval(state.activityTimer);
-		if (state) this.flushUnfinishedTools(state);
+		if (state && !ctx.cancelled) this.flushUnfinishedTools(state);
 		this.cancelPendingInteractions();
 		this.turnState = undefined;
 	}
@@ -677,6 +704,7 @@ export class CodebuddyAcpDriver extends AcpAgentDriver {
 				if (this.turnState !== state || state.recoveryInFlight) return;
 				const waiting =
 					state.seenToolStarts.size !== state.seenToolEnds.size ||
+					(this.getActiveAcpRun()?.pendingApprovals.size ?? 0) > 0 ||
 					this.pendingAskUsers.size > 0 ||
 					this.pendingElicitations.size > 0;
 				if (waiting || Date.now() - state.lastActivityAt < ACTIVITY_TIMEOUT_MS) return;

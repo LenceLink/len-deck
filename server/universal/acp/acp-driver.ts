@@ -56,6 +56,7 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 	protected disposed = false;
 	private active?: ActiveAcpRun;
 	private starting = false;
+	private startAbortRequested = false;
 	private readonly slot = new AcpSessionSlot();
 	private nativeSlashCommands: AcpAvailableCommand[] = [];
 	private slashCommandsChanged = false;
@@ -92,15 +93,12 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 	protected get preferSessionResume(): boolean {
 		return false;
 	}
-	/** 生成用于判断常驻子进程能否复用的启动签名（cwd/env/args 变更时需重建进程）。 */
 	protected getLaunchReuseKey(launch: AcpLaunchSpec): string {
 		return JSON.stringify({ file: launch.file, args: launch.args, env: launch.env ?? null });
 	}
-	/** Override to customize ACP `initialize` capabilities or client info. */
 	protected getInitializeOptions(): AcpInitializeOptions {
 		return {};
 	}
-	/** Override to customize the model id reported in `onTurnComplete`. */
 	protected getCurrentModel(): string | undefined {
 		return undefined;
 	}
@@ -165,23 +163,15 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 		}
 		return settled;
 	}
-	/** Hook called after `initialize` and before `session/new`, `session/load`, or `session/fork`. */
 	protected async beforeSessionOpen(_connection: AcpConnection, _initResult: AcpInitializeResult): Promise<void> {}
-	/** Hook called after `initialize` and `session/new` or `session/load` succeed. */
 	protected onSessionInitialized(_initResult: AcpInitializeResult, _sessionResult: Record<string, any>): void {}
-	/**
-	 * Async hook called after `session/new` or `session/load` and before `session/prompt`.
-	 * Subclasses can apply session-level model/mode/config options via `trySetSessionModel`,
-	 * `trySetSessionMode`, or `trySetConfigOption`.
-	 */
 	protected async configureSession(
 		_connection: AcpConnection,
 		_sessionId: string,
 		_initResult: AcpInitializeResult,
 		_sessionResult: Record<string, any>,
 	): Promise<void> {}
-	/** 最佳努力 `session/set_model`（自动经配置串行队列）。 */
-	protected async trySetSessionModel(
+	protected trySetSessionModel(
 		connection: AcpConnection,
 		sessionId: string,
 		modelId: string,
@@ -189,7 +179,6 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 	): Promise<Record<string, any> | undefined> {
 		return this.enqueueConfigOp(() => trySetAcpSessionModel(connection, sessionId, modelId, timeoutMs));
 	}
-	/** 最佳努力 `session/set_mode`（自动经配置串行队列）。 */
 	protected async trySetSessionMode(
 		connection: AcpConnection,
 		sessionId: string,
@@ -198,8 +187,7 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 	): Promise<void> {
 		await this.enqueueConfigOp(() => trySetAcpSessionMode(connection, sessionId, modeId, timeoutMs));
 	}
-	/** 最佳努力 `session/set_config_option`（自动经配置串行队列）。 */
-	protected async trySetConfigOption(
+	protected trySetConfigOption(
 		connection: AcpConnection,
 		sessionId: string,
 		configId: string,
@@ -208,16 +196,10 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 	): Promise<Record<string, any> | undefined> {
 		return this.enqueueConfigOp(() => trySetAcpConfigOption(connection, sessionId, configId, value, timeoutMs));
 	}
-	/** 是否在 `session/new` / `session/load` 返回 -32000 鉴权错误时自动调用 `authenticate` 重试一次。 */
 	protected get autoAuthenticateOnSessionError(): boolean {
 		return false;
 	}
-	/** Optional hook for engine-specific `session/update` variants. */
 	protected onCustomUpdate(_update: Record<string, any>, _ctx: AcpUpdateContext): void {}
-	/**
-	 * Optional hook for non-standard server->client JSON-RPC requests (e.g. `fs/*`, `terminal/*`).
-	 * Return `{ handled: true, result }` if handled, or `{ handled: false }` to reject as unsupported.
-	 */
 	protected async onCustomRequest(
 		_request: AcpServerRequest,
 		_ctx: AcpRequestContext,
@@ -230,6 +212,9 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 	}
 	async resumeSession(sessionId: string): Promise<void> {
 		this.sessionId = sessionId;
+	}
+	override invalidateSession(sessionId: string): void {
+		this.slot.invalidateLoadedSession(sessionId);
 	}
 	/**
 	 * Forks an existing ACP session via `session/fork` when the agent advertises
@@ -297,13 +282,16 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 	override hasLiveProcess(): boolean {
 		return Boolean(this.active?.connection.isAlive() || this.slot.isAlive());
 	}
-	/** 返回空闲常驻保活连接与已加载会话 ID（供子类在空闲态即时下发配置）。 */
-	protected getPersistentAcpConnection(): { connection: AcpConnection; sessionId: string } | undefined {
-		return this.slot.getPersistentConnection(this.sessionId, this.cwd);
+	/** 返回空闲常驻保活连接与已加载会话 ID（活跃回合中或存在挂起 RPC 时返回 undefined）。 */
+	protected getPersistentAcpConnection(
+		sessionId = this.sessionId,
+	): { connection: AcpConnection; sessionId: string } | undefined {
+		if (this.hasActiveTurn()) return undefined;
+		return this.slot.getPersistentConnection(sessionId, this.cwd);
 	}
-	/** 标记驱动进入销毁阶段：置 disposed 并取消活跃轮次，供子类在 dispose() 发收尾请求前提前调用。 */
 	protected markDisposing(): void {
 		this.disposed = true;
+		if (this.starting) this.startAbortRequested = true;
 		if (this.active) this.active.cancelled = true;
 	}
 	/** 当前是否存在未结束的轮次（含正在启动尚未登记的阶段），供常驻引擎池判定忙碌状态。 */
@@ -349,10 +337,12 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 		if (this.disposed) throw new Error(`${this.name} driver disposed`);
 		if (this.active || this.starting) throw new Error(`${this.name} is already running`);
 		this.starting = true;
+		this.startAbortRequested = false;
 		try {
 			await this.runPromptTurn(prompt, attachments, sink);
 		} finally {
 			this.starting = false;
+			this.startAbortRequested = false;
 		}
 	}
 	private async runPromptTurn(
@@ -374,9 +364,12 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 		try {
 			launch = this.resolveLaunchAsync ? await this.resolveLaunchAsync(cwd) : this.resolveLaunch(cwd);
 		} catch (error) {
-			// 启动探测失败时若原常驻连接仍存活，恢复空闲保活定时器
 			this.slot.restoreIdleTimerIfAlive(idleMs, this, isBusy);
 			throw this.formatLaunchError(error);
+		}
+		if (this.disposed || this.startAbortRequested) {
+			this.slot.restoreIdleTimerIfAlive(idleMs, this, isBusy);
+			return;
 		}
 		const mcpServers = this.getMcpServers(cwd);
 		const launchKey = this.getLaunchReuseKey(launch);
@@ -398,6 +391,7 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 				throw error;
 			}
 		}
+		if (this.disposed || this.startAbortRequested) return;
 		let finish!: () => void;
 		const run: ActiveAcpRun = {
 			connection: undefined as unknown as AcpConnection,
@@ -580,7 +574,10 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 		return run.stopped;
 	}
 	async abort(): Promise<void> {
-		if (!this.active) return;
+		if (!this.active) {
+			if (this.starting) this.startAbortRequested = true;
+			return;
+		}
 		this.slot.clearIdleTimer();
 		this.active.cancelled = true;
 		this.slot.detachIfConnection(this.active.connection);

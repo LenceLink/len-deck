@@ -886,14 +886,10 @@ describe("Stage F1：ACP 内核分层与 CodeBuddy 收编守卫", () => {
 		const abs = join(root, rel);
 		expect(existsSync(abs), `${rel} 必须存在`).toBe(true);
 		const src = readFileSync(abs, "utf8");
-		const required = [
-			"CodebuddyAcpDriver",
-			"ClaudeAcpDriver",
-			"CodexAcpDriver",
-			"QoderAcpDriver",
-			"defineDriverContract",
-		];
-		const missing = required.filter((name) => !src.includes(name));
+		const contractMatches = [...src.matchAll(/defineDriverContract\s*\(\s*["']([^"']+)["']/g)].map((m) => m[1]);
+		const missing = ["CodebuddyAcpDriver", "ClaudeAcpDriver", "CodexAcpDriver", "QoderAcpDriver"].filter(
+			(name) => !contractMatches.some((label) => label.includes(name)),
+		);
 		expect(missing).toEqual([]);
 	});
 });

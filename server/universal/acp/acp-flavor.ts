@@ -39,8 +39,8 @@ export interface AcpNegotiatedCapabilities {
 export interface AcpAdapterFlavor {
 	/** 从工具更新载荷提取工具名（默认 `extractAcpToolName`）。 */
 	extractToolName?: (update: Record<string, any>) => string;
-	/** 从工具更新载荷提取参数（默认 `extractAcpToolArgs`）。 */
-	extractToolArgs?: (update: Record<string, any>) => Record<string, unknown>;
+	/** 从工具更新载荷提取参数（默认 `extractAcpToolArgs`；审批场景额外传 `callId` 供缓存兜底）。 */
+	extractToolArgs?: (update: Record<string, any>, callId?: string) => Record<string, unknown>;
 	/** 从工具更新载荷提取输出/错误（默认 `extractAcpToolOutput`）。 */
 	extractToolOutput?: (update: Record<string, any>, driverLabel: string) => { output?: string; error?: string };
 	/** 自定义权限选项选择（默认 `pickAcpPermissionOption`）。 */
@@ -161,7 +161,8 @@ export async function handleAcpPermissionRequest(
 	const requestId = `acp-perm-${nextApprovalId()}`;
 	const toolCall = params.toolCall ?? {};
 	const toolName = (flavor.extractToolName ?? extractAcpToolName)(toolCall);
-	const toolArgs = (flavor.extractToolArgs ?? extractAcpToolArgs)(toolCall);
+	const callId = typeof toolCall.toolCallId === "string" ? toolCall.toolCallId : undefined;
+	const toolArgs = (flavor.extractToolArgs ?? extractAcpToolArgs)(toolCall, callId);
 	const decision = await new Promise<"approve" | "edit" | "deny" | "cancel">((resolve) => {
 		const done = (value: "approve" | "edit" | "deny" | "cancel") => {
 			controller.signal.removeEventListener("abort", onAbort);
