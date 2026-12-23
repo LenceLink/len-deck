@@ -404,8 +404,8 @@ export function createWsEngineRoutes(deps: WsEngineRoutesDeps): WsEngineRoutes {
 						} else {
 							newCs.emitNotice(
 								"info",
-								`已热切换至 Cursor (ACP) 引擎（agent ${probe.version ?? ""}）`,
-								`Switched to Cursor (ACP) engine (agent ${probe.version ?? ""})`,
+								`已热切换至 Cursor (ACP) 引擎（Cursor CLI ${probe.version ?? ""}）`,
+								`Switched to Cursor (ACP) engine (Cursor CLI ${probe.version ?? ""})`,
 							);
 						}
 					});

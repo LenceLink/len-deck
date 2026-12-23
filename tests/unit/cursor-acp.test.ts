@@ -392,10 +392,8 @@ describe("Cursor ACP 会话配置与动态档位", () => {
 			configId: "model",
 			value: "cursor-pro",
 		});
-		expect(child.messages.find((m) => m.method === "session/set_model")?.params).toEqual({
-			sessionId: "sess-config",
-			modelId: "cursor-pro",
-		});
+		// set_config_option("model") 已成功时不冗余调用 session/set_model
+		expect(child.messages.find((m) => m.method === "session/set_model")).toBeUndefined();
 		expect(child.messages.find((m) => m.method === "session/set_mode")?.params).toEqual({
 			sessionId: "sess-config",
 			modeId: "default",
@@ -422,7 +420,7 @@ describe("Cursor ACP 会话配置与动态档位", () => {
 					{
 						sessionUpdate: "config_option_update",
 						configOptions: [
-							{ id: "model", options: [{ value: "cursor-x", name: "Cursor X" }] },
+							{ id: "model", currentValue: "cursor-x", options: [{ value: "cursor-x", name: "Cursor X" }] },
 							{ id: "mode", options: [{ value: "plan" }, { value: "ask" }] },
 							{
 								id: "reasoning_effort",
@@ -449,7 +447,9 @@ describe("Cursor ACP 会话配置与动态档位", () => {
 
 		expect(driver.permissionModeOptions()).toEqual(["autoPick", "plan", "ask"]);
 		expect((await driver.listModels()).map((model) => model.id)).toEqual(["auto", "cursor-x"]);
-		expect(driver.getSupportedThinkingLevels("auto")).toEqual(["off", "low", "high", "max"]);
+		// currentValue 应已同步到 driver 当前模型，无参查询与显式查 cursor-x 均命中动态思考档位
+		expect(driver.getSupportedThinkingLevels()).toEqual(["off", "low", "high", "max"]);
+		expect(driver.getSupportedThinkingLevels("cursor-x")).toEqual(["off", "low", "high", "max"]);
 
 		child.resolvePrompt?.();
 		await done;
@@ -507,10 +507,14 @@ describe("Cursor ACP 会话配置与动态档位", () => {
 			const req = child.messages.find((m) => m.method === "session/set_mode" && m.params.modeId === "plan");
 			expect(req?.params).toEqual({ sessionId: "sess-idle", modeId: "plan" });
 		});
+		const beforeAutoPickCount = child.messages.filter(
+			(m) => m.method === "session/set_mode" && m.params.modeId === "agent",
+		).length;
 		driver.setPermissionMode("autoPick");
 		await vi.waitFor(() => {
 			const reqs = child.messages.filter((m) => m.method === "session/set_mode" && m.params.modeId === "agent");
-			expect(reqs.length).toBeGreaterThanOrEqual(2);
+			expect(reqs.length).toBe(beforeAutoPickCount + 1);
+			expect(reqs[reqs.length - 1]?.params).toEqual({ sessionId: "sess-idle", modeId: "agent" });
 		});
 
 		// 空闲保活态即时下发模型：config option 不支持时回退 session/set_model
@@ -558,5 +562,47 @@ describe("Cursor ACP 会话配置与动态档位", () => {
 		await expect(driver.dispose()).resolves.toBeUndefined();
 		expect(child.messages.find((m) => m.method === "session/close")?.params).toEqual({ sessionId: "sess-dispose" });
 		expect(driver.hasLiveProcess()).toBe(false);
+	});
+
+	it("parseCursorCliModelsOutput 正确处理复杂 ANSI、斜杠/冒号/model-* ID 与 1) 列表前缀", () => {
+		const out = [
+			"\u001b]0;Cursor Models\u0007\u001b[?25hAvailable models:",
+			"Model ID | Description",
+			"1) \u001b[38:5:208manthropic/claude-4.5-sonnet\u001b[0m - Claude 4.5 Sonnet (current)",
+			"2) model-4o - Model 4o",
+			"3) models/gemini-2.5:high",
+		].join("\n");
+		expect(parseCursorCliModelsOutput(out)).toEqual([
+			{ id: "anthropic/claude-4.5-sonnet", name: "Claude 4.5 Sonnet", provider: "cursor-acp" },
+			{ id: "model-4o", name: "Model 4o", provider: "cursor-acp" },
+			{ id: "models/gemini-2.5:high", name: "models/gemini-2.5:high", provider: "cursor-acp" },
+		]);
+	});
+
+	it("configureSession 在可选配置 RPC 报错时降级不中断整轮对话", async () => {
+		const child = makeFakeChild((msg) => {
+			if (msg.method === "initialize") return { protocolVersion: 1 };
+			if (msg.method === "session/new") return { sessionId: "sess-degrade" };
+			if (msg.method === "session/set_config_option") {
+				return { __rpcError: { code: -32000, message: "temporary error" } };
+			}
+			if (msg.method === "session/set_model") {
+				return { __rpcError: { code: -32000, message: "set_model unavailable" } };
+			}
+			if (msg.method === "session/set_mode") {
+				return { __rpcError: { code: -32000, message: "set_mode unavailable" } };
+			}
+			if (msg.method === "session/prompt") return { stopReason: "end_turn" };
+			return {};
+		});
+		spawnMock.mockReturnValue({ child, stop: vi.fn() });
+		const driver = new CursorAcpDriver(workspace);
+		await driver.setModel("gpt-5.2-codex");
+		driver.setThinkingLevel("high");
+		const sink = makeSink();
+		await driver.sendPrompt("hello", undefined, sink);
+		expect(sink.onError).not.toHaveBeenCalled();
+		expect(sink.onTurnComplete).toHaveBeenCalledTimes(1);
+		await driver.dispose();
 	});
 });

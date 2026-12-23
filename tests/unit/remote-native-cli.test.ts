@@ -225,6 +225,19 @@ describe("remote discovery scripts in a local POSIX shell", () => {
 		]);
 		expect(result.every((item) => item.available)).toBe(true);
 	});
+	it("falls back to cursor-agent for cursor-acp when remote host lacks agent", async () => {
+		await executable("bin/uname", "#!/bin/sh\nprintf '%s\\n' Linux\n");
+		const cursorAgent = await executable(".local/bin/cursor-agent");
+		const service = { execInWorkspace: vi.fn((_uri: string, command: string) => run(command)) };
+		const discovered = await discoverRemoteNativeClis(service, uri);
+		expect(discovered.find((item) => item.preset === "cursor-acp")).toEqual({
+			preset: "cursor-acp",
+			available: true,
+			executable: cursorAgent,
+		});
+		const launch = await resolveRemoteNativeCliLaunch(service, { preset: "cursor-acp" }, uri);
+		expect(launch.file).toBe(cursorAgent);
+	});
 	it("uses explicitly configured remote tool-manager directories", async () => {
 		await executable("bin/uname", "#!/bin/sh\nprintf '%s\\n' Linux\n");
 		const codex = await executable("custom-nvm/versions/node/v24/bin/codex");

@@ -20,16 +20,27 @@ export interface RemoteNativeCliAvailability {
 type RemoteExec = Pick<RemoteSshService, "execInWorkspace">;
 const standalone = Object.values(ENGINE_CATALOG).filter((engine) => engine.cliCommand !== null);
 
+/** 返回引擎在远程 POSIX 主机上的候选 CLI 命令名（与本地 engine-cli.ts 回退口径保持一致）。 */
+function remoteCliCandidatesForEngine(engineId: NativeCliEngineId): string[] {
+	const primary = ENGINE_CATALOG[engineId].cliCommand!;
+	if (engineId === "cursor-acp") return [primary, "cursor-agent"];
+	return [primary];
+}
+
 async function inspectRemoteExecutables(
 	service: RemoteExec,
 	uri: string,
-	requested: string[],
+	requested: Array<string | string[]>,
 	signal?: AbortSignal,
 ): Promise<{ path: string; executables: string[] }> {
 	const marker = `PI_WEB_DISCOVERY_${randomBytes(24).toString("hex")}`;
-	for (const file of requested) {
-		if (!file || file.length > 4096 || /[\x00-\x1f\x7f]/.test(file) || /^(?:[A-Za-z]:|\\\\)/.test(file))
-			throw new Error("Remote CLI requires a POSIX executable path or command name");
+	const candidateGroups = requested.map((entry) => (Array.isArray(entry) ? entry : [entry]));
+	for (const group of candidateGroups) {
+		if (group.length === 0) throw new Error("Remote CLI requires a POSIX executable path or command name");
+		for (const file of group) {
+			if (!file || file.length > 4096 || /[\x00-\x1f\x7f]/.test(file) || /^(?:[A-Za-z]:|\\\\)/.test(file))
+				throw new Error("Remote CLI requires a POSIX executable path or command name");
+		}
 	}
 	const script = [
 		"set +x",
@@ -40,12 +51,14 @@ async function inspectRemoteExecutables(
 		"done",
 		"export PATH",
 		`printf '%s\\000%s\\000' ${shellQuotePosix(marker)} "$PATH"`,
-		...requested.flatMap((file) => [
-			`candidate=${shellQuotePosix(file)}`,
-			'case "$candidate" in "~") candidate=$HOME;; "~/"*) candidate="$HOME/${candidate#??}";; esac',
-			'case "$candidate" in */*) ;; *) candidate=$(command -v "$candidate" 2>/dev/null) || candidate=;; esac',
-			'case "$candidate" in /*) if [ ! -f "$candidate" ] || [ ! -x "$candidate" ]; then candidate=; fi;; *) candidate=;; esac',
-			'printf "%s\\000" "$candidate"',
+		...candidateGroups.flatMap((group) => [
+			"found=",
+			`for candidate in ${group.map((file) => shellQuotePosix(file)).join(" ")}; do`,
+			'  case "$candidate" in "~") candidate=$HOME;; "~/"*) candidate="$HOME/${candidate#??}";; esac',
+			'  case "$candidate" in */*) ;; *) candidate=$(command -v "$candidate" 2>/dev/null) || candidate=;; esac',
+			'  case "$candidate" in /*) if [ -f "$candidate" ] && [ -x "$candidate" ]; then found="$candidate"; break; fi;; esac',
+			"done",
+			'printf "%s\\000" "$found"',
 		]),
 	].join("\n");
 	const result = await service.execInWorkspace(uri, `/bin/sh -c ${shellQuotePosix(script)}`, {
@@ -81,7 +94,7 @@ export async function discoverRemoteNativeClis(
 	const inspected = await inspectRemoteExecutables(
 		service,
 		uri,
-		standalone.map((engine) => engine.cliCommand!),
+		standalone.map((engine) => remoteCliCandidatesForEngine(engine.id)),
 		signal,
 	);
 	return standalone.map((engine, index) => ({
@@ -107,10 +120,14 @@ export async function resolveRemoteNativeCliLaunch(
 	files?: Array<{ path: string; content: string }>;
 }> {
 	const config = validateNativeCliConfig(value);
-	const requested = config.executable ?? (config.preset === "custom" ? "" : ENGINE_CATALOG[config.preset].cliCommand!);
+	const requested = config.executable
+		? [config.executable]
+		: config.preset === "custom"
+			? [""]
+			: remoteCliCandidatesForEngine(config.preset);
 	const inspected = await inspectRemoteExecutables(service, uri, [requested], signal);
 	const file = inspected.executables[0];
-	if (!file) throw new Error(`Remote CLI executable is unavailable: ${requested}`);
+	if (!file) throw new Error(`Remote CLI executable is unavailable: ${requested.join(" / ")}`);
 	const launchPath = `${file.slice(0, file.lastIndexOf("/")) || "/"}:${inspected.path}`;
 	const model = nativeCliModelLaunch(config, connection, { PATH: launchPath });
 	// Same fallback rule as local launches: without a connection the CLI uses its own login, so the

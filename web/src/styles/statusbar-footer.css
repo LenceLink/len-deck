@@ -753,7 +753,7 @@
 	color: color-mix(in srgb, #2adb5c 82%, var(--text-dim));
 }
 .lp-engine-glyph[data-engine="cursor-acp"] {
-	color: color-mix(in srgb, #a1a1aa 80%, var(--text-dim));
+	color: color-mix(in srgb, #a1a1aa 55%, var(--text-dim));
 }
 .lp-engine-glyph[data-engine="durable"] {
 	color: color-mix(in srgb, #14b8a6 82%, var(--text-dim));

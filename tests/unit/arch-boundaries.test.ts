@@ -863,7 +863,7 @@ describe("Stage F1：ACP 内核分层与 CodeBuddy 收编守卫", () => {
 				violations.push(`${rel}: 有效代码 ${lines} 行超过上限 ${limit}`);
 			}
 			const cleaned = src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
-			const engineMatch = cleaned.match(/codebuddy|agy|claude|codex|qoder/i);
+			const engineMatch = cleaned.match(/codebuddy|agy|claude|codex|qoder|cursor/i);
 			if (engineMatch) {
 				violations.push(`${rel} 禁止具体引擎名硬编码：${engineMatch[0]}`);
 			}
@@ -901,9 +901,13 @@ describe("Stage F1：ACP 内核分层与 CodeBuddy 收编守卫", () => {
 			.replace(/\/\*[\s\S]*?\*\//g, "")
 			.replace(/\/\/[^\n]*/g, "");
 		const contractMatches = [...cleaned.matchAll(/\bdefineDriverContract\s*\(\s*["']([^"']+)["']/g)].map((m) => m[1]);
-		const missing = ["CodebuddyAcpDriver", "ClaudeAcpDriver", "CodexAcpDriver", "QoderAcpDriver"].filter(
-			(name) => !contractMatches.some((label) => new RegExp(`\\b${name}\\b`).test(label)),
-		);
+		const missing = [
+			"CodebuddyAcpDriver",
+			"ClaudeAcpDriver",
+			"CodexAcpDriver",
+			"QoderAcpDriver",
+			"CursorAcpDriver",
+		].filter((name) => !contractMatches.some((label) => new RegExp(`\\b${name}\\b`).test(label)));
 		expect(missing).toEqual([]);
 	});
 });
@@ -1027,7 +1031,7 @@ describe("Stage F2：AGY ACP 收编与 AGY Native/Sync 拆层守卫", () => {
 		expect(violations).toEqual([]);
 	});
 
-	it("ACP 驱动统一合约测试覆盖全部五个已收编驱动（含 AgyAcpDriver，去注释精确校验）", () => {
+	it("ACP 驱动统一合约测试覆盖全部六个已收编驱动（含 AgyAcpDriver / CursorAcpDriver，去注释精确校验）", () => {
 		const rel = "tests/unit/acp-driver-contract.test.ts";
 		const abs = join(root, rel);
 		expect(existsSync(abs), `${rel} 必须存在`).toBe(true);
@@ -1040,6 +1044,7 @@ describe("Stage F2：AGY ACP 收编与 AGY Native/Sync 拆层守卫", () => {
 			"ClaudeAcpDriver",
 			"CodexAcpDriver",
 			"QoderAcpDriver",
+			"CursorAcpDriver",
 			"AgyAcpDriver",
 		].filter((name) => !contractMatches.some((label) => new RegExp(`\\b${name}\\b`).test(label)));
 		expect(missing).toEqual([]);

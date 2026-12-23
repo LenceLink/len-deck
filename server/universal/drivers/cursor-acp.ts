@@ -42,20 +42,27 @@ export interface CursorAcpDriverOptions {
 export function parseCursorCliModelsOutput(stdout: string): DriverModelInfo[] {
 	const models: DriverModelInfo[] = [];
 	const seen = new Set<string>();
-	// 去除 ANSI 转义序列，避免终端着色污染模型 ID
-	const cleaned = stdout.replace(/\u001b\[[0-9;]*[a-zA-Z]/g, "");
+	// 去除 ANSI CSI 与 OSC 转义序列，避免终端控制符污染模型 ID 或名称
+	const cleaned = stdout
+		.replace(/\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)/g, "")
+		.replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, "");
 	for (const rawLine of cleaned.split(/\r?\n/)) {
 		const line = rawLine.trim();
 		if (!line) continue;
-		// 跳过表头、分隔线、提示语与错误提示行
-		if (/^(model|model id|available models|loading models\b)/i.test(line)) continue;
+		// 跳过表头、分隔线、提示语与错误提示行（表头需词边界/分隔符，避免误杀 model-* 或 models/*）
+		if (
+			/^(?:model(?:\s+id|\s+name)?(?:\s*[:|]|\s+description\b|\s*$)|available\s+models\b|loading\s+models\b)/i.test(
+				line,
+			)
+		)
+			continue;
 		if (/^(tip\s*:|use\s+|run\s+|select\s+)/i.test(line)) continue;
 		if (/^[─═\-_*]+$/.test(line)) continue;
 		if (/not logged in|authentication required|please log in|^error\s*:/i.test(line)) continue;
 
-		// 去掉常见前缀列表符号（如 `* `、`- `、`• `）与尾部 `(current)` / `(default)` 标签
+		// 去掉常见前缀列表符号（如 `* `、`- `、`• `、`1. `、`1) `）与尾部 `(current)` / `(default)` 标签
 		const stripped = line
-			.replace(/^(?:[*•\-]\s+|\d+\.\s+)/, "")
+			.replace(/^(?:[*•\-]\s+|\d+[.)]\s+)/, "")
 			.replace(/\s+\((?:current|default|active)\)\s*$/i, "")
 			.trim();
 		if (!stripped) continue;
@@ -229,15 +236,16 @@ export class CursorAcpDriver extends AcpAgentDriver {
 				id = item.trim();
 			} else if (item && typeof item === "object") {
 				const obj = item as Record<string, any>;
-				id =
+				id = (
 					typeof obj.modelId === "string"
 						? obj.modelId
 						: typeof obj.id === "string"
 							? obj.id
 							: typeof obj.value === "string"
 								? obj.value
-								: "";
-				name = typeof obj.name === "string" && obj.name.trim() ? obj.name : "";
+								: ""
+				).trim();
+				name = typeof obj.name === "string" && obj.name.trim() ? obj.name.trim() : "";
 			}
 			if (!id || seen.has(id)) continue;
 			seen.add(id);
@@ -357,7 +365,12 @@ export class CursorAcpDriver extends AcpAgentDriver {
 			const key = String(opt.id ?? opt.category ?? "");
 			if (key === "model") {
 				const currentValue = typeof opt.currentValue === "string" ? opt.currentValue.trim() : "";
-				if (currentValue) modelKey = currentValue;
+				if (currentValue) {
+					modelKey = currentValue;
+					// 同步引擎当前模型，确保后续 getSupportedThinkingLevels() / engineThinkingValueFor() 查询键一致
+					const normalizedCurrent = this.normalizeModelKey(currentValue);
+					if (normalizedCurrent) this.model = normalizedCurrent;
+				}
 			}
 		}
 		for (const entry of configOptions) {
@@ -377,9 +390,8 @@ export class CursorAcpDriver extends AcpAgentDriver {
 
 	protected override onSessionInitialized(_initResult: AcpInitializeResult, sessionResult: Record<string, any>): void {
 		const sink = this.getActiveAcpRun()?.sink;
-		this.configuringSession = true;
 		if (Array.isArray(sessionResult?.configOptions)) {
-			this.applyConfigOptions(sessionResult.configOptions, sink);
+			this.applyConfigOptions(sessionResult.configOptions, sink, undefined, true);
 		}
 		this.applyAvailableModels(sessionResult?.models?.availableModels);
 		if (Array.isArray(sessionResult?.modes?.availableModes) && sessionResult.modes.availableModes.length > 0) {
@@ -414,28 +426,61 @@ export class CursorAcpDriver extends AcpAgentDriver {
 			}
 			const model = this.normalizeModelKey(this.model);
 			if (model && (model !== CURSOR_DEFAULT_MODEL || this.modelExplicit)) {
-				const configModelRes = await this.trySetConfigOption(connection, sessionId, "model", model);
+				let configModelRes: Record<string, any> | undefined;
+				try {
+					configModelRes = await this.trySetConfigOption(connection, sessionId, "model", model);
+				} catch (error) {
+					cursorLog.warn("cursor.configure_session.model_config_failed", {
+						sessionId,
+						model,
+						error: error instanceof Error ? error.message : String(error),
+					});
+				}
 				if (Array.isArray(configModelRes?.configOptions)) {
 					this.applyConfigOptions(configModelRes.configOptions, sink, model);
 				}
-				if (model !== CURSOR_DEFAULT_MODEL) {
-					const setModelRes = await this.trySetSessionModel(connection, sessionId, model);
-					if (Array.isArray(setModelRes?.configOptions)) {
-						this.applyConfigOptions(setModelRes.configOptions, sink, model);
+				if (!configModelRes && model !== CURSOR_DEFAULT_MODEL) {
+					try {
+						const setModelRes = await this.trySetSessionModel(connection, sessionId, model);
+						if (Array.isArray(setModelRes?.configOptions)) {
+							this.applyConfigOptions(setModelRes.configOptions, sink, model);
+						}
+					} catch (error) {
+						cursorLog.warn("cursor.configure_session.set_model_failed", {
+							sessionId,
+							model,
+							error: error instanceof Error ? error.message : String(error),
+						});
 					}
 				}
 			}
 
 			const engineMode = this.engineModeFor(this.currentPermissionMode());
 			if (engineMode) {
-				await this.trySetSessionMode(connection, sessionId, engineMode);
+				try {
+					await this.trySetSessionMode(connection, sessionId, engineMode);
+				} catch (error) {
+					cursorLog.warn("cursor.configure_session.set_mode_failed", {
+						sessionId,
+						mode: engineMode,
+						error: error instanceof Error ? error.message : String(error),
+					});
+				}
 			}
 
 			if (this.thinkingLevelExplicit && this.thinkingLevel) {
 				const effortValue = this.engineThinkingValueFor(this.thinkingLevel);
-				const effortRes = await this.trySetConfigOption(connection, sessionId, "reasoning_effort", effortValue);
-				if (Array.isArray(effortRes?.configOptions)) {
-					this.applyConfigOptions(effortRes.configOptions, sink, model);
+				try {
+					const effortRes = await this.trySetConfigOption(connection, sessionId, "reasoning_effort", effortValue);
+					if (Array.isArray(effortRes?.configOptions)) {
+						this.applyConfigOptions(effortRes.configOptions, sink, model);
+					}
+				} catch (error) {
+					cursorLog.warn("cursor.configure_session.thinking_failed", {
+						sessionId,
+						thinkingLevel: this.thinkingLevel,
+						error: error instanceof Error ? error.message : String(error),
+					});
 				}
 			}
 		} finally {
@@ -547,7 +592,10 @@ export class CursorAcpDriver extends AcpAgentDriver {
 	}
 
 	override async setModel(modelId: string): Promise<void> {
-		const next = (modelId || CURSOR_DEFAULT_MODEL).replace(/^cursor-acp\//, "");
+		const next = (modelId || CURSOR_DEFAULT_MODEL)
+			.trim()
+			.replace(/^cursor-acp\//, "")
+			.trim();
 		this.model = next || CURSOR_DEFAULT_MODEL;
 		this.modelExplicit = true;
 		if (this.getActiveAcpRun()) return;
