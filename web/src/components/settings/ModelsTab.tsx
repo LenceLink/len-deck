@@ -262,9 +262,7 @@ export function ModelsTab({
 										</span>
 									)}
 								</div>
-								<div
-									style={{ display: "inline-flex", alignItems: "center", gap: 6, flexShrink: 0, marginLeft: "auto" }}
-								>
+								<div className="set-engine-actions">
 									{!isInstalled && item.installCommand && (
 										<button
 											type="button"
