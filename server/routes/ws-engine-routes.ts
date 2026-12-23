@@ -31,6 +31,7 @@ const ENGINE_DISPLAY_NAMES: Record<string, { zh: string; en: string }> = {
 	codex: { zh: "Codex", en: "Codex" },
 	durable: { zh: "Pi Durable", en: "Pi Durable" },
 	"qoder-acp": { zh: "Qoder (ACP)", en: "Qoder (ACP)" },
+	"cursor-acp": { zh: "Cursor (ACP)", en: "Cursor (ACP)" },
 };
 
 function resolveEngineDisplayName(engineId: string): { zh: string; en: string } {
@@ -192,6 +193,16 @@ export function createWsEngineRoutes(deps: WsEngineRoutesDeps): WsEngineRoutes {
 							"warning",
 							"已切换至 Qoder (ACP) 引擎，但未检测到 qodercli / qoder CLI，请先安装并完成登录。",
 							"Switched to Qoder (ACP) engine, but qodercli / qoder CLI was not found. Please install and log in first.",
+						);
+					}
+				});
+			} else if (targetEngine === "cursor-acp") {
+				void resolveBrokerProbe().then((probe) => {
+					if (!probe.installed) {
+						nextCs.emitNotice(
+							"warning",
+							"已切换至 Cursor (ACP) 引擎，但未检测到 agent / cursor-agent CLI，请先安装并完成登录。",
+							"Switched to Cursor (ACP) engine, but agent / cursor-agent CLI was not found. Please install and log in first.",
 						);
 					}
 				});
@@ -379,6 +390,22 @@ export function createWsEngineRoutes(deps: WsEngineRoutesDeps): WsEngineRoutes {
 								"info",
 								`已热切换至 Qoder (ACP) 引擎（qodercli ${probe.version ?? ""}）`,
 								`Switched to Qoder (ACP) engine (qodercli ${probe.version ?? ""})`,
+							);
+						}
+					});
+				} else if (targetEngine === "cursor-acp") {
+					void resolveSwitchProbe().then((probe) => {
+						if (!probe.installed) {
+							newCs.emitNotice(
+								"warning",
+								"已切换至 Cursor (ACP) 引擎，但 agent / cursor-agent CLI 探测失败，请确认已安装并完成登录。",
+								"Switched to Cursor (ACP), but agent / cursor-agent CLI probe failed. Please verify installation and login.",
+							);
+						} else {
+							newCs.emitNotice(
+								"info",
+								`已热切换至 Cursor (ACP) 引擎（agent ${probe.version ?? ""}）`,
+								`Switched to Cursor (ACP) engine (agent ${probe.version ?? ""})`,
 							);
 						}
 					});

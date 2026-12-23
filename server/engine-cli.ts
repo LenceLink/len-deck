@@ -92,6 +92,10 @@ export function resolveEngineCliLaunch(id: NativeCliEngineId, options: EngineCli
 	if (!file && id === "qoder-acp") {
 		file = findNativeCliExecutable("qoder", { ...options, autoDetect: true });
 	}
+	// Cursor CLI 在部分版本/环境暴露旧别名 `cursor-agent`，找不到 `agent` 时回退探测。
+	if (!file && id === "cursor-acp") {
+		file = findNativeCliExecutable("cursor-agent", { ...options, autoDetect: true });
+	}
 	if (file) return unwrapExecutable(file, args, options);
 
 	const cliPackage = (meta as { cliPackageName?: string | null }).cliPackageName ?? meta.packageName;

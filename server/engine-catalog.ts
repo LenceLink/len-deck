@@ -211,6 +211,25 @@ export const ENGINE_CATALOG = {
 		hostsNativeCli: false,
 		supportsTakeover: false,
 	},
+	"cursor-acp": {
+		id: "cursor-acp",
+		name: "Cursor (ACP)",
+		packageName: null,
+		cliPackageName: null,
+		acpPackageName: null,
+		installCommand: "curl https://cursor.com/install -fsSL | bash",
+		cliCommand: "agent",
+		cliModelArgs: "model",
+		cliRequiresArgs: false,
+		storageGroup: null,
+		storageGroupPriority: 0,
+		storageGroupDelegateWhenHidden: false,
+		mountPriority: 0,
+		supportsElsewhere: false,
+		alwaysInstalled: false,
+		hostsNativeCli: false,
+		supportsTakeover: false,
+	},
 } as const;
 
 /**
@@ -245,9 +264,9 @@ export function isNativeCliEngineId(value: unknown): value is NativeCliEngineId 
 
 /**
  * 引擎 id 白名单单源（P3-07）。收窄类型就是协议层的 `EngineId`：
- * `EngineId` = `BuiltinEngineId | "agy" | "agy-acp" | "agy-quick" | "agy-q" | "codebuddy-acp"`，
+ * `EngineId` = `BuiltinEngineId | "agy" | "agy-acp" | "agy-quick" | "agy-q" | "codebuddy-acp" | "cursor-acp"`，
  * 其中 `BuiltinEngineId` 已自动包含 `"qoder-acp"`（因其 `packageName` 非空）；
- * 并集正好是 `ENGINE_CATALOG` 的 11 个 key（`NativeCliEngineId` 与它同构，见 tests/unit/phase2-backend.test.ts）。
+ * 并集正好是 `ENGINE_CATALOG` 的 12 个 key（`NativeCliEngineId` 与它同构，见 tests/unit/phase2-backend.test.ts）。
  */
 export function isEngineId(value: unknown): value is EngineId {
 	return typeof value === "string" && Object.hasOwn(ENGINE_CATALOG, value);

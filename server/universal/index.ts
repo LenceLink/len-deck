@@ -32,4 +32,5 @@ export { AgyNativeDriver, type AgyNativeDriverOptions } from "./drivers/agy-nati
 export { AgyConnectClient, getSharedAgyConnectClient } from "./agy-connect-client.js";
 export { CodebuddyAcpDriver, probeCodebuddyAcp, extractCodebuddyCachedReadTokens } from "./drivers/codebuddy-acp.js";
 export { QoderAcpDriver, probeQoderAcp } from "./drivers/qoder-acp.js";
+export { CursorAcpDriver, parseCursorCliModelsOutput, probeCursorAcp } from "./drivers/cursor-acp.js";
 export type { UniversalConversation, ActiveTurnState } from "./universal-types.js";

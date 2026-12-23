@@ -22,9 +22,9 @@ interface ParkedDriverEntry {
 
 const idleDriverPool = new Map<string, ParkedDriverEntry>();
 
-/** 仅允许支持进程存活与活跃回合查询的 `agy-acp` / `qoder-acp` 常驻驱动进入全局闲置池 */
+/** 仅允许支持进程存活与活跃回合查询的 `agy-acp` / `qoder-acp` / `cursor-acp` 常驻驱动进入全局闲置池 */
 function isPoolableDriver(driver: BaseAgentDriver | null | undefined): boolean {
-	if (!driver || (driver.id !== "agy-acp" && driver.id !== "qoder-acp")) return false;
+	if (!driver || (driver.id !== "agy-acp" && driver.id !== "qoder-acp" && driver.id !== "cursor-acp")) return false;
 	if (typeof driver.hasLiveProcess !== "function" || !driver.hasLiveProcess()) return false;
 	const maybeActive = (driver as BaseAgentDriver & { hasActiveTurn?: () => boolean }).hasActiveTurn;
 	if (typeof maybeActive === "function" && maybeActive.call(driver)) return false;

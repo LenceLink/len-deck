@@ -31,6 +31,7 @@ import {
 	AgyAcpDriver,
 	CodebuddyAcpDriver,
 	QoderAcpDriver,
+	CursorAcpDriver,
 } from "./universal/index.js";
 import type { UnifiedSessionIndex } from "./unified-sessions.js";
 
@@ -178,6 +179,7 @@ export function createEngineRuntime(deps: EngineRuntimeDeps): EngineRuntime {
 	let agyQServiceInstance: UniversalAgentService | null = null;
 	let codebuddyAcpServiceInstance: UniversalAgentService | null = null;
 	let qoderAcpServiceInstance: UniversalAgentService | null = null;
+	let cursorAcpServiceInstance: UniversalAgentService | null = null;
 	let durableServiceInstance: DurableAgentService | null = null;
 	let wireEngineHooks: ((svc: EngineService) => void) | null = null;
 	let pendingMcpProjects: McpProjectRuntimeRegistry | null = null;
@@ -266,6 +268,7 @@ export function createEngineRuntime(deps: EngineRuntimeDeps): EngineRuntime {
 		if (agyQServiceInstance) list.push({ engine: "agy-q", service: agyQServiceInstance });
 		if (codebuddyAcpServiceInstance) list.push({ engine: "codebuddy-acp", service: codebuddyAcpServiceInstance });
 		if (qoderAcpServiceInstance) list.push({ engine: "qoder-acp", service: qoderAcpServiceInstance });
+		if (cursorAcpServiceInstance) list.push({ engine: "cursor-acp", service: cursorAcpServiceInstance });
 		if (durableServiceInstance) list.push({ engine: "durable", service: durableServiceInstance });
 		return list;
 	}
@@ -394,6 +397,23 @@ export function createEngineRuntime(deps: EngineRuntimeDeps): EngineRuntime {
 				wireRunningRegistryHooks(qoderAcpServiceInstance, "qoder-acp");
 			}
 			return qoderAcpServiceInstance;
+		}
+		if (engine === "cursor-acp") {
+			if (!cursorAcpServiceInstance) {
+				cursorAcpServiceInstance = new UniversalAgentService({
+					cwd: CWD,
+					dataDir: DATA_DIR,
+					agentDir: getAgentDir(),
+					stateStore: sharedStateStore,
+					engine: "cursor-acp",
+					driverFactory: (cwd) => new CursorAcpDriver(cwd, { agentDir: getAgentDir(), dataDir: DATA_DIR }),
+				});
+				for (let i = 0; i < sharedSocketCount; i++) cursorAcpServiceInstance.noteSocketOpen();
+				if (sharedQuiesced) cursorAcpServiceInstance.quiesce();
+				wireEngineHooks?.(cursorAcpServiceInstance);
+				wireRunningRegistryHooks(cursorAcpServiceInstance, "cursor-acp");
+			}
+			return cursorAcpServiceInstance;
 		}
 		if (engine === "agy-quick") {
 			if (!agyQuickServiceInstance) {

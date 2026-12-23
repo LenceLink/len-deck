@@ -121,6 +121,18 @@ const engineRegistry = new Map<string, EngineEntry>([
 			uninstalling: false,
 		},
 	],
+	[
+		"cursor-acp",
+		{
+			status: {
+				id: "cursor-acp",
+				installed: false,
+			},
+			probedAt: 0,
+			updating: false,
+			uninstalling: false,
+		},
+	],
 ]);
 
 function toPublicStatus(entry: EngineEntry): EngineStatus {
@@ -339,6 +351,14 @@ export async function probeEngine(id: string, force = false): Promise<EngineStat
 				installed: probe.available,
 				version,
 				packageName: ENGINE_PACKAGES["qoder-acp"].packageName,
+			};
+		} else if (id === "cursor-acp") {
+			const probe = await probeEngineCliVersion("cursor-acp", undefined, force);
+			const version = probe.version?.match(/(\d+\.\d+(?:\.\d+)?(?:[-+][0-9A-Za-z.-]+)?)/)?.[1] ?? probe.version;
+			result = {
+				id,
+				installed: probe.available,
+				version,
 			};
 		} else {
 			result = { id: id as any, installed: false };
