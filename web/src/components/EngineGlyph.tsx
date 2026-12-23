@@ -95,6 +95,18 @@ export function EngineGlyph({
 			</span>
 		);
 	}
+	if (key === "cursor-acp") {
+		return (
+			<span className={cls} data-engine="cursor-acp" title={label} aria-label={ariaLabel} aria-hidden={ariaHidden}>
+				<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" fillRule="evenodd">
+					{/* Cursor 品牌等距立方体：顶面与左右两个侧面留缝拼接 */}
+					<path d="M12 2.4 20.6 7.2 12 12 3.4 7.2Z" />
+					<path d="M2.8 8.5 11.2 13.3 11.2 21.6 2.8 16.8Z" />
+					<path d="M12.8 13.3 21.2 8.5 21.2 16.8 12.8 21.6Z" />
+				</svg>
+			</span>
+		);
+	}
 	if (key === "dsh") {
 		return (
 			<span className={cls} data-engine="dsh" title={label} aria-label={ariaLabel} aria-hidden={ariaHidden}>

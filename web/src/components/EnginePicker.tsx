@@ -22,6 +22,7 @@ export interface EngineMeta {
 		| "settingsEngineAgyQTitle"
 		| "settingsEngineCodebuddyAcpTitle"
 		| "settingsEngineQoderAcpTitle"
+		| "settingsEngineCursorAcpTitle"
 		| "settingsEngineDurableTitle";
 	badge: string;
 	tagKey: "engineTagFull" | "engineTagFast" | "engineTagUniversal" | "engineTagDurable";
@@ -36,6 +37,7 @@ export interface EngineMeta {
 		| "settingsEngineAgyQDesc"
 		| "settingsEngineCodebuddyAcpDesc"
 		| "settingsEngineQoderAcpDesc"
+		| "settingsEngineCursorAcpDesc"
 		| "settingsEngineDurableDesc";
 	colorClass: string;
 	packageName?: string;
@@ -123,6 +125,14 @@ const ENGINE_UI_META: Array<Omit<EngineMeta, "id" | "packageName" | "installComm
 		tagKey: "engineTagUniversal",
 		descKey: "settingsEngineQoderAcpDesc",
 		colorClass: "engine-qoder",
+	},
+	{
+		id: "cursor-acp",
+		titleKey: "settingsEngineCursorAcpTitle",
+		badge: "CURSOR ACP",
+		tagKey: "engineTagUniversal",
+		descKey: "settingsEngineCursorAcpDesc",
+		colorClass: "engine-cursor",
 	},
 	{
 		id: "durable",
