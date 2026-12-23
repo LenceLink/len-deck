@@ -4,12 +4,10 @@ import { AcpConnection, AcpRpcError } from "./connection.js";
 import {
 	dispatchAcpToolUpdate,
 	handleAcpPermissionRequest,
-	isAcpAuthRetryError,
 	isMismatchedAcpSession,
 	parseAcpAvailableCommands,
 	parseAcpPlanEntries,
 	type AcpAdapterFlavor,
-	type AcpNegotiatedCapabilities,
 	type AcpRequestContext,
 	type AcpUpdateContext,
 } from "./acp-flavor.js";
@@ -24,11 +22,21 @@ import {
 import type {
 	AcpAvailableCommand,
 	AcpContentBlock,
+	AcpInitializeOptions,
 	AcpInitializeResult,
+	AcpMcpServer,
 	AcpPermissionRequestParams,
 	AcpPromptResult,
 	AcpServerRequest,
 } from "./types.js";
+
+/** 方言在 configureSession 阶段请求基类重建一次常驻进程（如模型目录刷新）时抛出的通用哨兵。 */
+export class AcpSessionRestartRequested extends Error {
+	constructor(message = "acp session restart requested") {
+		super(message);
+		this.name = "AcpSessionRestartRequested";
+	}
+}
 export { isMismatchedAcpSession };
 export interface PendingApprovalEntry {
 	params: AcpPermissionRequestParams;
@@ -42,6 +50,8 @@ export interface ActiveAcpRun {
 	cancelled: boolean;
 	stopped?: Promise<void>;
 	pendingApprovals: Map<string, PendingApprovalEntry>;
+	/** 当前回合运行时（供支持并发 steer 的方言复用 prompt 接管原语）。 */
+	runtime?: AcpTurnRuntime;
 }
 export interface PersistentAcpState {
 	connection: AcpConnection;
@@ -234,6 +244,8 @@ export class AcpSessionSlot {
 	async stopPersistent(host: object): Promise<void> {
 		const state = this.state;
 		unregisterPersistentEngine(host);
+		const hook = (host as { onPersistentStopped?: () => void }).onPersistentStopped;
+		if (typeof hook === "function") hook.call(host);
 		if (!state) return;
 		this.clearIdleTimer();
 		this.state = undefined;
@@ -270,6 +282,9 @@ export class AcpTurnRuntime {
 	private settled = false;
 	errored = false;
 	private promptInFlight = false;
+	private activePromptPromise?: Promise<AcpPromptResult>;
+	/** 被并发 prompt 接管后旧 RPC 结束时的回调（用于释放确认窗/气泡落位）。 */
+	private replacedPromptCallbacks = new WeakMap<Promise<AcpPromptResult>, () => void>();
 	private usage: AgentTurnUsage | undefined;
 	private contextWindow: number | undefined;
 	constructor(
@@ -286,6 +301,20 @@ export class AcpTurnRuntime {
 		this.host.setSessionId(sessionId);
 		this.sink.onSessionStarted?.(sessionId);
 	}
+	/** 通用并发 prompt 接管原语：用新 session/prompt 替换当前活跃等待链，旧链结果由循环累加用量后忽略。 */
+	replaceActivePrompt(promise: Promise<AcpPromptResult>, onReplaced?: () => void): { restore: () => void } {
+		const prev = this.activePromptPromise;
+		if (prev && onReplaced) this.replacedPromptCallbacks.set(prev, onReplaced);
+		this.activePromptPromise = promise;
+		return {
+			restore: () => {
+				if (this.activePromptPromise === promise) {
+					this.activePromptPromise = prev;
+					if (prev) this.replacedPromptCallbacks.delete(prev);
+				}
+			},
+		};
+	}
 	finishTurn = (error?: Error, stopReason?: string): boolean => {
 		if (this.settled) return false;
 		this.settled = true;
@@ -297,6 +326,7 @@ export class AcpTurnRuntime {
 			if (!run.cancelled) {
 				if (error) sink.onError(error);
 				else {
+					this.flavor.beforeFinishTurn?.({ sessionId: run.sessionId, sink, cancelled: run.cancelled });
 					sink.onTurnComplete(
 						this.host.buildTurnCompletePayload({
 							usage: this.usage,
@@ -387,6 +417,7 @@ export class AcpTurnRuntime {
 		const update = params.update ?? {};
 		const kind = update.sessionUpdate;
 		const ctx = (): AcpUpdateContext => ({ sessionId: run.sessionId, replaying: this.replaying, sink });
+		if (this.flavor.handleSessionUpdate?.(update, ctx())) return;
 		if (this.replaying && kind !== "available_commands_update") {
 			this.host.onCustomUpdate(update, ctx());
 			return;
@@ -414,9 +445,35 @@ export class AcpTurnRuntime {
 			let promptResult: AcpPromptResult;
 			try {
 				const params = { sessionId: this.run.sessionId, prompt: nextPromptContent };
-				promptResult = (await connection.request<AcpPromptResult>("session/prompt", params, 0)) ?? {};
+				const initial = connection.request<AcpPromptResult>("session/prompt", params, 0);
+				this.activePromptPromise = initial;
+				for (;;) {
+					const current: Promise<AcpPromptResult> = this.activePromptPromise ?? initial;
+					try {
+						promptResult = (await current) ?? {};
+					} catch (error) {
+						// 被并发 steer 接管后旧 RPC 的迟到异常直接忽略，继续等待最新活跃 prompt
+						if (this.activePromptPromise !== current) {
+							this.replacedPromptCallbacks.get(current)?.();
+							this.replacedPromptCallbacks.delete(current);
+							continue;
+						}
+						throw error;
+					}
+					if (this.activePromptPromise !== current) {
+						const parsedOld = parseAcpUsage(promptResult.usage, this.contextWindow, {
+							inputExcludesCached: this.host.inputTokensExcludeCached,
+						});
+						this.usage = mergeAcpUsage(this.usage, parsedOld);
+						this.replacedPromptCallbacks.get(current)?.();
+						this.replacedPromptCallbacks.delete(current);
+						continue;
+					}
+					break;
+				}
 			} finally {
 				this.promptInFlight = false;
+				this.activePromptPromise = undefined;
 			}
 			this.lastStopReason = promptResult.stopReason;
 			const parsed = parseAcpUsage(promptResult.usage, this.contextWindow, {
@@ -435,49 +492,4 @@ export class AcpTurnRuntime {
 		}
 	}
 }
-export async function openAcpTurnSession(
-	connection: AcpConnection,
-	caps: AcpNegotiatedCapabilities,
-	currentSessionId: string,
-	sessionParams: Record<string, unknown>,
-	preferResume: boolean,
-	acpLabel: string,
-	autoAuthenticate: boolean,
-	setReplaying: (replaying: boolean) => void,
-): Promise<{ sessionId: string; sessionResult: Record<string, any> }> {
-	const methodId = caps.authMethodId ?? "";
-	const request = async (
-		method: "session/new" | "session/load" | "session/resume",
-		params: Record<string, unknown>,
-	) => {
-		try {
-			return await connection.request<Record<string, any>>(method, params);
-		} catch (error) {
-			if (!autoAuthenticate || !isAcpAuthRetryError(error, methodId)) throw error;
-			await connection.request("authenticate", { methodId }, 15_000);
-			return await connection.request<Record<string, any>>(method, params);
-		}
-	};
-	const withId = { ...sessionParams, sessionId: currentSessionId };
-	if (currentSessionId && preferResume && caps.resumeSession) {
-		try {
-			const sessionResult = (await request("session/resume", withId)) ?? { sessionId: currentSessionId };
-			return { sessionId: String(sessionResult.sessionId ?? currentSessionId), sessionResult };
-		} catch (error) {
-			if (!(error instanceof AcpRpcError && error.code === -32601 && caps.loadSession)) throw error;
-		}
-	} else if (!(currentSessionId && caps.loadSession)) {
-		const sessionResult = (await request("session/new", sessionParams)) ?? {};
-		if (typeof sessionResult.sessionId !== "string" || sessionResult.sessionId.trim().length === 0) {
-			throw new Error(`${acpLabel} session/new returned no sessionId`);
-		}
-		return { sessionId: String(sessionResult.sessionId), sessionResult };
-	}
-	setReplaying(true);
-	try {
-		const sessionResult = (await request("session/load", withId)) ?? { sessionId: currentSessionId };
-		return { sessionId: String(sessionResult.sessionId ?? currentSessionId), sessionResult };
-	} finally {
-		setReplaying(false);
-	}
-}
+export { openAcpTurnSession, stopAcpRun } from "./acp-turn-connection.js";

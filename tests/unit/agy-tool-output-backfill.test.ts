@@ -7,7 +7,7 @@ import {
 	findLatestToolOutput,
 	getAgyTranscriptPath,
 } from "../../server/universal/agy-session-sync.js";
-import { AgyAcpDriver } from "../../server/universal/drivers/agy-acp.js";
+import { dispatchAgySessionUpdate } from "../../server/universal/drivers/agy-acp-steer.js";
 
 function writeTranscript(homeDir: string, convId: string, steps: Array<Record<string, unknown>>): void {
 	const dir = join(homeDir, ".gemini", "antigravity-cli", "brain", convId, ".system_generated", "logs");
@@ -116,7 +116,7 @@ describe("agy-acp 通用工具输出回填", () => {
 			},
 		]);
 
-		const driver = new AgyAcpDriver("");
+		const deps = { completedElicitationOutputs: new Map<string, { output: string; isError: boolean }>() };
 		const ends: Array<{ callId: string; res: unknown }> = [];
 		const turn = {
 			sessionId: convId,
@@ -138,7 +138,8 @@ describe("agy-acp 通用工具输出回填", () => {
 			},
 		};
 
-		driver.dispatchSessionUpdate(
+		dispatchAgySessionUpdate(
+			deps,
 			{
 				sessionUpdate: "tool_call",
 				toolCallId: "call_1",
@@ -148,7 +149,8 @@ describe("agy-acp 通用工具输出回填", () => {
 			turn,
 		);
 		// 完成事件故意不带 name、title、rawInput 与 rawOutput，模拟底层 ACP 缺失输出场景
-		driver.dispatchSessionUpdate(
+		dispatchAgySessionUpdate(
+			deps,
 			{
 				sessionUpdate: "tool_call_update",
 				toolCallId: "call_1",
@@ -217,7 +219,7 @@ describe("agy-acp 通用工具输出回填", () => {
 		]);
 		const transcriptPath = getAgyTranscriptPath(convId);
 
-		const driver = new AgyAcpDriver("");
+		const deps = { completedElicitationOutputs: new Map<string, { output: string; isError: boolean }>() };
 		const ends: Array<{ callId: string; res: unknown }> = [];
 		const turn = {
 			sessionId: convId,
@@ -240,7 +242,8 @@ describe("agy-acp 通用工具输出回填", () => {
 			},
 		};
 
-		driver.dispatchSessionUpdate(
+		dispatchAgySessionUpdate(
+			deps,
 			{
 				sessionUpdate: "tool_call",
 				toolCallId: "call_read_544",
@@ -249,7 +252,8 @@ describe("agy-acp 通用工具输出回填", () => {
 			},
 			turn,
 		);
-		driver.dispatchSessionUpdate(
+		dispatchAgySessionUpdate(
+			deps,
 			{
 				sessionUpdate: "tool_call",
 				toolCallId: "call_cmd_running",
@@ -259,7 +263,8 @@ describe("agy-acp 通用工具输出回填", () => {
 			turn,
 		);
 		// ACP 漏发 call_read_544 的 completed，随后模型进入下一段思考
-		driver.dispatchSessionUpdate(
+		dispatchAgySessionUpdate(
+			deps,
 			{
 				sessionUpdate: "agent_thought_chunk",
 				content: { text: "next thought" },

@@ -6,6 +6,7 @@ import { UniversalSession } from "../../server/universal/universal-session.js";
 import { UniversalSessionStore } from "../../server/universal/session-store.js";
 import { ClientStateStore } from "../../server/client-state.js";
 import { AgyAcpDriver } from "../../server/universal/drivers/agy-acp.js";
+import { resolveRevertStepIndex } from "../../server/universal/drivers/agy-acp-history.js";
 import type { BaseAgentDriver } from "../../server/universal/driver-base.js";
 import type { ServerMessage } from "../../server/protocol.js";
 
@@ -737,28 +738,19 @@ describe("AgyAcpDriver.resolveRevertStepIndex 多次回滚重复 step_index 覆�
 		];
 		writeFileSync(join(logsDir, "transcript.jsonl"), rows.map((r) => JSON.stringify(r)).join("\n") + "\n", "utf8");
 
-		const driver = new AgyAcpDriver("/tmp");
-		const resolver = (
-			driver as unknown as {
-				resolveRevertStepIndex: (
-					sid: string,
-					opts: {
-						messageId: string;
-						userTurnIndex: number;
-						messageTimestamp?: number;
-						messageText?: string;
-						inclusive?: boolean;
-					},
-				) => number | "noop" | null;
-			}
-		).resolveRevertStepIndex.bind(driver);
-
 		// 新消息A 位于 step_index 2 -> inclusive=false 应返回 1，inclusive=true 应返回 2
-		expect(resolver(testSid, { messageId: "u-new", userTurnIndex: 1, messageText: "新消息A" })).toBe(1);
-		expect(resolver(testSid, { messageId: "u-new", userTurnIndex: 1, messageText: "新消息A", inclusive: true })).toBe(
-			2,
-		);
+		expect(resolveRevertStepIndex(testSid, { messageId: "u-new", userTurnIndex: 1, messageText: "新消息A" })).toBe(1);
+		expect(
+			resolveRevertStepIndex(testSid, {
+				messageId: "u-new",
+				userTurnIndex: 1,
+				messageText: "新消息A",
+				inclusive: true,
+			}),
+		).toBe(2);
 		// 旧消息B 已被新分支覆盖清理；目标尚未写入 transcript 时返回 "noop"（仅裁剪前端，无需底层回滚）
-		expect(resolver(testSid, { messageId: "u-old", userTurnIndex: 2, messageText: "旧消息B" })).toBe("noop");
+		expect(resolveRevertStepIndex(testSid, { messageId: "u-old", userTurnIndex: 2, messageText: "旧消息B" })).toBe(
+			"noop",
+		);
 	});
 });

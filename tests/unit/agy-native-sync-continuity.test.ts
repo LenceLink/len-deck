@@ -14,6 +14,7 @@ import { UniversalSession } from "../../server/universal/universal-session.js";
 import type { UniversalConversation } from "../../server/universal/universal-types.js";
 import { isUniversalMessagesLastTurnCompleted } from "../../server/domains/restart-resume.js";
 import { flushPendingAgyHookEvents, AgyAcpDriver } from "../../server/universal/drivers/agy-acp.js";
+import { setupAgyActiveTurn } from "../helpers/agy-acp-test-harness.js";
 import { startTurnTiming } from "../../server/turn-timing.js";
 import { appendFileSync, statSync } from "node:fs";
 
@@ -711,31 +712,13 @@ describe("原生 agy 会话跨多轮同步连续性", () => {
 
 	it("steerTurn 支持附带内联图片（含纯图片无文字），以 ACP image 块随 session/prompt 下发", async () => {
 		const driver = new AgyAcpDriver(tempHome);
-		// 捕获 sendRpc 写给 ACP 子进程 stdin 的 JSON-RPC 报文
-		const written: Array<Record<string, any>> = [];
-		(driver as any).activeProcess = {
-			exitCode: null,
-			stdin: {
-				writable: true,
-				write: (chunk: string) => {
-					written.push(JSON.parse(chunk));
-					return true;
-				},
-			},
-		};
-		// steerTurn 前置检查目标会话是否存在运行中的轮次
 		const sessionId = "sess-img-1";
-		(driver as any).activeTurns.set(sessionId, {
-			sessionId,
-			sink: null,
-			aborted: false,
-			completed: false,
-			hadText: false,
-			currentTextBuf: "",
-			seenToolStarts: new Set<string>(),
-			seenToolEnds: new Set<string>(),
-			pendingToolOutputs: new Map<string, string>(),
-		});
+		setupAgyActiveTurn(driver, sessionId);
+		const calls: Array<{ method: string; params: any }> = [];
+		(driver as any).sendRpc = (_proc: unknown, method: string, params: any) => {
+			calls.push({ method, params });
+			return new Promise(() => {});
+		};
 
 		const res = await driver.steerTurn(sessionId, "", [
 			{
@@ -747,7 +730,7 @@ describe("原生 agy 会话跨多轮同步连续性", () => {
 		]);
 
 		expect(res).toEqual({ ok: true });
-		const rpc = written.find((msg) => msg.method === "session/prompt");
+		const rpc = calls.find((msg) => msg.method === "session/prompt");
 		expect(rpc).toBeDefined();
 		// 纯图片无文字时正文块为空文本，图片必须以 ACP image 块（base64 data）随同一请求下发
 		expect(rpc?.params).toEqual({
@@ -798,17 +781,22 @@ describe("原生 agy 会话跨多轮同步连续性", () => {
 			},
 		};
 
+		const dispatch = (update: Record<string, unknown>) =>
+			(driver as any).handleAgySessionUpdate(update, {
+				sessionId: "sid-hook-mid-text",
+				replaying: false,
+				sink: turn.sink,
+			});
+		(driver as any).activeTurns.set("sid-hook-mid-text", turn);
+
 		// 1) 发起工具调用并转入后台（非终态 tool_call_update）
-		driver.dispatchSessionUpdate({ sessionUpdate: "tool_call", toolCallId: "cmd-1", name: "run_command" } as any, turn);
-		driver.dispatchSessionUpdate(
-			{
-				sessionUpdate: "tool_call_update",
-				toolCallId: "cmd-1",
-				status: "in_progress",
-				rawOutput: { output: "Tool is running as a background task" },
-			} as any,
-			turn,
-		);
+		dispatch({ sessionUpdate: "tool_call", toolCallId: "cmd-1", name: "run_command" });
+		dispatch({
+			sessionUpdate: "tool_call_update",
+			toolCallId: "cmd-1",
+			status: "in_progress",
+			rawOutput: { output: "Tool is running as a background task" },
+		});
 		// 转后台后写入 PreInvocation Hook
 		appendFileSync(
 			transcriptPath,
@@ -823,21 +811,15 @@ describe("原生 agy 会话跨多轮同步连续性", () => {
 			"utf-8",
 		);
 		// 2) 进入正文输出：应先发出 agy-hook-tc-213，再输出两段正文
-		driver.dispatchSessionUpdate(
-			{ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "前半句 " } } as any,
-			turn,
-		);
+		dispatch({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "前半句 " } });
 
 		// 3) 模拟前序工具在正文吐字中途才异步 completed，且 transcript 新增另一条 Hook
-		driver.dispatchSessionUpdate(
-			{
-				sessionUpdate: "tool_call_update",
-				toolCallId: "cmd-1",
-				status: "completed",
-				rawOutput: { output: "done" },
-			} as any,
-			turn,
-		);
+		dispatch({
+			sessionUpdate: "tool_call_update",
+			toolCallId: "cmd-1",
+			status: "completed",
+			rawOutput: { output: "done" },
+		});
 		appendFileSync(
 			transcriptPath,
 			JSON.stringify({
@@ -851,12 +833,9 @@ describe("原生 agy 会话跨多轮同步连续性", () => {
 			"utf-8",
 		);
 		// 继续吐第二片正文：绝不能把 agy-hook-tc-215 插在“前半句 ”和“后半句”之间
-		driver.dispatchSessionUpdate(
-			{ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "后半句" } } as any,
-			turn,
-		);
+		dispatch({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "后半句" } });
 		// 4) 下一步工具开始前才释放 agy-hook-tc-215
-		driver.dispatchSessionUpdate({ sessionUpdate: "tool_call", toolCallId: "cmd-2", name: "run_command" } as any, turn);
+		dispatch({ sessionUpdate: "tool_call", toolCallId: "cmd-2", name: "run_command" });
 
 		expect(trace).toEqual([
 			"toolStart:run_command:cmd-1",

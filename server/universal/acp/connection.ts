@@ -120,6 +120,11 @@ export class AcpConnection {
 		return this.initResult;
 	}
 
+	/** 子进程 PID（未启动完成时为 undefined），供方言驱动做本地端口探测。 */
+	get pid(): number | undefined {
+		return this.child.pid;
+	}
+
 	/** 当前挂起中的 JSON-RPC 请求数量，供会话槽位判断常驻连接是否干净可复用。 */
 	get pendingRequestCount(): number {
 		return this.pending.size;

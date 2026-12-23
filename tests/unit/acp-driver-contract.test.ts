@@ -51,6 +51,7 @@ import { CodebuddyAcpDriver } from "../../server/universal/drivers/codebuddy-acp
 import { ClaudeAcpDriver } from "../../server/universal/drivers/claude-acp-driver.js";
 import { CodexAcpDriver, setCodexPermissionMode } from "../../server/universal/drivers/codex-acp-driver.js";
 import { QoderAcpDriver } from "../../server/universal/drivers/qoder-acp.js";
+import { AgyAcpDriver } from "../../server/universal/drivers/agy-acp.js";
 import { setClaudePermissionMode } from "../../server/universal/drivers/claude-code.js";
 import { UniversalSession as UniversalSessionClass } from "../../server/universal/universal-session.js";
 import {
@@ -65,7 +66,7 @@ import {
 	type DriverContractHarness,
 } from "../helpers/driver-contract.js";
 
-type DriverName = "codebuddy" | "claude" | "codex" | "qoder";
+type DriverName = "codebuddy" | "claude" | "codex" | "qoder" | "agy";
 
 interface PendingServerRequest {
 	kind: "permission" | "question";
@@ -191,6 +192,16 @@ function makeFakeAcpChild(state: FakeAcpState): FakeAcpChild {
 	}
 
 	function handlePrompt(msg: any): void {
+		// AGY 并发 session/prompt steer：新 prompt 到达时旧的阻塞 prompt 立即返回，由新 prompt 接管收尾
+		if (state.driverName === "agy" && pendingPromptId !== undefined) {
+			const oldId = pendingPromptId;
+			pendingPromptId = undefined;
+			state.pendingPromptIds.delete(oldId);
+			sendJson({
+				id: oldId,
+				result: { stopReason: "end_turn", usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15 } },
+			});
+		}
 		const promptSid =
 			typeof msg.params?.sessionId === "string" && msg.params.sessionId ? msg.params.sessionId : sessionId;
 		sessionId = promptSid;
@@ -417,6 +428,11 @@ function buildDriver(opts: HarnessOptions): BaseAgentDriver {
 		setCodexPermissionMode("agent");
 		return new CodexAcpDriver(workspaceDir, { acpExecutablePath: "fake-acp", autoInstall: false });
 	}
+	if (driverName === "agy") {
+		const driver = new AgyAcpDriver(workspaceDir, { executablePath: "fake-acp" });
+		driver.setPermissionMode("default");
+		return driver;
+	}
 	const driver = new QoderAcpDriver(workspaceDir, { executablePath: "fake-acp" });
 	driver.setPermissionMode("default");
 	return driver;
@@ -543,4 +559,19 @@ defineDriverContract("QoderAcpDriver (ACP)", {
 		symlinkCwd: true,
 	},
 	createHarness: async ({ tempDir, workspaceDir }) => createAcpHarness({ driverName: "qoder", tempDir, workspaceDir }),
+});
+
+defineDriverContract("AgyAcpDriver (ACP)", {
+	capabilities: {
+		multiTurn: true,
+		abort: true,
+		steer: true,
+		approval: true,
+		question: true,
+		crashRecovery: true,
+		handshakeTimeout: true,
+		symlinkCwd: true,
+	},
+	hooks: sharedHooks,
+	createHarness: async ({ tempDir, workspaceDir }) => createAcpHarness({ driverName: "agy", tempDir, workspaceDir }),
 });

@@ -10,6 +10,7 @@ import {
 	type InvocationStreamAnchor,
 } from "../../server/universal/hook-stream-anchor.js";
 import { AgyAcpDriver } from "../../server/universal/drivers/agy-acp.js";
+import { dispatchAgySessionUpdate } from "../../server/universal/drivers/agy-acp-steer.js";
 
 describe("hook-stream-anchor: 滞后落盘 Hook 原地归位且不打断流式输出", () => {
 	it("无 thinking 直接吐正文时，异步滞后到达的 PreInvocation 插回正文首块之前且末尾正文块保持可续写", () => {
@@ -334,7 +335,8 @@ describe("AgyAcpDriver: 落盘滞后时的异步补扫", () => {
 		);
 
 		// step 280 首片正文（无 thinking）立刻到达，零阻塞输出
-		(driver as unknown as { dispatchSessionUpdate: (u: unknown, t: unknown) => void }).dispatchSessionUpdate(
+		dispatchAgySessionUpdate(
+			{ completedElicitationOutputs: new Map() },
 			{ sessionUpdate: "agent_message_chunk", content: { text: "- 已完成：修复" } },
 			turn,
 		);

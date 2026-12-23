@@ -1,81 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AgyAcpDriver } from "../../server/universal/index.js";
 
-type Deferred<T> = {
-	promise: Promise<T>;
-	resolve: (val: T) => void;
-	reject: (err: Error) => void;
-};
-
-function createDeferred<T>(): Deferred<T> {
-	let resolve!: (val: T) => void;
-	let reject!: (err: Error) => void;
-	const promise = new Promise<T>((res, rej) => {
-		resolve = res;
-		reject = rej;
-	});
-	return { promise, resolve, reject };
-}
-
-type DriverInternals = {
-	activeProcess: unknown;
-	activeTurns: Map<string, Record<string, unknown>>;
-	nextRpcId: number;
-	turnSeq: number;
-	sendRpc: (proc: unknown, method: string, params: unknown, timeoutMs?: number) => Promise<unknown>;
-	bindPromptRpc: (
-		turn: Record<string, unknown>,
-		promptRpcId: number,
-		rpcPromise: Promise<unknown>,
-		isEarlyRejected?: () => boolean,
-	) => void;
-	dispatchSessionUpdate: (update: Record<string, unknown>, turn: Record<string, unknown>) => void;
-};
-
-function setupActiveTurn(driver: AgyAcpDriver, sid = "sid-steer-1") {
-	const d = driver as unknown as DriverInternals;
-	const proc = { pid: 99999, exitCode: null, stdin: { destroyed: false, write: vi.fn() } };
-	d.activeProcess = proc;
-	d.turnSeq = 1;
-	d.nextRpcId = 10;
-
-	const onUserMessageChunk = vi.fn();
-	const onTurnComplete = vi.fn();
-	const onError = vi.fn();
-	const resolveTurn = vi.fn();
-	const turn: Record<string, unknown> = {
-		seq: 1,
-		sessionId: sid,
-		model: "gemini-4-hydrogen-medium",
-		sink: {
-			onThinkingDelta: vi.fn(),
-			onTextDelta: vi.fn(),
-			onToolStart: vi.fn(),
-			onToolEnd: vi.fn(),
-			onUserMessageChunk,
-			onTurnComplete,
-			onError,
-		},
-		aborted: false,
-		completed: false,
-		hadText: false,
-		inTextBlock: false,
-		segmentHasOutput: true,
-		contextTokens: 0,
-		contextWindow: 0,
-		promptRpcId: 9,
-		seenToolStarts: new Set<string>(),
-		seenToolEnds: new Set<string>(),
-		pendingToolOutputs: new Map<string, string>(),
-		resolve: resolveTurn,
-	};
-	d.activeTurns.set(sid, turn);
-
-	const rpc1 = createDeferred<Record<string, unknown>>();
-	d.bindPromptRpc(turn, 9, rpc1.promise);
-
-	return { d, proc, sid, turn, rpc1, onUserMessageChunk, onTurnComplete, onError, resolveTurn };
-}
+import {
+	attachFakePersistentConnection,
+	createDeferred,
+	setupAgyActiveTurn as setupActiveTurn,
+} from "../helpers/agy-acp-test-harness.js";
+import { dispatchAgySessionUpdate } from "../../server/universal/drivers/agy-acp-steer.js";
 
 describe("AgyAcpDriver.steerTurn (官方 ACP 并发 session/prompt)", () => {
 	afterEach(() => {
@@ -94,7 +25,6 @@ describe("AgyAcpDriver.steerTurn (官方 ACP 并发 session/prompt)", () => {
 				sessionId: sid,
 				prompt: [{ type: "text", text: "补充一个条件" }],
 			});
-			d.nextRpcId += 1;
 			return rpc2.promise;
 		});
 
@@ -154,7 +84,6 @@ describe("AgyAcpDriver.steerTurn (官方 ACP 并发 session/prompt)", () => {
 		let callCount = 0;
 		vi.spyOn(d, "sendRpc").mockImplementation(() => {
 			callCount += 1;
-			d.nextRpcId += 1;
 			return callCount === 1 ? rpc2.promise : rpc3.promise;
 		});
 
@@ -201,7 +130,6 @@ describe("AgyAcpDriver.steerTurn (官方 ACP 并发 session/prompt)", () => {
 
 		const rpc2 = createDeferred<Record<string, unknown>>();
 		vi.spyOn(d, "sendRpc").mockImplementation(() => {
-			d.nextRpcId += 1;
 			return rpc2.promise;
 		});
 
@@ -238,7 +166,6 @@ describe("AgyAcpDriver.steerTurn (官方 ACP 并发 session/prompt)", () => {
 		const { d, sid, turn, rpc1, onUserMessageChunk, onTurnComplete, onError, resolveTurn } = setupActiveTurn(driver);
 
 		vi.spyOn(d, "sendRpc").mockImplementation(() => {
-			d.nextRpcId += 1;
 			return Promise.reject(new Error("concurrent prompt not supported"));
 		});
 
@@ -266,7 +193,6 @@ describe("AgyAcpDriver.steerTurn (官方 ACP 并发 session/prompt)", () => {
 
 		const rpc2 = createDeferred<Record<string, unknown>>();
 		vi.spyOn(d, "sendRpc").mockImplementation(() => {
-			d.nextRpcId += 1;
 			return rpc2.promise;
 		});
 
@@ -314,7 +240,6 @@ describe("AgyAcpDriver.steerTurn (官方 ACP 并发 session/prompt)", () => {
 
 		const rpc2 = createDeferred<Record<string, unknown>>();
 		vi.spyOn(d, "sendRpc").mockImplementation(() => {
-			d.nextRpcId += 1;
 			return rpc2.promise;
 		});
 
@@ -350,7 +275,6 @@ describe("AgyAcpDriver.steerTurn (官方 ACP 并发 session/prompt)", () => {
 
 		const rpc2 = createDeferred<Record<string, unknown>>();
 		vi.spyOn(d, "sendRpc").mockImplementation(() => {
-			d.nextRpcId += 1;
 			return rpc2.promise;
 		});
 
@@ -399,7 +323,6 @@ describe("AgyAcpDriver.steerTurn (官方 ACP 并发 session/prompt)", () => {
 
 		const rpc2 = createDeferred<Record<string, unknown>>();
 		vi.spyOn(d, "sendRpc").mockImplementation(() => {
-			d.nextRpcId += 1;
 			return rpc2.promise;
 		});
 
@@ -440,7 +363,6 @@ describe("AgyAcpDriver.steerTurn (官方 ACP 并发 session/prompt)", () => {
 
 		const rpc2 = createDeferred<Record<string, unknown>>();
 		const sendRpcSpy = vi.spyOn(d, "sendRpc").mockImplementation(() => {
-			d.nextRpcId += 1;
 			queueMicrotask(() => rpc1.resolve({ stopReason: "end_turn" }));
 			return rpc2.promise;
 		});
@@ -470,36 +392,19 @@ describe("AgyAcpDriver.steerTurn (官方 ACP 并发 session/prompt)", () => {
 describe("AgyAcpDriver 官方 ACP compactSession 与 systemPrompt.append", () => {
 	it("compactSession 通过原 ACP 连接发送 /compact 并提取摘要与 token 变化，且不重启常驻进程", async () => {
 		const driver = new AgyAcpDriver(process.cwd());
-		const d = driver as unknown as {
-			activeSessionId: string | null;
-			activeProcess: Record<string, unknown> | null;
-			activeTurns: Map<string, Record<string, unknown>>;
-			lastContextTokens: number;
-			ensureAcpReady: () => Promise<Record<string, unknown>>;
-			prepareSession: (
-				proc: Record<string, unknown>,
-				sink: unknown,
-			) => Promise<{ sid: string; proc: Record<string, unknown> }>;
-			sendRpc: (
-				proc: unknown,
-				method: string,
-				params: Record<string, unknown>,
-				timeoutMs?: number,
-			) => Promise<Record<string, unknown>>;
-			dispatchSessionUpdate: (update: Record<string, unknown>, turn: Record<string, unknown>) => void;
-		};
+		const d = driver as any;
 
 		// 空白会话直接返回失败
 		expect((await driver.compactSession()).ok).toBe(false);
 
-		const fakeProc = { exitCode: null, killed: false, pid: 43210 };
-		d.activeSessionId = "sid-compact-1";
-		d.activeProcess = fakeProc;
+		const { connection } = attachFakePersistentConnection(driver, "sid-compact-1");
+		d.sessionId = "sid-compact-1";
 		d.lastContextTokens = 48000;
-
-		vi.spyOn(d, "ensureAcpReady").mockResolvedValue(fakeProc);
-		vi.spyOn(d, "prepareSession").mockResolvedValue({ sid: "sid-compact-1", proc: fakeProc });
-		const sendRpcSpy = vi.spyOn(d, "sendRpc").mockImplementation(async (_proc, method, params) => {
+		(driver as any).ensurePersistentConnection = vi.fn(async () => connection);
+		driver.prepareIdleSession = vi.fn(async () => ({ sid: "sid-compact-1", connection })) as any;
+		d.dispatchSessionUpdate = (update: any, turn: any) =>
+			dispatchAgySessionUpdate({ completedElicitationOutputs: d.completedElicitationOutputs }, update, turn);
+		const sendRpcSpy = vi.spyOn(d, "sendRpc").mockImplementation(async (_proc: any, method: any, params: any) => {
 			expect(method).toBe("session/prompt");
 			expect(params).toEqual({
 				sessionId: "sid-compact-1",
@@ -527,28 +432,14 @@ describe("AgyAcpDriver 官方 ACP compactSession 与 systemPrompt.append", () =>
 
 	it("setSystemPromptAppendix 与 runEphemeralPrompt 均通过 _meta.antigravity.systemPrompt.append 传递系统提示词", async () => {
 		const driver = new AgyAcpDriver(process.cwd());
-		const d = driver as unknown as {
-			activeProcess: Record<string, unknown> | null;
-			ensureAcpReady: () => Promise<Record<string, unknown>>;
-			sendRpc: (
-				proc: unknown,
-				method: string,
-				params: Record<string, unknown>,
-				timeoutMs?: number,
-			) => Promise<Record<string, unknown>>;
-			prepareSession: (
-				proc: Record<string, unknown>,
-				sink: unknown,
-			) => Promise<{ sid: string; proc: Record<string, unknown> }>;
-			dispatchSessionUpdate: (update: Record<string, unknown>, turn: Record<string, unknown>) => void;
-			activeTurns: Map<string, Record<string, unknown>>;
-		};
-		const fakeProc = { exitCode: null, killed: false, pid: 54321 };
-		d.activeProcess = fakeProc;
-		vi.spyOn(d, "ensureAcpReady").mockResolvedValue(fakeProc);
+		const d = driver as any;
+		const { connection } = attachFakePersistentConnection(driver);
+		(driver as any).ensurePersistentConnection = vi.fn(async () => connection);
+		d.dispatchSessionUpdate = (update: any, turn: any) =>
+			dispatchAgySessionUpdate({ completedElicitationOutputs: d.completedElicitationOutputs }, update, turn);
 
 		driver.setSystemPromptAppendix("请始终使用中文回复");
-		const sendRpcSpy = vi.spyOn(d, "sendRpc").mockImplementation(async (_proc, method, params) => {
+		const sendRpcSpy = vi.spyOn(d, "sendRpc").mockImplementation(async (_proc: any, method: any, params: any) => {
 			if (method === "session/new") {
 				return { sessionId: "sid-sys-1" };
 			}
@@ -562,8 +453,8 @@ describe("AgyAcpDriver 官方 ACP compactSession 与 systemPrompt.append", () =>
 			return {};
 		});
 
-		// 1. 主会话 prepareSession -> session/new 携带 _meta.antigravity.systemPrompt.append
-		await d.prepareSession(fakeProc, {
+		// 1. 主会话 prepareIdleSession -> session/new 携带 _meta.antigravity.systemPrompt.append
+		await driver.prepareIdleSession(connection as any, {
 			onTextDelta: () => {},
 			onThinkingDelta: () => {},
 			onToolStart: () => {},
@@ -596,7 +487,7 @@ describe("AgyAcpDriver 官方 ACP compactSession 与 systemPrompt.append", () =>
 			},
 		});
 		const ephPromptCall = sendRpcSpy.mock.calls.find((c) => c[1] === "session/prompt");
-		const promptText = ((ephPromptCall?.[2].prompt as Array<{ text?: string }>) ?? [])[0]?.text ?? "";
+		const promptText = (((ephPromptCall?.[2] as any)?.prompt as Array<{ text?: string }>) ?? [])[0]?.text ?? "";
 		expect(promptText).not.toContain("[System Instructions]");
 		expect(promptText).toContain("生成提交信息");
 	});
@@ -606,22 +497,12 @@ describe("AgyAcpDriver 官方 ACP compactSession 与 systemPrompt.append", () =>
 			extraArgs: ["--agent", "quick-ask"],
 			quickAskDir: process.cwd(),
 		});
-		const d = driver as unknown as {
-			activeProcess: Record<string, unknown> | null;
-			ensureAcpReady: () => Promise<Record<string, unknown>>;
-			sendRpc: (
-				proc: unknown,
-				method: string,
-				params: Record<string, unknown>,
-				timeoutMs?: number,
-			) => Promise<Record<string, unknown>>;
-			activeTurns: Map<string, Record<string, unknown>>;
-			dispatchSessionUpdate: (update: Record<string, unknown>, turn: Record<string, unknown>) => void;
-		};
-		const fakeProc = { exitCode: null, killed: false, pid: 54322 };
-		d.activeProcess = fakeProc;
-		vi.spyOn(d, "ensureAcpReady").mockResolvedValue(fakeProc);
-		const sendRpcSpy = vi.spyOn(d, "sendRpc").mockImplementation(async (_proc, method) => {
+		const d = driver as any;
+		const { connection } = attachFakePersistentConnection(driver);
+		(driver as any).ensurePersistentConnection = vi.fn(async () => connection);
+		d.dispatchSessionUpdate = (update: any, turn: any) =>
+			dispatchAgySessionUpdate({ completedElicitationOutputs: d.completedElicitationOutputs }, update, turn);
+		const sendRpcSpy = vi.spyOn(d, "sendRpc").mockImplementation(async (_proc: any, method: any) => {
 			if (method === "session/new") {
 				return { sessionId: "sid-quick-empty" };
 			}
@@ -656,7 +537,6 @@ describe("AgyAcpDriver 官方 ACP compactSession 与 systemPrompt.append", () =>
 		let callCount = 0;
 		vi.spyOn(d, "sendRpc").mockImplementation(() => {
 			callCount += 1;
-			d.nextRpcId += 1;
 			return callCount === 1 ? rpc2.promise : rpc3.promise;
 		});
 
@@ -684,7 +564,6 @@ describe("AgyAcpDriver 官方 ACP compactSession 与 systemPrompt.append", () =>
 
 		const rpc2 = createDeferred<Record<string, unknown>>();
 		vi.spyOn(d, "sendRpc").mockImplementation(() => {
-			d.nextRpcId += 1;
 			return rpc2.promise;
 		});
 
@@ -717,7 +596,6 @@ describe("AgyAcpDriver 官方 ACP compactSession 与 systemPrompt.append", () =>
 
 		const rpc2 = createDeferred<Record<string, unknown>>();
 		vi.spyOn(d, "sendRpc").mockImplementation(() => {
-			d.nextRpcId += 1;
 			return rpc2.promise;
 		});
 
@@ -742,7 +620,6 @@ describe("AgyAcpDriver 官方 ACP compactSession 与 systemPrompt.append", () =>
 
 		const rpc2 = createDeferred<Record<string, unknown>>();
 		vi.spyOn(d, "sendRpc").mockImplementation(() => {
-			d.nextRpcId += 1;
 			return rpc2.promise;
 		});
 
@@ -768,7 +645,6 @@ describe("AgyAcpDriver 官方 ACP compactSession 与 systemPrompt.append", () =>
 		const rpc3 = createDeferred<Record<string, unknown>>();
 		let rpcCall = 0;
 		vi.spyOn(d, "sendRpc").mockImplementation(() => {
-			d.nextRpcId += 1;
 			rpcCall += 1;
 			return rpcCall === 1 ? rpc2.promise : rpc3.promise;
 		});
@@ -813,7 +689,6 @@ describe("AgyAcpDriver 官方 ACP compactSession 与 systemPrompt.append", () =>
 
 		const rpc2 = createDeferred<Record<string, unknown>>();
 		vi.spyOn(d, "sendRpc").mockImplementation(() => {
-			d.nextRpcId += 1;
 			return rpc2.promise;
 		});
 
@@ -856,7 +731,6 @@ describe("AgyAcpDriver 官方 ACP compactSession 与 systemPrompt.append", () =>
 
 		const rpc2 = createDeferred<Record<string, unknown>>();
 		vi.spyOn(d, "sendRpc").mockImplementation(() => {
-			d.nextRpcId += 1;
 			return rpc2.promise;
 		});
 

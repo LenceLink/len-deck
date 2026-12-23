@@ -31,14 +31,12 @@ describe("ACP session_info_update 异步标题回写", () => {
 		});
 
 		const internals = driver as unknown as {
-			handleAcpMessage: (proc: unknown, msg: Record<string, unknown>) => void;
+			onIdleUpdate: (msg: Record<string, unknown>) => void;
 			suppressReplaySessionIds: Set<string>;
 		};
-		const proc = { pid: 12345 };
 
 		// 主回合已结束（activeTurns 为空）时到达的异步标题通知
-		internals.handleAcpMessage(proc, {
-			jsonrpc: "2.0",
+		internals.onIdleUpdate({
 			method: "session/update",
 			params: {
 				sessionId: "sid-async-1",
@@ -52,8 +50,7 @@ describe("ACP session_info_update 异步标题回写", () => {
 
 		// session/load 回放抑制期间应跳过
 		internals.suppressReplaySessionIds.add("sid-replay-1");
-		internals.handleAcpMessage(proc, {
-			jsonrpc: "2.0",
+		internals.onIdleUpdate({
 			method: "session/update",
 			params: {
 				sessionId: "sid-replay-1",

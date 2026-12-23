@@ -13,6 +13,7 @@ import {
 	parkIdleDriver,
 } from "../../server/universal/driver-pool.js";
 import type { BaseAgentDriver } from "../../server/universal/driver-base.js";
+import { attachFakePersistentConnection } from "../helpers/agy-acp-test-harness.js";
 
 function makeFakeDriver(
 	opts: {
@@ -76,28 +77,29 @@ describe("agy-acp 全局闲置常驻 driver 池", () => {
 		const busyOwner = {};
 		const busyStop = vi.fn();
 		const driver = new AgyAcpDriver("/tmp") as any;
-		const driverStopSpy = vi.spyOn(driver, "stopPersistentProcess").mockImplementation(() => {});
+		const { connection } = attachFakePersistentConnection(driver);
+		const connectionStopSpy = vi.spyOn(connection, "stop");
 
 		try {
 			setEngineKeepCount(1);
 			touchPersistentEngine(busyOwner, { isBusy: () => true, stop: busyStop });
 
-			// 模拟 sendPrompt 正在执行 ensureAcpReady/prepareSession（activeTurns 尚未登记，但 pendingPromptPrepares > 0）
-			driver.pendingPromptPrepares = 1;
-			driver.scheduleIdleTimer();
+			// 模拟 sendPrompt 准备阶段（activeTurns 尚未登记，但 hasActiveTurn 因 compactingPromise 仍为忙碌）
+			driver.compactingPromise = Promise.resolve({ ok: true });
+			driver.slot.scheduleIdleTimer(60_000, driver, () => driver.hasActiveTurn());
 
-			expect(driverStopSpy).not.toHaveBeenCalled();
+			expect(connectionStopSpy).not.toHaveBeenCalled();
 			expect(busyStop).not.toHaveBeenCalled();
 
 			// 准备阶段结束且无活跃轮次后，新注册一个忙进程才会淘汰已闲置的 driver
-			driver.pendingPromptPrepares = 0;
+			driver.compactingPromise = null;
 			const anotherBusy = {};
 			touchPersistentEngine(anotherBusy, { isBusy: () => true, stop: vi.fn() });
 			unregisterPersistentEngine(anotherBusy);
 
-			expect(driverStopSpy).toHaveBeenCalledTimes(1);
+			expect(connectionStopSpy).toHaveBeenCalledTimes(1);
 		} finally {
-			driver.clearIdleTimer();
+			driver.slot.clearIdleTimer();
 			unregisterPersistentEngine(busyOwner);
 			unregisterPersistentEngine(driver);
 			setEngineKeepCount(0);

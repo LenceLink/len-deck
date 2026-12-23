@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentEventSink } from "../../server/universal/driver-base.js";
 import { pickAcpPermissionOption } from "../../server/universal/acp/protocol-helpers.js";
+import { handleAgyPermissionRequest } from "../../server/universal/drivers/agy-acp-protocol.js";
+import { attachFakePersistentConnection } from "../helpers/agy-acp-test-harness.js";
 import { AgyAcpDriver, buildAgyAcpSpawnArgs } from "../../server/universal/drivers/agy-acp.js";
 import {
 	CLAUDE_PERMISSION_MODE_OPTIONS,
@@ -82,10 +84,8 @@ describe("全引擎权限模式选择器与审批语义统一", () => {
 	it("AGY bypassPermissions 下收到 request_permission 不静默放行，弹出审批卡并按用户答复回写（不选 allow_always）", async () => {
 		const driver = new AgyAcpDriver("/tmp/agy-approval-test");
 		driver.setPermissionMode("bypassPermissions");
-		const { proc, written } = createMockProc();
 		const { sink, onApprovalRequest } = createTurnSink(true);
-		driver.activeSessionId = "sid-1";
-		driver.activeTurns.set("sid-1", {
+		const turn = {
 			sessionId: "sid-1",
 			sink,
 			aborted: false,
@@ -94,24 +94,36 @@ describe("全引擎权限模式选择器与审批语义统一", () => {
 			seenToolStarts: new Set(),
 			seenToolEnds: new Set(),
 			pendingToolOutputs: new Map(),
-		});
+		};
+		driver.activeTurns.set("sid-1", turn as any);
+		const run = { pendingApprovals: new Map() };
+		(driver as any).active = run;
 
 		const options = [
 			{ optionId: "opt-allow-always", kind: "allow_always", name: "Allow always" },
 			{ optionId: "opt-allow-once", kind: "allow_once", name: "Allow once" },
 			{ optionId: "opt-reject-once", kind: "reject_once", name: "Reject" },
 		];
-		(driver as unknown as { handleAcpMessage: (p: ChildProcess, m: unknown) => void }).handleAcpMessage(proc, {
-			id: 77,
-			method: "session/request_permission",
-			params: {
-				sessionId: "sid-1",
-				toolCall: { toolCallId: "tc-1", title: "run_command", rawInput: { command: "rm -rf /tmp/demo" } },
-				options,
+		const host = {
+			permissionMode: "bypassPermissions",
+			activeTurns: driver.activeTurns,
+			pendingElicitations: new Map(),
+			completedElicitationOutputs: new Map(),
+			getActiveAcpRun: () => run,
+		};
+		const resultPromise = handleAgyPermissionRequest(
+			host as any,
+			{
+				params: {
+					sessionId: "sid-1",
+					toolCall: { toolCallId: "tc-1", title: "run_command", rawInput: { command: "rm -rf /tmp/demo" } },
+					options,
+				},
 			},
-		});
+			{ sessionId: "sid-1", sink, connection: { respond: vi.fn() } } as any,
+		);
 
-		expect(written).toHaveLength(0);
+		await Promise.resolve();
 		expect(onApprovalRequest).toHaveBeenCalledTimes(1);
 		const [requestId, toolName, params, extra] = onApprovalRequest.mock.calls[0];
 		expect(requestId).toMatch(/^agyperm:/);
@@ -120,20 +132,14 @@ describe("全引擎权限模式选择器与审批语义统一", () => {
 		expect(extra).toEqual({ suggestions: options, disableEdit: true });
 
 		expect(await driver.respondApproval(requestId, "approve")).toBe(true);
-		expect(JSON.parse(written[0])).toEqual({
-			jsonrpc: "2.0",
-			id: 77,
-			result: { outcome: { outcome: "selected", optionId: "opt-allow-once" } },
-		});
+		expect(await resultPromise).toEqual({ outcome: { outcome: "selected", optionId: "opt-allow-once" } });
 		expect(await driver.respondApproval(requestId, "approve")).toBe(false);
 	});
 
-	it("AGY autoPick 仅选 allow_once 或通用 allow，绝不选 allow_always", () => {
+	it("AGY autoPick 仅选 allow_once 或通用 allow，绝不选 allow_always", async () => {
 		const driver = new AgyAcpDriver("/tmp/agy-approval-test");
 		driver.setPermissionMode("autoPick");
-		const { proc, written } = createMockProc();
 		const { sink, onApprovalRequest } = createTurnSink(true);
-		driver.activeSessionId = "sid-auto";
 		driver.activeTurns.set("sid-auto", {
 			sessionId: "sid-auto",
 			sink,
@@ -143,51 +149,53 @@ describe("全引擎权限模式选择器与审批语义统一", () => {
 			seenToolStarts: new Set(),
 			seenToolEnds: new Set(),
 			pendingToolOutputs: new Map(),
-		});
+		} as any);
+		const host = {
+			permissionMode: "autoPick",
+			activeTurns: driver.activeTurns,
+			pendingElicitations: new Map(),
+			completedElicitationOutputs: new Map(),
+			getActiveAcpRun: () => undefined,
+		};
+		const ctx = { sessionId: "sid-auto", sink, connection: { respond: vi.fn() } } as any;
 
-		const handle = (
-			driver as unknown as { handleAcpMessage: (p: ChildProcess, m: unknown) => void }
-		).handleAcpMessage.bind(driver);
 		// 有 allow_always 和 allow_once 时，必须选 allow_once
-		handle(proc, {
-			id: 101,
-			method: "session/request_permission",
-			params: {
-				sessionId: "sid-auto",
-				options: [
-					{ optionId: "opt-always", kind: "allow_always" },
-					{ optionId: "opt-once", kind: "allow_once" },
-				],
-			},
-		});
+		expect(
+			await handleAgyPermissionRequest(
+				host as any,
+				{
+					params: {
+						sessionId: "sid-auto",
+						options: [
+							{ optionId: "opt-always", kind: "allow_always" },
+							{ optionId: "opt-once", kind: "allow_once" },
+						],
+					},
+				},
+				ctx,
+			),
+		).toEqual({ outcome: { outcome: "selected", optionId: "opt-once" } });
 		expect(onApprovalRequest).not.toHaveBeenCalled();
-		expect(JSON.parse(written[0])).toEqual({
-			jsonrpc: "2.0",
-			id: 101,
-			result: { outcome: { outcome: "selected", optionId: "opt-once" } },
-		});
 
 		// 只有 allow_always 时，拒绝选用并回 cancelled
-		handle(proc, {
-			id: 102,
-			method: "session/request_permission",
-			params: {
-				sessionId: "sid-auto",
-				options: [{ optionId: "opt-always", kind: "allow_always" }],
-			},
-		});
-		expect(JSON.parse(written[1])).toEqual({
-			jsonrpc: "2.0",
-			id: 102,
-			result: { outcome: { outcome: "cancelled" } },
-		});
+		expect(
+			await handleAgyPermissionRequest(
+				host as any,
+				{
+					params: {
+						sessionId: "sid-auto",
+						options: [{ optionId: "opt-always", kind: "allow_always" }],
+					},
+				},
+				ctx,
+			),
+		).toEqual({ outcome: { outcome: "cancelled" } });
 	});
 
 	it("AGY 对话生成中跨 bypassPermissions 边界切换不杀进程，空闲时切换才停旧进程", () => {
 		const driver = new AgyAcpDriver("/tmp/agy-switch-test");
-		const { proc } = createMockProc();
+		attachFakePersistentConnection(driver);
 		const stopSpy = vi.spyOn(driver, "stopPersistentProcess").mockImplementation(() => {});
-		driver.activeProcess = proc;
 		driver.activeSkipPermissions = true;
 		driver.activeTurns.set("sid-busy", {
 			sessionId: "sid-busy",
@@ -210,12 +218,10 @@ describe("全引擎权限模式选择器与审批语义统一", () => {
 		expect(stopSpy).toHaveBeenCalledTimes(1);
 	});
 
-	it("AGY 非 autoPick 且无审批通道时回 cancelled 而非偷偷放行", () => {
+	it("AGY 非 autoPick 且无审批通道时回 cancelled 而非偷偷放行", async () => {
 		const driver = new AgyAcpDriver("/tmp/agy-approval-test");
 		driver.setPermissionMode("bypassPermissions");
-		const { proc, written } = createMockProc();
 		const { sink } = createTurnSink(false);
-		driver.activeSessionId = "sid-3";
 		driver.activeTurns.set("sid-3", {
 			sessionId: "sid-3",
 			sink,
@@ -225,23 +231,27 @@ describe("全引擎权限模式选择器与审批语义统一", () => {
 			seenToolStarts: new Set(),
 			seenToolEnds: new Set(),
 			pendingToolOutputs: new Map(),
-		});
-
-		(driver as unknown as { handleAcpMessage: (p: ChildProcess, m: unknown) => void }).handleAcpMessage(proc, {
-			id: 90,
-			method: "session/request_permission",
-			params: {
-				sessionId: "sid-3",
-				toolCall: { title: "run_command" },
-				options: [{ optionId: "opt-allow-once", kind: "allow_once" }],
-			},
-		});
-
-		expect(JSON.parse(written[0])).toEqual({
-			jsonrpc: "2.0",
-			id: 90,
-			result: { outcome: { outcome: "cancelled" } },
-		});
+		} as any);
+		const host = {
+			permissionMode: "bypassPermissions",
+			activeTurns: driver.activeTurns,
+			pendingElicitations: new Map(),
+			completedElicitationOutputs: new Map(),
+			getActiveAcpRun: () => undefined,
+		};
+		expect(
+			await handleAgyPermissionRequest(
+				host as any,
+				{
+					params: {
+						sessionId: "sid-3",
+						toolCall: { title: "run_command" },
+						options: [{ optionId: "opt-allow-once", kind: "allow_once" }],
+					},
+				},
+				{ sessionId: "sid-3", sink, connection: { respond: vi.fn() } } as any,
+			),
+		).toEqual({ outcome: { outcome: "cancelled" } });
 	});
 
 	it("CodeBuddy autoPick 仅选 allow_once（不选 allow_always），bypassPermissions 无审批通道回 cancelled", async () => {

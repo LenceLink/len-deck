@@ -6,12 +6,7 @@ import {
 	extractAcpToolOutput,
 	pickAcpPermissionOption,
 } from "./protocol-helpers.js";
-import type {
-	AcpAvailableCommand,
-	AcpInitializeResult,
-	AcpPermissionOption,
-	AcpPermissionRequestParams,
-} from "./types.js";
+import type { AcpInitializeResult, AcpPermissionOption, AcpPermissionRequestParams } from "./types.js";
 export interface AcpUpdateContext {
 	readonly sessionId: string;
 	readonly replaying: boolean;
@@ -69,6 +64,12 @@ export interface AcpAdapterFlavor {
 	onUsageUpdate?: (update: Record<string, any>, ctx: AcpUpdateContext) => void;
 	/** 收到 `agent_message_chunk` 文本增量时的只读观察回调（用于增量对账，不拦截默认 sink 投递）。 */
 	onTextDelta?: (text: string, ctx: AcpUpdateContext) => void;
+	/** 方言完全接管 session/update 分发（返回 true 表示已消费，跳过基类默认处理）。 */
+	handleSessionUpdate?: (update: Record<string, any>, ctx: AcpUpdateContext) => boolean;
+	/** 轮次正常收尾前执行方言兜底收口（工具结束补发、Hook 尾扫等）。 */
+	beforeFinishTurn?: (ctx: { sessionId: string; sink: AgentEventSink; cancelled: boolean }) => void;
+	/** 恢复历史会话失败时是否重试一次 resume（绝不静默降级 session/new）。 */
+	retryResumeOnce?: boolean;
 }
 export const DEFAULT_ACP_FLAVOR: Readonly<AcpAdapterFlavor> = Object.freeze({});
 /** 从 `initialize` 结果推导通用能力（兼容 camelCase / snake_case），并应用方言增量修正。 */
@@ -225,21 +226,10 @@ export function dispatchAcpToolUpdate(
 	}
 	return false;
 }
-export function parseAcpAvailableCommands(raw: unknown[]): AcpAvailableCommand[] {
-	return raw
-		.filter((command: any) => typeof command?.name === "string" && command.name.trim())
-		.map((command: any) => ({
-			name: String(command.name),
-			...(typeof command.description === "string" ? { description: command.description } : {}),
-			...(command.input && typeof command.input === "object" ? { input: command.input } : {}),
-		}));
-}
-export function parseAcpPlanEntries(entries: unknown[]): Array<{ content: string; status: string; priority?: string }> {
-	return entries
-		.filter((item: any) => item && typeof item === "object" && typeof item.content === "string")
-		.map((item: any) => ({
-			content: String(item.content),
-			status: String(item.status ?? "pending"),
-			...(typeof item.priority === "string" ? { priority: item.priority } : {}),
-		}));
-}
+export {
+	AcpSlashCommandState,
+	forkAcpSession,
+	parseAcpAvailableCommands,
+	parseAcpPlanEntries,
+	type AcpForkSessionOptions,
+} from "./acp-turn-connection.js";

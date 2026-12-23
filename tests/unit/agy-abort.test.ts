@@ -107,92 +107,75 @@ describe.skipIf(windows)("AgyAcpDriver.abort", () => {
 		vi.restoreAllMocks();
 	});
 
-	it("活跃回合先发 session/cancel，2s 后 RPC 仍挂起则停进程并走 SIGTERM → SIGKILL 兜底", async () => {
-		vi.useFakeTimers();
+	it("活跃回合调用 abort 发送 session/cancel 通知、停止连接并清理常驻槽位", async () => {
 		const driver = new AgyAcpDriver(process.cwd());
-		const kill = vi.spyOn(process, "kill").mockImplementation(() => true);
-		const written: string[] = [];
-		const end = vi.fn();
-		const proc = {
+		const d = driver as any;
+		let alive = true;
+		const cancel = vi.fn(async () => {});
+		const stop = vi.fn(async () => {});
+		const settleRequests = vi.fn(async () => {});
+		const connection = {
 			pid: 345678,
-			exitCode: null,
-			signalCode: null,
-			killed: false,
-			stdin: {
-				destroyed: false,
-				writable: true,
-				write: vi.fn((chunk: string) => {
-					written.push(chunk);
-					return true;
-				}),
-				end,
-			},
-			kill: vi.fn(),
+			pendingRequestCount: 1,
+			isAlive: () => alive,
+			cancel,
+			stop,
+			settleRequests,
 		};
-		const rejectRpc = vi.fn();
-		const turnResolve = vi.fn();
-		const internal = driver as unknown as {
-			activeProcess: unknown;
-			mainTurnSessionId: string | null;
-			activeTurns: Map<string, unknown>;
-			pendingRpcs: Map<number, { resolve: () => void; reject: (err: Error) => void }>;
-		};
-		internal.activeProcess = proc;
-		internal.mainTurnSessionId = "sid-1";
-		internal.activeTurns.set("sid-1", {
-			sessionId: "sid-1",
-			aborted: false,
-			promptRpcId: 42,
-			resolve: turnResolve,
+		let resolveDone!: () => void;
+		const done = new Promise<void>((res) => {
+			resolveDone = res;
 		});
-		internal.pendingRpcs.set(42, { resolve: vi.fn(), reject: rejectRpc });
+		d.slot.attachPersistent({
+			connection,
+			initResult: {},
+			cwd: process.cwd(),
+			launchKey: "test-abort",
+			mcpKey: "[]",
+			loadedSessionId: "sid-1",
+			hasBoundSession: true,
+			idleTimer: null,
+			onUpdate: () => {},
+			onRequest: async () => ({}),
+		});
+		const run = {
+			connection,
+			sessionId: "sid-1",
+			sink: {
+				onTextDelta: () => {},
+				onThinkingDelta: () => {},
+				onToolStart: () => {},
+				onToolEnd: () => {},
+				onTurnComplete: () => {},
+				onError: () => {},
+			},
+			done,
+			cancelled: false,
+			pendingApprovals: new Map(),
+		};
+		d.active = run;
+		stop.mockImplementation(async () => {
+			alive = false;
+			resolveDone();
+		});
 
 		await driver.abort();
 
-		expect(
-			written.some((line) => line.includes('"method":"session/cancel"') && line.includes('"sessionId":"sid-1"')),
-		).toBe(true);
-		expect(turnResolve).toHaveBeenCalled();
-		expect(internal.activeProcess).toBe(proc);
-
-		// 2s 后被取消的 prompt RPC 仍挂起，强制重建进程
-		vi.advanceTimersByTime(2100);
-		expect(internal.activeProcess).toBeNull();
-		expect(end).toHaveBeenCalled();
-		expect(rejectRpc).toHaveBeenCalled();
-
-		// 再过 1.5s 发 SIGTERM，再过 1.5s 发 SIGKILL
-		vi.advanceTimersByTime(1600);
-		expect(kill).toHaveBeenCalledWith(-345678, "SIGTERM");
-
-		vi.advanceTimersByTime(1600);
-		expect(kill).toHaveBeenCalledWith(-345678, "SIGKILL");
+		expect(run.cancelled).toBe(true);
+		expect(cancel).toHaveBeenCalledWith("sid-1", "notification");
+		expect(stop).toHaveBeenCalledTimes(1);
+		expect(driver.hasLiveProcess()).toBe(false);
 	});
 
-	it("初始化/建会话准备阶段点停止会立即清理挂起进程与 RPC", async () => {
-		vi.useFakeTimers();
+	it("初始化/建会话准备阶段点停止会标记 startAbortRequested，不遗留挂起启动", async () => {
 		const driver = new AgyAcpDriver(process.cwd());
-		const end = vi.fn();
-		const rejectRpc = vi.fn();
-		const proc = {
-			pid: 456789,
-			exitCode: null,
-			signalCode: null,
-			killed: false,
-			stdin: { destroyed: false, writable: true, write: vi.fn(), end },
-			kill: vi.fn(),
-		};
-		const internal = driver as unknown as {
-			activeProcess: unknown;
-			pendingRpcs: Map<number, { resolve: () => void; reject: (err: Error) => void }>;
-		};
-		internal.activeProcess = proc;
-		internal.pendingRpcs.set(7, { resolve: vi.fn(), reject: rejectRpc });
+		const d = driver as any;
+		d.starting = true;
+		d.startAbortRequested = false;
 
 		await driver.abort();
 
-		expect(internal.activeProcess).toBeNull();
-		expect(end).toHaveBeenCalled();
-		expect(rejectRpc).toHaveBeenCalled();
+		expect(d.startAbortRequested).toBe(true);
+		expect(driver.hasLiveProcess()).toBe(false);
 	});
 });
