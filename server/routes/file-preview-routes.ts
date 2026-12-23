@@ -6,6 +6,7 @@ import { findAttachment } from "../attachment-store.js";
 import { isAbsoluteWirePath, wireToAbs } from "../files-service.js";
 import { isOfficeFile, OFFICE_MAX_FILE_BYTES, unzipFiles } from "../office-parse.js";
 import { isRemoteWorkspaceUri, serveRemoteWorkspaceFile, type RemoteSshService } from "../remote-ssh-service.js";
+import { getAgyCliDataDirs } from "../domains/agy-magpie-route.js";
 import { createLogger } from "../logger.js";
 
 const previewLog = createLogger("file-preview");
@@ -112,14 +113,27 @@ export function registerFilePreviewRoutes(app: Express, deps: FilePreviewRouteDe
 			const rawTaskId = typeof req.query.taskId === "string" ? req.query.taskId.trim() : "";
 			const maxLines = Math.min(200, Math.max(10, Number(req.query.lines) || 60));
 
-			const brainRoot = resolve(homedir(), ".gemini", "antigravity-cli", "brain");
-			const altBrainRoot = resolve(homedir(), ".gemini", "antigravity", "brain");
+			// 官方目录与 Magpie 隔离目录（.gemini-magpie）的 brain 均需放行，否则双路路由模型的任务日志会被误拒
+			const brainRoots = [
+				...getAgyCliDataDirs(homedir()).map((dir) => resolve(dir, "brain")),
+				resolve(homedir(), ".gemini", "antigravity", "brain"),
+			];
 			let targetPath = "";
 			if (rawPath && /\.log$/i.test(rawPath)) {
 				targetPath = resolve(rawPath);
 			} else if (/^[a-zA-Z0-9_-]+\/task-[a-zA-Z0-9_-]+$/.test(rawTaskId)) {
 				const [sid, tid] = rawTaskId.split("/");
-				targetPath = resolve(brainRoot, sid, ".system_generated", "tasks", `${tid}.log`);
+				const candidates = brainRoots.map((root) => resolve(root, sid, ".system_generated", "tasks", `${tid}.log`));
+				targetPath = candidates[0]!;
+				for (const candidate of candidates) {
+					const ok = await stat(candidate)
+						.then((s) => s.isFile())
+						.catch(() => false);
+					if (ok) {
+						targetPath = candidate;
+						break;
+					}
+				}
 			} else if (rawPath) {
 				targetPath = resolve(rawPath);
 			} else {
@@ -132,13 +146,11 @@ export function registerFilePreviewRoutes(app: Express, deps: FilePreviewRouteDe
 				res.json({ exists: false, lines: [], totalBytes: 0, updatedAt: 0 });
 				return;
 			}
-			const realBrain = await realpath(brainRoot).catch(() => brainRoot);
-			const realAltBrain = await realpath(altBrainRoot).catch(() => altBrainRoot);
+			const realBrains = await Promise.all(brainRoots.map((root) => realpath(root).catch(() => root)));
 			const realTmp = await realpath(tmpdir()).catch(() => tmpdir());
 			const fileName = basename(realTarget);
 			const inBrain =
-				(realTarget.startsWith(realBrain + sep) || realTarget.startsWith(realAltBrain + sep)) &&
-				/^task-[a-zA-Z0-9._-]+\.log$/i.test(fileName);
+				realBrains.some((root) => realTarget.startsWith(root + sep)) && /^task-[a-zA-Z0-9._-]+\.log$/i.test(fileName);
 			const inSafeExecJobs = realTarget.includes(`${sep}.safe-exec${sep}jobs${sep}`) && /\.log$/i.test(fileName);
 			const inTmp = realTarget.startsWith(realTmp + sep) && /\.log$/i.test(fileName);
 			if (!inBrain && !inSafeExecJobs && !inTmp) {

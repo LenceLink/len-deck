@@ -1,5 +1,5 @@
 import { createServer } from "node:http";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import express from "express";
@@ -76,5 +76,30 @@ describe("inline file policy", () => {
 		const res = await fetch(`${base}/api/preview/client/a.svg?allowJs=1`);
 		const csp = res.headers.get("content-security-policy") ?? "";
 		expect(csp).not.toContain("allow-same-origin");
+	});
+
+	it("allows bg task logs under the magpie isolated brain dir", async () => {
+		// 双路路由模型的任务日志落在 ~/.gemini-magpie/antigravity-cli/brain 下，白名单必须放行
+		const fakeHome = mkdtempSync(join(tmpdir(), "pi-bg-log-home-"));
+		const taskDir = join(fakeHome, ".gemini-magpie", "antigravity-cli", "brain", "sid1", ".system_generated", "tasks");
+		mkdirSync(taskDir, { recursive: true });
+		const logFile = join(taskDir, "task-451.log");
+		writeFileSync(logFile, "line1\nline2\n", "utf8");
+		const prevHome = process.env.HOME;
+		process.env.HOME = fakeHome;
+		try {
+			const res = await fetch(`${base}/api/bg-task-log?path=${encodeURIComponent(logFile)}&lines=60`);
+			expect(res.status).toBe(200);
+			const data = (await res.json()) as { exists: boolean; lines: string[] };
+			expect(data.exists).toBe(true);
+			expect(data.lines).toEqual(["line1", "line2"]);
+			const byTaskId = await fetch(`${base}/api/bg-task-log?taskId=${encodeURIComponent("sid1/task-451")}&lines=60`);
+			expect(byTaskId.status).toBe(200);
+			const byIdData = (await byTaskId.json()) as { exists: boolean; lines: string[] };
+			expect(byIdData.lines).toEqual(["line1", "line2"]);
+		} finally {
+			process.env.HOME = prevHome;
+			rmSync(fakeHome, { recursive: true, force: true });
+		}
 	});
 });
