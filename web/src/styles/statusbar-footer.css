@@ -761,13 +761,6 @@
 .lp-engine-glyph[data-engine="pi"] {
 	color: color-mix(in srgb, #22c55e 76%, var(--text-dim));
 }
-.lp-panel .lp-row:hover .lp-engine-glyph {
-	color: var(--text);
-}
-.lp-panel .lp-tree-session-item.active .lp-engine-glyph,
-.lp-panel .lp-project-tree-children .session-item.active .lp-engine-glyph {
-	color: var(--accent);
-}
 .engine-picker-item-tag {
 	font-size: calc(10px * var(--ui-font-scale, 1));
 	padding: 1px 5px;
