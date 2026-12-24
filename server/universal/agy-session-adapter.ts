@@ -3,6 +3,8 @@ import { normalizePathKey } from "../client-state.js";
 import type { BgServer, PlanStep, PlanStepStatus, ServerMessage, UiQuestion } from "../protocol.js";
 import { applyTokenBillingDelta, matchesTurnReceipt } from "../domains/turn-normalizer.js";
 import { isBillionContextEnabled } from "../domains/billion-context-proxy.js";
+import { getAgyMagpieDualRoute, isMagpieGatewayModelId } from "../domains/agy-magpie-route.js";
+import { stripAgyEnginePrefix } from "./drivers/agy.js";
 import type { AgyProjectedSnapshot } from "./agy-state-mapper.js";
 import type { AgySubagentSpawnInfo } from "./agy-side-effects.js";
 import {
@@ -59,7 +61,7 @@ export interface AgySessionAdapterHost {
 	driver: {
 		id: string;
 		hasActiveSessionStream?: (sessionId: string) => boolean;
-		attachExternalSession?: (sessionId: string, options?: { autoSubagent?: boolean }) => void;
+		attachExternalSession?: (sessionId: string, options?: { autoSubagent?: boolean }) => boolean | void;
 	};
 	activeConvId: string;
 	disposed: boolean;
@@ -120,7 +122,11 @@ export interface AgySessionAdapterHost {
 		driver: BaseAgentDriver,
 		opts: { idPrefix: string; conversationId: string; conversationTitle?: string },
 	): void;
-	applyAgyNativeExternalSnapshot(cascadeId: string, snapshot: AgyProjectedSnapshot): void;
+	applyAgyNativeExternalSnapshot(
+		cascadeId: string,
+		snapshot: AgyProjectedSnapshot,
+		sourceDriver?: { detachExternalSession?: (sessionId: string) => void },
+	): void;
 	watchAgyTranscript(conv: UniversalConversation, cwd: string, opts?: { forceTranscriptFallback?: boolean }): void;
 	syncAgyWakeupForConv(conv: UniversalConversation, cwd: string, force?: boolean): boolean;
 	isConvStreamingLocal(convId: string): boolean;
@@ -619,6 +625,7 @@ export function handleAgySubagentSpawned(
 	host: AgySessionAdapterHost,
 	parentCascadeId: string,
 	info: AgySubagentSpawnInfo,
+	options?: { turnModel?: string; driver?: AgySessionAdapterHost["driver"] },
 ): void {
 	if (host.disposed) return;
 	const subId = (info.conversationId || "").trim();
@@ -628,15 +635,22 @@ export function handleAgySubagentSpawned(
 
 	const subConvId = `agy-${subId}`;
 	const cwd = parentConv.cwd || host.cwd;
-	const existing = host.conversations.get(subConvId);
+	let subConv = host.conversations.get(subConvId);
 	const subType = info.typeName || info.role;
 	const now = Date.now();
+	const effectiveParentModel = options?.turnModel || parentConv.lastModel || "";
+	const parentIsMagpie = Boolean(
+		getAgyMagpieDualRoute() &&
+		effectiveParentModel &&
+		isMagpieGatewayModelId(stripAgyEnginePrefix(effectiveParentModel)),
+	);
 	let mutated = false;
+	let createdNow = false;
 
-	if (!existing) {
+	if (!subConv) {
 		const title =
 			info.role?.trim() || (info.typeName?.trim() ? `${info.typeName.trim()} 子代理` : `Subagent ${subId.slice(0, 8)}`);
-		const subConv: UniversalConversation = {
+		subConv = {
 			id: subConvId,
 			title,
 			cwd,
@@ -645,6 +659,7 @@ export function handleAgySubagentSpawned(
 			isSubagent: true,
 			subagentParentId: parentConv.id,
 			...(subType ? { subagentType: subType } : {}),
+			...(effectiveParentModel ? { lastModel: effectiveParentModel } : {}),
 			externalWorking: true,
 			agySyncedStep: -1,
 			messages: [],
@@ -652,34 +667,60 @@ export function handleAgySubagentSpawned(
 			updatedAt: now,
 		};
 		host.conversations.set(subConvId, subConv);
-		host.store.queueWrite(cwd, subConv);
+		// 同步入队落盘并显式记录异步失败日志（新子代理随后即启动监听）
+		if (typeof host.store.saveConversation === "function") {
+			void Promise.resolve(host.store.saveConversation(cwd, subConv)).catch((err) => {
+				agyAdapterLog.warn("subagent_persist_failed", {
+					subConvId,
+					parentConvId: parentConv.id,
+					err: err instanceof Error ? err.message : String(err),
+				});
+			});
+		} else {
+			host.store.queueWrite(cwd, subConv);
+		}
 		mutated = true;
-	} else if (existing.isSubagent) {
-		if (!existing.subagentParentId) {
-			existing.subagentParentId = parentConv.id;
+		createdNow = true;
+	} else if (subConv.isSubagent) {
+		if (!subConv.subagentParentId) {
+			subConv.subagentParentId = parentConv.id;
 			mutated = true;
 		}
-		if (!existing.subagentType && subType) {
-			existing.subagentType = subType;
+		if (!subConv.subagentType && subType) {
+			subConv.subagentType = subType;
 			mutated = true;
 		}
-		if (!existing.driverSessionId) {
-			existing.driverSessionId = subId;
+		if (!subConv.driverSessionId) {
+			subConv.driverSessionId = subId;
 			mutated = true;
 		}
-		if (!existing.externalWorking && !host.isConvStreaming(existing.id)) {
-			existing.externalWorking = true;
-			existing.updatedAt = Math.max(existing.updatedAt || 0, now);
+		if (!subConv.lastModel && effectiveParentModel) {
+			subConv.lastModel = effectiveParentModel;
+			mutated = true;
+		}
+		const alreadySynced = typeof subConv.agySyncedStep === "number" && subConv.agySyncedStep >= 0;
+		if (!alreadySynced && !subConv.externalWorking && !host.isConvStreaming(subConv.id)) {
+			subConv.externalWorking = true;
+			subConv.updatedAt = Math.max(subConv.updatedAt || 0, now);
 			mutated = true;
 		}
 		if (mutated) {
-			host.store.queueWrite(existing.cwd || cwd, existing);
+			host.store.queueWrite(subConv.cwd || cwd, subConv);
 		}
 	}
 
-	const nativeDriver = host.driver as AgySessionAdapterHost["driver"];
-	if (nativeDriver.id === "agy" && typeof nativeDriver.attachExternalSession === "function") {
-		nativeDriver.attachExternalSession(subId, { autoSubagent: true });
+	// 若子代理已同步完毕且不在运行中，避免迟到/重复的派发事件将其重新挂回监听
+	const shouldWatch = createdNow || Boolean(subConv.externalWorking) || (subConv.agySyncedStep ?? -1) < 0;
+	if (!shouldWatch) return;
+
+	const nativeDriver = options?.driver ?? (host.driver as AgySessionAdapterHost["driver"]);
+	let attached = false;
+	if (!parentIsMagpie && nativeDriver.id === "agy" && typeof nativeDriver.attachExternalSession === "function") {
+		attached = nativeDriver.attachExternalSession(subId, { autoSubagent: true }) !== false;
+	}
+	// Magpie 路由或 standalone agy-acp 无法挂 ConnectRPC 长驻流时，降级到 transcript.jsonl 实时监听
+	if (!attached && subConv.isSubagent) {
+		host.watchAgyTranscript(subConv, subConv.cwd || cwd, { forceTranscriptFallback: true });
 	}
 	if (mutated) {
 		agyAdapterLog.info("subagent_auto_attached", {
@@ -688,6 +729,7 @@ export function handleAgySubagentSpawned(
 			subConvId,
 			subSid: subId,
 			subType: subType || undefined,
+			mode: attached ? "native_stream" : "transcript_watch",
 		});
 		void host.refreshSessions?.();
 	}
@@ -703,7 +745,11 @@ export function bindAgyNativeDriverListeners(host: AgySessionAdapterHost, driver
 	};
 	if (driver.id === "agy" && typeof nativeDriver.setExternalStateListener === "function") {
 		nativeDriver.setExternalStateListener((cascadeId, snapshot) => {
-			host.applyAgyNativeExternalSnapshot(cascadeId, snapshot);
+			host.applyAgyNativeExternalSnapshot(
+				cascadeId,
+				snapshot,
+				nativeDriver as { detachExternalSession?: (sessionId: string) => void },
+			);
 		});
 	}
 	if (driver.id === "agy" && typeof nativeDriver.setExternalSideEffectsListener === "function") {
@@ -744,7 +790,9 @@ export function bindAgyNativeDriverListeners(host: AgySessionAdapterHost, driver
 				onAgyExternalInteractionResolved(host, conv.id, requestId, kind);
 			},
 			onSubagentSpawned: (parentCascadeId, info) => {
-				handleAgySubagentSpawned(host, parentCascadeId, info);
+				handleAgySubagentSpawned(host, parentCascadeId, info, {
+					driver: nativeDriver as AgySessionAdapterHost["driver"],
+				});
 			},
 			onStreamFallback: (cascadeId) => {
 				const conv = host.findConversationByDriverSessionId(cascadeId, { includeAgySubagent: true });

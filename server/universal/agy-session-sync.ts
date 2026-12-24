@@ -339,10 +339,12 @@ export function syncAgyCliSessions(
 			return firstLine.length > 48 ? `${firstLine.slice(0, 48)}…` : firstLine;
 		})();
 		const title =
+			(existing?.titleManual && existing.title?.trim()) ||
 			(typeof row.title === "string" && row.title.trim()) ||
 			(typeof row.preview === "string" && row.preview.trim()) ||
-			(isSubagent ? firstPromptText || (agentName ? `subagent (${agentName})` : "") : "") ||
+			(isSubagent ? existing?.title?.trim() || firstPromptText || (agentName ? `subagent (${agentName})` : "") : "") ||
 			convId.slice(0, 8);
+		const resolvedSubagentType = agentName || existing?.subagentType;
 		// 若同步出了比 existing.turnTiming 更晚的用户消息，说明旧 turnTiming 属于重启前的上一轮，不再保留以免错挂
 		const latestUserMsg = [...messages].reverse().find((m) => m.role === "user");
 		const keepTurnTiming =
@@ -371,9 +373,10 @@ export function syncAgyCliSessions(
 				? {
 						isSubagent: true,
 						...(mappedParentId ? { subagentParentId: mappedParentId } : {}),
-						...(agentName ? { subagentType: agentName } : {}),
+						...(resolvedSubagentType ? { subagentType: resolvedSubagentType } : {}),
 					}
 				: {}),
+			...(existing?.titleManual ? { titleManual: true } : {}),
 			...(lastModel ? { lastModel } : existing?.lastModel ? { lastModel: existing.lastModel } : {}),
 			...(existing?.lastPermissionMode ? { lastPermissionMode: existing.lastPermissionMode } : {}),
 			...(keepTurnTiming ? { turnTiming: keepTurnTiming } : {}),

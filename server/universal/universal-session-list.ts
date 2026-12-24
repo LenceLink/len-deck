@@ -184,6 +184,9 @@ export async function sessionConversationsAsync(
 				if (latestMem.turnTiming && !full.turnTiming && full.messages.length === latestMem.messages.length) {
 					full.turnTiming = latestMem.turnTiming;
 				}
+				if (latestMem.isSubagent && latestMem.externalWorking && !full.externalWorking) {
+					full.externalWorking = true;
+				}
 				if (full.driverSessionId && !host.driver.hasActiveSessionStream?.(full.driverSessionId)) {
 					host.driver.invalidateSession?.(full.driverSessionId);
 				}
@@ -513,7 +516,7 @@ export function syncExternalConversation(
 			if (existing?.turnTiming && !fresh.turnTiming && fresh.messages.length === existing.messages.length) {
 				fresh.turnTiming = existing.turnTiming;
 			}
-			if (hasActiveNativeStream && existing?.externalWorking && !fresh.externalWorking) {
+			if ((hasActiveNativeStream || existing?.isSubagent) && existing?.externalWorking && !fresh.externalWorking) {
 				fresh.externalWorking = true;
 			}
 			const prevDriverSid = existing?.driverSessionId;

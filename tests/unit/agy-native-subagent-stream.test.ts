@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import * as agyMagpieRoute from "../../server/domains/agy-magpie-route.js";
 import {
 	type AgyPendingSubagentArgs,
 	type AgySubagentSpawnInfo,
@@ -8,7 +9,18 @@ import {
 } from "../../server/universal/agy-side-effects.js";
 import { AgyCascadeProjection, type AgyProjectedSnapshot } from "../../server/universal/agy-state-mapper.js";
 import { handleAgySubagentSpawned, type AgySessionAdapterHost } from "../../server/universal/agy-session-adapter.js";
-import { applyAgyNativeExternalSnapshot, type AgyWakeupHost } from "../../server/universal/agy-wakeup-sync.js";
+import {
+	agyWakeupState,
+	applyAgyNativeExternalSnapshot,
+	stopAgyWatcher,
+	syncAgyWakeupForConv,
+	watchAgyTranscript,
+	type AgyWakeupHost,
+} from "../../server/universal/agy-wakeup-sync.js";
+import { buildPromptEventSink } from "../../server/universal/universal-prompt-sink.js";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
 	AgyNativeStreamManager,
 	type AgyNativeStreamHost,
@@ -31,7 +43,7 @@ function makeConversation(partial: Partial<UniversalConversation> & { id: string
 
 function makeSnapshot(partial: Partial<AgyProjectedSnapshot> = {}): AgyProjectedSnapshot {
 	return {
-		trajectoryId: "traj-1",
+		conversationId: "sub-1",
 		status: "CASCADE_RUN_STATUS_IDLE",
 		fullyIdle: true,
 		isWorking: false,
@@ -228,6 +240,67 @@ describe("agy 原生子代理实时挂流（方案 A）", () => {
 		expect(refreshSessionsFn).toHaveBeenCalledTimes(1);
 	});
 
+	it("handleAgySubagentSpawned 在 Magpie/ACP 无法挂原生流时降级 transcript.jsonl 监听并同步落盘", () => {
+		const routeSpy = vi.spyOn(agyMagpieRoute, "getAgyMagpieDualRoute").mockReturnValue(true);
+		try {
+			const parent = makeConversation({
+				id: "uconv-magpie-p",
+				driverSessionId: "magpie-parent-sid",
+				lastModel: "agy/wb2api/deepseek-v4.1-flash:high",
+			});
+			const conversations = new Map<string, UniversalConversation>([[parent.id, parent]]);
+			const attachExternalSession = vi.fn(() => true);
+			const watchAgyTranscript = vi.fn();
+			const saveConversation = vi.fn();
+			const queueWrite = vi.fn();
+			const refreshSessionsFn = vi.fn();
+			const host = {
+				cwd: "/tmp/proj",
+				engine: "agy",
+				driver: { id: "agy", attachExternalSession },
+				disposed: false,
+				conversations,
+				store: { saveConversation, queueWrite },
+				watchAgyTranscript,
+				isConvStreaming: () => false,
+				findConversationByDriverSessionId: (sid: string) =>
+					[...conversations.values()].find((c) => c.driverSessionId === sid),
+				refreshSessions: refreshSessionsFn,
+			} as unknown as AgySessionAdapterHost;
+
+			handleAgySubagentSpawned(host, "magpie-parent-sid", {
+				conversationId: "magpie-sub-1",
+				toolName: "invoke_subagent",
+				role: "Serial 10 Tester",
+				typeName: "self",
+			});
+
+			const created = conversations.get("agy-magpie-sub-1");
+			expect(created).toBeDefined();
+			expect(created?.lastModel).toBe("agy/wb2api/deepseek-v4.1-flash:high");
+			// 父会话为 Magpie 模型时即使当前 host.driver.attachExternalSession 可返回 true，也不误挂官方 ConnectRPC 流
+			expect(attachExternalSession).not.toHaveBeenCalled();
+			expect(saveConversation).toHaveBeenCalledWith("/tmp/proj", created);
+			expect(watchAgyTranscript).toHaveBeenCalledWith(created, "/tmp/proj", { forceTranscriptFallback: true });
+			expect(refreshSessionsFn).toHaveBeenCalledTimes(1);
+
+			// 若子代理已同步完毕且不在运行中，迟到/重复的派发事件不得将其重新置回 externalWorking=true
+			created!.agySyncedStep = 10;
+			created!.externalWorking = false;
+			watchAgyTranscript.mockClear();
+			handleAgySubagentSpawned(host, "magpie-parent-sid", {
+				conversationId: "magpie-sub-1",
+				toolName: "invoke_subagent",
+				role: "Serial 10 Tester",
+				typeName: "self",
+			});
+			expect(created?.externalWorking).toBe(false);
+			expect(watchAgyTranscript).not.toHaveBeenCalled();
+		} finally {
+			routeSpy.mockRestore();
+		}
+	});
+
 	it("applyAgyNativeExternalSnapshot 在子代理退出 working 且未打开时刷新侧栏并释放流", () => {
 		const sub = makeConversation({
 			id: "agy-sub-done",
@@ -330,6 +403,150 @@ describe("agy 原生子代理实时挂流（方案 A）", () => {
 		expect(manager.sessionStreams.has("auto-sub-2")).toBe(true);
 	});
 
+	it("自动子代理流被流池淘汰时触发 onStreamFallback 降级，避免静默冻结", () => {
+		const onStreamFallback = vi.fn();
+		const manager = new AgyNativeStreamManager(
+			{
+				client: {} as any,
+				projections: new Map(),
+				waitingKeysBySession: new Map(),
+				pendingInteractions: new Map(),
+				isDisposed: () => false,
+				isAborted: () => false,
+				getActiveSessionId: () => "active-main",
+				getActiveTurn: () => null,
+				setConnected: () => {},
+				getExternalStateListener: () => null,
+				getExternalSideEffectsListener: () => ({ onStreamFallback }),
+				ensureProjection: () => new AgyCascadeProjection("x"),
+				getOrCreateWaitingKeys: () => new Set(),
+				clearPendingInteractionsForSession: () => {},
+				handleStreamEnvelope: () => {},
+				deleteProjectionIfInactive: () => {},
+				resolveDisplayModelId: () => "m",
+			} as AgyNativeStreamHost,
+			{ maxStreams: 2 },
+		);
+
+		const makeEntry = (cascadeId: string, lastActiveAt: number): SessionStreamEntry => ({
+			cascadeId,
+			abortController: new AbortController(),
+			needsInitialBaseline: false,
+			baselineReady: true,
+			baselineResolvers: [],
+			externalTimer: null,
+			idleTimer: null,
+			manualStop: false,
+			closed: false,
+			lastActiveAt,
+		});
+
+		manager.sessionStreams.set("active-main", makeEntry("active-main", 1));
+		manager.sessionStreams.set("auto-sub-evict", makeEntry("auto-sub-evict", 2));
+		manager.externalWatchedSessions.add("auto-sub-evict");
+		manager.autoWatchedSubagents.add("auto-sub-evict");
+
+		manager.evictIdleSessionStreamsIfNeeded("new-sub");
+		expect(manager.sessionStreams.has("auto-sub-evict")).toBe(false);
+		expect(onStreamFallback).toHaveBeenCalledWith("auto-sub-evict");
+	});
+
+	it("watchAgyTranscript 对 Magpie 子代理跳过 ConnectRPC attach，且终态即使当前打开也停止 transcript 轮询", () => {
+		const routeSpy = vi.spyOn(agyMagpieRoute, "getAgyMagpieDualRoute").mockReturnValue(true);
+		const origHome = process.env.HOME;
+		const tempHome = mkdtempSync(join(tmpdir(), "pi-agy-sub-magpie-open-"));
+		process.env.HOME = tempHome;
+		const origVitest = process.env.VITEST;
+		process.env.VITEST = "false";
+		try {
+			const sid = "magpie-open-sub-002";
+			const logDir = join(tempHome, ".gemini-magpie", "antigravity-cli", "brain", sid, ".system_generated", "logs");
+			mkdirSync(logDir, { recursive: true });
+			writeFileSync(
+				join(logDir, "transcript.jsonl"),
+				JSON.stringify({
+					step_index: 0,
+					type: "PLANNER_RESPONSE",
+					status: "DONE",
+					content: "done",
+					created_at: new Date().toISOString(),
+				}) + "\n",
+				"utf-8",
+			);
+
+			const sub = makeConversation({
+				id: `agy-${sid}`,
+				driverSessionId: sid,
+				isSubagent: true,
+				lastModel: "agy/wb2api/deepseek-v4.1-flash:high",
+				externalWorking: true,
+				agySyncedStep: -1,
+				createdAt: Date.now(),
+			});
+			const attachExternalSession = vi.fn(() => true);
+			const host: AgyWakeupHost = {
+				disposed: false,
+				conversations: new Map([[sub.id, sub]]),
+				agyRollbackSyncSuppressed: new Set(),
+				activeConvId: sub.id,
+				currentModel: "agy/gemini-helium-high",
+				driver: { id: "agy", attachExternalSession },
+				store: { loadConversation: () => null, queueWrite: vi.fn() },
+				isConvStreaming: () => false,
+				flushSnapshot: vi.fn(),
+				refreshSessions: vi.fn(async () => {}),
+				hasAgyMessagesChanged: (a, b) => a.length !== b.length,
+				reconcileAgyStatsFromMessages: () => false,
+			};
+
+			watchAgyTranscript(host, sub, "/tmp/proj");
+			expect(attachExternalSession).not.toHaveBeenCalled();
+			expect(agyWakeupState(host).watchers.has(sub.id)).toBe(true);
+
+			// 即使当前正打开该子代理，终态后也必须停止 2s transcript 轮询
+			syncAgyWakeupForConv(host, sub, "/tmp/proj");
+			expect(sub.externalWorking).toBeUndefined();
+			expect(agyWakeupState(host).watchers.has(sub.id)).toBe(false);
+		} finally {
+			process.env.VITEST = origVitest;
+			if (origHome === undefined) delete process.env.HOME;
+			else process.env.HOME = origHome;
+			routeSpy.mockRestore();
+			rmSync(tempHome, { recursive: true, force: true });
+		}
+	});
+
+	it("applyAgyNativeExternalSnapshot 使用 sourceDriver 释放流而非当前已切换的 host.driver", () => {
+		const sub = makeConversation({
+			id: "agy-sub-slot",
+			driverSessionId: "sub-slot",
+			isSubagent: true,
+			externalWorking: true,
+		});
+		const hostDetach = vi.fn();
+		const sourceDetach = vi.fn();
+		const host: AgyWakeupHost = {
+			disposed: false,
+			conversations: new Map([[sub.id, sub]]),
+			agyRollbackSyncSuppressed: new Set(),
+			activeConvId: "other-conv",
+			currentModel: "m",
+			driver: { id: "agy", detachExternalSession: hostDetach },
+			store: { loadConversation: () => null, queueWrite: vi.fn() },
+			isConvStreaming: () => false,
+			flushSnapshot: vi.fn(),
+			refreshSessions: vi.fn(async () => {}),
+			hasAgyMessagesChanged: () => false,
+			reconcileAgyStatsFromMessages: () => false,
+		};
+
+		applyAgyNativeExternalSnapshot(host, "sub-slot", makeSnapshot({ isWorking: false }), {
+			detachExternalSession: sourceDetach,
+		});
+		expect(sourceDetach).toHaveBeenCalledWith("sub-slot");
+		expect(hostDetach).not.toHaveBeenCalled();
+	});
+
 	it("refreshSessions 将 externalWorking=true 的 agy-* 子代理标为 open 且 streaming", async () => {
 		const parent = makeConversation({ id: "uconv-p", driverSessionId: "p-sid" });
 		const sub = makeConversation({
@@ -388,5 +605,191 @@ describe("agy 原生子代理实时挂流（方案 A）", () => {
 		expect(subSummary.rowKind).toBe("open");
 		const parentSummary = captured.find((c) => c.id === "uconv-p");
 		expect(parentSummary?.rowKind).toBe("open");
+	});
+
+	it("buildPromptEventSink 在 Magpie/ACP onToolStart+onToolEnd(invoke_subagent) 时建单并降级挂监听，常规 ConnectRPC 不重复触发", () => {
+		const routeSpy = vi.spyOn(agyMagpieRoute, "getAgyMagpieDualRoute").mockReturnValue(true);
+		try {
+			const parent = makeConversation({
+				id: "uconv-acp-p",
+				driverSessionId: "acp-parent-sid",
+				lastModel: "agy/wb2api/deepseek-v4.1-flash:high",
+			});
+			const conversations = new Map<string, UniversalConversation>([[parent.id, parent]]);
+			const attachExternalSession = vi.fn(() => true);
+			const watchAgyTranscriptFn = vi.fn();
+			const saveConversation = vi.fn(async () => {});
+			const refreshSessionsFn = vi.fn(async () => {});
+			const toolCallMeta = new Map<string, any>();
+			const host = {
+				cwd: "/tmp/proj",
+				engine: "agy",
+				disposed: false,
+				activeConvId: parent.id,
+				conversations,
+				toolCallMeta,
+				driver: { id: "agy", attachExternalSession },
+				store: { saveConversation, queueWrite: vi.fn() },
+				isConvStreaming: () => false,
+				findConversationByDriverSessionId: (sid: string) =>
+					[...conversations.values()].find((c) => c.driverSessionId === sid),
+				watchAgyTranscript: watchAgyTranscriptFn,
+				refreshSessions: refreshSessionsFn,
+				finishActiveThinking: () => {},
+				maybeStartAgyBgPollForTool: () => {},
+				markFirstToken: () => {},
+				pauseStreamGenTiming: () => {},
+				refreshLiveRequestUsage: () => true,
+				onAgyToolEndBackgroundTask: () => {},
+				markMessagesMutated: () => {},
+				scheduleThrottledSnapshot: () => {},
+			} as any;
+
+			const turn = {
+				cwd: "/tmp/proj",
+				model: "agy/wb2api/deepseek-v4.1-flash:high",
+				driverSessionId: "acp-parent-sid",
+				streamingMessage: { id: "a-1", role: "assistant", content: [], timestamp: 1 },
+				streamingThinking: "",
+				streamingText: "",
+				pendingToolResults: [],
+				invocationAnchors: [],
+				awaitingInvocationAnchor: false,
+			} as any;
+
+			const sink = buildPromptEventSink(host, {
+				turn,
+				conv: parent,
+				turnDriver: host.driver,
+				isForeground: () => true,
+			});
+
+			sink.onToolStart("call-sub-1", "invoke_subagent", {
+				Role: "Serial 10 Tester",
+				TypeName: "self",
+				Prompt: "run 10 tasks",
+			});
+			sink.onToolEnd("call-sub-1", {
+				output:
+					'Created the following subagent:\n{\n  "conversationId": "8c46823d-6cb7-4bc9-ad0a-eaf686a15332",\n  "logAbsoluteUri": "file:///root/.gemini-magpie/antigravity-cli/brain/8c46823d/transcript.jsonl"\n}',
+			});
+
+			const created = conversations.get("agy-8c46823d-6cb7-4bc9-ad0a-eaf686a15332");
+			expect(created).toBeDefined();
+			expect(created?.title).toBe("Serial 10 Tester");
+			expect(created?.subagentParentId).toBe("uconv-acp-p");
+			expect(created?.lastModel).toBe("agy/wb2api/deepseek-v4.1-flash:high");
+			expect(attachExternalSession).not.toHaveBeenCalled();
+			expect(watchAgyTranscriptFn).toHaveBeenCalledWith(created, "/tmp/proj", { forceTranscriptFallback: true });
+
+			// 前台常规非 Magpie ConnectRPC agy 驱动：跳过 prompt sink，交由 dispatchAgySideEffects 唯一触发
+			turn.model = "agy/gemini-helium-high";
+			parent.lastModel = "agy/gemini-helium-high";
+			sink.onToolStart("call-sub-2", "invoke_subagent", { Role: "Native Sub" });
+			sink.onToolEnd("call-sub-2", {
+				output: '{"conversationId":"11111111-2222-3333-4444-555555555555"}',
+			});
+			expect(conversations.has("agy-11111111-2222-3333-4444-555555555555")).toBe(false);
+
+			// 后台独立 driver（turnDriver !== host.driver）未绑定外部监听时：由 prompt sink 接管并挂到 turnDriver
+			const bgAttach = vi.fn(() => true);
+			const bgDriver = { id: "agy", attachExternalSession: bgAttach } as any;
+			const bgSink = buildPromptEventSink(host, {
+				turn,
+				conv: parent,
+				turnDriver: bgDriver,
+				isForeground: () => false,
+			});
+			bgSink.onToolStart("call-sub-bg", "invoke_subagent", { Role: "BG Sub" });
+			bgSink.onToolEnd("call-sub-bg", {
+				output: '{"conversationId":"99999999-2222-3333-4444-555555555555"}',
+			});
+			expect(conversations.has("agy-99999999-2222-3333-4444-555555555555")).toBe(true);
+			expect(bgAttach).toHaveBeenCalledWith("99999999-2222-3333-4444-555555555555", { autoSubagent: true });
+			expect(attachExternalSession).not.toHaveBeenCalled();
+		} finally {
+			routeSpy.mockRestore();
+		}
+	});
+
+	it("syncAgyWakeupForConv 在刚建单的 externalWorking 子代理尚未落盘时不误删，显式 deleted 时才删除", () => {
+		const origHome = process.env.HOME;
+		const tempHome = mkdtempSync(join(tmpdir(), "pi-agy-sub-watch-"));
+		process.env.HOME = tempHome;
+		try {
+			const sid = "magpie-live-sub-001";
+			const logDir = join(tempHome, ".gemini-magpie", "antigravity-cli", "brain", sid, ".system_generated", "logs");
+			mkdirSync(logDir, { recursive: true });
+			writeFileSync(
+				join(logDir, "transcript.jsonl"),
+				JSON.stringify({
+					step_index: 0,
+					type: "SYSTEM_MESSAGE",
+					status: "DONE",
+					created_at: new Date().toISOString(),
+					content: "start",
+				}) + "\n",
+				"utf-8",
+			);
+
+			const sub = makeConversation({
+				id: `agy-${sid}`,
+				driverSessionId: sid,
+				isSubagent: true,
+				subagentParentId: "uconv-p",
+				externalWorking: true,
+				agySyncedStep: -1,
+			});
+			const conversations = new Map<string, UniversalConversation>([[sub.id, sub]]);
+			const deleted = new Set<string>();
+			const host: AgyWakeupHost = {
+				disposed: false,
+				conversations,
+				agyRollbackSyncSuppressed: new Set(),
+				activeConvId: "uconv-p",
+				currentModel: "agy/wb2api/deepseek-v4.1-flash:high",
+				driver: { id: "agy", attachExternalSession: () => false },
+				store: {
+					loadConversation: () => null,
+					queueWrite: vi.fn(),
+					getDeletedAgyIds: () => deleted,
+				},
+				isConvStreaming: () => false,
+				flushSnapshot: vi.fn(),
+				refreshSessions: vi.fn(async () => {}),
+				hasAgyMessagesChanged: (a, b) => a.length !== b.length,
+				reconcileAgyStatsFromMessages: () => false,
+			};
+
+			// 异步落盘尚未完成时不得误删
+			syncAgyWakeupForConv(host, sub, "/tmp/proj");
+			expect(conversations.has(sub.id)).toBe(true);
+
+			// 显式删除标记存在时必须清理
+			deleted.add(sub.id);
+			syncAgyWakeupForConv(host, sub, "/tmp/proj");
+			expect(conversations.has(sub.id)).toBe(false);
+
+			// 确认 watchAgyTranscript 在 attachExternalSession 返回 false 时正常进入 transcript 监听
+			const sub2 = makeConversation({
+				id: `agy-${sid}`,
+				driverSessionId: sid,
+				isSubagent: true,
+				externalWorking: true,
+			});
+			const origVitest = process.env.VITEST;
+			process.env.VITEST = "false";
+			try {
+				watchAgyTranscript(host, sub2, "/tmp/proj");
+				expect(agyWakeupState(host).watchers.has(sub2.id)).toBe(true);
+				stopAgyWatcher(host, sub2.id);
+			} finally {
+				process.env.VITEST = origVitest;
+			}
+		} finally {
+			if (origHome === undefined) delete process.env.HOME;
+			else process.env.HOME = origHome;
+			rmSync(tempHome, { recursive: true, force: true });
+		}
 	});
 });

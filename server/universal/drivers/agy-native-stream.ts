@@ -353,10 +353,15 @@ export class AgyNativeStreamManager {
 		};
 		const candidate = pickOldest("unwatched") ?? pickOldest("autoSubagent") ?? pickOldest("any");
 		if (candidate) {
+			const wasAutoSubagent = this.autoWatchedSubagents.has(candidate);
 			this.externalWatchedSessions.delete(candidate);
 			this.autoWatchedSubagents.delete(candidate);
 			this.closeSessionStream(candidate);
 			this.host.deleteProjectionIfInactive(candidate);
+			if (wasAutoSubagent) {
+				// 自动子代理流被淘汰时立刻通知宿主降级 transcript 监听，避免状态永久冻结
+				this.host.getExternalSideEffectsListener()?.onStreamFallback?.(candidate);
+			}
 		}
 	}
 

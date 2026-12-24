@@ -109,6 +109,8 @@ export interface UniversalToolCallMeta {
 	taskStopId?: string;
 	/** 该工具调用启动时的本机时间戳（毫秒），供滞后 Hook 因果下界比对 */
 	startedAt?: number;
+	/** 原生 invoke_subagent 暂存参数（供 Magpie/ACP 路径在 onToolEnd 建单并挂监听） */
+	subagentArgs?: { role?: string; typeName?: string; prompt?: string };
 }
 
 /** 问卷应答最小契约：桥接驱动只需实现 respondQuestion。 */

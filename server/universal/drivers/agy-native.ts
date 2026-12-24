@@ -389,10 +389,10 @@ export class AgyNativeDriver extends BaseAgentDriver {
 		}
 	}
 
-	attachExternalSession(sessionId: string, options?: { autoSubagent?: boolean }): void {
-		if (this.isMagpieRoute()) return;
+	attachExternalSession(sessionId: string, options?: { autoSubagent?: boolean }): boolean {
+		if (this.isMagpieRoute()) return false;
 		const cascadeId = (sessionId || "").trim();
-		if (!cascadeId || this.disposed) return;
+		if (!cascadeId || this.disposed) return false;
 		this.streams.externalWatchedSessions.add(cascadeId);
 		if (options?.autoSubagent) {
 			// 若已被用户手动打开过，则保持手动外部流优先级，不降级为自动子代理流
@@ -408,9 +408,10 @@ export class AgyNativeDriver extends BaseAgentDriver {
 		if (existing && !existing.closed) {
 			existing.lastActiveAt = Date.now();
 			this.streams.armIdleStreamTimer(existing);
-			return;
+			return true;
 		}
 		this.streams.openSessionStream(cascadeId, { autoStart: false, expectBaseline: true });
+		return true;
 	}
 
 	detachExternalSession(sessionId: string): void {

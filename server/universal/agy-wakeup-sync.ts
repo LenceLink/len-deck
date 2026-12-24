@@ -1,6 +1,6 @@
 import { createLogger } from "../logger.js";
 import { existsSync, watch, type FSWatcher } from "node:fs";
-import { resolveAgyGeminiRoute } from "../domains/agy-magpie-route.js";
+import { getAgyMagpieDualRoute, isMagpieGatewayModelId, resolveAgyGeminiRoute } from "../domains/agy-magpie-route.js";
 import type { UiMessage, UiTextBlock } from "../protocol.js";
 import { stripAgyEnginePrefix } from "./drivers/agy.js";
 import {
@@ -45,7 +45,7 @@ export interface AgyWakeupHost {
 	engine?: string;
 	driver?: {
 		id?: string;
-		attachExternalSession?: (sessionId: string, options?: { autoSubagent?: boolean }) => void;
+		attachExternalSession?: (sessionId: string, options?: { autoSubagent?: boolean }) => boolean | void;
 		detachExternalSession?: (sessionId: string) => void;
 		hasActiveSessionStream?: (sessionId: string) => boolean;
 	};
@@ -70,6 +70,7 @@ export interface AgyWakeupHost {
 	store: {
 		loadConversation(cwd: string, convId: string): UniversalConversation | null | undefined;
 		queueWrite(cwd: string, conv: UniversalConversation): void;
+		getDeletedAgyIds?: (cwd: string) => Set<string>;
 	};
 	isConvStreaming(convId: string): boolean;
 	flushSnapshot(forceFull?: boolean): void;
@@ -269,11 +270,19 @@ export function syncAgyWakeupForConv(
 	if (!liveConv?.driverSessionId || liveConv.isEphemeral || host.disposed) return false;
 	// 回滚后、新回合覆盖 transcript 前禁止同步：否则磁盘上的旧尾部会被重新拉回界面（一次性抑制，回合收尾时解除）
 	if (!force && host.agyRollbackSyncSuppressed.has(liveConv.id)) return false;
-	// 若 agy-* 会话已被删除（磁盘已无对应文件），立即停止监听并清理内存态，防止残留 watcher/跨标签页将其写回复活
-	if (liveConv.id.startsWith("agy-") && !host.store.loadConversation(cwd, liveConv.id)) {
-		stopAgyWatcher(host, liveConv.id);
-		host.conversations.delete(liveConv.id);
-		return false;
+	// 若 agy-* 会话已被删除（磁盘已无对应文件），立即停止监听并清理内存态，防止残留 watcher/跨标签页将其写回复活；
+	// 刚建单仍在异步落盘窗口内（running 或新建 60s 内）的活跃子代理不误删（显式在 deletedAgyIds 中除外）。
+	if (liveConv.id.startsWith("agy-")) {
+		const isExplicitlyDeleted = host.store.getDeletedAgyIds?.(cwd).has(liveConv.id) === true;
+		const existsOnDisk = isExplicitlyDeleted ? false : Boolean(host.store.loadConversation(cwd, liveConv.id));
+		const inSubagentPersistGrace =
+			Boolean(liveConv.isSubagent) &&
+			(Boolean(liveConv.externalWorking) || Date.now() - (liveConv.createdAt || 0) < 60_000);
+		if (isExplicitlyDeleted || (!existsOnDisk && !inSubagentPersistGrace)) {
+			stopAgyWatcher(host, liveConv.id);
+			host.conversations.delete(liveConv.id);
+			return false;
+		}
 	}
 	// 任一标签页/连接正在流式执行该会话，或已有原生单会话长驻流接管时，禁止 transcript 抢写
 	if (host.isConvStreaming(liveConv.id)) return false;
@@ -304,13 +313,18 @@ export function syncAgyWakeupForConv(
 		// 或模型思考期间 transcript 未追加新步骤），也必须按最新步骤重算工作中状态并刷新快照。
 		if (isAgyMirror) {
 			const working = isAgyConversationWorking(liveConv.driverSessionId);
-			if (Boolean(liveConv.externalWorking) !== working) {
+			const prevWorking = Boolean(liveConv.externalWorking);
+			if (prevWorking !== working) {
 				liveConv.externalWorking = working ? true : undefined;
 				if (working) delete liveConv.turnTiming;
 				if (host.activeConvId === liveConv.id) {
 					host.flushSnapshot(true);
 				} else {
 					void host.refreshSessions();
+				}
+				// 指纹未变但因空闲/活跃窗口超时翻为终态时同样停止 transcript 轮询
+				if (prevWorking && !working && liveConv.isSubagent && !host.isConvStreaming(liveConv.id)) {
+					stopAgyWatcher(host, liveConv.id);
 				}
 				return true;
 			}
@@ -354,6 +368,7 @@ export function syncAgyWakeupForConv(
 			}
 			return false;
 		}
+		const prevWorking = Boolean(liveConv.externalWorking);
 		liveConv.externalWorking = rebuilt.isWorking ? true : undefined;
 		// 外部原生 agy 同步出新状态/新步骤时清理残留的本端 turnTiming，避免前端 Working 计时沿用上一轮 startedAt
 		if (rebuilt.isWorking || stepChanged || contentChanged) {
@@ -372,11 +387,17 @@ export function syncAgyWakeupForConv(
 		if (watcherEntry) {
 			watcherEntry.expiresAt = Date.now() + 24 * 60 * 60 * 1000;
 		}
-		host.flushSnapshot(true);
+		if (host.activeConvId === liveConv.id) {
+			host.flushSnapshot(true);
+		}
 		if (modelChanged && host.activeConvId === liveConv.id) {
 			host.onAgyExternalModelChanged?.(liveConv);
 		}
 		void host.refreshSessions();
+		// Magpie/ACP 降级监听的原生子代理进入终态时停止 transcript 2s 轮询，避免 24h 空轮询泄漏
+		if (prevWorking && !rebuilt.isWorking && liveConv.isSubagent && !host.isConvStreaming(liveConv.id)) {
+			stopAgyWatcher(host, liveConv.id);
+		}
 		return true;
 	}
 	const hasUnansweredLastUser = (() => {
@@ -529,6 +550,7 @@ export function applyAgyNativeExternalSnapshot(
 	host: AgyWakeupHost,
 	cascadeId: string,
 	snapshot: AgyProjectedSnapshot,
+	sourceDriver?: { detachExternalSession?: (sessionId: string) => void },
 ): boolean {
 	if (host.disposed || !cascadeId) return false;
 	let liveConv: UniversalConversation | undefined;
@@ -693,7 +715,7 @@ export function applyAgyNativeExternalSnapshot(
 		host.activeConvId !== liveConv.id &&
 		!host.isConvStreaming(liveConv.id)
 	) {
-		host.driver?.detachExternalSession?.(cascadeId);
+		(sourceDriver ?? host.driver)?.detachExternalSession?.(cascadeId);
 	}
 	return true;
 }
@@ -781,33 +803,42 @@ export function watchAgyTranscript(
 	// 进入前先清理同族引擎切换可能残留的旧 transcript watcher，彻底消除双路争写；
 	// 当单流重连耗尽显式降级（forceTranscriptFallback）时，跳过单流直接建立 transcript.jsonl 兜底监听。
 	const convEngine = conv.engine || host.engine || host.driver?.id;
+	const convIsMagpie = Boolean(
+		getAgyMagpieDualRoute() && conv.lastModel && isMagpieGatewayModelId(stripAgyEnginePrefix(conv.lastModel)),
+	);
 	if (
 		!options?.forceTranscriptFallback &&
+		!convIsMagpie &&
 		(convEngine === "agy" || convEngine === "agy-q") &&
 		host.driver?.id === "agy" &&
 		typeof host.driver.attachExternalSession === "function"
 	) {
-		const watchers = watchersOf(host);
-		const staleWatcher = watchers.get(conv.id);
-		if (staleWatcher) {
-			watchers.delete(conv.id);
-			if (staleWatcher.debounceTimer) clearTimeout(staleWatcher.debounceTimer);
-			if (staleWatcher.pollTimer) clearInterval(staleWatcher.pollTimer);
-			try {
-				staleWatcher.watcher?.close();
-			} catch (error) {
-				wakeupLog.debug("agy_wakeup.watcher.close_stale_failed", {
-					convId: conv.id,
-					error: error instanceof Error ? error.message : String(error),
-				});
-			}
-		}
+		let attached = true;
 		if (process.env.VITEST !== "true") {
-			host.driver.attachExternalSession(conv.driverSessionId);
+			attached = host.driver.attachExternalSession(conv.driverSessionId) !== false;
 		}
-		return;
+		if (attached) {
+			const watchers = watchersOf(host);
+			const staleWatcher = watchers.get(conv.id);
+			if (staleWatcher) {
+				watchers.delete(conv.id);
+				if (staleWatcher.debounceTimer) clearTimeout(staleWatcher.debounceTimer);
+				if (staleWatcher.pollTimer) clearInterval(staleWatcher.pollTimer);
+				try {
+					staleWatcher.watcher?.close();
+				} catch (error) {
+					wakeupLog.debug("agy_wakeup.watcher.close_stale_failed", {
+						convId: conv.id,
+						error: error instanceof Error ? error.message : String(error),
+					});
+				}
+			}
+			return;
+		}
+		// Magpie 路由等无法挂原生 ConnectRPC 流的场景，继续降级建立 transcript.jsonl 监听
 	}
-	const logPath = getAgyTranscriptPath(conv.driverSessionId);
+	const driverSessionId = conv.driverSessionId;
+	const logPath = getAgyTranscriptPath(driverSessionId);
 	if (!logPath) return;
 	const watchers = watchersOf(host);
 	const existing = watchers.get(conv.id);
@@ -869,22 +900,26 @@ export function watchAgyTranscript(
 			stopAgyWatcher(host, conv.id);
 			return;
 		}
-		if (!entry.watcher && existsSync(logPath)) {
-			try {
-				entry.watcher = watch(logPath, { persistent: false }, () => scheduleSync());
-				entry.watcher.on?.("error", (error: unknown) => {
-					wakeupLog.warn("agy_wakeup.watcher.error", {
+		if (!entry.watcher) {
+			const resolvedPath = getAgyTranscriptPath(driverSessionId);
+			if (resolvedPath && existsSync(resolvedPath)) {
+				entry.logPath = resolvedPath;
+				try {
+					entry.watcher = watch(resolvedPath, { persistent: false }, () => scheduleSync());
+					entry.watcher.on?.("error", (error: unknown) => {
+						wakeupLog.warn("agy_wakeup.watcher.error", {
+							convId: conv.id,
+							file: resolvedPath,
+							error: error instanceof Error ? error.message : String(error),
+						});
+					});
+				} catch (error) {
+					wakeupLog.debug("agy_wakeup.watcher.reattach_failed", {
 						convId: conv.id,
-						file: logPath,
+						file: resolvedPath,
 						error: error instanceof Error ? error.message : String(error),
 					});
-				});
-			} catch (error) {
-				wakeupLog.debug("agy_wakeup.watcher.reattach_failed", {
-					convId: conv.id,
-					file: logPath,
-					error: error instanceof Error ? error.message : String(error),
-				});
+				}
 			}
 		}
 		syncAgyWakeupForConv(host, entry.conv, entry.cwd);

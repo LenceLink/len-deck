@@ -6,10 +6,18 @@
 import { randomUUID } from "node:crypto";
 import { appendStreamingThinkingDelta, isAgyCodingEngineId } from "./agy-session-helpers.js";
 import {
+	handleAgySubagentSpawned,
 	parseUpdateStepsArgs,
 	scheduleAgySessionTitleSync,
 	type AgySessionAdapterHost,
 } from "./agy-session-adapter.js";
+import { getAgyMagpieDualRoute, isMagpieGatewayModelId } from "../domains/agy-magpie-route.js";
+import { stripAgyEnginePrefix } from "./drivers/agy.js";
+import {
+	extractAgySubagentSpawnInfo,
+	extractPendingSubagentArgs,
+	isAgyInvokeSubagentTool,
+} from "./agy-side-effects.js";
 import { insertHookEventIntoStream } from "./hook-stream-anchor.js";
 import { upsertStreamingToolCall } from "../domains/turn-normalizer.js";
 import { recordToolPreEdit, isPotentialFileMutatingTool, scheduleLiveTurnDiff } from "../domains/turn-diff.js";
@@ -158,6 +166,7 @@ export function buildPromptEventSink(host: UniversalPromptRunnerHost, ctx: Promp
 				description: typeof args.description === "string" ? args.description : undefined,
 				taskStopId: typeof args.task_id === "string" ? args.task_id : undefined,
 				startedAt: toolStartedAt,
+				...(isAgyInvokeSubagentTool(toolName) ? { subagentArgs: extractPendingSubagentArgs(args) ?? undefined } : {}),
 			});
 			// agy 的 run_command 超时转后台或 schedule 定时器启动后 ACP 可能不推文本，按需启动 transcript 轮询
 			host.maybeStartAgyBgPollForTool(turnDriver, toolName, conv, turn.driverSessionId);
@@ -276,6 +285,28 @@ export function buildPromptEventSink(host: UniversalPromptRunnerHost, ctx: Promp
 			if (meta) {
 				host.toolCallMeta.delete(callId);
 				host.onAgyToolEndBackgroundTask(conv, text, meta);
+				// Magpie 路由、agy-acp 或后台独立 driver（未绑定 externalSideEffectsListener）均在此复用统一建单挂流入口；
+				// 仅当前台常规 ConnectRPC agy 驱动已由 dispatchAgySideEffects 触发时跳过，避免重复调用。
+				const effectiveModel = turn.model || conv.lastModel || "";
+				const isMagpieTurn = Boolean(
+					getAgyMagpieDualRoute() && effectiveModel && isMagpieGatewayModelId(stripAgyEnginePrefix(effectiveModel)),
+				);
+				const isDetachedBgDriver = turnDriver !== (host as { driver?: BaseAgentDriver }).driver;
+				if (
+					!isError &&
+					isAgyInvokeSubagentTool(meta.name) &&
+					(turnDriver.id !== "agy" || isMagpieTurn || isDetachedBgDriver) &&
+					(turn.driverSessionId || conv.driverSessionId)
+				) {
+					const parentSid = (turn.driverSessionId || conv.driverSessionId || "").trim();
+					const spawnInfo = extractAgySubagentSpawnInfo(meta.name, text, meta.subagentArgs, callId);
+					if (parentSid && spawnInfo) {
+						handleAgySubagentSpawned(host as unknown as AgySessionAdapterHost, parentSid, spawnInfo, {
+							turnModel: turn.model,
+							driver: turnDriver as AgySessionAdapterHost["driver"],
+						});
+					}
+				}
 			}
 			if (turn.turnDiffCapture && isPotentialFileMutatingTool(meta?.name)) {
 				scheduleLiveTurnDiff(

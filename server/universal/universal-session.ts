@@ -4737,8 +4737,12 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 		return reconcileAgyStatsFromMessages(this, conv);
 	}
 	/** 应用原生 agy 外部旁观/后台唤醒推送的投影快照 */
-	applyAgyNativeExternalSnapshot(cascadeId: string, snapshot: AgyProjectedSnapshot): void {
-		applyAgyNativeExternalSnapshot(this, cascadeId, snapshot);
+	applyAgyNativeExternalSnapshot(
+		cascadeId: string,
+		snapshot: AgyProjectedSnapshot,
+		sourceDriver?: { detachExternalSession?: (sessionId: string) => void },
+	): void {
+		applyAgyNativeExternalSnapshot(this, cascadeId, snapshot, sourceDriver);
 	}
 	/** 监听 Antigravity 对话对应的 transcript.jsonl，在后台唤醒产出新步骤时自动推入聊天区 */
 	watchAgyTranscript(

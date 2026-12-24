@@ -90,7 +90,8 @@ function readNonEmptyString(obj: Record<string, unknown> | undefined, keys: read
 	return undefined;
 }
 
-function extractPendingSubagentArgs(args: Record<string, unknown> | undefined): AgyPendingSubagentArgs | null {
+/** 提取 invoke_subagent 的 tool_start 参数元数据（兼容大小写字段名） */
+export function extractPendingSubagentArgs(args: Record<string, unknown> | undefined): AgyPendingSubagentArgs | null {
 	if (!args) return null;
 	const role = readNonEmptyString(args, ["Role", "role"]);
 	const typeName = readNonEmptyString(args, ["TypeName", "typeName", "type_name", "agentName", "agent_name"]);
