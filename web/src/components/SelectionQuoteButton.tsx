@@ -1,8 +1,10 @@
-import { useEffect, useState, type RefObject } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import type { TextQuote } from "../types";
 import { useT } from "../i18n";
 import { readQuoteSelection } from "../quote-selection";
+import { selectionToMarkdown } from "../selection-markdown";
+import { copyTextToClipboard } from "../use-copy-feedback";
 import { composeToComposer, focusComposer } from "../composer-bridge";
 import { randomUuid } from "../uuid";
 import { openQuickAsk } from "../quick-ask";
@@ -22,8 +24,19 @@ export function SelectionQuoteButton({
 }) {
 	const t = useT();
 	const [pending, setPending] = useState<{ quote: TextQuote; docked: boolean; left: number; top: number } | null>(null);
+	const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
+	const copyTimerRef = useRef<number>(0);
+
+	useEffect(() => {
+		return () => {
+			window.clearTimeout(copyTimerRef.current);
+		};
+	}, []);
+
 	useEffect(() => {
 		setPending(null);
+		setCopyState("idle");
+		window.clearTimeout(copyTimerRef.current);
 		const root = rootRef.current;
 		if (!root || !enabled) return;
 		let selecting = false;
@@ -63,7 +76,7 @@ export function SelectionQuoteButton({
 						docked: false,
 						left: Math.max(
 							8,
-							Math.min(rect.right - (translateEnabled ? 240 : 176), window.innerWidth - (translateEnabled ? 248 : 184)),
+							Math.min(rect.right - (translateEnabled ? 336 : 256), window.innerWidth - (translateEnabled ? 344 : 264)),
 						),
 						top: Math.max(8, Math.min(rect.top >= 44 ? rect.top - 40 : rect.bottom + 8, window.innerHeight - 42)),
 					});
@@ -169,6 +182,28 @@ export function SelectionQuoteButton({
 					{t("quickAskTranslate")}
 				</button>
 			)}
+			<button
+				type="button"
+				className={`quote-selection-button selection-copy-md-trigger${copyState === "copied" ? " is-copied" : ""}`}
+				onClick={() => {
+					const md = selectionToMarkdown(window.getSelection()) || pending.quote.text;
+					void copyTextToClipboard(md).then((ok) => {
+						window.clearTimeout(copyTimerRef.current);
+						if (ok) {
+							setCopyState("copied");
+							copyTimerRef.current = window.setTimeout(() => {
+								setCopyState("idle");
+								setPending(null);
+							}, 900);
+						} else {
+							setCopyState("failed");
+							copyTimerRef.current = window.setTimeout(() => setCopyState("idle"), 1500);
+						}
+					});
+				}}
+			>
+				{copyState === "copied" ? t("copied") : copyState === "failed" ? t("copyFailed") : t("copySelectionMarkdown")}
+			</button>
 		</div>,
 		document.body,
 	);

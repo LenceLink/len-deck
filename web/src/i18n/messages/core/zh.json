@@ -2847,6 +2847,7 @@
 	"referenceTerminal": "引用终端到输入框",
 	"attachTerminal": "终端引用：{name}（AI 用 terminal 工具按需读取它的实时输出）",
 	"quoteSelection": "引用",
+	"copySelectionMarkdown": "复制 MD",
 	"quoteText": "文字引用",
 	"quoteSource": "来源消息：{id}",
 	"removeQuote": "移除引用",

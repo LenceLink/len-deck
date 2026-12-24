@@ -110,7 +110,11 @@ html.msg-select-open #root {
 	-webkit-touch-callout: default;
 }
 .msg-select-content-md {
-	white-space: normal;
+	margin: 0 auto;
+	white-space: pre-wrap;
+	font-family: var(--mono);
+	font-size: calc(13.5px * var(--ui-font-scale, 1));
+	line-height: 1.65;
 }
 .msg-select-textarea {
 	flex: 1;

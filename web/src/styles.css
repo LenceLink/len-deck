@@ -13179,9 +13179,9 @@ button.session-item.elsewhere-item.active:hover {
 	box-shadow: 0 6px 20px #0005;
 }
 .quote-selection-toolbar.is-mobile-docked .quote-selection-button {
-	min-width: 68px;
+	min-width: 56px;
 	min-height: 32px;
-	padding: 4px 12px;
+	padding: 4px 10px;
 	font-size: calc(13px * var(--ui-font-scale, 1));
 	border-radius: 999px;
 }

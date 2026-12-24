@@ -2847,6 +2847,7 @@
 	"referenceTerminal": "Reference terminal in composer",
 	"attachTerminal": "Terminal reference: {name} (the AI reads its live output with the terminal tool)",
 	"quoteSelection": "Quote",
+	"copySelectionMarkdown": "Copy MD",
 	"quoteText": "Text quote",
 	"quoteSource": "Source message: {id}",
 	"removeQuote": "Remove quote",

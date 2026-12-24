@@ -5,7 +5,6 @@ import type { Translate } from "../i18n";
 import type { UiMessage } from "../types";
 import { messagePlainText } from "../copy-text";
 import { copyTextToClipboard } from "../use-copy-feedback";
-import { Markdown } from "./Markdown";
 
 export interface MessageSelectOverlayProps {
 	message: UiMessage;
@@ -102,9 +101,7 @@ export function MessageSelectOverlay({ message, wholeMarkdown, t, onClose }: Mes
 			</div>
 			<div className="msg-select-body">
 				{mode === "markdown" ? (
-					<div className="msg-select-content msg-select-content-md">
-						<Markdown text={wholeMarkdown.trim()} />
-					</div>
+					<pre className="msg-select-content msg-select-content-md">{wholeMarkdown.trim()}</pre>
 				) : (
 					<div className="msg-select-content">{messagePlainText(message.content).trim()}</div>
 				)}
