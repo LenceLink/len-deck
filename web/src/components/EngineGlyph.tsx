@@ -1,3 +1,232 @@
+import { useId } from "react";
+
+/** Google Antigravity 原版四色矢量路径（按实例 uid 隔离 mask/filter ID，避免多行渲染冲突）。 */
+function AntigravityColorContent({ uid }: { uid: string }) {
+	return (
+		<>
+			<mask id={`${uid}-m`} height="23" maskUnits="userSpaceOnUse" width="24" x="0" y="1">
+				<path
+					d="M21.751 22.607c1.34 1.005 3.35.335 1.508-1.508C17.73 15.74 18.904 1 12.037 1 5.17 1 6.342 15.74.815 21.1c-2.01 2.009.167 2.511 1.507 1.506 5.192-3.517 4.857-9.714 9.715-9.714 4.857 0 4.522 6.197 9.714 9.715z"
+					fill="#fff"
+				/>
+			</mask>
+			<g mask={`url(#${uid}-m)`}>
+				<g filter={`url(#${uid}-f1)`}>
+					<path
+						d="M-1.018-3.992c-.408 3.591 2.686 6.89 6.91 7.37 4.225.48 7.98-2.043 8.387-5.633.408-3.59-2.686-6.89-6.91-7.37-4.225-.479-7.98 2.043-8.387 5.633z"
+						fill="#FFE432"
+					/>
+				</g>
+				<g filter={`url(#${uid}-f2)`}>
+					<path
+						d="M15.269 7.747c1.058 4.557 5.691 7.374 10.348 6.293 4.657-1.082 7.575-5.653 6.516-10.21-1.058-4.556-5.691-7.374-10.348-6.292-4.657 1.082-7.575 5.653-6.516 10.21z"
+						fill="#FC413D"
+					/>
+				</g>
+				<g filter={`url(#${uid}-f3)`}>
+					<path
+						d="M-12.443 10.804c1.338 4.703 7.36 7.11 13.453 5.378 6.092-1.733 9.947-6.95 8.61-11.652C8.282-.173 2.26-2.58-3.833-.848-9.925.884-13.78 6.1-12.443 10.804z"
+						fill="#00B95C"
+					/>
+				</g>
+				<g filter={`url(#${uid}-f4)`}>
+					<path
+						d="M-12.443 10.804c1.338 4.703 7.36 7.11 13.453 5.378 6.092-1.733 9.947-6.95 8.61-11.652C8.282-.173 2.26-2.58-3.833-.848-9.925.884-13.78 6.1-12.443 10.804z"
+						fill="#00B95C"
+					/>
+				</g>
+				<g filter={`url(#${uid}-f5)`}>
+					<path
+						d="M-7.608 14.703c3.352 3.424 9.126 3.208 12.896-.483 3.77-3.69 4.108-9.459.756-12.883C2.69-2.087-3.083-1.871-6.853 1.82c-3.77 3.69-4.108 9.458-.755 12.883z"
+						fill="#00B95C"
+					/>
+				</g>
+				<g filter={`url(#${uid}-f6)`}>
+					<path
+						d="M9.932 27.617c1.04 4.482 5.384 7.303 9.7 6.3 4.316-1.002 6.971-5.448 5.93-9.93-1.04-4.483-5.384-7.304-9.7-6.301-4.316 1.002-6.971 5.448-5.93 9.93z"
+						fill="#3186FF"
+					/>
+				</g>
+				<g filter={`url(#${uid}-f7)`}>
+					<path
+						d="M2.572-8.185C.392-3.329 2.778 2.472 7.9 4.771c5.122 2.3 11.042.227 13.222-4.63 2.18-4.855-.205-10.656-5.327-12.955-5.122-2.3-11.042-.227-13.222 4.63z"
+						fill="#FBBC04"
+					/>
+				</g>
+				<g filter={`url(#${uid}-f8)`}>
+					<path
+						d="M-3.267 38.686c-5.277-2.072 3.742-19.117 5.984-24.83 2.243-5.712 8.34-8.664 13.616-6.592 5.278 2.071 11.533 13.482 9.29 19.195-2.242 5.713-23.613 14.298-28.89 12.227z"
+						fill="#3186FF"
+					/>
+				</g>
+				<g filter={`url(#${uid}-f9)`}>
+					<path
+						d="M28.71 17.471c-1.413 1.649-5.1.808-8.236-1.878-3.135-2.687-4.531-6.201-3.118-7.85 1.412-1.649 5.1-.808 8.235 1.878s4.532 6.2 3.119 7.85z"
+						fill="#749BFF"
+					/>
+				</g>
+				<g filter={`url(#${uid}-f10)`}>
+					<path
+						d="M18.163 9.077c5.81 3.93 12.502 4.19 14.946.577 2.443-3.612-.287-9.727-6.098-13.658-5.81-3.931-12.502-4.19-14.946-.577-2.443 3.612.287 9.727 6.098 13.658z"
+						fill="#FC413D"
+					/>
+				</g>
+				<g filter={`url(#${uid}-f11)`}>
+					<path
+						d="M-.915 2.684c-1.44 3.473-.97 6.967 1.05 7.804 2.02.837 4.824-1.3 6.264-4.772 1.44-3.473.97-6.967-1.05-7.804-2.02-.837-4.824 1.3-6.264 4.772z"
+						fill="#FFEE48"
+					/>
+				</g>
+			</g>
+			<defs>
+				<filter
+					id={`${uid}-f1`}
+					colorInterpolationFilters="sRGB"
+					filterUnits="userSpaceOnUse"
+					height="17.587"
+					width="19.838"
+					x="-3.288"
+					y="-11.917"
+				>
+					<feFlood floodOpacity="0" result="BackgroundImageFix" />
+					<feBlend in="SourceGraphic" in2="BackgroundImageFix" result="shape" />
+					<feGaussianBlur stdDeviation="1.117" />
+				</filter>
+				<filter
+					id={`${uid}-f2`}
+					colorInterpolationFilters="sRGB"
+					filterUnits="userSpaceOnUse"
+					height="38.565"
+					width="38.9"
+					x="4.251"
+					y="-13.493"
+				>
+					<feFlood floodOpacity="0" result="BackgroundImageFix" />
+					<feBlend in="SourceGraphic" in2="BackgroundImageFix" result="shape" />
+					<feGaussianBlur stdDeviation="5.4" />
+				</filter>
+				<filter
+					id={`${uid}-f3`}
+					colorInterpolationFilters="sRGB"
+					filterUnits="userSpaceOnUse"
+					height="36.517"
+					width="40.955"
+					x="-21.889"
+					y="-10.592"
+				>
+					<feFlood floodOpacity="0" result="BackgroundImageFix" />
+					<feBlend in="SourceGraphic" in2="BackgroundImageFix" result="shape" />
+					<feGaussianBlur stdDeviation="4.591" />
+				</filter>
+				<filter
+					id={`${uid}-f4`}
+					colorInterpolationFilters="sRGB"
+					filterUnits="userSpaceOnUse"
+					height="36.517"
+					width="40.955"
+					x="-21.889"
+					y="-10.592"
+				>
+					<feFlood floodOpacity="0" result="BackgroundImageFix" />
+					<feBlend in="SourceGraphic" in2="BackgroundImageFix" result="shape" />
+					<feGaussianBlur stdDeviation="4.591" />
+				</filter>
+				<filter
+					id={`${uid}-f5`}
+					colorInterpolationFilters="sRGB"
+					filterUnits="userSpaceOnUse"
+					height="36.595"
+					width="36.632"
+					x="-19.099"
+					y="-10.278"
+				>
+					<feFlood floodOpacity="0" result="BackgroundImageFix" />
+					<feBlend in="SourceGraphic" in2="BackgroundImageFix" result="shape" />
+					<feGaussianBlur stdDeviation="4.591" />
+				</filter>
+				<filter
+					id={`${uid}-f6`}
+					colorInterpolationFilters="sRGB"
+					filterUnits="userSpaceOnUse"
+					height="34.087"
+					width="33.533"
+					x=".981"
+					y="8.758"
+				>
+					<feFlood floodOpacity="0" result="BackgroundImageFix" />
+					<feBlend in="SourceGraphic" in2="BackgroundImageFix" result="shape" />
+					<feGaussianBlur stdDeviation="4.363" />
+				</filter>
+				<filter
+					id={`${uid}-f7`}
+					colorInterpolationFilters="sRGB"
+					filterUnits="userSpaceOnUse"
+					height="35.276"
+					width="35.978"
+					x="-6.143"
+					y="-21.659"
+				>
+					<feFlood floodOpacity="0" result="BackgroundImageFix" />
+					<feBlend in="SourceGraphic" in2="BackgroundImageFix" result="shape" />
+					<feGaussianBlur stdDeviation="3.954" />
+				</filter>
+				<filter
+					id={`${uid}-f8`}
+					colorInterpolationFilters="sRGB"
+					filterUnits="userSpaceOnUse"
+					height="46.523"
+					width="45.114"
+					x="-11.96"
+					y="-.46"
+				>
+					<feFlood floodOpacity="0" result="BackgroundImageFix" />
+					<feBlend in="SourceGraphic" in2="BackgroundImageFix" result="shape" />
+					<feGaussianBlur stdDeviation="3.531" />
+				</filter>
+				<filter
+					id={`${uid}-f9`}
+					colorInterpolationFilters="sRGB"
+					filterUnits="userSpaceOnUse"
+					height="24.054"
+					width="25.094"
+					x="10.485"
+					y=".58"
+				>
+					<feFlood floodOpacity="0" result="BackgroundImageFix" />
+					<feBlend in="SourceGraphic" in2="BackgroundImageFix" result="shape" />
+					<feGaussianBlur stdDeviation="3.159" />
+				</filter>
+				<filter
+					id={`${uid}-f10`}
+					colorInterpolationFilters="sRGB"
+					filterUnits="userSpaceOnUse"
+					height="30.007"
+					width="33.508"
+					x="5.833"
+					y="-12.467"
+				>
+					<feFlood floodOpacity="0" result="BackgroundImageFix" />
+					<feBlend in="SourceGraphic" in2="BackgroundImageFix" result="shape" />
+					<feGaussianBlur stdDeviation="2.669" />
+				</filter>
+				<filter
+					id={`${uid}-f11`}
+					colorInterpolationFilters="sRGB"
+					filterUnits="userSpaceOnUse"
+					height="26.151"
+					width="22.194"
+					x="-8.355"
+					y="-8.876"
+				>
+					<feFlood floodOpacity="0" result="BackgroundImageFix" />
+					<feBlend in="SourceGraphic" in2="BackgroundImageFix" result="shape" />
+					<feGaussianBlur stdDeviation="3.303" />
+				</filter>
+			</defs>
+		</>
+	);
+}
+
 /**
  * 引擎图标组件：用于左侧会话列表、引擎选择器等位置，按 engine 渲染对应品牌 SVG 图标。
  */
@@ -12,6 +241,7 @@ export function EngineGlyph({
 	title?: string;
 	ariaLabel?: string;
 }) {
+	const uid = useId();
 	const rawKey = (engine ?? "pi").toLowerCase();
 	const key = rawKey.startsWith("agy") ? "agy" : rawKey;
 	const label = title ?? rawKey.toUpperCase();
@@ -39,8 +269,8 @@ export function EngineGlyph({
 	if (rawKey === "agy-quick" || rawKey === "agy-q") {
 		return (
 			<span className={cls} data-engine={rawKey} title={label} aria-label={ariaLabel} aria-hidden={ariaHidden}>
-				<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" fillRule="evenodd">
-					<path d="M21.751 22.607c1.34 1.005 3.35.335 1.508-1.508C17.73 15.74 18.904 1 12.037 1 5.17 1 6.342 15.74.815 21.1c-2.01 2.009.167 2.511 1.507 1.506 5.192-3.517 4.857-9.714 9.715-9.714 4.857 0 4.522 6.197 9.714 9.715z" />
+				<svg width="14" height="14" viewBox="0 0 24 24">
+					<AntigravityColorContent uid={uid} />
 					<path
 						d="M19.5 0.5 11.5 11.5h5.2l-2.2 9.5 9-12h-5.2l1.2-8.5z"
 						fill="#facc15"
@@ -56,8 +286,8 @@ export function EngineGlyph({
 	if (key === "agy") {
 		return (
 			<span className={cls} data-engine={rawKey} title={label} aria-label={ariaLabel} aria-hidden={ariaHidden}>
-				<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" fillRule="evenodd">
-					<path d="M21.751 22.607c1.34 1.005 3.35.335 1.508-1.508C17.73 15.74 18.904 1 12.037 1 5.17 1 6.342 15.74.815 21.1c-2.01 2.009.167 2.511 1.507 1.506 5.192-3.517 4.857-9.714 9.715-9.714 4.857 0 4.522 6.197 9.714 9.715z" />
+				<svg width="14" height="14" viewBox="0 0 24 24">
+					<AntigravityColorContent uid={uid} />
 				</svg>
 			</span>
 		);
@@ -65,19 +295,32 @@ export function EngineGlyph({
 	if (key === "codebuddy-acp") {
 		return (
 			<span className={cls} data-engine="codebuddy-acp" title={label} aria-label={ariaLabel} aria-hidden={ariaHidden}>
-				<svg
-					width="14"
-					height="14"
-					viewBox="0 0 24 24"
-					fill="none"
-					stroke="currentColor"
-					strokeWidth="2"
-					strokeLinecap="round"
-					strokeLinejoin="round"
-				>
-					<path d="M9 8 4 12l5 4" />
-					<path d="m15 8 5 4-5 4" />
-					<path d="m13 6-2 12" />
+				<svg width="14" height="14" viewBox="0 0 24 24">
+					<path
+						d="M18.821 0H5.18A5.179 5.179 0 000 5.179V18.82A5.179 5.179 0 005.179 24H18.82A5.179 5.179 0 0024 18.821V5.18A5.179 5.179 0 0018.821 0z"
+						fill={`url(#${uid}-cb)`}
+					/>
+					<path
+						d="M18.777 1.647c.28-.02.536.114.972.51 1.018.926 2.437 2.828 3.318 4.452l.34.631.482.24.11.06v3.638a5.206 5.206 0 00-5.32-1.23c-.491.166-1.021.471-2.08 1.082l-6.09 3.516c-1.057.61-1.586.916-1.975 1.259a5.208 5.208 0 00-1.493 5.572c.165.49.471 1.02 1.082 2.08l.315.543h-3.26c-.685 0-1.34-.135-1.939-.377-.169-.956-.009-1.789.469-2.335.158-.18.164-.189.13-.493a11.846 11.846 0 01-.057-1.711l.02-.444-.667-1.18C2.1 15.622 1.445 14.078 1.192 12.9c-.133-.647-.125-.934.04-1.146.1-.128.427-.261.822-.334.994-.175 3.162-.017 5.575.41l.25.043.551-.487c.915-.81 1.522-1.264 2.641-1.962 1.167-.73 2.484-1.331 3.967-1.807l.476-.152.261-.688c.937-2.471 1.896-4.293 2.58-4.9.235-.21.25-.22.422-.23z"
+						fill="#fff"
+					/>
+					<path
+						d="M12.139 18.2a1.203 1.203 0 011.642.44l1.296 2.243a1.204 1.204 0 01-2.083 1.203l-1.296-2.243a1.203 1.203 0 01.44-1.644zM18.629 14.452a1.203 1.203 0 011.642.44l1.295 2.244a1.203 1.203 0 11-2.083 1.203l-1.295-2.243a1.203 1.203 0 01.44-1.644z"
+						fill="#fff"
+					/>
+					<defs>
+						<radialGradient
+							id={`${uid}-cb`}
+							cx="0"
+							cy="0"
+							gradientTransform="matrix(-9.00009 -16 16 -9.00009 21 24.5)"
+							gradientUnits="userSpaceOnUse"
+							r="1"
+						>
+							<stop stopColor="#2EA99D" />
+							<stop offset="1" stopColor="#6C4DFF" />
+						</radialGradient>
+					</defs>
 				</svg>
 			</span>
 		);
@@ -99,10 +342,7 @@ export function EngineGlyph({
 		return (
 			<span className={cls} data-engine="cursor-acp" title={label} aria-label={ariaLabel} aria-hidden={ariaHidden}>
 				<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" fillRule="evenodd">
-					{/* Cursor 品牌等距立方体：顶面与左右两个侧面留缝拼接 */}
-					<path d="M12 2.4 20.6 7.2 12 12 3.4 7.2Z" />
-					<path d="M2.8 8.5 11.2 13.3 11.2 21.6 2.8 16.8Z" />
-					<path d="M12.8 13.3 21.2 8.5 21.2 16.8 12.8 21.6Z" />
+					<path d="M22.106 5.68L12.5.135a.998.998 0 00-.998 0L1.893 5.68a.84.84 0 00-.419.726v11.186c0 .3.16.577.42.727l9.607 5.547a.999.999 0 00.998 0l9.608-5.547a.84.84 0 00.42-.727V6.407a.84.84 0 00-.42-.726zm-.603 1.176L12.228 22.92c-.063.108-.228.064-.228-.061V12.34a.59.59 0 00-.295-.51l-9.11-5.26c-.107-.062-.063-.228.062-.228h18.55c.264 0 .428.286.296.514z" />
 				</svg>
 			</span>
 		);

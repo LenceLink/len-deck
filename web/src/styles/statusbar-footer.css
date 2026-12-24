@@ -398,17 +398,17 @@
 	opacity: 0.88;
 }
 .engine-badge.engine-pi {
-	color: var(--accent);
-	background: var(--accent-soft, rgba(139, 92, 246, 0.16));
-	border: 1px solid rgba(139, 92, 246, 0.35);
+	color: #22c55e;
+	background: rgba(34, 197, 94, 0.14);
+	border: 1px solid rgba(34, 197, 94, 0.35);
 }
 .engine-badge.engine-dsh {
-	color: #0b0f14;
-	background: linear-gradient(135deg, #4fc3f7, #7c4dff);
+	color: #fff;
+	background: linear-gradient(135deg, #3b5bfd, #4d6bfe);
 }
 .engine-badge.engine-claude {
 	color: #fff;
-	background: linear-gradient(135deg, #d97706, #ea580c);
+	background: linear-gradient(135deg, #c6613f, #d97757);
 }
 .engine-badge.engine-codex {
 	color: var(--text);
@@ -417,11 +417,11 @@
 }
 .engine-badge.engine-agy {
 	color: #fff;
-	background: linear-gradient(135deg, #7c3aed, #8b5cf6);
+	background: linear-gradient(135deg, #3186ff, #00b95c);
 }
 .engine-badge.engine-codebuddy {
 	color: #fff;
-	background: linear-gradient(135deg, #0891b2, #06b6d4);
+	background: linear-gradient(135deg, #2ea99d, #6c4dff);
 }
 .engine-badge.engine-qoder {
 	color: #0b0f14;
@@ -437,11 +437,11 @@
 }
 .engine-picker-wrap.engine-agy .engine-picker-icon,
 .engine-picker-item.engine-agy .engine-picker-item-icon {
-	color: #a78bfa;
+	color: #3186ff;
 }
 .engine-picker-wrap.engine-codebuddy .engine-picker-icon,
 .engine-picker-item.engine-codebuddy .engine-picker-item-icon {
-	color: #06b6d4;
+	color: #6c4dff;
 }
 .engine-picker-wrap.engine-qoder .engine-picker-icon,
 .engine-picker-item.engine-qoder .engine-picker-item-icon {
@@ -486,15 +486,15 @@
 }
 .engine-picker-btn.engine-pi .engine-picker-icon,
 .engine-picker-wrap.engine-pi .engine-picker-icon {
-	color: var(--accent);
+	color: #22c55e;
 }
 .engine-picker-btn.engine-dsh .engine-picker-icon,
 .engine-picker-wrap.engine-dsh .engine-picker-icon {
-	color: #4fc3f7;
+	color: #4d6bfe;
 }
 .engine-picker-btn.engine-claude .engine-picker-icon,
 .engine-picker-wrap.engine-claude .engine-picker-icon {
-	color: #ea580c;
+	color: #d97757;
 }
 .engine-picker-btn.engine-durable .engine-picker-icon,
 .engine-picker-wrap.engine-durable .engine-picker-icon {
@@ -576,15 +576,15 @@
 }
 .statusbar .engine-picker-btn.engine-pi .engine-picker-icon,
 .footer .engine-picker-btn.engine-pi .engine-picker-icon {
-	color: var(--accent);
+	color: #22c55e;
 }
 .statusbar .engine-picker-btn.engine-dsh .engine-picker-icon,
 .footer .engine-picker-btn.engine-dsh .engine-picker-icon {
-	color: #38bdf8;
+	color: #4d6bfe;
 }
 .statusbar .engine-picker-btn.engine-claude .engine-picker-icon,
 .footer .engine-picker-btn.engine-claude .engine-picker-icon {
-	color: #f97316;
+	color: #d97757;
 }
 .statusbar .engine-picker-btn.engine-codex .engine-picker-icon,
 .footer .engine-picker-btn.engine-codex .engine-picker-icon {
@@ -592,11 +592,11 @@
 }
 .statusbar .engine-picker-btn.engine-agy .engine-picker-icon,
 .footer .engine-picker-btn.engine-agy .engine-picker-icon {
-	color: #a78bfa;
+	color: #3186ff;
 }
 .statusbar .engine-picker-btn.engine-codebuddy .engine-picker-icon,
 .footer .engine-picker-btn.engine-codebuddy .engine-picker-icon {
-	color: #06b6d4;
+	color: #6c4dff;
 }
 .statusbar .engine-picker-btn.engine-qoder .engine-picker-icon,
 .footer .engine-picker-btn.engine-qoder .engine-picker-icon {
@@ -712,11 +712,14 @@
 	display: inline-flex;
 	align-items: center;
 }
+.engine-picker-item.engine-pi .engine-picker-item-icon {
+	color: #22c55e;
+}
 .engine-picker-item.engine-dsh .engine-picker-item-icon {
-	color: #4fc3f7;
+	color: #4d6bfe;
 }
 .engine-picker-item.engine-claude .engine-picker-item-icon {
-	color: #ea580c;
+	color: #d97757;
 }
 .engine-picker-item.engine-durable .engine-picker-item-icon {
 	color: #10b981;
@@ -732,22 +735,22 @@
 	transition: color 0.12s ease;
 }
 .lp-engine-glyph[data-engine="dsh"] {
-	color: color-mix(in srgb, #38bdf8 82%, var(--text-dim));
+	color: color-mix(in srgb, #4d6bfe 86%, var(--text-dim));
 }
 .lp-engine-glyph[data-engine="claude"] {
-	color: color-mix(in srgb, #e07a5f 86%, var(--text-dim));
+	color: color-mix(in srgb, #d97757 88%, var(--text-dim));
 }
 .lp-engine-glyph[data-engine="codex"] {
-	color: color-mix(in srgb, #60a5fa 82%, var(--text-dim));
+	color: color-mix(in srgb, var(--text) 82%, transparent);
 }
 .lp-engine-glyph[data-engine="agy"],
 .lp-engine-glyph[data-engine="agy-acp"],
 .lp-engine-glyph[data-engine="agy-quick"],
 .lp-engine-glyph[data-engine="agy-q"] {
-	color: color-mix(in srgb, #a78bfa 86%, var(--text-dim));
+	color: color-mix(in srgb, #3186ff 86%, var(--text-dim));
 }
 .lp-engine-glyph[data-engine="codebuddy-acp"] {
-	color: color-mix(in srgb, #06b6d4 82%, var(--text-dim));
+	color: color-mix(in srgb, #6c4dff 86%, var(--text-dim));
 }
 .lp-engine-glyph[data-engine="qoder-acp"] {
 	color: color-mix(in srgb, #2adb5c 82%, var(--text-dim));
@@ -756,10 +759,10 @@
 	color: color-mix(in srgb, #a1a1aa 55%, var(--text-dim));
 }
 .lp-engine-glyph[data-engine="durable"] {
-	color: color-mix(in srgb, #14b8a6 82%, var(--text-dim));
+	color: color-mix(in srgb, #10b981 82%, var(--text-dim));
 }
 .lp-engine-glyph[data-engine="pi"] {
-	color: color-mix(in srgb, #22c55e 76%, var(--text-dim));
+	color: color-mix(in srgb, #22c55e 82%, var(--text-dim));
 }
 .engine-picker-item-tag {
 	font-size: calc(10px * var(--ui-font-scale, 1));
