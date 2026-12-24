@@ -90,6 +90,7 @@ import {
 	extractLastAssistantText,
 	extractLastStreamingAssistantStepUsage,
 	hasAgyMessagesChanged,
+	markAgyExternalAborted,
 	reconcileAgyStatsFromMessages,
 	setDriverSessionId,
 	stopAgyWatcher,
@@ -2654,8 +2655,9 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 					cancelled = true;
 				}
 				if (cancelled) {
-					activeConv.externalWorking = undefined;
+					markAgyExternalAborted(this, activeConv.id);
 					this.emitNotice("info", "已停止生成", "Generation stopped");
+					void this.refreshSessions();
 				} else if (activeConv.isSubagent) {
 					this.emitNotice(
 						"warning",

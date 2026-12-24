@@ -83,13 +83,19 @@ export interface AgyWakeupHost {
 	reconcileAgyStatsFromMessages(conv: UniversalConversation | null | undefined): boolean;
 }
 
-const agyWakeupStates = new WeakMap<object, { watchers: Map<string, AgyWatcherEntry> }>();
+const agyWakeupStates = new WeakMap<
+	object,
+	{ watchers: Map<string, AgyWatcherEntry>; abortedFingerprints: Map<string, string> }
+>();
 
 /** 获取（惰性创建）指定会话的 agy transcript 监听器表 */
-export function agyWakeupState(host: object): { watchers: Map<string, AgyWatcherEntry> } {
+export function agyWakeupState(host: object): {
+	watchers: Map<string, AgyWatcherEntry>;
+	abortedFingerprints: Map<string, string>;
+} {
 	let state = agyWakeupStates.get(host);
 	if (!state) {
-		state = { watchers: new Map<string, AgyWatcherEntry>() };
+		state = { watchers: new Map<string, AgyWatcherEntry>(), abortedFingerprints: new Map<string, string>() };
 		agyWakeupStates.set(host, state);
 	}
 	return state;
@@ -115,6 +121,7 @@ export function setDriverSessionId(
 	delete conv.agyTranscriptFingerprint;
 	delete conv.externalWorking;
 	delete conv.lastModel;
+	agyWakeupState(host).abortedFingerprints.delete(conv.id);
 	stopAgyWatcher(host, conv.id);
 	if (prevSessionId) {
 		host.driver?.detachExternalSession?.(prevSessionId);
@@ -164,6 +171,22 @@ export function extractLastStreamingAssistantStepUsage(
 		}
 	}
 	return undefined;
+}
+
+/**
+ * 标记外部/子代理会话已被用户手动中止：立即停止 transcript 监听与轮询，清除 externalWorking，
+ * 并记录当前 transcript 指纹，避免在模型思考期被取消（未落盘 CANCELED 步骤）时被后续同步误判回运行中。
+ */
+export function markAgyExternalAborted(host: AgyWakeupHost, convId: string): void {
+	stopAgyWatcher(host, convId);
+	const conv = host.conversations.get(convId);
+	if (!conv) return;
+	conv.externalWorking = undefined;
+	const fp = conv.driverSessionId ? (getAgyTranscriptFingerprint(conv.driverSessionId)?.fingerprint ?? "") : "";
+	agyWakeupState(host).abortedFingerprints.set(convId, fp);
+	if (fp) {
+		conv.agyTranscriptFingerprint = fp;
+	}
 }
 
 /**
@@ -299,6 +322,13 @@ export function syncAgyWakeupForConv(
 	if (!fp) return false;
 	const watcherEntry = watchersOf(host).get(liveConv.id);
 	const isAgyMirror = liveConv.id.startsWith("agy-");
+	const abortedMap = agyWakeupState(host).abortedFingerprints;
+	const abortedFp = abortedMap.get(liveConv.id);
+	const suppressedByAbort = abortedFp !== undefined && abortedFp === fp.fingerprint;
+	if (abortedFp !== undefined && abortedFp !== fp.fingerprint) {
+		// transcript 出现新写入，说明该会话已恢复活动，解除中止抑制
+		abortedMap.delete(liveConv.id);
+	}
 	const fingerprintMatched =
 		!force &&
 		typeof liveConv.agyTranscriptFingerprint === "string" &&
@@ -312,7 +342,7 @@ export function syncAgyWakeupForConv(
 		// 外部原生 agy-* 会话：即使指纹未变（如刚由 syncAgyCliSessions 落盘最新指纹后首次打开，
 		// 或模型思考期间 transcript 未追加新步骤），也必须按最新步骤重算工作中状态并刷新快照。
 		if (isAgyMirror) {
-			const working = isAgyConversationWorking(liveConv.driverSessionId);
+			const working = suppressedByAbort ? false : isAgyConversationWorking(liveConv.driverSessionId);
 			const prevWorking = Boolean(liveConv.externalWorking);
 			if (prevWorking !== working) {
 				liveConv.externalWorking = working ? true : undefined;
@@ -359,7 +389,8 @@ export function syncAgyWakeupForConv(
 		liveConv.agyTranscriptFingerprint = fp.fingerprint;
 		const stepChanged = rebuilt.maxStepIndex !== (liveConv.agySyncedStep ?? -1);
 		const contentChanged = host.hasAgyMessagesChanged(liveConv.messages, rebuilt.messages);
-		const workingChanged = Boolean(liveConv.externalWorking) !== rebuilt.isWorking;
+		const nextWorking = suppressedByAbort ? false : rebuilt.isWorking;
+		const workingChanged = Boolean(liveConv.externalWorking) !== nextWorking;
 		const modelChanged = Boolean(rebuilt.lastModel && rebuilt.lastModel !== liveConv.lastModel);
 		if (!stepChanged && !contentChanged && !workingChanged && !modelChanged) {
 			// 首次补写指纹时静默落盘，避免无实质变化也触发前端刷新
@@ -369,9 +400,9 @@ export function syncAgyWakeupForConv(
 			return false;
 		}
 		const prevWorking = Boolean(liveConv.externalWorking);
-		liveConv.externalWorking = rebuilt.isWorking ? true : undefined;
+		liveConv.externalWorking = nextWorking ? true : undefined;
 		// 外部原生 agy 同步出新状态/新步骤时清理残留的本端 turnTiming，避免前端 Working 计时沿用上一轮 startedAt
-		if (rebuilt.isWorking || stepChanged || contentChanged) {
+		if (nextWorking || stepChanged || contentChanged) {
 			delete liveConv.turnTiming;
 		}
 		liveConv.messages = rebuilt.messages;
@@ -395,7 +426,7 @@ export function syncAgyWakeupForConv(
 		}
 		void host.refreshSessions();
 		// Magpie/ACP 降级监听的原生子代理进入终态时停止 transcript 2s 轮询，避免 24h 空轮询泄漏
-		if (prevWorking && !rebuilt.isWorking && liveConv.isSubagent && !host.isConvStreaming(liveConv.id)) {
+		if (prevWorking && !nextWorking && liveConv.isSubagent && !host.isConvStreaming(liveConv.id)) {
 			stopAgyWatcher(host, liveConv.id);
 		}
 		return true;

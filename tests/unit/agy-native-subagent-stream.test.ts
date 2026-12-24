@@ -12,6 +12,7 @@ import { handleAgySubagentSpawned, type AgySessionAdapterHost } from "../../serv
 import {
 	agyWakeupState,
 	applyAgyNativeExternalSnapshot,
+	markAgyExternalAborted,
 	stopAgyWatcher,
 	syncAgyWakeupForConv,
 	watchAgyTranscript,
@@ -899,6 +900,7 @@ describe("agy 原生子代理实时挂流（方案 A）", () => {
 			isConvStreamingLocal: () => false,
 			emitNotice: (level: string, text: string) => notices.push({ level, text }),
 			flushSnapshot: vi.fn(),
+			refreshSessions: vi.fn(async () => {}),
 		} as any;
 
 		await UniversalSession.prototype.abort.call(fakeSession);
@@ -918,5 +920,80 @@ describe("agy 原生子代理实时挂流（方案 A）", () => {
 		expect(parentAbort).not.toHaveBeenCalled();
 		expect(sub.externalWorking).toBe(true);
 		expect(notices[0]?.level).toBe("warning");
+	});
+
+	it("markAgyExternalAborted 停止 watcher 并按指纹抑制同状态回翻，新步骤写入后自动解除抑制", () => {
+		const tempHome = mkdtempSync(join(tmpdir(), "agy-sub-abort-fp-"));
+		const origHome = process.env.HOME;
+		process.env.HOME = tempHome;
+		const sid = "sub-abort-fp-1";
+		const logDir = join(tempHome, ".gemini", "antigravity-cli", "brain", sid, ".system_generated", "logs");
+		mkdirSync(logDir, { recursive: true });
+		const logPath = join(logDir, "transcript.jsonl");
+		const nowIso = new Date().toISOString();
+		const step0 = JSON.stringify({
+			step_index: 0,
+			type: "SYSTEM_MESSAGE",
+			status: "DONE",
+			created_at: nowIso,
+			content: "sys",
+		});
+		const step1 = JSON.stringify({
+			step_index: 1,
+			type: "PLANNER_RESPONSE",
+			status: "DONE",
+			created_at: nowIso,
+			tool_calls: [{ name: "run_command", args: { CommandLine: "sleep 2" } }],
+		});
+		const step2 = JSON.stringify({ step_index: 2, type: "GENERIC", status: "DONE", created_at: nowIso, content: "ok" });
+		writeFileSync(logPath, `${step0}\n${step1}\n${step2}\n`, "utf-8");
+
+		try {
+			const sub = makeConversation({
+				id: `agy-${sid}`,
+				driverSessionId: sid,
+				isSubagent: true,
+				externalWorking: true,
+			});
+			const host: AgyWakeupHost = {
+				disposed: false,
+				conversations: new Map([[sub.id, sub]]),
+				agyRollbackSyncSuppressed: new Set(),
+				activeConvId: sub.id,
+				currentModel: "m",
+				driver: { id: "agy", detachExternalSession: vi.fn() },
+				store: { loadConversation: () => sub, queueWrite: vi.fn() },
+				isConvStreaming: () => false,
+				flushSnapshot: vi.fn(),
+				refreshSessions: vi.fn(async () => {}),
+				hasAgyMessagesChanged: (a, b) => a.length !== b.length,
+				reconcileAgyStatsFromMessages: () => false,
+			};
+
+			markAgyExternalAborted(host, sub.id);
+			expect(sub.externalWorking).toBeUndefined();
+
+			// transcript 仍停在 GENERIC DONE（活跃窗口内），同步不得把 externalWorking 翻回 true
+			syncAgyWakeupForConv(host, sub, "/tmp/proj");
+			expect(sub.externalWorking).toBeUndefined();
+			syncAgyWakeupForConv(host, sub, "/tmp/proj", true);
+			expect(sub.externalWorking).toBeUndefined();
+
+			// 追加新步骤（指纹变化）后自动解除抑制
+			const step3 = JSON.stringify({
+				step_index: 3,
+				type: "PLANNER_RESPONSE",
+				status: "DONE",
+				created_at: new Date().toISOString(),
+				tool_calls: [{ name: "run_command", args: { CommandLine: "sleep 2" } }],
+			});
+			writeFileSync(logPath, `${step0}\n${step1}\n${step2}\n${step3}\n`, "utf-8");
+			syncAgyWakeupForConv(host, sub, "/tmp/proj");
+			expect(sub.externalWorking).toBe(true);
+		} finally {
+			if (origHome === undefined) delete process.env.HOME;
+			else process.env.HOME = origHome;
+			rmSync(tempHome, { recursive: true, force: true });
+		}
 	});
 });
