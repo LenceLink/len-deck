@@ -232,7 +232,7 @@ export function FileBrowserBody({
 										aria-label={t("linkFolderTip")}
 										onClick={(ev) => {
 											ev.stopPropagation();
-											onAttach(e.path, e.name, "reference", true);
+											onAttach(absPathOf(e.path), e.name, "reference", true);
 										}}
 									>
 										<FiLink />
@@ -311,7 +311,7 @@ export function FileBrowserBody({
 										aria-label={t("referenceTip")}
 										onClick={(ev) => {
 											ev.stopPropagation();
-											onAttach(e.path, e.name, "reference");
+											onAttach(absPathOf(e.path), e.name, "reference");
 										}}
 									>
 										<FiLink />

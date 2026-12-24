@@ -554,10 +554,10 @@ export const RightPanel = memo(function RightPanel({
 					if (tg?.kind === "file") panelSend({ type: "file_open_default", path: tg.id });
 					break;
 				case "host:file-attach-ref":
-					if (tg?.kind === "file") onAttach(tg.id, tg.label, "reference");
+					if (tg?.kind === "file") onAttach(absPathOf(tg.id), tg.label, "reference");
 					break;
 				case "host:file-attach-folder":
-					if (tg?.kind === "dir") onAttach(tg.id, tg.label, "reference", true);
+					if (tg?.kind === "dir") onAttach(absPathOf(tg.id), tg.label, "reference", true);
 					break;
 				case "host:file-new-file":
 					startCreate("file");
