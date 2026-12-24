@@ -78,6 +78,7 @@ export function scheduleAgyHookBackfill(turn: AgyTurnState): void {
  * 增量读取 transcript.jsonl 新增的完整行，将 agy Hook（如 PreInvocation）透传为标准工具流事件。
  */
 export function flushPendingAgyHookEvents(turn: {
+	sessionId?: string;
 	transcriptPath?: string;
 	transcriptOffset?: number;
 	lastToolReconcileSize?: number;
@@ -91,7 +92,15 @@ export function flushPendingAgyHookEvents(turn: {
 	try {
 		size = statSync(turn.transcriptPath).size;
 	} catch {
-		return 0;
+		// 首轮文件落盘前可能因路由或目录切换锁定到旧候选路径，失败时按当前会话 ID 重解析一次
+		const refreshedPath = turn.sessionId ? getAgyTranscriptPath(turn.sessionId) : "";
+		if (!refreshedPath || refreshedPath === turn.transcriptPath) return 0;
+		try {
+			size = statSync(refreshedPath).size;
+			turn.transcriptPath = refreshedPath;
+		} catch {
+			return 0;
+		}
 	}
 	let offset = typeof turn.transcriptOffset === "number" && turn.transcriptOffset >= 0 ? turn.transcriptOffset : 0;
 	if (size < offset) offset = 0;

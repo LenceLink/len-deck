@@ -578,6 +578,19 @@ describe("Magpie antigravity-cli 隔离与双目录兼容", () => {
 			writeFileSync(magpieTranscript, '{"step_index":1}\n', "utf8");
 			expect(resolveAgyTranscriptPath("sid-magpie", "transcript.jsonl", fakeHome)).toBe(magpieTranscript);
 
+			// 文件尚未落盘时，应优先回退到 preferredCliDataDir（Magpie 隔离目录）而非盲退官方目录
+			const expectedPendingMagpie = join(
+				magpieCli,
+				"brain",
+				"sid-pending",
+				".system_generated",
+				"logs",
+				"transcript.jsonl",
+			);
+			expect(resolveAgyTranscriptPath("sid-pending", "transcript.jsonl", fakeHome, magpieCli)).toBe(
+				expectedPendingMagpie,
+			);
+
 			mkdirSync(join(magpieCli, "conversations"), { recursive: true });
 			writeFileSync(join(magpieCli, "conversations", "sid-magpie.db"), "stub", "utf8");
 			expect(hasAgyConversationDb("sid-magpie", magpieCli)).toBe(true);

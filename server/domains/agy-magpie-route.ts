@@ -78,19 +78,23 @@ export function resolveAgyCliDataDirForModel(bareModel: string, homeDir = homedi
 	return join(homeDir, ".gemini", "antigravity-cli");
 }
 
-/** 在官方与 Magpie 两个 `antigravity-cli` 目录中定位指定会话的 transcript 文件路径。 */
+/** 在官方与 Magpie 两个 `antigravity-cli` 目录中定位指定会话的 transcript 文件路径；均不存在时优先回退至 preferredCliDataDir。 */
 export function resolveAgyTranscriptPath(
 	convId: string,
 	filename: "transcript.jsonl" | "transcript_full.jsonl" = "transcript.jsonl",
 	homeDir = homedir(),
+	preferredCliDataDir?: string,
 ): string {
 	if (typeof convId !== "string" || !convId) return "";
-	const dirs = getAgyCliDataDirs(homeDir);
+	const rawDirs = getAgyCliDataDirs(homeDir);
+	const dirs = preferredCliDataDir
+		? [preferredCliDataDir, ...rawDirs.filter((dir) => dir !== preferredCliDataDir)]
+		: rawDirs;
 	for (const dir of dirs) {
 		const candidate = join(dir, "brain", convId, ".system_generated", "logs", filename);
 		if (existsSync(candidate)) return candidate;
 	}
-	return join(dirs[0]!, "brain", convId, ".system_generated", "logs", filename);
+	return join(preferredCliDataDir || dirs[0]!, "brain", convId, ".system_generated", "logs", filename);
 }
 
 /** 判断指定 `antigravity-cli` 数据目录下是否存在对应会话的底层 `.db` 文件。 */

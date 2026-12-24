@@ -14,7 +14,11 @@ import {
 	registerBillionContextDriver,
 	resolveAgyProxyEnv,
 } from "../../domains/billion-context-proxy.js";
-import { isMagpieGatewayModelId, resolveAgyGeminiRoute } from "../../domains/agy-magpie-route.js";
+import {
+	isMagpieGatewayModelId,
+	resolveAgyCliDataDirForModel,
+	resolveAgyGeminiRoute,
+} from "../../domains/agy-magpie-route.js";
 import { stripAgyEnginePrefix } from "./agy.js";
 import { getAgyTranscriptPath } from "../agy-session-sync.js";
 import {
@@ -734,7 +738,8 @@ export class AgyAcpDriver extends AcpAgentDriver {
 			if (sink && !turn.sink) turn.sink = sink;
 			return turn;
 		}
-		const transcriptPath = sessionId ? getAgyTranscriptPath(sessionId) : undefined;
+		const preferredCliDataDir = resolveAgyCliDataDirForModel(stripAgyEnginePrefix(this.currentModel));
+		const transcriptPath = sessionId ? getAgyTranscriptPath(sessionId, preferredCliDataDir) : undefined;
 		let transcriptOffset = 0;
 		if (transcriptPath) {
 			try {

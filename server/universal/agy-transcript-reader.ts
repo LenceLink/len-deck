@@ -193,8 +193,8 @@ export function isAgyConversationWorking(convId: string, nowMs = Date.now()): bo
 	if (steps.length === 0) return false;
 	return isAgyTranscriptWorking(steps, countPendingAgyToolCalls(steps), nowMs);
 }
-export function getAgyTranscriptPath(convId: string): string {
-	return resolveAgyTranscriptPath(convId, "transcript.jsonl");
+export function getAgyTranscriptPath(convId: string, preferredCliDataDir?: string): string {
+	return resolveAgyTranscriptPath(convId, "transcript.jsonl", undefined, preferredCliDataDir);
 }
 export interface AgyTranscriptFingerprintInfo {
 	fingerprint: string;
