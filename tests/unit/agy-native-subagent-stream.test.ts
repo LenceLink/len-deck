@@ -26,6 +26,9 @@ import {
 	type AgyNativeStreamHost,
 	type SessionStreamEntry,
 } from "../../server/universal/drivers/agy-native-stream.js";
+import { AgyAcpDriver } from "../../server/universal/drivers/agy-acp.js";
+import { AgyNativeDriver } from "../../server/universal/drivers/agy-native.js";
+import { UniversalSession } from "../../server/universal/universal-session.js";
 import type { UniversalConversation } from "../../server/universal/universal-types.js";
 import { refreshSessions } from "../../server/universal/universal-session-list.js";
 
@@ -791,5 +794,129 @@ describe("agy 原生子代理实时挂流（方案 A）", () => {
 			else process.env.HOME = origHome;
 			rmSync(tempHome, { recursive: true, force: true });
 		}
+	});
+
+	it("AgyNativeDriver.abortExternalSession 在原生路径直调 cancelInvocation 且不打断 activeTurn", async () => {
+		const driver = new AgyNativeDriver("/tmp/proj");
+		const cancelInvocation = vi.fn(async () => {});
+		const finish = vi.fn();
+		(driver as any).client = { cancelInvocation };
+		(driver as any).activeSessionId = "parent-sid";
+		(driver as any).activeTurn = { cascadeId: "parent-sid", aborted: false, finish };
+		const routeSpy = vi.spyOn(agyMagpieRoute, "getAgyMagpieDualRoute").mockReturnValue(false);
+		try {
+			const ok = await driver.abortExternalSession("sub-sid-1");
+			expect(ok).toBe(true);
+			expect(cancelInvocation).toHaveBeenCalledWith("sub-sid-1");
+			expect((driver as any).activeSessionId).toBe("parent-sid");
+			expect((driver as any).activeTurn.aborted).toBe(false);
+			expect(finish).not.toHaveBeenCalled();
+		} finally {
+			routeSpy.mockRestore();
+		}
+	});
+
+	it("AgyNativeDriver.abortExternalSession 在 Magpie 路由优先委托已有 magpieDelegate 且不冷启", async () => {
+		const driver = new AgyNativeDriver("/tmp/proj");
+		(driver as any).currentModelId = "agy/wb2api/deepseek-v4.1-flash:high";
+		const cancelInvocation = vi.fn(async () => {});
+		(driver as any).client = { cancelInvocation };
+		const routeSpy = vi
+			.spyOn(agyMagpieRoute, "resolveAgyGeminiRoute")
+			.mockReturnValue({ geminiDir: ".gemini-magpie" } as any);
+		try {
+			// 无 magpieDelegate 时直接返回 false，不误调原生 ConnectRPC
+			expect(await driver.abortExternalSession("sub-magpie-1")).toBe(false);
+			expect(cancelInvocation).not.toHaveBeenCalled();
+
+			const delegateAbort = vi.fn(async () => true);
+			(driver as any).magpieDelegate = { abortExternalSession: delegateAbort };
+			expect(await driver.abortExternalSession("sub-magpie-1")).toBe(true);
+			expect(delegateAbort).toHaveBeenCalledWith("sub-magpie-1");
+			expect(cancelInvocation).not.toHaveBeenCalled();
+		} finally {
+			routeSpy.mockRestore();
+		}
+	});
+
+	it("AgyAcpDriver.abortExternalSession 复用父会话连接执行 resume→cancel→close，不打断父 run", async () => {
+		const driver = new AgyAcpDriver("/tmp/proj");
+		// 无活跃连接时返回 false
+		expect(await driver.abortExternalSession("sub-acp-0")).toBe(false);
+
+		const callOrder: string[] = [];
+		const conn = {
+			isAlive: () => true,
+			request: vi.fn(async (method: string, params: any) => {
+				callOrder.push(`${method}:${params?.sessionId}`);
+				return {};
+			}),
+			cancel: vi.fn(async (sid: string, mode: string) => {
+				callOrder.push(`cancel:${sid}:${mode}`);
+			}),
+		};
+		const parentRun = { sessionId: "parent-acp", connection: conn, cancelled: false };
+		(driver as any).active = parentRun;
+
+		const ok = await driver.abortExternalSession("sub-acp-1");
+		expect(ok).toBe(true);
+		expect(callOrder).toEqual(["session/resume:sub-acp-1", "cancel:sub-acp-1:notification", "session/close:sub-acp-1"]);
+		expect(parentRun.cancelled).toBe(false);
+		expect((driver as any).suppressReplaySessionIds.has("sub-acp-1")).toBe(false);
+	});
+
+	it("UniversalSession.abort 在 externalWorking 子代理上优先走父 bgTurn.driver 定向取消，失败时绝不误杀父会话", async () => {
+		const sub = makeConversation({
+			id: "agy-sub-x",
+			driverSessionId: "sub-x",
+			isSubagent: true,
+			subagentParentId: "uconv-parent",
+			externalWorking: true,
+		});
+		const parentAbortExternal = vi.fn(async () => true);
+		const parentAbort = vi.fn(async () => {});
+		const fgAbort = vi.fn(async () => {});
+		const fgResume = vi.fn(async () => {});
+		const notices: Array<{ level: string; text: string }> = [];
+		const fakeSession = {
+			activeConvId: sub.id,
+			cwd: "/tmp/proj",
+			isStreaming: false,
+			turnConvId: null,
+			abortPromise: null,
+			conversations: new Map([[sub.id, sub]]),
+			bgTurns: new Map([
+				["uconv-parent", { driver: { abortExternalSession: parentAbortExternal, abort: parentAbort } }],
+			]),
+			driver: {
+				getSessionId: () => "uconv-parent",
+				resumeSession: fgResume,
+				abort: fgAbort,
+				abortExternalSession: vi.fn(async () => false),
+			},
+			denyPendingApprovals: vi.fn(),
+			cancelPendingQuestions: vi.fn(),
+			isConvStreamingLocal: () => false,
+			emitNotice: (level: string, text: string) => notices.push({ level, text }),
+			flushSnapshot: vi.fn(),
+		} as any;
+
+		await UniversalSession.prototype.abort.call(fakeSession);
+		expect(parentAbortExternal).toHaveBeenCalledWith("sub-x");
+		expect(parentAbort).not.toHaveBeenCalled();
+		expect(fgAbort).not.toHaveBeenCalled();
+		expect(fgResume).not.toHaveBeenCalled();
+		expect(sub.externalWorking).toBeUndefined();
+		expect(notices[0]?.level).toBe("info");
+
+		// 定向取消全部返回 false 时，不得回退到无参 driver.abort()，且保留 externalWorking 并给警告提示
+		sub.externalWorking = true;
+		parentAbortExternal.mockResolvedValueOnce(false);
+		notices.length = 0;
+		await UniversalSession.prototype.abort.call(fakeSession);
+		expect(fgAbort).not.toHaveBeenCalled();
+		expect(parentAbort).not.toHaveBeenCalled();
+		expect(sub.externalWorking).toBe(true);
+		expect(notices[0]?.level).toBe("warning");
 	});
 });

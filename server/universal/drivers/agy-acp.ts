@@ -392,6 +392,46 @@ export class AgyAcpDriver extends AcpAgentDriver {
 		if (sessionId) this.loadedSessions.delete(sessionId);
 		super.invalidateSession(sessionId);
 	}
+	/**
+	 * 定向中止同一 ACP 进程内运行中的子代理或外部会话：
+	 * 复用现有活跃连接执行 session/resume → session/cancel → session/close，
+	 * 不打断当前父会话 active run，也不冷启空进程。
+	 */
+	override async abortExternalSession(sessionId: string): Promise<boolean> {
+		if (!sessionId || this.disposed) return false;
+		const activeRun = this.getActiveAcpRun();
+		if (activeRun?.sessionId === sessionId) {
+			await this.abort();
+			return true;
+		}
+		const conn = activeRun?.connection ?? this.getPersistentConnectionRaw();
+		if (!conn || !conn.isAlive()) return false;
+		const alreadyLoaded = this.loadedSessions.has(sessionId);
+		return this.enqueueConfigOp(async () => {
+			if (!conn.isAlive()) return false;
+			this.suppressReplaySessionIds.add(sessionId);
+			let resumed = false;
+			try {
+				if (!alreadyLoaded) {
+					await conn.request("session/resume", { sessionId, cwd: this.cwd, mcpServers: [] }, 5000);
+					resumed = true;
+				}
+				await conn.cancel(sessionId, "notification");
+				return true;
+			} catch (err) {
+				agyAcpLog.warn("abort_external_session_failed", {
+					sessionId,
+					error: err instanceof Error ? err.message : String(err),
+				});
+				return false;
+			} finally {
+				if (resumed && conn.isAlive()) {
+					await conn.request("session/close", { sessionId }, 3000).catch(() => undefined);
+				}
+				this.suppressReplaySessionIds.delete(sessionId);
+			}
+		});
+	}
 	override async dispose(): Promise<void> {
 		this.unregisterProxyDriver?.();
 		this.unregisterProxyDriver = null;

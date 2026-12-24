@@ -1184,6 +1184,22 @@ export class AgyNativeDriver extends BaseAgentDriver {
 		}
 	}
 
+	/** 定向中止远端/子代理会话，不打断当前 activeTurn，也不修改 activeSessionId。 */
+	override async abortExternalSession(sessionId: string): Promise<boolean> {
+		if (!sessionId || this.disposed) return false;
+		if (this.magpieDelegate && (await this.magpieDelegate.abortExternalSession(sessionId))) {
+			return true;
+		}
+		if (this.isMagpieRoute()) return false;
+		try {
+			await this.client.cancelInvocation(sessionId);
+			return true;
+		} catch (err) {
+			console.warn(`[agy-native] abortExternalSession 失败（cascadeId=${sessionId}）：${messageOf(err)}`);
+			return false;
+		}
+	}
+
 	override async compactSession(instructions?: string): Promise<{
 		ok: boolean;
 		summary?: string;

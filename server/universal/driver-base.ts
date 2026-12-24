@@ -374,6 +374,9 @@ export abstract class BaseAgentDriver {
 
 	abstract abort(): Promise<void>;
 
+	/** 定向中止外部/旁观会话（不打断当前驱动的活跃回合，也不修改 activeSessionId）；返回 true 表示已发出取消 */
+	abortExternalSession?(_sessionId: string): Promise<boolean>;
+
 	abstract createSession(): Promise<string>;
 
 	abstract resumeSession(sessionId: string): Promise<void>;

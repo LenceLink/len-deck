@@ -2613,20 +2613,62 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 				this.flushSnapshot(true);
 				return;
 			}
-			// 外部原生 agy 正在运行（旁观态）时允许从本端直接中止远端活跃调用
+			// 外部原生 agy / 子代理正在运行（旁观态）时定向中止目标会话，避免无目标 abort() 误杀父会话
 			const activeConv = this.conversations.get(this.activeConvId);
 			if (activeConv?.externalWorking) {
 				const targetSid = activeConv.driverSessionId;
-				if (
-					targetSid &&
-					this.driver.getSessionId?.() !== targetSid &&
-					typeof this.driver.resumeSession === "function"
-				) {
-					await this.driver.resumeSession(targetSid).catch(() => {});
+				const candidates: BaseAgentDriver[] = [];
+				const addCandidate = (driver: BaseAgentDriver | undefined) => {
+					if (driver && !candidates.includes(driver)) candidates.push(driver);
+				};
+				if (activeConv.subagentParentId) {
+					addCandidate(this.bgTurns.get(activeConv.subagentParentId)?.driver);
 				}
-				await this.driver.abort();
-				activeConv.externalWorking = undefined;
-				this.emitNotice("info", "已停止生成", "Generation stopped");
+				addCandidate(this.driver);
+				for (const bg of this.bgTurns.values()) {
+					addCandidate(bg.driver);
+				}
+				let hasTargetedSupport = false;
+				let cancelled = false;
+				if (targetSid) {
+					for (const candidate of candidates) {
+						if (typeof candidate.abortExternalSession !== "function") continue;
+						hasTargetedSupport = true;
+						const ok = await candidate.abortExternalSession(targetSid).catch(() => false);
+						if (ok) {
+							cancelled = true;
+							break;
+						}
+					}
+				}
+				// 仅当驱动未实现定向取消且本会话无任何活跃回合时，才回退到旧路径（绝不波及运行中父会话）
+				if (!cancelled && !hasTargetedSupport && !this.isStreaming && this.bgTurns.size === 0) {
+					if (
+						targetSid &&
+						this.driver.getSessionId?.() !== targetSid &&
+						typeof this.driver.resumeSession === "function"
+					) {
+						await this.driver.resumeSession(targetSid).catch(() => {});
+					}
+					await this.driver.abort();
+					cancelled = true;
+				}
+				if (cancelled) {
+					activeConv.externalWorking = undefined;
+					this.emitNotice("info", "已停止生成", "Generation stopped");
+				} else if (activeConv.isSubagent) {
+					this.emitNotice(
+						"warning",
+						"无法单独停止该子代理，请到父会话停止",
+						"Cannot stop this subagent independently; stop the parent conversation instead",
+					);
+				} else {
+					this.emitNotice(
+						"warning",
+						"无法停止该外部会话，请到原会话端停止",
+						"Cannot stop this external session from here",
+					);
+				}
 				this.flushSnapshot(true);
 				return;
 			}
