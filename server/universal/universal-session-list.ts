@@ -59,16 +59,57 @@ export interface UniversalSessionListHost {
 	emitNotice(level: "info" | "warning" | "error", text: string, textEn?: string): void;
 }
 
-const sessionListStates = new WeakMap<object, { limits: Map<string, number>; refreshSeq: number }>();
+/** 历史会话列表全量帧的最小重发间隔（毫秒）：慢链路下避免每步子代理同步都重发 20~40KB 的 sessions 帧 */
+const SESSION_LIST_MIN_INTERVAL_MS = 5_000;
+
+interface SessionListState {
+	limits: Map<string, number>;
+	refreshSeq: number;
+	/** 上一次已下发的 conversations 帧序列化结果（内容一致时跳过重发） */
+	lastConversationsWire: string;
+	/** 按项目缓存上一次已下发的 sessions 帧序列化结果 */
+	lastSessionsWire: Map<string, string>;
+	/** 按项目记录上一次真正下发 sessions 帧的时间戳（节流窗口用） */
+	lastSessionsSentAt: Map<string, number>;
+	/** 节流窗口内待补发的最新会话列表（按项目 key 合并） */
+	pendingSessionLists: Map<string, { cwd: string; list: UniversalConversation[] }>;
+	sessionsFlushTimer: ReturnType<typeof setTimeout> | null;
+}
+
+const sessionListStates = new WeakMap<object, SessionListState>();
 
 /** 获取（惰性创建）指定会话的列表分页上限与刷新代际状态 */
-export function sessionListState(host: object): { limits: Map<string, number>; refreshSeq: number } {
+export function sessionListState(host: object): SessionListState {
 	let state = sessionListStates.get(host);
 	if (!state) {
-		state = { limits: new Map<string, number>(), refreshSeq: 0 };
+		state = {
+			limits: new Map<string, number>(),
+			refreshSeq: 0,
+			lastConversationsWire: "",
+			lastSessionsWire: new Map<string, string>(),
+			lastSessionsSentAt: new Map<string, number>(),
+			pendingSessionLists: new Map<string, { cwd: string; list: UniversalConversation[] }>(),
+			sessionsFlushTimer: null,
+		};
 		sessionListStates.set(host, state);
 	}
 	return state;
+}
+
+/**
+ * 重置会话列表发送去重/节流状态（新客户端 sink 接入时调用，确保重连后能重新收到完整列表）。
+ */
+export function resetSessionListDedupe(host: object): void {
+	const state = sessionListStates.get(host);
+	if (!state) return;
+	if (state.sessionsFlushTimer) {
+		clearTimeout(state.sessionsFlushTimer);
+		state.sessionsFlushTimer = null;
+	}
+	state.lastConversationsWire = "";
+	state.lastSessionsWire.clear();
+	state.lastSessionsSentAt.clear();
+	state.pendingSessionLists.clear();
 }
 
 /** 优先调用 store 的异步摘要读方法，旧 mock 只实现同步方法时优雅降级 */
@@ -449,9 +490,14 @@ export async function refreshSessions(host: UniversalSessionListHost, _opts?: { 
 	await pushExternalRunning(peerExternalRunning);
 	if (listState.refreshSeq !== mySeq) return;
 
-	host.send({ type: "conversations", conversations: convs, activeId: host.activeConvId });
+	const conversationsMsg: ServerMessage = { type: "conversations", conversations: convs, activeId: host.activeConvId };
+	const conversationsWire = JSON.stringify(conversationsMsg);
+	if (_opts?.force || listState.lastConversationsWire !== conversationsWire) {
+		listState.lastConversationsWire = conversationsWire;
+		host.send(conversationsMsg);
+	}
 
-	sendSessionList(host, host.cwd, allList);
+	sendSessionList(host, host.cwd, allList, { immediate: Boolean(_opts?.force) });
 	if (activeConvUpdated) {
 		host.flushSnapshot(true);
 	}
@@ -581,6 +627,7 @@ export function sendSessionList(
 	host: UniversalSessionListHost,
 	targetCwd: string,
 	allList: UniversalConversation[],
+	opts?: { immediate?: boolean },
 ): void {
 	// 将子代理按父会话 id 分组（兼容 subagentParentId 为 agy-<uuid> 而父会话为 uconv-* 的映射），
 	// 仅挂载到当前页父会话的 subagents 字段，不占 sessions 分页名额与 total 计数。
@@ -643,14 +690,45 @@ export function sendSessionList(
 			};
 		});
 	const limit = setSessionListLimit(host, targetCwd);
-	host.send({
+	const sessionsMsg: ServerMessage = {
 		type: "sessions",
 		sessions: sessionSummaries.slice(0, limit),
 		cwd: targetCwd,
 		hasMore: sessionSummaries.length > limit,
 		// 这里已经是全量列表，总数无需额外扫描
 		total: sessionSummaries.length,
-	});
+	};
+	const listState = sessionListState(host);
+	const cwdKey = normalizePathKey(targetCwd);
+	const wire = JSON.stringify(sessionsMsg);
+	// 内容未变直接跳过：避免子代理轮询/高频刷新重复下发整份历史列表
+	if (listState.lastSessionsWire.get(cwdKey) === wire) {
+		listState.pendingSessionLists.delete(cwdKey);
+		return;
+	}
+	const now = Date.now();
+	const lastAt = listState.lastSessionsSentAt.get(cwdKey) ?? 0;
+	if (!opts?.immediate && now - lastAt < SESSION_LIST_MIN_INTERVAL_MS) {
+		// 节流窗口内只保留最新一份，到点后补发（防止慢链路积压大包）
+		listState.pendingSessionLists.set(cwdKey, { cwd: targetCwd, list: allList });
+		if (!listState.sessionsFlushTimer) {
+			const delay = Math.max(0, SESSION_LIST_MIN_INTERVAL_MS - (now - lastAt));
+			listState.sessionsFlushTimer = setTimeout(() => {
+				listState.sessionsFlushTimer = null;
+				const pending = Array.from(listState.pendingSessionLists.values());
+				listState.pendingSessionLists.clear();
+				for (const item of pending) {
+					sendSessionList(host, item.cwd, item.list, { immediate: true });
+				}
+			}, delay);
+			listState.sessionsFlushTimer.unref?.();
+		}
+		return;
+	}
+	listState.lastSessionsWire.set(cwdKey, wire);
+	listState.lastSessionsSentAt.set(cwdKey, now);
+	listState.pendingSessionLists.delete(cwdKey);
+	host.send(sessionsMsg);
 }
 
 export function resolveSessionDisplayName(

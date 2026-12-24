@@ -1258,6 +1258,12 @@ button.lp-collapsed-history-tip {
 	flex-shrink: 0;
 	margin-left: auto;
 }
+/* 历史子代理行无「…」按钮，用等宽占位保持时间列与父行右对齐 */
+.lp-row-more-spacer {
+	flex: 0 0 auto;
+	width: 28px;
+	margin-left: 2px;
+}
 .conv-indicator-slot {
 	display: inline-flex;
 	align-items: center;

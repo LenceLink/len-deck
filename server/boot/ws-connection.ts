@@ -51,9 +51,12 @@ export function createWsConnectionHandler(deps: WsHelloDeps): (ws: WebSocket) =>
 		const tracked = ws as TrackedWebSocket;
 		tracked.isAlive = true;
 		tracked.missedPings = 0;
+		tracked.lastInboundAt = Date.now();
+		tracked.lastSendAt = Date.now();
 		ws.on("pong", () => {
 			tracked.isAlive = true;
 			tracked.missedPings = 0;
+			tracked.lastInboundAt = Date.now();
 			if (typeof tracked.pingSentAt === "number") {
 				tracked.latencyMs = Math.max(0, Math.round(performance.now() - tracked.pingSentAt));
 			}
@@ -144,6 +147,7 @@ export function createWsConnectionHandler(deps: WsHelloDeps): (ws: WebSocket) =>
 			const wire = serializeShared(msg);
 			if (msg.type === "snapshot") lastSnapshotBytes = wire.length * 2;
 			ws.send(wire);
+			tracked.lastSendAt = Date.now();
 		};
 
 		const baseWindowConfig = ctx.baseWindowConfig;
@@ -238,6 +242,7 @@ export function createWsConnectionHandler(deps: WsHelloDeps): (ws: WebSocket) =>
 		ws.on("message", (data) => {
 			tracked.isAlive = true;
 			tracked.missedPings = 0;
+			tracked.lastInboundAt = Date.now();
 			const wireBytes = Array.isArray(data) ? data.reduce((n, chunk) => n + chunk.length, 0) : data.byteLength;
 			if (!ctx.clientId && wireBytes > MAX_PRE_HELLO_WS_BYTES) {
 				wsLog.warn("ws_prehello_too_large", { wireBytes, limitBytes: MAX_PRE_HELLO_WS_BYTES });

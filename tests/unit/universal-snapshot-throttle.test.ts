@@ -45,6 +45,44 @@ describe("universal-session 快照节流与唤醒同步收口", () => {
 		expect(emitNow.mock.calls[0]?.[0]).toBeUndefined();
 	});
 
+	it("delta 活跃期快照降频到 2000ms，窗口过期后回落 350ms", () => {
+		vi.useFakeTimers();
+		const session = Object.create(UniversalSession.prototype) as any;
+		session.disposed = false;
+		session.sinks = new Set([() => {}]);
+		session.activeConvId = "conv-delta";
+		session.cwd = "/tmp/universal-throttle-proj";
+		const emitNow = vi.fn();
+		session.emitSnapshotNow = emitNow;
+
+		session.emitConvEvent(
+			session.cwd,
+			"conv-delta",
+			{
+				type: "message_delta",
+				conversationId: "conv-delta",
+				seq: 1,
+				messageId: "m-1",
+				usage: null,
+				assistantMessageEvent: { type: "text_delta", delta: "x" },
+			},
+			{ local: true },
+		);
+		session.scheduleThrottledSnapshot();
+		vi.advanceTimersByTime(1999);
+		expect(emitNow).not.toHaveBeenCalled();
+		vi.advanceTimersByTime(1);
+		expect(emitNow).toHaveBeenCalledTimes(1);
+
+		// 超过 DELTA_ACTIVE_WINDOW_MS（1500ms）无新 delta 后回落 350ms
+		vi.advanceTimersByTime(1600);
+		session.scheduleThrottledSnapshot();
+		vi.advanceTimersByTime(349);
+		expect(emitNow).toHaveBeenCalledTimes(1);
+		vi.advanceTimersByTime(1);
+		expect(emitNow).toHaveBeenCalledTimes(2);
+	});
+
 	it("acceptPeerConversationUpdate 对活跃会话走节流调度而非全量直刷", () => {
 		const calls: string[] = [];
 		const session = Object.create(UniversalSession.prototype) as any;

@@ -51,11 +51,13 @@ export async function pinnedPathsOwnedBy(paths: string[], cwd: string): Promise<
 
 export const communicationAddress = conversationIdentity;
 
-export { SNAPSHOT_INTERVAL_MS } from "./domains/session-common.js";
+export {
+	SNAPSHOT_INTERVAL_MS,
+	STREAMING_SNAPSHOT_INTERVAL_MS,
+	DELTA_ACTIVE_WINDOW_MS,
+} from "./domains/session-common.js";
 export const HOME_WIRE = homedir().replace(/\\/g, "/");
 export const DESKTOP_WIRE = desktopDirWire(HOME_WIRE);
-export const STREAMING_SNAPSHOT_INTERVAL_MS = 2000;
-export const DELTA_ACTIVE_WINDOW_MS = 1500;
 export const STATS_CACHE_MS = 250;
 export const WIDGET_REFRESH_MS = 2000;
 export const SPAWN_TOOLS_BARRED = new WeakSet<object>();

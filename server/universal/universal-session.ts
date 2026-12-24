@@ -102,6 +102,7 @@ import {
 import {
 	pushSessionsForCwd,
 	refreshSessions,
+	resetSessionListDedupe,
 	resolveSessionDisplayName,
 	sendSessionList,
 	sessionConversationsAsync,
@@ -171,7 +172,7 @@ import {
 import type { SubagentHandoffRecord } from "../subagent-handoff.js";
 import type { DriverFactory } from "./universal-service.js";
 import type { ServerLang } from "../i18n.js";
-import { capEntries, MAX_MARKER_ORIGINS } from "../domains/session-common.js";
+import { capEntries, MAX_MARKER_ORIGINS, resolveSnapshotIntervalMs } from "../domains/session-common.js";
 import {
 	applyContextUsageUpdate as applyContextUsageUpdateImpl,
 	applyCurrentModel as applyCurrentModelImpl,
@@ -328,6 +329,8 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 	streamingThinking = "";
 	streamingText = "";
 	deltaSeq = 0;
+	/** 最近一次下发/转发 message_delta / tool_delta 的时间戳（对齐 Pi 的流式快照降频判定） */
+	private lastDeltaAt = 0;
 	private snapshotSchedulerCache: SnapshotSchedulerHost | null = null;
 	/**
 	 * 快照节流调度器（ARCH-02 域 Host）：替代原先手写的 snapshotTimer 管理。
@@ -338,7 +341,8 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 		return (this.snapshotSchedulerCache ??= new SnapshotSchedulerHost({
 			emitNow: (forceFull) => this.emitSnapshotNow(forceFull),
 			isDisposed: () => this.disposed,
-			getIntervalMs: () => UNIVERSAL_SNAPSHOT_INTERVAL_MS,
+			// delta 活跃期文本已由独立 delta 通道实时下发，快照放慢到流式间隔，避免慢链路堆积；其余时段保持 350ms
+			getIntervalMs: () => resolveSnapshotIntervalMs(this.lastDeltaAt, Date.now(), UNIVERSAL_SNAPSHOT_INTERVAL_MS),
 			checkDisposedOnFlush: true,
 		}));
 	}
@@ -1230,6 +1234,8 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 
 	attachSink(send: (msg: ServerMessage) => void): void {
 		this.sinks.add(send);
+		// 新 sink（含重连）接入时重置列表去重/节流状态，确保首帧完整下发
+		resetSessionListDedupe(this);
 		this.pushClaudePermission();
 		this.pushSettings();
 		void this.pushSlashCommands();
@@ -1291,10 +1297,12 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 	public forwardPeerDelta(msg: ServerMessage): void {
 		if (this.disposed || this.sinks.size === 0) return;
 		if (msg.type === "message_delta") {
+			this.lastDeltaAt = Date.now();
 			this.send({ ...msg, seq: ++this.deltaSeq });
 			return;
 		}
 		if (msg.type === "tool_delta") {
+			this.lastDeltaAt = Date.now();
 			this.send({ ...msg, seq: ++this.deltaSeq });
 			return;
 		}
@@ -1312,7 +1320,10 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 	/** 统一会话级实时事件出口：本端需要时发本地 sink，同时统一扇出给查看同一会话的同引擎其他客户端 */
 	emitConvEvent(cwd: string, convId: string, msg: ServerMessage, opts?: { local?: boolean }): void {
 		const shouldSendLocal = opts?.local ?? convId === this.activeConvId;
-		if (shouldSendLocal) this.send(msg);
+		if (shouldSendLocal) {
+			if (msg.type === "message_delta" || msg.type === "tool_delta") this.lastDeltaAt = Date.now();
+			this.send(msg);
+		}
 		this.broadcastPeerDelta?.(cwd || this.cwd, convId, msg);
 	}
 

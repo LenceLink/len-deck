@@ -14,6 +14,27 @@
 export const SNAPSHOT_INTERVAL_MS = 60;
 
 /**
+ * 流式活跃期的快照节流间隔与 delta 活跃判定窗口（毫秒）。
+ * 最近一次 delta 落在 DELTA_ACTIVE_WINDOW_MS 内时，文本已由独立 delta 通道实时下发，
+ * 快照可放慢到 STREAMING_SNAPSHOT_INTERVAL_MS，避免高频全量/增量帧在慢链路上堆积。
+ * Pi（agent-service）与 universal 共用同一套口径。
+ */
+export const STREAMING_SNAPSHOT_INTERVAL_MS = 2000;
+export const DELTA_ACTIVE_WINDOW_MS = 1500;
+
+/**
+ * 解析当前应使用的快照节流间隔：最近一次 delta 落在活跃窗口内走流式间隔，否则走调用方给定的空闲间隔。
+ * 纯函数单源，供 Pi / universal 共用。
+ */
+export function resolveSnapshotIntervalMs(
+	lastDeltaAt: number | undefined,
+	now: number,
+	idleIntervalMs: number,
+): number {
+	return now - (lastDeltaAt ?? 0) < DELTA_ACTIVE_WINDOW_MS ? STREAMING_SNAPSHOT_INTERVAL_MS : idleIntervalMs;
+}
+
+/**
  * 默认（未命名）标题集合：取 universal 与 dsh 两套实现的**并集**。
  * - universal 版：空串也算默认，另含「新对话 / New chat / New Chat / 对话 / Chat」；
  * - dsh 版：只认「新对话 / New chat」，且不 trim、不认空串。

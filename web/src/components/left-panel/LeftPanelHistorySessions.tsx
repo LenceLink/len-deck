@@ -425,6 +425,8 @@ export function LeftPanelHistoryRow(props: LeftPanelHistoryRowProps) {
 									</ConversationRowIndicator>
 								</span>
 							</RowMain>
+							{/* 占位对齐父历史行末尾的「…」按钮宽度，保证子代理行时间列与父行右对齐 */}
+							<span className="lp-row-more-spacer" aria-hidden="true" />
 						</div>
 					);
 				})}

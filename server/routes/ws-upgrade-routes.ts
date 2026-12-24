@@ -11,6 +11,10 @@ const wsLog = createLogger("ws");
 /** 广播/心跳发送前的背压阈值：套接字积压超过它就跳过本次投递（避免慢客户端拖垮事件循环）。 */
 export const BROADCAST_BACKPRESSURE_MAX_BYTES = 262_144;
 const HEARTBEAT_INTERVAL_MS = 2_000;
+/** 连续无任何入站活动（pong / 客户端消息）超过该时长才判定连接真死，避免慢链路出站积压导致 ping/pong 迟到被误杀 */
+export const HEARTBEAT_SILENT_TIMEOUT_MS = 120_000;
+/** 最近仍有出站发送的窗口：窗口内即使缺 pong 也不计入连续丢包 */
+const OUTBOUND_BUSY_WINDOW_MS = 5_000;
 
 /** 带存活/延迟追踪字段的客户端套接字（心跳侧写、pong 侧读）。 */
 export interface TrackedWebSocket extends WebSocket {
@@ -18,6 +22,10 @@ export interface TrackedWebSocket extends WebSocket {
 	missedPings?: number;
 	pingSentAt?: number;
 	latencyMs?: number;
+	/** 最近一次收到入站帧（pong 或 message）的时间戳 */
+	lastInboundAt?: number;
+	/** 最近一次真正调用 ws.send 下发数据帧的时间戳 */
+	lastSendAt?: number;
 }
 
 /** 插件 HTTP 代理命中的描述：宿主 / 端口 / 路径前缀。 */
@@ -119,7 +127,9 @@ export function makeWsUpgradeHandler(
 }
 
 /**
- * 启动 WS 心跳：每 2s 广播一次 heartbeat（附宿主指标），连续 3 次 pong 缺失就 terminate。
+ * 启动 WS 心跳：每 2s 广播一次 heartbeat（附宿主指标）。
+ * 连续 3 次 pong 缺失且距最近一次入站活动超过 HEARTBEAT_SILENT_TIMEOUT_MS 才 terminate，
+ * 避免慢链路出站积压把 ping/pong 排在数据之后时误杀仍然活跃的连接。
  * 定时器 unref，不阻止进程退出。
  */
 export function startWsHeartbeat(wss: WebSocketServer): NodeJS.Timeout {
@@ -137,14 +147,24 @@ export function startWsHeartbeat(wss: WebSocketServer): NodeJS.Timeout {
 			for (const ws of wss.clients) {
 				if (ws.readyState !== WebSocket.OPEN) continue;
 				const tracked = ws as TrackedWebSocket;
+				const outboundBusy =
+					ws.bufferedAmount > 0 ||
+					(typeof tracked.lastSendAt === "number" && serverNow - tracked.lastSendAt < OUTBOUND_BUSY_WINDOW_MS);
 
 				if (tracked.isAlive === false) {
-					tracked.missedPings = (tracked.missedPings || 0) + 1;
-					if (tracked.missedPings >= 3) {
+					if (!outboundBusy) {
+						// 出站仍有积压时 ping/pong 排在数据后面迟到属正常现象，不计入连续丢包
+						tracked.missedPings = (tracked.missedPings || 0) + 1;
+					}
+					const lastInboundAt = tracked.lastInboundAt ?? serverNow;
+					const silentMs = serverNow - lastInboundAt;
+					// 需同时满足「连续缺 pong」与「长时间无任何入站活动」才判死，避免慢链路误杀
+					if (silentMs >= HEARTBEAT_SILENT_TIMEOUT_MS && (outboundBusy || (tracked.missedPings ?? 0) >= 3)) {
 						wsLog.warn("ws_heartbeat_timeout", {
-							missedPings: tracked.missedPings,
+							missedPings: tracked.missedPings ?? 0,
 							latencyMs: tracked.latencyMs ?? null,
 							bufferedAmount: ws.bufferedAmount,
+							silentMs,
 						});
 						try {
 							ws.terminate?.();
