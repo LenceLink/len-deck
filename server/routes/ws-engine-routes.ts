@@ -16,6 +16,7 @@ import {
 	isEngineUpdating,
 	probeAllEngines,
 	probeEngine,
+	resolveResidualCliPath,
 	uninstallEngineBackground,
 	updateEngineBackground,
 } from "../engine-probe.js";
@@ -605,12 +606,27 @@ export function createWsEngineRoutes(deps: WsEngineRoutesDeps): WsEngineRoutes {
 		broadcastStatuses(freshEngines);
 
 		if (res.ok) {
-			send({
-				type: "notice",
-				level: "info",
-				text: `✅ ${displayName.zh} 引擎卸载完成`,
-				textEn: `✅ ${displayName.en} engine uninstalled successfully`,
-			});
+			// 卸载后仍被探测为已安装：npm 包已卸但 PATH 中还有原生/手动安装的同名 CLI，明确提示残留位置
+			const stillInstalled = freshEngines.find((e) => e.id === targetEngine)?.installed === true;
+			if (stillInstalled) {
+				const residualCliPath = resolveResidualCliPath(targetEngine);
+				const cliName = isEngineId(targetEngine) ? ENGINE_CATALOG[targetEngine].cliCommand : null;
+				const cliLabel = cliName ? `${cliName} CLI` : "引擎 CLI";
+				const where = residualCliPath ? `（${residualCliPath}）` : "";
+				send({
+					type: "notice",
+					level: "warning",
+					text: `⚠️ 已卸载 ${displayName.zh} 的 npm 包，但系统仍检测到 ${cliLabel}${where}，可能来自原生/手动安装，请手动卸载`,
+					textEn: `⚠️ Uninstalled the npm package for ${displayName.en}, but the ${cliLabel} is still detected${residualCliPath ? ` (${residualCliPath})` : ""}. It may be a native/manual install; please remove it manually`,
+				});
+			} else {
+				send({
+					type: "notice",
+					level: "info",
+					text: `✅ ${displayName.zh} 引擎卸载完成`,
+					textEn: `✅ ${displayName.en} engine uninstalled successfully`,
+				});
+			}
 		} else {
 			const detail = res.error || (res.output ? res.output.slice(-200) : "");
 			engineLog.warn("engine_uninstall_failed", {

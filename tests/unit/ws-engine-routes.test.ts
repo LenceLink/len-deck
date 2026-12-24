@@ -1,19 +1,28 @@
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("../../server/engine-probe.js", () => ({
-	ENGINE_PACKAGES: {},
+	ENGINE_PACKAGES: {
+		"codebuddy-acp": {
+			id: "codebuddy-acp",
+			packageName: "@tencent-ai/codebuddy-code",
+			cliPackageName: null,
+			acpPackageName: null,
+			installCommand: "npm i -g @tencent-ai/codebuddy-code",
+		},
+	},
 	getCachedEngineStatuses: () => [],
 	isEngineCachedInstalled: () => true,
 	isEngineUninstalling: () => false,
 	isEngineUpdating: () => false,
 	probeAllEngines: vi.fn(async () => [{ engine: "pi", installed: true }]),
 	probeEngine: vi.fn(async () => ({ installed: true, version: "1.0.0" })),
+	resolveResidualCliPath: vi.fn(() => "/root/.local/bin/codebuddy"),
 	uninstallEngineBackground: vi.fn(),
 	updateEngineBackground: vi.fn(),
 }));
 
 import { createWsEngineRoutes, type WsEngineRoutesDeps } from "../../server/routes/ws-engine-routes.js";
-import { probeAllEngines } from "../../server/engine-probe.js";
+import { probeAllEngines, resolveResidualCliPath, uninstallEngineBackground } from "../../server/engine-probe.js";
 
 function makeDeps(overrides: Partial<WsEngineRoutesDeps> = {}) {
 	const send = vi.fn();
@@ -127,6 +136,36 @@ describe("ws-engine-routes", () => {
 		await routes.handleUpdateEngine({ type: "update_engine", engineId: "cursor-acp" } as any);
 		expect(send).toHaveBeenLastCalledWith(
 			expect.objectContaining({ type: "notice", level: "error", text: expect.stringContaining("不支持一键更新") }),
+		);
+	});
+
+	it("卸载成功但检测到 CLI 残留时发送 warning 提示并带出残留路径", async () => {
+		const { deps, send } = makeDeps();
+		const routes = createWsEngineRoutes(deps);
+		vi.mocked(uninstallEngineBackground).mockResolvedValueOnce({ ok: true });
+		vi.mocked(probeAllEngines).mockResolvedValueOnce([
+			{ id: "codebuddy-acp", installed: true, packageName: "@tencent-ai/codebuddy-code" } as any,
+		]);
+		vi.mocked(resolveResidualCliPath).mockReturnValueOnce("/root/.local/bin/codebuddy");
+		await routes.handleUninstallEngine({ type: "uninstall_engine", engineId: "codebuddy-acp" } as any);
+		const last = send.mock.calls[send.mock.calls.length - 1]?.[0] as any;
+		expect(last).toMatchObject({ type: "notice", level: "warning" });
+		expect(last.text).toContain("仍检测到");
+		expect(last.text).toContain("codebuddy CLI");
+		expect(last.text).toContain("/root/.local/bin/codebuddy");
+		expect(last.textEn).toContain("still detected");
+	});
+
+	it("卸载干净时仍发送 info 卸载完成提示", async () => {
+		const { deps, send } = makeDeps();
+		const routes = createWsEngineRoutes(deps);
+		vi.mocked(uninstallEngineBackground).mockResolvedValueOnce({ ok: true });
+		vi.mocked(probeAllEngines).mockResolvedValueOnce([
+			{ id: "codebuddy-acp", installed: false, packageName: "@tencent-ai/codebuddy-code" } as any,
+		]);
+		await routes.handleUninstallEngine({ type: "uninstall_engine", engineId: "codebuddy-acp" } as any);
+		expect(send).toHaveBeenLastCalledWith(
+			expect.objectContaining({ type: "notice", level: "info", text: "✅ CodeBuddy (ACP) 引擎卸载完成" }),
 		);
 	});
 });

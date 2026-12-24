@@ -13,7 +13,7 @@ import {
 } from "./update-check.js";
 import { probeGlobalPackage } from "./global-loader.js";
 import { ENGINE_CATALOG, ENGINE_IDS, isEngineId, type BuiltinEngineId } from "./engine-catalog.js";
-import { probeEngineCliVersion } from "./engine-cli.js";
+import { probeEngineCliVersion, resolveEngineCliLaunch } from "./engine-cli.js";
 import { sdkCopies, type SdkCopy } from "./sdk-origin.js";
 
 export interface EnginePackageMeta {
@@ -421,6 +421,30 @@ async function runNpmGlobal(
 	if (result.spawnError) return { ok: false, code: null, out, error: result.spawnError };
 	if (result.code !== 0) return { ok: false, code: result.code, out, error: `npm 退出码 ${result.code}` };
 	return { ok: true, code: 0, out };
+}
+
+/**
+ * 卸载后仍检测到引擎 CLI 时，解析其可执行文件路径用于提示用户手动清理。
+ * 解析失败（无 cliCommand / 不可执行）返回 undefined，不阻塞卸载结果。
+ */
+export function resolveResidualCliPath(engineId: string): string | undefined {
+	if (!isEngineId(engineId) || !ENGINE_CATALOG[engineId].cliCommand) return undefined;
+	try {
+		const launch = resolveEngineCliLaunch(engineId, { refresh: true });
+		// Node 包装命令（npm 入口脚本）时展示真实入口文件，其余展示可执行文件本身
+		const base = launch.file.split(/[\\/]/).pop()?.toLowerCase() ?? "";
+		const firstArg = launch.args[0];
+		if (
+			firstArg &&
+			!firstArg.startsWith("-") &&
+			(launch.file === process.execPath || base === "node" || base === "node.exe")
+		) {
+			return firstArg;
+		}
+		return launch.file;
+	} catch {
+		return undefined;
+	}
 }
 
 export async function uninstallEngineBackground(
