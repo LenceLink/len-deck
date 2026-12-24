@@ -18,6 +18,24 @@ import {
 } from "./agy-interaction.js";
 import type { AgyBackgroundTaskItem, AgyCascadeProjection, AgyProjectionDelta } from "./agy-state-mapper.js";
 
+/** 原生子代理派发完成（invoke_subagent tool_end）后提取到的元数据 */
+export interface AgySubagentSpawnInfo {
+	conversationId: string;
+	toolCallId?: string;
+	toolName: string;
+	role?: string;
+	typeName?: string;
+	prompt?: string;
+	logAbsoluteUri?: string;
+}
+
+/** 暂存的 invoke_subagent 启动参数（跨帧关联 tool_start 与 tool_end） */
+export interface AgyPendingSubagentArgs {
+	role?: string;
+	typeName?: string;
+	prompt?: string;
+}
+
 /** 副作用分发目标（由主动流 sink 或外部旁观宿主按需提供回调） */
 export interface AgySideEffectTarget {
 	/** 后台任务快照更新（backgroundTasksUpdate） */
@@ -26,6 +44,8 @@ export interface AgySideEffectTarget {
 	onPlanSteps?: (rawSteps: unknown) => void;
 	/** 轻量轮次状态提示（自动压缩 / 子代理运行数） */
 	onTurnStatus?: (level: "info" | "warning", text: string) => void;
+	/** 原生子代理异步派发完成并取得 conversationId */
+	onSubagentSpawned?: (info: AgySubagentSpawnInfo) => void;
 	/**
 	 * 派发工具审批弹窗。
 	 * 返回 true 表示目标端已受理并展示弹窗，此时才写入 pendingInteractions；返回 false/undefined 时不登记防泄露。
@@ -51,6 +71,75 @@ export interface AgyWaitingDispatchState {
 	pendingInteractions: Map<string, AgyPendingInteractionMeta>;
 	nextRequestId: (kind: "approval" | "question") => string;
 	turnSeq?: number;
+	/** 可选：跨帧暂存 invoke_subagent 的 tool_start 参数（键为 toolCallId） */
+	pendingSubagentArgs?: Map<string, AgyPendingSubagentArgs>;
+}
+
+/** 判断工具名是否属于 agy 原生子代理派发工具（兼容 invoke_subagent / invokeSubagent） */
+export function isAgyInvokeSubagentTool(toolName: string): boolean {
+	const normalized = (toolName || "").replace(/_/g, "").toLowerCase();
+	return normalized === "invokesubagent";
+}
+
+function readNonEmptyString(obj: Record<string, unknown> | undefined, keys: readonly string[]): string | undefined {
+	if (!obj) return undefined;
+	for (const key of keys) {
+		const value = obj[key];
+		if (typeof value === "string" && value.trim()) return value.trim();
+	}
+	return undefined;
+}
+
+function extractPendingSubagentArgs(args: Record<string, unknown> | undefined): AgyPendingSubagentArgs | null {
+	if (!args) return null;
+	const role = readNonEmptyString(args, ["Role", "role"]);
+	const typeName = readNonEmptyString(args, ["TypeName", "typeName", "type_name", "agentName", "agent_name"]);
+	const prompt = readNonEmptyString(args, ["Prompt", "prompt"]);
+	if (!role && !typeName && !prompt) return null;
+	return {
+		...(role ? { role } : {}),
+		...(typeName ? { typeName } : {}),
+		...(prompt ? { prompt } : {}),
+	};
+}
+
+/** 从 invoke_subagent 的 tool_end 结果文本中提取子代理 conversationId 与可选元数据 */
+export function extractAgySubagentSpawnInfo(
+	toolName: string,
+	resultText: string,
+	pendingArgs?: AgyPendingSubagentArgs,
+	toolCallId?: string,
+): AgySubagentSpawnInfo | null {
+	if (!isAgyInvokeSubagentTool(toolName)) return null;
+	const raw = (resultText || "").trim();
+	if (!raw) return null;
+	let conversationId: string | undefined;
+	let logAbsoluteUri: string | undefined;
+	const jsonStart = raw.indexOf("{");
+	const jsonEnd = raw.lastIndexOf("}");
+	if (jsonStart >= 0 && jsonEnd > jsonStart) {
+		try {
+			const parsed = JSON.parse(raw.slice(jsonStart, jsonEnd + 1)) as Record<string, unknown>;
+			conversationId = readNonEmptyString(parsed, ["conversationId", "conversation_id"]);
+			logAbsoluteUri = readNonEmptyString(parsed, ["logAbsoluteUri", "log_absolute_uri"]);
+		} catch {
+			// 结果文本中夹杂非 JSON 花括号时退回字段正则提取
+		}
+	}
+	if (!conversationId) {
+		const match = raw.match(/"conversation(?:Id|_id)"\s*:\s*"([^"\s]{8,})"/);
+		if (match?.[1]) conversationId = match[1].trim();
+	}
+	if (!conversationId) return null;
+	return {
+		conversationId,
+		toolName,
+		...(toolCallId ? { toolCallId } : {}),
+		...(pendingArgs?.role ? { role: pendingArgs.role } : {}),
+		...(pendingArgs?.typeName ? { typeName: pendingArgs.typeName } : {}),
+		...(pendingArgs?.prompt ? { prompt: pendingArgs.prompt } : {}),
+		...(logAbsoluteUri ? { logAbsoluteUri } : {}),
+	};
 }
 
 /** 副作用分发抑制选项（例如首帧基线快进抑制历史 PlanBoard，或主动流跳过重复 PlanBoard） */
@@ -86,6 +175,24 @@ export function dispatchAgySideEffects(params: {
 		}
 		if (delta.type === "tool_start" && delta.toolName === "update_steps" && Array.isArray(delta.args?.steps)) {
 			latestPlanSteps = delta.args.steps;
+			continue;
+		}
+		if (delta.type === "tool_start" && isAgyInvokeSubagentTool(delta.toolName)) {
+			const meta = extractPendingSubagentArgs(delta.args);
+			if (meta && delta.toolCallId && waitingState.pendingSubagentArgs) {
+				waitingState.pendingSubagentArgs.set(delta.toolCallId, meta);
+			}
+			continue;
+		}
+		if (delta.type === "tool_end" && isAgyInvokeSubagentTool(delta.toolName)) {
+			const pendingArgs = delta.toolCallId ? waitingState.pendingSubagentArgs?.get(delta.toolCallId) : undefined;
+			if (delta.toolCallId) waitingState.pendingSubagentArgs?.delete(delta.toolCallId);
+			if (!delta.isError) {
+				const spawnInfo = extractAgySubagentSpawnInfo(delta.toolName, delta.resultText, pendingArgs, delta.toolCallId);
+				if (spawnInfo) {
+					target.onSubagentSpawned?.(spawnInfo);
+				}
+			}
 			continue;
 		}
 		if (options?.suppressTurnStatus) continue;

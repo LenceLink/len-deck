@@ -51,6 +51,7 @@ export interface AgyExternalSideEffectsListener {
 	) => boolean | void;
 	onQuestionRequest?: (cascadeId: string, requestId: string, questions: UiQuestion[]) => boolean | void;
 	onInteractionResolved?: (cascadeId: string, requestId: string, kind: "approval" | "question") => void;
+	onSubagentSpawned?: (parentCascadeId: string, info: import("../agy-side-effects.js").AgySubagentSpawnInfo) => void;
 	onStreamFallback?: (cascadeId: string) => void;
 }
 
@@ -260,6 +261,8 @@ export class AgyNativeStreamManager {
 	readonly streamReconnectTimers = new Map<string, NodeJS.Timeout>();
 	readonly streamReconnectAttempts = new Map<string, number>();
 	readonly externalWatchedSessions = new Set<string>();
+	/** 因父会话派发 invoke_subagent 而自动挂载的子代理流（淘汰优先级介于普通空闲流与手动外部流之间） */
+	readonly autoWatchedSubagents = new Set<string>();
 	private readonly opts: Required<AgyNativeStreamManagerOptions>;
 
 	constructor(
@@ -329,17 +332,18 @@ export class AgyNativeStreamManager {
 		}
 	}
 
-	/** 流池达到上限时优先淘汰最久未活跃的非当前/非活跃轮次流 */
+	/** 流池达到上限时优先淘汰最久未活跃的非当前/非活跃轮次流（保护主会话与手动打开的外部流） */
 	evictIdleSessionStreamsIfNeeded(keepCascadeId: string): void {
 		if (this.sessionStreams.size < this.opts.maxStreams) return;
 		const activeTurn = this.host.getActiveTurn();
 		const activeSessionId = this.host.getActiveSessionId();
-		const pickOldest = (skipWatched: boolean): string | null => {
+		const pickOldest = (mode: "unwatched" | "autoSubagent" | "any"): string | null => {
 			let oldestKey: string | null = null;
 			let oldestAt = Infinity;
 			for (const [cid, entry] of this.sessionStreams) {
 				if (cid === keepCascadeId || cid === activeSessionId || activeTurn?.cascadeId === cid) continue;
-				if (skipWatched && this.externalWatchedSessions.has(cid)) continue;
+				if (mode === "unwatched" && this.externalWatchedSessions.has(cid)) continue;
+				if (mode === "autoSubagent" && !this.autoWatchedSubagents.has(cid)) continue;
 				if (entry.lastActiveAt < oldestAt) {
 					oldestAt = entry.lastActiveAt;
 					oldestKey = cid;
@@ -347,9 +351,10 @@ export class AgyNativeStreamManager {
 			}
 			return oldestKey;
 		};
-		const candidate = pickOldest(true) ?? pickOldest(false);
+		const candidate = pickOldest("unwatched") ?? pickOldest("autoSubagent") ?? pickOldest("any");
 		if (candidate) {
 			this.externalWatchedSessions.delete(candidate);
+			this.autoWatchedSubagents.delete(candidate);
 			this.closeSessionStream(candidate);
 			this.host.deleteProjectionIfInactive(candidate);
 		}
@@ -377,6 +382,7 @@ export class AgyNativeStreamManager {
 				idleMs: Date.now() - entry.lastActiveAt,
 			});
 			this.externalWatchedSessions.delete(entry.cascadeId);
+			this.autoWatchedSubagents.delete(entry.cascadeId);
 			this.closeSessionStream(entry.cascadeId);
 			this.host.deleteProjectionIfInactive(entry.cascadeId);
 		}, this.opts.idleTtlMs);
@@ -591,5 +597,6 @@ export class AgyNativeStreamManager {
 		for (const cid of [...this.streamReconnectTimers.keys()]) this.clearReconnectTimer(cid);
 		this.streamReconnectAttempts.clear();
 		this.externalWatchedSessions.clear();
+		this.autoWatchedSubagents.clear();
 	}
 }

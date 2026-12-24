@@ -4,6 +4,7 @@ import type { BgServer, PlanStep, PlanStepStatus, ServerMessage, UiQuestion } fr
 import { applyTokenBillingDelta, matchesTurnReceipt } from "../domains/turn-normalizer.js";
 import { isBillionContextEnabled } from "../domains/billion-context-proxy.js";
 import type { AgyProjectedSnapshot } from "./agy-state-mapper.js";
+import type { AgySubagentSpawnInfo } from "./agy-side-effects.js";
 import {
 	backfillAgyThinkingTimestamps,
 	findAgyTurnLiveUsage,
@@ -58,6 +59,7 @@ export interface AgySessionAdapterHost {
 	driver: {
 		id: string;
 		hasActiveSessionStream?: (sessionId: string) => boolean;
+		attachExternalSession?: (sessionId: string, options?: { autoSubagent?: boolean }) => void;
 	};
 	activeConvId: string;
 	disposed: boolean;
@@ -612,7 +614,86 @@ export function scheduleAgySessionTitleSync(
 	void attempt(0);
 }
 
-/** 为原生 agy 驱动绑定单流外部状态与副作用监听（后台任务/计划/审批/提问/旁观兜底） */
+/** 处理父会话派发原生子代理（invoke_subagent tool_end）：幂等建单 agy-<subId>、自动挂流并刷新侧栏 */
+export function handleAgySubagentSpawned(
+	host: AgySessionAdapterHost,
+	parentCascadeId: string,
+	info: AgySubagentSpawnInfo,
+): void {
+	if (host.disposed) return;
+	const subId = (info.conversationId || "").trim();
+	if (!subId || subId === parentCascadeId) return;
+	const parentConv = host.findConversationByDriverSessionId(parentCascadeId, { includeAgySubagent: true });
+	if (!parentConv || parentConv.isEphemeral) return;
+
+	const subConvId = `agy-${subId}`;
+	const cwd = parentConv.cwd || host.cwd;
+	const existing = host.conversations.get(subConvId);
+	const subType = info.typeName || info.role;
+	const now = Date.now();
+	let mutated = false;
+
+	if (!existing) {
+		const title =
+			info.role?.trim() || (info.typeName?.trim() ? `${info.typeName.trim()} 子代理` : `Subagent ${subId.slice(0, 8)}`);
+		const subConv: UniversalConversation = {
+			id: subConvId,
+			title,
+			cwd,
+			engine: parentConv.engine || host.engine || "agy",
+			driverSessionId: subId,
+			isSubagent: true,
+			subagentParentId: parentConv.id,
+			...(subType ? { subagentType: subType } : {}),
+			externalWorking: true,
+			agySyncedStep: -1,
+			messages: [],
+			createdAt: now,
+			updatedAt: now,
+		};
+		host.conversations.set(subConvId, subConv);
+		host.store.queueWrite(cwd, subConv);
+		mutated = true;
+	} else if (existing.isSubagent) {
+		if (!existing.subagentParentId) {
+			existing.subagentParentId = parentConv.id;
+			mutated = true;
+		}
+		if (!existing.subagentType && subType) {
+			existing.subagentType = subType;
+			mutated = true;
+		}
+		if (!existing.driverSessionId) {
+			existing.driverSessionId = subId;
+			mutated = true;
+		}
+		if (!existing.externalWorking && !host.isConvStreaming(existing.id)) {
+			existing.externalWorking = true;
+			existing.updatedAt = Math.max(existing.updatedAt || 0, now);
+			mutated = true;
+		}
+		if (mutated) {
+			host.store.queueWrite(existing.cwd || cwd, existing);
+		}
+	}
+
+	const nativeDriver = host.driver as AgySessionAdapterHost["driver"];
+	if (nativeDriver.id === "agy" && typeof nativeDriver.attachExternalSession === "function") {
+		nativeDriver.attachExternalSession(subId, { autoSubagent: true });
+	}
+	if (mutated) {
+		agyAdapterLog.info("subagent_auto_attached", {
+			parentConvId: parentConv.id,
+			parentSid: parentCascadeId,
+			subConvId,
+			subSid: subId,
+			subType: subType || undefined,
+		});
+		void host.refreshSessions?.();
+	}
+}
+
+/** 为原生 agy 驱动绑定单流外部状态与副作用监听（后台任务/计划/审批/提问/子代理/旁观兜底） */
 export function bindAgyNativeDriverListeners(host: AgySessionAdapterHost, driver: BaseAgentDriver): void {
 	const nativeDriver = driver as BaseAgentDriver & {
 		setExternalStateListener?: (listener: ((cascadeId: string, snapshot: AgyProjectedSnapshot) => void) | null) => void;
@@ -661,6 +742,9 @@ export function bindAgyNativeDriverListeners(host: AgySessionAdapterHost, driver
 				const conv = host.findConversationByDriverSessionId(cascadeId, { includeAgySubagent: true });
 				if (!conv) return;
 				onAgyExternalInteractionResolved(host, conv.id, requestId, kind);
+			},
+			onSubagentSpawned: (parentCascadeId, info) => {
+				handleAgySubagentSpawned(host, parentCascadeId, info);
 			},
 			onStreamFallback: (cascadeId) => {
 				const conv = host.findConversationByDriverSessionId(cascadeId, { includeAgySubagent: true });

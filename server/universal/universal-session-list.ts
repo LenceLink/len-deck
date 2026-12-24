@@ -238,6 +238,7 @@ export async function refreshSessions(host: UniversalSessionListHost, _opts?: { 
 	const isSubagentOpen = (c: UniversalConversation): boolean => {
 		if (!c.isSubagent) return false;
 		if (host.isConvStreaming(c.id) || c.subagentStreaming) return true;
+		if (c.id.startsWith("agy-") && c.externalWorking) return true;
 		if (host.getFollowUpQueue(c.id).length > 0) return true;
 		if (host.getPendingQuestionForConv?.(c.id)) return true;
 		if (c.pinned || c.isEphemeral || c.id === host.activeConvId) return true;
@@ -270,7 +271,11 @@ export async function refreshSessions(host: UniversalSessionListHost, _opts?: { 
 		})
 		.map((c) => {
 			const resolvedParentId = resolveParentId(c.subagentParentId);
-			const streaming = Boolean(host.isConvStreaming(c.id) || c.subagentStreaming);
+			const streaming = Boolean(
+				host.isConvStreaming(c.id) ||
+				c.subagentStreaming ||
+				(c.isSubagent && c.id.startsWith("agy-") && c.externalWorking),
+			);
 			// 排队续跑（followUp）还没开跑时也必须算「未完成」：否则客户端会把上一轮结束当成
 			// 真正完成（提前响铃 / 标未读），而续跑轮结束时又没有任何状态边沿。
 			const completionPending = host.getFollowUpQueue(c.id).length > 0;

@@ -45,7 +45,7 @@ export interface AgyWakeupHost {
 	engine?: string;
 	driver?: {
 		id?: string;
-		attachExternalSession?: (sessionId: string) => void;
+		attachExternalSession?: (sessionId: string, options?: { autoSubagent?: boolean }) => void;
 		detachExternalSession?: (sessionId: string) => void;
 		hasActiveSessionStream?: (sessionId: string) => boolean;
 	};
@@ -551,6 +551,7 @@ export function applyAgyNativeExternalSnapshot(
 	const prevWorking = Boolean(liveConv.externalWorking);
 	const nextWorking = Boolean(snapshot.isWorking);
 	const enteredWorking = !prevWorking && nextWorking;
+	const exitedWorking = prevWorking && !nextWorking;
 	let changed = false;
 	let hasNewActivity = enteredWorking;
 
@@ -681,8 +682,18 @@ export function applyAgyNativeExternalSnapshot(
 			host.onAgyExternalModelChanged?.(liveConv);
 		}
 	}
-	if (hasNewActivity || modelChanged) {
+	if (hasNewActivity || exitedWorking || modelChanged) {
 		void host.refreshSessions();
+	}
+	// 自动挂流的原生子代理进入终态且未被用户打开查看时，主动释放长驻流避免占用流池
+	if (
+		exitedWorking &&
+		liveConv.isSubagent &&
+		liveConv.id.startsWith("agy-") &&
+		host.activeConvId !== liveConv.id &&
+		!host.isConvStreaming(liveConv.id)
+	) {
+		host.driver?.detachExternalSession?.(cascadeId);
 	}
 	return true;
 }

@@ -30,7 +30,7 @@ import {
 	buildAgyApprovalInteractionPayload,
 	buildAgyQuestionInteractionPayload,
 } from "../agy-interaction.js";
-import { dispatchAgySideEffects } from "../agy-side-effects.js";
+import { type AgyPendingSubagentArgs, dispatchAgySideEffects } from "../agy-side-effects.js";
 import {
 	type AgentCapabilities,
 	type AgentEventSink,
@@ -150,6 +150,7 @@ export class AgyNativeDriver extends BaseAgentDriver {
 	private externalStateListener: ((cascadeId: string, snapshot: AgyProjectedSnapshot) => void) | null = null;
 	private externalSideEffectsListener: AgyExternalSideEffectsListener | null = null;
 	private readonly waitingKeysBySession = new Map<string, Set<string>>();
+	private readonly pendingSubagentArgsBySession = new Map<string, Map<string, AgyPendingSubagentArgs>>();
 	private readonly lastContextUsageBySession = new Map<
 		string,
 		{ key: string; tokens: number; contextWindow?: number }
@@ -360,6 +361,15 @@ export class AgyNativeDriver extends BaseAgentDriver {
 		return keys;
 	}
 
+	private getOrCreatePendingSubagentArgs(cascadeId: string): Map<string, AgyPendingSubagentArgs> {
+		let args = this.pendingSubagentArgsBySession.get(cascadeId);
+		if (!args) {
+			args = new Map<string, AgyPendingSubagentArgs>();
+			this.pendingSubagentArgsBySession.set(cascadeId, args);
+		}
+		return args;
+	}
+
 	private clearPendingInteractionsForSession(
 		cascadeId: string,
 		notifyResolved: boolean,
@@ -379,11 +389,19 @@ export class AgyNativeDriver extends BaseAgentDriver {
 		}
 	}
 
-	attachExternalSession(sessionId: string): void {
+	attachExternalSession(sessionId: string, options?: { autoSubagent?: boolean }): void {
 		if (this.isMagpieRoute()) return;
 		const cascadeId = (sessionId || "").trim();
 		if (!cascadeId || this.disposed) return;
 		this.streams.externalWatchedSessions.add(cascadeId);
+		if (options?.autoSubagent) {
+			// 若已被用户手动打开过，则保持手动外部流优先级，不降级为自动子代理流
+			if (!this.streams.sessionStreams.has(cascadeId)) {
+				this.streams.autoWatchedSubagents.add(cascadeId);
+			}
+		} else {
+			this.streams.autoWatchedSubagents.delete(cascadeId);
+		}
 		this.streams.streamReconnectAttempts.delete(cascadeId);
 		this.ensureProjection(cascadeId);
 		const existing = this.streams.sessionStreams.get(cascadeId);
@@ -399,6 +417,7 @@ export class AgyNativeDriver extends BaseAgentDriver {
 		const cascadeId = (sessionId || "").trim();
 		if (!cascadeId) return;
 		this.streams.externalWatchedSessions.delete(cascadeId);
+		this.streams.autoWatchedSubagents.delete(cascadeId);
 		if (this.activeTurn?.cascadeId !== cascadeId) {
 			this.streams.closeSessionStream(cascadeId);
 			this.deleteProjectionIfInactive(cascadeId);
@@ -449,6 +468,7 @@ export class AgyNativeDriver extends BaseAgentDriver {
 	private deleteProjectionIfInactive(cascadeId: string): void {
 		if (cascadeId === this.activeSessionId || this.activeTurn?.cascadeId === cascadeId) return;
 		this.projections.delete(cascadeId);
+		this.pendingSubagentArgsBySession.delete(cascadeId);
 	}
 
 	private async preparePromptAndMedia(
@@ -553,6 +573,7 @@ export class AgyNativeDriver extends BaseAgentDriver {
 						waitingKeys: this.getOrCreateWaitingKeys(cascadeId),
 						pendingInteractions: this.pendingInteractions,
 						nextRequestId: (kind) => `agy-native-${kind}-${++this.interactionSeq}`,
+						pendingSubagentArgs: this.getOrCreatePendingSubagentArgs(cascadeId),
 					},
 					options: {
 						suppressPlanSteps: pureBaselineFastForward,
@@ -561,6 +582,7 @@ export class AgyNativeDriver extends BaseAgentDriver {
 					target: {
 						onBackgroundTasks: (tasks) => sideEffects.onBackgroundTasks?.(cascadeId, tasks),
 						onPlanSteps: (rawSteps) => sideEffects.onPlanSteps?.(cascadeId, rawSteps),
+						onSubagentSpawned: (info) => sideEffects.onSubagentSpawned?.(cascadeId, info),
 						onApprovalRequest: (requestId, toolName, params) => {
 							if (!sideEffects.onApprovalRequest) return false;
 							return sideEffects.onApprovalRequest(cascadeId, requestId, toolName, params) !== false;
@@ -630,6 +652,7 @@ export class AgyNativeDriver extends BaseAgentDriver {
 				pendingInteractions: this.pendingInteractions,
 				nextRequestId: (kind) => `agy-native-${kind}-${++this.interactionSeq}`,
 				turnSeq: turn.seq,
+				pendingSubagentArgs: this.getOrCreatePendingSubagentArgs(cascadeId),
 			},
 			options: {
 				suppressPlanSteps: true,
@@ -638,6 +661,7 @@ export class AgyNativeDriver extends BaseAgentDriver {
 			target: {
 				onBackgroundTasks: (tasks) => turn.sink.onBackgroundTasksUpdate?.(tasks),
 				onTurnStatus: (level, text) => turn.sink.onTurnStatus?.(level, text),
+				onSubagentSpawned: (info) => this.externalSideEffectsListener?.onSubagentSpawned?.(cascadeId, info),
 				onApprovalRequest: (requestId, toolName, params) => {
 					if (turn.sink.supportsApproval !== true || typeof turn.sink.onApprovalRequest !== "function") return false;
 					turn.sink.onApprovalRequest(requestId, toolName, params);
@@ -1447,6 +1471,7 @@ export class AgyNativeDriver extends BaseAgentDriver {
 		this.externalSideEffectsListener = null;
 		this.projections.clear();
 		this.waitingKeysBySession.clear();
+		this.pendingSubagentArgsBySession.clear();
 		this.pendingInteractions.clear();
 		this.lastTitleBySession.clear();
 		this.lastContextUsageBySession.clear();
