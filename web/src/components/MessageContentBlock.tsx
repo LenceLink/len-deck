@@ -513,7 +513,8 @@ export function Block({
 		: undefined;
 	// 仅助手最后一块允许承接平滑交接，避免切换会话或历史块误命中全局交接槽；
 	// 且用剥离内联标记后的文本比对，与 StreamMarkdown 内部登记的文本保持一致。
-	const canHandoff = !live && role === "assistant" && isLast && isTrailing && hasSmoothHandoff(cleanedRawText);
+	const canHandoff =
+		!live && role === "assistant" && isLast && isTrailing && hasSmoothHandoff(cleanedRawText, "assistant-text");
 	// 挂载时即为静态历史块的消息，即使后续状态竞态短暂误标 streaming 也不切到 StreamMarkdown 从头重放；
 	// 但存在平滑交接（流式消息落盘后重挂载接替）时仍需继续用 StreamMarkdown 排空。
 	const mountedStaticRef = useRef(!live && !canHandoff);
@@ -586,7 +587,13 @@ export function Block({
 			) : role === "user" ? (
 				<Markdown text={text.text} hardBreaks />
 			) : !mountedStaticRef.current && (live || draining || wasLiveRef.current) ? (
-				<StreamMarkdown text={text.text} active={live} finishing={!live && draining} onSettled={handleStreamSettled} />
+				<StreamMarkdown
+					text={text.text}
+					active={live}
+					finishing={!live && draining}
+					onSettled={handleStreamSettled}
+					handoffScope="assistant-text"
+				/>
 			) : (
 				<Markdown text={text.text} />
 			);

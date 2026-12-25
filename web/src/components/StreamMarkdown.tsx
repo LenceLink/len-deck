@@ -13,7 +13,7 @@ const isDocumentHidden = () => typeof document !== "undefined" && document.hidde
  * React 视作新节点而重挂载，hook 内的 displayedLen 会丢失。
  * 新实例从上一实例已显示的字符数续接，避免一帧补全全文导致正文整块上跳。
  */
-type SmoothHandoff = { text: string; shown: number; at: number };
+type SmoothHandoff = { text: string; shown: number; at: number; scope: string };
 const MAX_HANDOFF_SLOTS = 8;
 let smoothHandoffPool: SmoothHandoff[] = [];
 const HANDOFF_TTL_MS = 2000;
@@ -28,12 +28,12 @@ function sameStreamPrefix(a: string, b: string): boolean {
 	return probeLen > 0 && a.slice(0, probeLen) === b.slice(0, probeLen);
 }
 
-function recordHandoff(text: string, shown: number): void {
+function recordHandoff(text: string, shown: number, scope = ""): void {
 	if (shown <= 0 || !text) return;
 	const now = Date.now();
 	pruneHandoffPool(now);
-	const entry: SmoothHandoff = { text, shown, at: now };
-	const idx = smoothHandoffPool.findIndex((h) => sameStreamPrefix(h.text, text));
+	const entry: SmoothHandoff = { text, shown, at: now, scope };
+	const idx = smoothHandoffPool.findIndex((h) => h.scope === scope && sameStreamPrefix(h.text, text));
 	if (idx >= 0) {
 		smoothHandoffPool[idx] = entry;
 	} else {
@@ -44,18 +44,19 @@ function recordHandoff(text: string, shown: number): void {
 	}
 }
 
-function clearMatchingHandoff(text: string): void {
+function clearMatchingHandoff(text: string, scope = ""): void {
 	if (smoothHandoffPool.length === 0 || !text) return;
-	smoothHandoffPool = smoothHandoffPool.filter((h) => !sameStreamPrefix(h.text, text));
+	smoothHandoffPool = smoothHandoffPool.filter((h) => !(h.scope === scope && sameStreamPrefix(h.text, text)));
 }
 
-function findMatchingHandoff(text: string): { idx: number; shown: number } {
+function findMatchingHandoff(text: string, scope = ""): { idx: number; shown: number } {
 	const now = Date.now();
 	pruneHandoffPool(now);
 	let bestIdx = -1;
 	let bestShown = -1;
 	for (let i = 0; i < smoothHandoffPool.length; i++) {
 		const h = smoothHandoffPool[i];
+		if (h.scope !== scope) continue;
 		const shown = Math.min(h.shown, text.length);
 		if (shown <= 0 || text.length <= shown) continue;
 		const probeLen = Math.min(shown, 24);
@@ -74,22 +75,22 @@ function findMatchingHandoff(text: string): { idx: number; shown: number } {
  * 此时若按差异点截断会让文字变少；按已显示长度续接可保证视觉高度连续。
  * 无可续接时返回 -1。
  */
-function handoffLen(text: string): number {
-	return findMatchingHandoff(text).shown;
+function handoffLen(text: string, scope = ""): number {
+	return findMatchingHandoff(text, scope).shown;
 }
 
-function hasHandoff(text: string): boolean {
-	return handoffLen(text) > 0;
+function hasHandoff(text: string, scope = ""): boolean {
+	return handoffLen(text, scope) > 0;
 }
 
 /** 当前文本是否存在可续接的平滑进度（供消息组件决定是否继续用 StreamMarkdown 渲染） */
-export function hasSmoothHandoff(text: string | null | undefined): boolean {
-	return !!text && hasHandoff(text);
+export function hasSmoothHandoff(text: string | null | undefined, scope = ""): boolean {
+	return !!text && hasHandoff(text, scope);
 }
 
-function takeSmoothHandoff(text: string, active: boolean): { len: number; resumed: boolean } {
+function takeSmoothHandoff(text: string, active: boolean, scope = ""): { len: number; resumed: boolean } {
 	if (active) return { len: -1, resumed: false };
-	const { idx, shown } = findMatchingHandoff(text);
+	const { idx, shown } = findMatchingHandoff(text, scope);
 	if (idx >= 0 && shown > 0) {
 		// 消费后立即移除该槽，避免切会话或同前缀块在 TTL 内二次误命中，同时不影响其他并发流式块
 		smoothHandoffPool.splice(idx, 1);
@@ -98,9 +99,15 @@ function takeSmoothHandoff(text: string, active: boolean): { len: number; resume
 	return { len: -1, resumed: false };
 }
 
-export function useSmoothStreamText(text: string, active = true, finishing = false, onSettled?: () => void): string {
+export function useSmoothStreamText(
+	text: string,
+	active = true,
+	finishing = false,
+	onSettled?: () => void,
+	handoffScope = "",
+): string {
 	const [initial] = useState(() => {
-		const handoff = takeSmoothHandoff(text, active);
+		const handoff = takeSmoothHandoff(text, active, handoffScope);
 		if (handoff.resumed) return handoff;
 		return {
 			len: !active || isDocumentHidden() || text.length > 1500 ? text.length : 0,
@@ -122,6 +129,8 @@ export function useSmoothStreamText(text: string, active = true, finishing = fal
 	finishingRef.current = finishing;
 	const onSettledRef = useRef(onSettled);
 	onSettledRef.current = onSettled;
+	const scopeRef = useRef(handoffScope);
+	scopeRef.current = handoffScope;
 	const rafIdRef = useRef(0);
 	const lastTickTimeRef = useRef(0);
 
@@ -188,31 +197,40 @@ export function useSmoothStreamText(text: string, active = true, finishing = fal
 
 		if (active && lenRef.current > 0 && lenRef.current < text.length) {
 			// 在下一帧 rAF 尚未触发前先登记交接进度，防止活跃流式收到新文本后立即落盘重挂载时丢进度
-			recordHandoff(text, lenRef.current);
+			recordHandoff(text, lenRef.current, scopeRef.current);
 		}
 		if (rafIdRef.current) return;
 
 		const tick = (now: number) => {
 			rafIdRef.current = 0;
 			if (!activeRef.current && !finishingRef.current && !resumedRef.current) return;
-			const paceMs = finishingRef.current || resumedRef.current ? FINISHING_PACE_MS : SMOOTH_PACE_MS;
-			if (lastTickTimeRef.current > 0 && now - lastTickTimeRef.current < paceMs) {
+			const isFinishing = finishingRef.current || resumedRef.current;
+			const paceMs = isFinishing ? FINISHING_PACE_MS : SMOOTH_PACE_MS;
+			const elapsed = lastTickTimeRef.current > 0 ? now - lastTickTimeRef.current : paceMs;
+			if (lastTickTimeRef.current > 0 && elapsed < paceMs) {
 				rafIdRef.current = requestAnimationFrame(tick);
 				return;
 			}
 			lastTickTimeRef.current = now;
 			const target = targetRef.current;
-			const next = stepSmoothStream(target, lenRef.current, finishingRef.current || resumedRef.current);
+			// 掉帧或低刷屏时按实际流逝时间补齐节拍数（上限 3 拍），避免输出忽快忽慢或单帧暴涨
+			const ticks = Math.min(3, Math.max(1, Math.floor(elapsed / paceMs)));
+			let next = lenRef.current;
+			for (let i = 0; i < ticks && next < target.length; i++) {
+				const stepped = stepSmoothStream(target, next, isFinishing);
+				if (stepped === next) break;
+				next = stepped;
+			}
 			if (next !== lenRef.current) {
 				lenRef.current = next;
 				setDisplayedLen(next);
 			}
 			if (next < targetRef.current.length) {
 				// 仅在仍有未排空积压时登记进度：若本实例被重挂载，新实例可从同一位置续接
-				recordHandoff(target, next);
+				recordHandoff(target, next, scopeRef.current);
 				rafIdRef.current = requestAnimationFrame(tick);
 			} else {
-				clearMatchingHandoff(target);
+				clearMatchingHandoff(target, scopeRef.current);
 				resumedRef.current = false;
 				onSettledRef.current?.();
 			}
@@ -242,6 +260,7 @@ const Segment = memo(function Segment({ text, active, inFence }: { text: string;
 	const [prevLong, setPrevLong] = useState(isLong);
 	const [fenceCollapsed, setFenceCollapsed] = useState(false);
 	const lastRef = useRef(0);
+	const wasLongRef = useRef(isLong);
 	const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const foldCtx = useMemo(() => ({ collapsed: fenceCollapsed, setCollapsed: setFenceCollapsed }), [fenceCollapsed]);
 
@@ -250,12 +269,20 @@ const Segment = memo(function Segment({ text, active, inFence }: { text: string;
 		setPrevLong(isLong);
 		if (isLong) {
 			setRendered(text);
-			lastRef.current = Date.now();
 		}
 	}
 
 	useEffect(() => {
-		if (!isLong) return;
+		if (!isLong) {
+			wasLongRef.current = false;
+			return;
+		}
+		// 首次进入长尾态已在渲染期同步追平 rendered，此处仅更新时间戳，避免渲染期写 ref
+		if (!wasLongRef.current) {
+			wasLongRef.current = true;
+			lastRef.current = Date.now();
+			return;
+		}
 		const elapsed = Date.now() - lastRef.current;
 		const flush = () => {
 			lastRef.current = Date.now();
@@ -286,19 +313,21 @@ export const StreamMarkdown = memo(function StreamMarkdown({
 	active = true,
 	finishing = false,
 	onSettled,
+	handoffScope = "",
 }: {
 	text: string;
 	active?: boolean;
 	finishing?: boolean;
 	onSettled?: () => void;
+	handoffScope?: string;
 }) {
-	const smoothed = useSmoothStreamText(text, active, finishing, onSettled);
+	const smoothed = useSmoothStreamText(text, active, finishing, onSettled, handoffScope);
 	// 平滑输出在 active=false 时自行定格全文；finishing 期间继续逐帧排空 backlog，不再一帧补全
 	const resolved = smoothed;
 	const { frozen, active: activeSeg, inFence } = useMemo(() => segmentStream(resolved), [resolved]);
 	// 代码围栏内是纯文本，不能做 Markdown 尾段保护（否则会吞掉代码里的 # 或 -）。
-	// 收尾排空期间仍可能停在半截 Markdown 上，因此 active 与 finishing 都要保护。
-	const animating = active || finishing;
+	// 活跃流式、收尾排空以及仅靠 handoff 续接（resolved 尚未追平全文）期间都要保护。
+	const animating = active || finishing || resolved.length < text.length;
 	const activeText = useMemo(
 		() => (inFence ? activeSeg : animating ? maskIncompleteMarkdownTail(activeSeg) : activeSeg),
 		[activeSeg, inFence, animating],

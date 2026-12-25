@@ -613,7 +613,7 @@ export function QuickAskPopover({
 										<>
 											<div className={`quick-ask-answer${isStreamingMsg ? " is-streaming" : ""}`}>
 												{isLastMsg ? (
-													<StreamMarkdown text={message.content} active={isStreamingMsg} />
+													<StreamMarkdown text={message.content} active={isStreamingMsg} handoffScope="quick-ask" />
 												) : (
 													<Markdown text={message.content} />
 												)}

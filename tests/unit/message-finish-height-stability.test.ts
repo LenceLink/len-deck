@@ -313,6 +313,138 @@ describe("防止对话结束前后高度跳动与结构稳定性", () => {
 		}
 	});
 
+	it("smoothHandoffPool 按 scope 隔离：同前缀不同作用域互不命中也互不清空", () => {
+		const origRaf = globalThis.requestAnimationFrame;
+		const origCancel = globalThis.cancelAnimationFrame;
+		const rafMap = new Map<number, FrameRequestCallback>();
+		let nextId = 1;
+		globalThis.requestAnimationFrame = ((cb: FrameRequestCallback) => {
+			const id = nextId++;
+			rafMap.set(id, cb);
+			return id;
+		}) as typeof requestAnimationFrame;
+		globalThis.cancelAnimationFrame = ((id: number) => {
+			rafMap.delete(id);
+		}) as typeof cancelAnimationFrame;
+		const flushFrame = (ts: number) => {
+			const batch = [...rafMap.values()];
+			rafMap.clear();
+			for (const cb of batch) cb(ts);
+		};
+		const sharedText = "这是完全相同开头的较长文本，用于验证不同 handoffScope 之间的严格隔离。".repeat(6);
+		const container = document.createElement("div");
+		document.body.appendChild(container);
+		root = createRoot(container);
+		try {
+			act(() => {
+				root!.render(createElement(StreamMarkdown, { text: sharedText, active: true, handoffScope: "assistant-text" }));
+			});
+			act(() => {
+				flushFrame(100);
+			});
+			expect(hasSmoothHandoff(sharedText, "assistant-text")).toBe(true);
+			expect(hasSmoothHandoff(sharedText, "thinking")).toBe(false);
+			expect(hasSmoothHandoff(sharedText)).toBe(false);
+
+			// 用其他 scope 重挂载不得消费 assistant-text 的交接槽
+			act(() => {
+				root!.render(
+					createElement(StreamMarkdown, {
+						key: "other-scope",
+						text: sharedText,
+						active: false,
+						handoffScope: "thinking",
+					}),
+				);
+			});
+			expect(hasSmoothHandoff(sharedText, "assistant-text")).toBe(true);
+		} finally {
+			globalThis.requestAnimationFrame = origRaf;
+			globalThis.cancelAnimationFrame = origCancel;
+		}
+	});
+
+	it("仅靠 handoff 续接排空时（active=false, finishing=false）仍启用尾段保护，且掉帧按 dt 补偿（封顶 3 拍）", () => {
+		const origRaf = globalThis.requestAnimationFrame;
+		const origCancel = globalThis.cancelAnimationFrame;
+		const rafMap = new Map<number, FrameRequestCallback>();
+		let nextId = 1;
+		globalThis.requestAnimationFrame = ((cb: FrameRequestCallback) => {
+			const id = nextId++;
+			rafMap.set(id, cb);
+			return id;
+		}) as typeof requestAnimationFrame;
+		globalThis.cancelAnimationFrame = ((id: number) => {
+			rafMap.delete(id);
+		}) as typeof cancelAnimationFrame;
+		const flushFrame = (ts: number) => {
+			const batch = [...rafMap.values()];
+			rafMap.clear();
+			for (const cb of batch) cb(ts);
+		};
+		const text = "请参考 [查看文档](https://example.com/very/long/path/to/doc/page.html) 了解完整说明。";
+		const container = document.createElement("div");
+		document.body.appendChild(container);
+		root = createRoot(container);
+		try {
+			// 实例 1 推进两帧后卸载，交由实例 2 仅靠 handoff 续接（active=false, finishing=false）
+			act(() => {
+				root!.render(createElement(StreamMarkdown, { text, active: true, handoffScope: "resume-mask" }));
+			});
+			act(() => {
+				flushFrame(100);
+			});
+			act(() => {
+				flushFrame(125);
+			});
+			act(() => {
+				root!.render(
+					createElement(StreamMarkdown, {
+						key: "resumed",
+						text,
+						active: false,
+						finishing: false,
+						handoffScope: "resume-mask",
+					}),
+				);
+			});
+			// 推进到未闭合 URL 中间：尾段保护仍生效，不把半截 `https://example.com/` 暴露为纯文本
+			act(() => {
+				flushFrame(200);
+			});
+			act(() => {
+				flushFrame(220);
+			});
+			const renderedMid = container.textContent ?? "";
+			expect(renderedMid).toBe("请参考 查看文档");
+			expect(renderedMid).not.toContain("https://example.com/");
+
+			// 独立验证掉帧按 dt 补偿：同等纯文本下，掉帧 dt=100ms（封顶 3 拍）比正常 dt=25ms（1 拍）推进更快
+			const plain = "一二三四五六七八九十".repeat(12);
+			act(() => {
+				root!.render(createElement(StreamMarkdown, { key: "dt-check", text: plain, active: true }));
+			});
+			act(() => {
+				flushFrame(1000);
+			});
+			const afterFirst = container.textContent?.length ?? 0;
+			act(() => {
+				flushFrame(1025);
+			});
+			const stepNormal = (container.textContent?.length ?? 0) - afterFirst;
+			const beforeDrop = container.textContent?.length ?? 0;
+			act(() => {
+				flushFrame(1125);
+			});
+			const stepDropped = (container.textContent?.length ?? 0) - beforeDrop;
+			expect(stepNormal).toBeGreaterThan(0);
+			expect(stepDropped).toBeGreaterThan(stepNormal * 2);
+		} finally {
+			globalThis.requestAnimationFrame = origRaf;
+			globalThis.cancelAnimationFrame = origCancel;
+		}
+	});
+
 	it("前后端同构剥离内联标记（含流式末尾半截标记与 DSH 序列化），且保留原始文本供 MarkerService 执行", () => {
 		const raw =
 			"[[conv:rename:检查 Issue #621 处理状态]]是的，代码已在本地工作区完成。\n\n[[action:suggest:立即修复,prompt=请修复]]";

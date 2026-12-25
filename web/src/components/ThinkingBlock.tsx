@@ -320,7 +320,13 @@ export function ThinkingBlock({
 	const activeStream = live || draining;
 
 	const activeThinking = !activeStream && showZh && zhText ? zhText : thinking;
-	const displayedThinking = useSmoothStreamText(activeThinking, activeStream, !live && draining, handleStreamSettled);
+	const displayedThinking = useSmoothStreamText(
+		activeThinking,
+		activeStream,
+		!live && draining,
+		handleStreamSettled,
+		"thinking",
+	);
 	const bodyText = formatThinkingBody(displayedThinking);
 	const preview = thinkingPreview(displayedThinking, activeStream);
 	const bodyRef = useRef<HTMLDivElement>(null);
