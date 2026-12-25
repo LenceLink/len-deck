@@ -2,7 +2,7 @@
 	"name": "len-deck",
 	"version": "0.122.0",
 	"description": "Just open your browser to get all your work done — browser cockpit for AI coding agents (chat, code, files, terminal, Git in one tab)",
-	"license": "MIT",
+	"license": "AGPL-3.0-only",
 	"author": {
 		"name": "LenceLink",
 		"url": "https://github.com/LenceLink"

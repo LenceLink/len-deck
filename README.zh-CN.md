@@ -12,7 +12,7 @@
 
 [English](./README.md) · **简体中文** · [繁體中文](./README.zh-TW.md) · [使用文档](./docs/README.md) · [下载](https://github.com/LenceLink/len-deck/releases)
 
-> 本项目 Fork 自 [xing-shuyin/pi-web-ui](https://github.com/xing-shuyin/pi-web-ui)，基于 [MIT 许可证](./LICENSE)发布。
+> 本项目 Fork 自 [xing-shuyin/pi-web-ui](https://github.com/xing-shuyin/pi-web-ui)（MIT 许可证），基于 [GNU AGPL v3.0 许可证](./LICENSE)发布。
 
 ![LenDeck 工作区实录](./assets/readme/workspace.gif)
 
@@ -121,4 +121,4 @@ npm run dev
 
 感谢上游 [pi](https://github.com/badlogic/pi-mono) 及其贡献者提供编码智能体基础。
 
-采用 [MIT 许可证](./LICENSE)。
+采用 [GNU AGPL v3.0 许可证](./LICENSE)。

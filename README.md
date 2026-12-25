@@ -12,7 +12,7 @@
 
 **English** · [简体中文](./README.zh-CN.md) · [繁體中文](./README.zh-TW.md) · [Docs](./docs/README.md) · [Releases](https://github.com/LenceLink/len-deck/releases)
 
-> Forked from [xing-shuyin/pi-web-ui](https://github.com/xing-shuyin/pi-web-ui), released under the [MIT License](./LICENSE).
+> Forked from [xing-shuyin/pi-web-ui](https://github.com/xing-shuyin/pi-web-ui) (MIT). Released under the [GNU AGPL v3.0 License](./LICENSE).
 
 ![The LenDeck workspace in action](./assets/readme/workspace.gif)
 
@@ -121,4 +121,4 @@ See the [development guide](./docs/development.md) for checks, builds, and contr
 
 Thanks to [pi](https://github.com/badlogic/pi-mono) and its contributors for the upstream coding-agent foundation.
 
-Licensed under [MIT](./LICENSE).
+Licensed under [GNU AGPL v3.0](./LICENSE).

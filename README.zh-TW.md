@@ -2,9 +2,9 @@
 
 [English](./README.md) · [简体中文](./README.zh-CN.md) · **繁體中文**
 
-> 本專案 Fork 自 [xing-shuyin/pi-web-ui](https://github.com/xing-shuyin/pi-web-ui)，依 [MIT 授權](./LICENSE)發佈。
+> 本專案 Fork 自 [xing-shuyin/pi-web-ui](https://github.com/xing-shuyin/pi-web-ui)（MIT 授權），依 [GNU AGPL v3.0 授權](./LICENSE)發佈。
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](LICENSE)
 
 LenDeck 是面向 AI 程式開發代理的 Web 工作台，將對話、檔案、終端機與 Git 放在同一個介面。它基於 [pi coding agent](https://github.com/badlogic/pi-mono)，支援在瀏覽器中使用，也提供 Electron 桌面版與 Windows 可攜版。
 
@@ -103,7 +103,7 @@ macOS 使用使用者 launchd，Linux 使用 systemd，Windows 使用目前使�
 | `--cwd <dir>`          | 專案工作區；包含空格的路徑請加引號                           |
 | `--port <n>`           | HTTP / WebSocket 連接埠，預設 `8788`                         |
 | `--host <addr>`        | 監聽位址，預設 `127.0.0.1`；`0.0.0.0` 監聽所有 IPv4 網路介面 |
-| `--data-dir <dir>`     | 服務資料目錄，預設 `~/.len`                               |
+| `--data-dir <dir>`     | 服務資料目錄，預設 `~/.len`                                  |
 | `--agent-dir <dir>`    | pi Agent 設定目錄，預設 `~/.pi/agent`                        |
 | `--engine <pi\|dsh>`   | 執行引擎，預設 `pi`；DSH 需滿足其執行與模型設定要求          |
 | `--no-browser`         | 前景啟動時不自動開啟瀏覽器                                   |
@@ -225,4 +225,4 @@ npm start
 
 ## 授權條款
 
-本專案採用 [MIT License](LICENSE)。
+本專案採用 [GNU AGPL v3.0 License](LICENSE)。
