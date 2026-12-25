@@ -13208,10 +13208,11 @@ export class ClientSession implements DispatchSession {
 				if (hit) conv.agentPreset = hit.id;
 			}
 			conv.sessionAllowedTools = normalizedAllowedTools;
-			this.applyToolGating(conv.session, conv.agentPreset);
 			const prevActiveId = this.activeId;
 			this.convs.set(conv.id, conv);
 			this.activeId = conv.id;
+			// 必须在 conv 注册进 convs 后再门控：applyToolGating 通过 convOfSession 查 conv 读取白名单
+			this.applyToolGating(conv.session, conv.agentPreset);
 			try {
 				if (_preset && conv.agentPreset !== (this.settingsSvc.current.defaultAgentPreset ?? "standard")) {
 					try {
@@ -15568,7 +15569,8 @@ export class ClientSession implements DispatchSession {
 						) {
 							continue;
 						}
-						conv.sessionAllowedTools = normalizedAllowedTools;
+						// 未传白名单时保留已有会话级白名单，避免查看器/其它客户端打开把受限会话放宽成全量工具
+						if (normalizedAllowedTools) conv.sessionAllowedTools = normalizedAllowedTools;
 						this.applyToolGating(conv.session, conv.agentPreset);
 						if (independent !== undefined) this.setConversationIndependent(conv.id, independent);
 						await this.switchConversation(conv.id);
@@ -15621,7 +15623,8 @@ export class ClientSession implements DispatchSession {
 						staleConvId = conv.id;
 						break;
 					}
-					conv.sessionAllowedTools = normalizedAllowedTools;
+					// 未传白名单时保留已有会话级白名单，避免查看器/其它客户端打开把受限会话放宽成全量工具
+					if (normalizedAllowedTools) conv.sessionAllowedTools = normalizedAllowedTools;
 					this.applyToolGating(conv.session, conv.agentPreset);
 					if (independent !== undefined) this.setConversationIndependent(conv.id, independent);
 					await this.switchConversation(conv.id);
@@ -15650,7 +15653,8 @@ export class ClientSession implements DispatchSession {
 				const ongoingId = await inflight.catch(() => undefined);
 				const ongoing = ongoingId ? this.convs.get(ongoingId) : undefined;
 				if (ongoing) {
-					ongoing.sessionAllowedTools = normalizedAllowedTools;
+					// 未传白名单时保留已有会话级白名单
+					if (normalizedAllowedTools) ongoing.sessionAllowedTools = normalizedAllowedTools;
 					this.applyToolGating(ongoing.session, ongoing.agentPreset);
 					if (independent !== undefined) this.setConversationIndependent(ongoing.id, independent);
 					if (ongoing.id !== this.activeId) await this.switchConversation(ongoing.id);
@@ -15836,8 +15840,9 @@ export class ClientSession implements DispatchSession {
 				conv.session.sessionManager.appendCustomEntry("webui/independent", { independent });
 				conv.independent = independent;
 			}
+			// 本端追加后立即刷新转录指纹，避免同一转录的并发打开把它误判为外部修改而驱逐重建
+			this.refreshTranscriptSig(conv);
 			conv.sessionAllowedTools = normalizedAllowedTools;
-			this.applyToolGating(conv.session, conv.agentPreset);
 			conv.listed = true;
 			conv.promptedSinceActive = true;
 			conv.viewOnly = true;
@@ -15850,6 +15855,8 @@ export class ClientSession implements DispatchSession {
 			const prevActiveId = this.activeId;
 			this.convs.set(conv.id, conv);
 			this.activeId = conv.id;
+			// 必须在 conv 注册进 convs 后再门控：applyToolGating 通过 convOfSession 查 conv 读取白名单
+			this.applyToolGating(conv.session, conv.agentPreset);
 			try {
 				await this.bindSession(conv);
 			} catch (bindErr) {
