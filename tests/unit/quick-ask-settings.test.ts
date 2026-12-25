@@ -53,7 +53,7 @@ const defaults = {
 	quickAskThinking: "off",
 	quickAskSystemPrompt: "",
 	quickAskExplainPrompt: "解释下: {{input}}",
-	quickAskTranslateModel: null,
+	quickAskTranslateModel: "free/auto",
 	quickAskTranslateThinking: "off",
 	quickAskTranslateEnabled: true,
 	quickAskTranslateTarget: "auto",
@@ -114,8 +114,11 @@ describe("quick ask settings wiring", () => {
 				quickAskExplainPrompt: " ",
 				quickAskTranslateModel: "invalid",
 			}),
-		).toEqual(defaults);
-		expect(new ClientStateStore(path).getSettings("browser")).toMatchObject(defaults);
+		).toEqual({ ...defaults, quickAskTranslateModel: null });
+		expect(new ClientStateStore(path).getSettings("browser")).toMatchObject({
+			...defaults,
+			quickAskTranslateModel: null,
+		});
 	});
 	it("persists all preferences globally, pushes them, and retains them on unrelated updates", async () => {
 		const { path, store, service, emit, reloadSession } = setup();
@@ -218,6 +221,10 @@ describe("quick ask settings wiring", () => {
 		expect(normalizeQuickAskSettings({ quickAskTranslateModel: "  vendor/translator  " }).quickAskTranslateModel).toBe(
 			"vendor/translator",
 		);
+		expect(normalizeQuickAskSettings({}).quickAskTranslateModel).toBe("free/auto");
+		expect(normalizeQuickAskSettings({ quickAskTranslateModel: null }).quickAskTranslateModel).toBeNull();
+		expect(normalizeQuickAskSettings({ quickAskModel: "free/auto" }).quickAskModel).toBeNull();
+		expect(normalizeQuickAskSettings({ quickAskModel: "free/google" }).quickAskModel).toBeNull();
 		for (const invalid of ["", "  ", "invalid", "vendor/", "/model", null, 42]) {
 			expect(normalizeQuickAskSettings({ quickAskTranslateModel: invalid as never }).quickAskTranslateModel).toBeNull();
 		}
@@ -232,7 +239,7 @@ describe("quick ask settings wiring", () => {
 				quickAskConversationScope: "all",
 				quickAskFolderScope: "recursive",
 			}),
-		).toEqual(defaults);
+		).toEqual({ ...defaults, quickAskTranslateModel: null });
 		expect(normalizeQuickAskSettings({ quickAskTranslatePrompt: "x".repeat(MAX_QUICK_ASK_PROMPT_LENGTH + 1) })).toEqual(
 			defaults,
 		);
@@ -272,7 +279,7 @@ describe("quick ask settings wiring", () => {
 			quickAskSystemPrompt: "x".repeat(MAX_QUICK_ASK_PROMPT_LENGTH + 1),
 			quickAskTranslatePrompt: "Translate {{input}}",
 		});
-		expect(service.current).toMatchObject(defaults);
+		expect(service.current).toMatchObject({ ...defaults, quickAskTranslateModel: null });
 		await store.flush();
 	});
 });

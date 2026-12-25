@@ -5,6 +5,7 @@ import { useFlowStreamMode } from "../flow-mode";
 import { useCopyFeedback } from "../use-copy-feedback";
 import { ApiError, requestJson } from "../api-client";
 import { MAX_QUICK_ASK_PROMPT_LENGTH, translateSelectionPrompt } from "../quick-ask";
+import { parseFreeTranslateMode } from "../../../shared/quick-ask-translate";
 import type { UiSettingsState } from "../types";
 import {
 	getToolInspectorState,
@@ -41,19 +42,24 @@ function createAbortError(): Error {
 	return err;
 }
 
-/** 调用统一随手问接口（action=translate，非流式 JSON）翻译思考内容 */
+/** 调用翻译接口（free/* 走免费机翻接口 /api/translate/free，其余走统一随手问接口 /api/quick-ask） */
 async function translateThinking(
 	prompt: string,
+	rawSource: string,
+	targetLang: string | undefined,
 	translateModel?: string | null,
 	fallbackModel?: string | null,
 	thinkingLevel?: UiSettingsState["quickAskTranslateThinking"],
 	signal?: AbortSignal,
 ): Promise<string> {
 	if (signal?.aborted) throw createAbortError();
+	const freeMode = parseFreeTranslateMode(translateModel);
 	const effModel = translateModel ?? "";
 	const effFallback = fallbackModel ?? "";
-	// 缓存键包含完整渲染后的提示词（原文、目标语言、风格、模板）与翻译思考级别，设置变更后自然命中新条目。
-	const key = `${effModel || effFallback}\0${thinkingLevel ?? ""}\0${prompt}`;
+	// 缓存键：free/* 按模式+目标语言+纯原文隔离；AI 模式按模型+思考级别+完整提示词隔离，绝不串缓存。
+	const key = freeMode
+		? `free:${freeMode}\0${targetLang ?? "auto"}\0${rawSource}`
+		: `${effModel || effFallback}\0${thinkingLevel ?? ""}\0${prompt}`;
 	const cached = thinkTransCache.get(key);
 	if (cached) {
 		// LRU：命中后移到队尾，避免常用条目被 FIFO 提前淘汰。
@@ -67,14 +73,23 @@ async function translateThinking(
 		const controller = new AbortController();
 		let created!: PendingTranslation;
 		const promise = (async () => {
-			const data = await requestJson<{ text?: unknown }>("/api/quick-ask", {
-				body: {
-					messages: [{ role: "user", content: prompt }],
-					action: "translate",
-					...(validFallback ? { fallbackModel: validFallback } : {}),
-				},
-				signal: controller.signal,
-			});
+			const data = freeMode
+				? await requestJson<{ text?: unknown }>("/api/translate/free", {
+						body: {
+							text: rawSource,
+							targetLang: targetLang ?? "auto",
+							mode: freeMode,
+						},
+						signal: controller.signal,
+					})
+				: await requestJson<{ text?: unknown }>("/api/quick-ask", {
+						body: {
+							messages: [{ role: "user", content: prompt }],
+							action: "translate",
+							...(validFallback ? { fallbackModel: validFallback } : {}),
+						},
+						signal: controller.signal,
+					});
 			if (typeof data.text !== "string" || !data.text.trim()) {
 				throw new Error("Model returned no answer");
 			}
@@ -432,8 +447,13 @@ export function ThinkingBlock({
 				source,
 				locale,
 			);
+			// 免费机翻的 "auto" 与 AI 通道一致，按界面语言解析为实际目标语言后再请求并计入缓存键。
+			const effectiveTarget =
+				!thinkingTranslateTarget || thinkingTranslateTarget === "auto" ? locale : thinkingTranslateTarget;
 			const translated = await translateThinking(
 				prompt,
+				source,
+				effectiveTarget,
 				thinkingTranslateModel,
 				fallbackModel,
 				thinkingTranslateThinking,
@@ -453,7 +473,9 @@ export function ThinkingBlock({
 						: (err instanceof ApiError && err.status === 403) || /translation is disabled/i.test(message)
 							? t("quickAskTranslateDisabled")
 							: (err instanceof ApiError && err.status === 413) || /too long/i.test(message)
-								? t("quickAskPromptTooLong", { max: MAX_QUICK_ASK_PROMPT_LENGTH })
+								? t("quickAskPromptTooLong", {
+										max: parseFreeTranslateMode(thinkingTranslateModel) ? 65_536 : MAX_QUICK_ASK_PROMPT_LENGTH,
+									})
 								: message === "Model returned no answer"
 									? t("quickAskEmptyAnswer")
 									: message,

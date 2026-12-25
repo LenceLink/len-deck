@@ -24,3 +24,22 @@ export const DEFAULT_QUICK_ASK_TRANSLATE_PROMPT =
 export function isValidQuickAskTranslatePrompt(template: string): boolean {
 	return typeof template === "string" && template.includes("{{input}}") && template.includes("{{targetLanguage}}");
 }
+
+/** 免费机翻通道模式 */
+export type FreeTranslateMode = "auto" | "google" | "edge";
+
+/** 免费机翻选项清单（供设置页下拉框与校验共用） */
+export const FREE_TRANSLATE_MODELS: ReadonlyArray<{ value: `free/${FreeTranslateMode}`; label: string }> = [
+	{ value: "free/auto", label: "Google → Edge" },
+	{ value: "free/google", label: "Google" },
+	{ value: "free/edge", label: "Edge" },
+];
+
+/** 解析 free/* 免费机翻模型标识；非免费机翻标识返回 null */
+export function parseFreeTranslateMode(spec: string | null | undefined): FreeTranslateMode | null {
+	if (!spec) return null;
+	if (spec === "free/auto") return "auto";
+	if (spec === "free/google" || spec === "free/google-gtx") return "google";
+	if (spec === "free/edge") return "edge";
+	return null;
+}

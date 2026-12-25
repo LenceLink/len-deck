@@ -83,6 +83,7 @@ export function QuickAskPopover({
 	const controllerRef = useRef<AbortController | null>(null);
 	const retryRef = useRef<QuickAskMessage[] | null>(null);
 	const retryActionRef = useRef<"explain" | "translate" | undefined>(undefined);
+	const retryTranslateMetaRef = useRef<{ targetLang: string; sourceText: string } | undefined>(undefined);
 	const flushRef = useRef<(() => void) | null>(null);
 	const frameRef = useRef<number | null>(null);
 	const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -220,6 +221,7 @@ export function QuickAskPopover({
 		setMode("ask");
 		retryRef.current = null;
 		retryActionRef.current = undefined;
+		retryTranslateMetaRef.current = undefined;
 		setMessages([]);
 		setSelection("");
 		setInputExpanded(true);
@@ -234,12 +236,17 @@ export function QuickAskPopover({
 		inputRef.current?.focus({ preventScroll: true });
 		if (contextOnRef.current) void refreshLiveContext();
 	};
-	const run = async (next: QuickAskMessage[], action?: "explain" | "translate") => {
+	const run = async (
+		next: QuickAskMessage[],
+		action?: "explain" | "translate",
+		translateMeta?: { targetLang: string; sourceText: string },
+	) => {
 		cancel();
 		const controller = new AbortController();
 		controllerRef.current = controller;
 		retryRef.current = next;
 		retryActionRef.current = action;
+		retryTranslateMetaRef.current = action === "translate" ? translateMeta : undefined;
 		setMessages(next);
 		setLoading(true);
 		setError(null);
@@ -258,7 +265,14 @@ export function QuickAskPopover({
 			const response = await apiFetch("/api/quick-ask", {
 				method: "POST",
 				headers: { Accept: "application/x-ndjson" },
-				body: { messages: next, fallbackModel, ...(action ? { action } : {}) },
+				body: {
+					messages: next,
+					fallbackModel,
+					...(action ? { action } : {}),
+					...(action === "translate" && translateMeta
+						? { targetLang: translateMeta.targetLang, sourceText: translateMeta.sourceText }
+						: {}),
+				},
 				signal: controller.signal,
 			});
 			await readQuickAskResponse(response, (event) => {
@@ -369,6 +383,7 @@ export function QuickAskPopover({
 				},
 			],
 			action,
+			action === "translate" ? { targetLang: language === "auto" ? locale : language, sourceText: text } : undefined,
 		);
 	};
 
@@ -647,7 +662,7 @@ export function QuickAskPopover({
 							<button
 								type="button"
 								className="quick-ask-chip"
-								onClick={() => void run(retryRef.current!, retryActionRef.current)}
+								onClick={() => void run(retryRef.current!, retryActionRef.current, retryTranslateMetaRef.current)}
 							>
 								{t("quickAskRetry")}
 							</button>

@@ -19,6 +19,8 @@ import {
 	type QuickAskContextDependencies,
 } from "./quick-ask-context.js";
 import { createLogger } from "./logger.js";
+import { MAX_FREE_TRANSLATE_LENGTH, freeTranslate, isValidFreeTranslateMode } from "./free-translate.js";
+import { parseFreeTranslateMode, type FreeTranslateMode } from "../shared/quick-ask-translate.js";
 
 const quickAskLog = createLogger("quick-ask");
 
@@ -27,11 +29,26 @@ export const MAX_QUICK_ASK_MESSAGES = 100;
 export const QUICK_ASK_TIMEOUT_MS = 120_000;
 
 type QuickAskAction = "ask" | "explain" | "translate";
-type QuickAskRequest = { messages: QuickAskMessage[]; fallbackModel?: string; action?: QuickAskAction };
+type QuickAskRequest = {
+	messages: QuickAskMessage[];
+	fallbackModel?: string;
+	action?: QuickAskAction;
+	targetLang?: string;
+	sourceText?: string;
+};
 export function parseQuickAskRequest(body: unknown): QuickAskRequest {
 	if (!body || typeof body !== "object" || Array.isArray(body)) throw new QuickAskError(400, "Expected an object");
 	const value = body as Record<string, unknown>;
-	if (Object.keys(value).some((key) => key !== "messages" && key !== "fallbackModel" && key !== "action"))
+	if (
+		Object.keys(value).some(
+			(key) =>
+				key !== "messages" &&
+				key !== "fallbackModel" &&
+				key !== "action" &&
+				key !== "targetLang" &&
+				key !== "sourceText",
+		)
+	)
 		throw new QuickAskError(400, "Unexpected request field");
 	if (!Array.isArray(value.messages) || !value.messages.length) throw new QuickAskError(400, "messages is required");
 	if (value.messages.length > MAX_QUICK_ASK_MESSAGES) throw new QuickAskError(413, "Too many messages");
@@ -74,7 +91,10 @@ export function parseQuickAskRequest(body: unknown): QuickAskRequest {
 		messages.some((message, index) => index > 0 && messages[index - 1].role === message.role)
 	)
 		throw new QuickAskError(400, "Messages must alternate user/assistant and end with a user question");
-	if (value.fallbackModel !== undefined && !isQuickAskModel(value.fallbackModel))
+	if (
+		value.fallbackModel !== undefined &&
+		(!isQuickAskModel(value.fallbackModel) || parseFreeTranslateMode(value.fallbackModel))
+	)
 		throw new QuickAskError(400, "fallbackModel must be provider/id");
 	if (
 		value.action !== undefined &&
@@ -83,10 +103,18 @@ export function parseQuickAskRequest(body: unknown): QuickAskRequest {
 		value.action !== "translate"
 	)
 		throw new QuickAskError(400, "Invalid action");
+	if (value.targetLang !== undefined && (typeof value.targetLang !== "string" || value.targetLang.length > 32))
+		throw new QuickAskError(400, "Invalid targetLang");
+	if (value.sourceText !== undefined) {
+		if (typeof value.sourceText !== "string") throw new QuickAskError(400, "Invalid sourceText");
+		if (value.sourceText.length > MAX_QUICK_ASK_TEXT_LENGTH) throw new QuickAskError(413, "sourceText is too long");
+	}
 	return {
 		messages,
 		...(value.fallbackModel !== undefined ? { fallbackModel: value.fallbackModel as string } : {}),
 		...(value.action !== undefined ? { action: value.action as QuickAskAction } : {}),
+		...(value.targetLang !== undefined ? { targetLang: value.targetLang.trim() } : {}),
+		...(value.sourceText !== undefined ? { sourceText: value.sourceText } : {}),
 	};
 }
 
@@ -318,7 +346,68 @@ function disambiguateModelLabels(
 	}));
 }
 
+/** 从翻译模板渲染结果中提取 <source_text>...</source_text> 之间的纯原文；无标签时原样返回 */
+function extractTranslateSource(content: string): string {
+	const openTag = "<source_text>";
+	const closeTag = "</source_text>";
+	const openIdx = content.indexOf(openTag);
+	const closeIdx = content.lastIndexOf(closeTag);
+	if (openIdx === -1 || closeIdx <= openIdx) return content.trim();
+	return content.slice(openIdx + openTag.length, closeIdx).trim();
+}
+
+function parseFreeTranslateBody(body: unknown): {
+	text: string;
+	targetLang?: string;
+	mode?: FreeTranslateMode;
+} {
+	if (!body || typeof body !== "object" || Array.isArray(body)) {
+		throw new QuickAskError(400, "Expected an object");
+	}
+	const value = body as Record<string, unknown>;
+	if (Object.keys(value).some((key) => key !== "text" && key !== "targetLang" && key !== "mode")) {
+		throw new QuickAskError(400, "Unexpected request field");
+	}
+	if (typeof value.text !== "string" || !value.text.trim()) {
+		throw new QuickAskError(400, "text is required");
+	}
+	if (value.text.length > MAX_FREE_TRANSLATE_LENGTH) {
+		throw new QuickAskError(413, "Text is too long");
+	}
+	if (value.targetLang !== undefined && (typeof value.targetLang !== "string" || value.targetLang.length > 32)) {
+		throw new QuickAskError(400, "Invalid targetLang");
+	}
+	if (value.mode !== undefined && !isValidFreeTranslateMode(value.mode)) {
+		throw new QuickAskError(400, "Invalid mode");
+	}
+	return {
+		text: value.text,
+		...(value.targetLang !== undefined ? { targetLang: value.targetLang as string } : {}),
+		...(value.mode !== undefined ? { mode: value.mode as FreeTranslateMode } : {}),
+	};
+}
+
 export function registerQuickAskRoutes(app: Express, deps: Dependencies): void {
+	app.post("/api/translate/free", async (req, res) => {
+		let request: ReturnType<typeof parseFreeTranslateBody>;
+		try {
+			request = parseFreeTranslateBody(req.body);
+		} catch (error) {
+			res.status(error instanceof QuickAskError ? error.status : 400).json({ error: (error as Error).message });
+			return;
+		}
+		await respondWithCancellation(req, res, deps, async (signal) => {
+			const settings = normalizeQuickAskSettings(deps.getSettings());
+			if (!settings.quickAskTranslateEnabled) {
+				throw new QuickAskError(403, "Translation is disabled");
+			}
+			return freeTranslate(request.text, {
+				targetLang: request.targetLang ?? settings.quickAskTranslateTarget,
+				mode: request.mode ?? "auto",
+				signal,
+			});
+		});
+	});
 	app.post("/api/quick-ask/context", async (req, res) => {
 		let request: ReturnType<typeof parseQuickAskContextRequest>;
 		try {
@@ -386,6 +475,22 @@ export function registerQuickAskRoutes(app: Express, deps: Dependencies): void {
 				const settings = normalizeQuickAskSettings(deps.getSettings());
 				if (request.action === "translate" && !settings.quickAskTranslateEnabled) {
 					throw new QuickAskError(403, "Translation is disabled");
+				}
+				const freeMode =
+					request.action === "translate" ? parseFreeTranslateMode(settings.quickAskTranslateModel) : null;
+				if (freeMode) {
+					const rawUserText = request.messages.at(-1)?.content ?? "";
+					const source = request.sourceText?.trim() ? request.sourceText : extractTranslateSource(rawUserText);
+					const targetLang = request.targetLang || settings.quickAskTranslateTarget;
+					const tr = await freeTranslate(source, {
+						targetLang,
+						mode: freeMode,
+						signal,
+					});
+					const result = { text: tr.text, model: tr.provider };
+					emit?.({ type: "delta", text: result.text });
+					emit?.({ type: "done", ...result });
+					return result;
 				}
 				const effectiveSettings: QuickAskSettings =
 					request.action === "translate"

@@ -392,7 +392,7 @@ describe("isolated quick ask HTTP completion", () => {
 		expect(completeSimple.mock.calls[0][2].reasoning).toBe("high");
 	});
 	it("keeps translation non-streaming when the client does not request ndjson", async () => {
-		settings = { quickAskTranslateEnabled: true };
+		settings = { quickAskTranslateEnabled: true, quickAskTranslateModel: null };
 		const response = await ask({ ...question, action: "translate" });
 		expect(response.status).toBe(200);
 		expect(response.headers.get("content-type")).toContain("application/json");

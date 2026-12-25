@@ -143,6 +143,30 @@ describe("ThinkingBlock 翻译（统一随手问接口）", () => {
 		expect(container.querySelector(".thinking-tr-btn")).toBeNull();
 	});
 
+	it("选择 free/auto 时思考块走 /api/translate/free 并发送清洗后纯原文", async () => {
+		const fetchMock = mockFetch(() =>
+			jsonResponse({ text: "免费机翻结果", provider: "free/google-gtx", cached: false }),
+		);
+		const container = mount({
+			thinking: "[[conv:2]]\nCheck `server/quick-ask.ts`.",
+			thinkingTranslateModel: "free/auto",
+			thinkingTranslateTarget: "zh-CN",
+		});
+		await clickTranslate(container);
+		const freeCalls = fetchMock.mock.calls.filter((call) => String(call[0]).includes("/api/translate/free"));
+		expect(freeCalls).toHaveLength(1);
+		expect(quickAskCalls(fetchMock)).toHaveLength(0);
+		const body = JSON.parse(String((freeCalls[0][1] as RequestInit).body)) as {
+			text?: string;
+			targetLang?: string;
+			mode?: string;
+		};
+		expect(body.text).toBe("Check `server/quick-ask.ts`.");
+		expect(body.targetLang).toBe("zh-CN");
+		expect(body.mode).toBe("auto");
+		expect(container.querySelector(".thinking-body")?.textContent).toContain("免费机翻结果");
+	});
+
 	it("接口失败时在正文顶部显示错误", async () => {
 		mockFetch(() => jsonResponse({ error: "Translation is disabled" }, 403));
 		const container = mount({ thinking: "Error case thinking" });

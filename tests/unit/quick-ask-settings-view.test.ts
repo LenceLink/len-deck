@@ -317,10 +317,13 @@ describe("quick ask settings draft flush on close", () => {
 		click('button[aria-controls$="-scope"]');
 		const quickAskModels = document.querySelector<HTMLSelectElement>('select[id$="-model"]')!;
 		const translateModels = document.querySelector<HTMLSelectElement>('select[id$="-translate-model"]')!;
-		expect([...quickAskModels.options].map((option) => option.value)).toEqual(
-			[...translateModels.options].map((option) => option.value),
-		);
-		expect(translateModels.options[0].textContent).toBe("quickAskTranslateFollowModel");
+		expect([...translateModels.options].map((option) => option.value)).toEqual([
+			"free/auto",
+			"free/google",
+			"free/edge",
+			...[...quickAskModels.options].map((option) => option.value),
+		]);
+		expect(translateModels.options[3].textContent).toBe("quickAskTranslateFollowModel");
 		for (const [suffix, value, key] of [
 			["translate-model", "vendor/model", "quickAskTranslateModel"],
 			["target", "zh-TW", "quickAskTranslateTarget"],

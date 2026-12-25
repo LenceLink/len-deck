@@ -3,6 +3,7 @@ import {
 	DEFAULT_QUICK_ASK_TRANSLATE_PROMPT,
 	MAX_QUICK_ASK_PROMPT_LENGTH,
 	isValidQuickAskTranslatePrompt,
+	parseFreeTranslateMode,
 } from "../shared/quick-ask-translate.js";
 
 export { DEFAULT_QUICK_ASK_TRANSLATE_PROMPT, MAX_QUICK_ASK_PROMPT_LENGTH };
@@ -50,18 +51,23 @@ export function mergeQuickAskSettings(
 	return normalizeQuickAskSettings({ ...current, ...defined });
 }
 
+export const DEFAULT_QUICK_ASK_TRANSLATE_MODEL = "free/auto";
+
 export function isQuickAskModel(value: unknown): value is string {
 	return typeof value === "string" && /^[^\s/]+\/\S+$/.test(value) && value.length <= 512;
 }
 
 export function normalizeQuickAskSettings(value: Partial<Record<keyof QuickAskSettings, unknown>>): QuickAskSettings {
 	const model = typeof value.quickAskModel === "string" ? value.quickAskModel.trim() : null;
-	const translateModel = typeof value.quickAskTranslateModel === "string" ? value.quickAskTranslateModel.trim() : null;
+	// 仅在字段缺失/undefined 时默认选免费机翻（free/auto）；显式 null（跟随主模型）与已有 AI 模型均保留。
+	const hasTranslateModel = "quickAskTranslateModel" in value && value.quickAskTranslateModel !== undefined;
+	const rawTranslateModel =
+		typeof value.quickAskTranslateModel === "string" ? value.quickAskTranslateModel.trim() : null;
 	const explainPrompt = value.quickAskExplainPrompt;
 	const translatePrompt = value.quickAskTranslatePrompt;
 	return {
 		quickAskEnabled: typeof value.quickAskEnabled === "boolean" ? value.quickAskEnabled : true,
-		quickAskModel: isQuickAskModel(model) ? model : null,
+		quickAskModel: isQuickAskModel(model) && !parseFreeTranslateMode(model) ? model : null,
 		quickAskThinking: THINKING_LEVELS.has(value.quickAskThinking as ThinkingLevel)
 			? (value.quickAskThinking as ThinkingLevel)
 			: "off",
@@ -73,7 +79,11 @@ export function normalizeQuickAskSettings(value: Partial<Record<keyof QuickAskSe
 			typeof explainPrompt === "string" && explainPrompt.trim() && explainPrompt.length <= MAX_QUICK_ASK_PROMPT_LENGTH
 				? explainPrompt
 				: DEFAULT_QUICK_ASK_EXPLAIN_PROMPT,
-		quickAskTranslateModel: isQuickAskModel(translateModel) ? translateModel : null,
+		quickAskTranslateModel: hasTranslateModel
+			? isQuickAskModel(rawTranslateModel)
+				? rawTranslateModel
+				: null
+			: DEFAULT_QUICK_ASK_TRANSLATE_MODEL,
 		quickAskTranslateThinking: THINKING_LEVELS.has(value.quickAskTranslateThinking as ThinkingLevel)
 			? (value.quickAskTranslateThinking as ThinkingLevel)
 			: "off",

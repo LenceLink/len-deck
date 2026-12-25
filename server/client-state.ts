@@ -741,7 +741,7 @@ export const DEFAULT_DARK_MINIMAL_SETTINGS: ClientSettings = Object.freeze({
 	botDraftThinking: "off",
 	quickAskSystemPrompt: "",
 	quickAskExplainPrompt: "解释下: {{input}}",
-	quickAskTranslateModel: null,
+	quickAskTranslateModel: "free/auto",
 	quickAskTranslateThinking: "off",
 	quickAskTranslateEnabled: true,
 	quickAskTranslateTarget: "auto",

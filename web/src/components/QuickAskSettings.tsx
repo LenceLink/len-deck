@@ -5,6 +5,7 @@ import { THINKING_VALUES } from "../thinking-levels";
 import type { UiSettingsState } from "../types";
 import { apiFetch } from "../api-client";
 import { DEFAULT_TRANSLATE_PROMPT, MAX_QUICK_ASK_PROMPT_LENGTH, isValidQuickAskTranslatePrompt } from "../quick-ask";
+import { FREE_TRANSLATE_MODELS, parseFreeTranslateMode } from "../../../shared/quick-ask-translate";
 
 export type QuickAskPatch = Partial<
 	Pick<
@@ -177,6 +178,7 @@ export function QuickAskSettings({
 	}
 	const model = settings.quickAskModel ?? "";
 	const translateModel = settings.quickAskTranslateModel ?? "";
+	const isFreeTranslate = parseFreeTranslateMode(translateModel) !== null;
 	const [availableModels, setAvailableModels] = useState<UiSettingsState["subagentModels"] | null>(null);
 	const [catalogError, setCatalogError] = useState("");
 	const models = availableModels ?? settings.subagentModels;
@@ -297,10 +299,17 @@ export function QuickAskSettings({
 							value={translateModel}
 							onChange={(e) => onChange({ quickAskTranslateModel: e.target.value || null })}
 						>
+							{FREE_TRANSLATE_MODELS.map((item) => (
+								<option key={item.value} value={item.value}>
+									{item.label}
+								</option>
+							))}
 							<option value="">{t("quickAskTranslateFollowModel")}</option>
-							{translateModel && !models.some((m) => m.provider + "/" + m.id === translateModel) && (
-								<option value={translateModel}>{translateModel}</option>
-							)}
+							{translateModel &&
+								!isFreeTranslate &&
+								!models.some((m) => m.provider + "/" + m.id === translateModel) && (
+									<option value={translateModel}>{translateModel}</option>
+								)}
 							{models.map((m) => (
 								<option key={m.provider + "/" + m.id} value={m.provider + "/" + m.id}>
 									{m.label}
@@ -314,6 +323,7 @@ export function QuickAskSettings({
 							id={id + "-translate-thinking"}
 							aria-label={t("quickAskTranslateThinking")}
 							className="quick-ask-settings-select"
+							disabled={isFreeTranslate}
 							value={settings.quickAskTranslateThinking ?? "off"}
 							onChange={(e) =>
 								onChange({ quickAskTranslateThinking: e.target.value as UiSettingsState["quickAskTranslateThinking"] })
@@ -353,6 +363,7 @@ export function QuickAskSettings({
 							id={id + "-style"}
 							aria-label={t("quickAskTranslateStyle")}
 							className="quick-ask-settings-select"
+							disabled={isFreeTranslate}
 							value={settings.quickAskTranslateStyle ?? "natural"}
 							onChange={(e) =>
 								onChange({ quickAskTranslateStyle: e.target.value as UiSettingsState["quickAskTranslateStyle"] })
