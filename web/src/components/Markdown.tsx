@@ -88,14 +88,90 @@ const MdBaseDirContext = createContext("");
 /** 标记当前节点是否已处于 <a> 内部，防止行内代码路径再包一层 <a> 造成嵌套非法 HTML */
 const MdInLinkContext = createContext(false);
 
-/** rawHtml 下的安全清洗白名单：保留默认安全规则，仅额外放行内部文件/路径链接协议 */
+/** GitHub README 常见语义标签补全（defaultSchema 尚未内置部分） */
+const EXTRA_GITHUB_RAW_HTML_TAGS = [
+	"mark",
+	"abbr",
+	"dfn",
+	"bdo",
+	"cite",
+	"figure",
+	"figcaption",
+	"caption",
+	"small",
+	"time",
+	"wbr",
+];
+
+/** rawHtml 下的安全清洗白名单：保留默认安全规则，补全 GitHub 常见标签并放行本地/内部文件协议 */
 const rawHtmlSanitizeSchema = {
 	...defaultSchema,
+	tagNames: Array.from(new Set([...(defaultSchema.tagNames ?? []), ...EXTRA_GITHUB_RAW_HTML_TAGS])),
 	protocols: {
 		...defaultSchema.protocols,
-		href: [...(defaultSchema.protocols?.href ?? []), "pi-path", "pi-file"],
+		href: Array.from(new Set([...(defaultSchema.protocols?.href ?? []), "pi-path", "pi-file", "file", "sandbox"])),
+		src: Array.from(new Set([...(defaultSchema.protocols?.src ?? []), "file", "sandbox"])),
 	},
 };
+
+/** 仅当文本含潜在 HTML 标签或注释时才激活 rehype-raw，普通 Markdown 保持零开销与稳定分块 */
+const RAW_HTML_SYNTAX_RE = /<(?:!--|\/?[A-Za-z][A-Za-z0-9-]*(?:[\s/>]|$))/;
+export function hasRawHtmlSyntax(text: string): boolean {
+	return RAW_HTML_SYNTAX_RE.test(text);
+}
+
+/** 剥离 Markdown 文件首部 YAML frontmatter（仅用于文件预览，要求内部至少含一行 key: 键值对） */
+export function maskMarkdownFrontmatter(text: string): string {
+	const match = /^\uFEFF?---[ \t]*\r?\n([\s\S]*?)\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/.exec(text);
+	if (!match) return text;
+	const body = match[1] ?? "";
+	if (!/^[ \t]*[A-Za-z0-9_.-]+[ \t]*:/m.test(body)) return text;
+	return text.slice(match[0].length);
+}
+
+const KNOWN_OR_DANGEROUS_SCHEME_RE =
+	/^(?:javascript|vbscript|data|about|blob|mailto|tel|http|https|file|sandbox|pi-path|pi-file):/i;
+const WINDOWS_DRIVE_LINK_RE = /^[A-Za-z]:[\\/]/;
+const BARE_FILE_LINE_LINK_RE = /^[^/:?#\s]+:\d+(?:-\d+)?(?::\d+)?$/;
+
+function normalizeLocalFileUrlForSanitize(raw: string): string {
+	const trimmed = raw.trim();
+	if (!trimmed || trimmed.startsWith("#") || trimmed.startsWith("?") || trimmed.startsWith("/")) return raw;
+	if (WINDOWS_DRIVE_LINK_RE.test(trimmed)) {
+		return `file:///${trimmed.replace(/\\/g, "/")}`;
+	}
+	if (!KNOWN_OR_DANGEROUS_SCHEME_RE.test(trimmed) && BARE_FILE_LINE_LINK_RE.test(trimmed)) {
+		return `./${trimmed}`;
+	}
+	return raw;
+}
+
+/**
+ * 在 rehype-raw 与 rehype-sanitize 之间归一化本地文件路径链接：
+ * - Windows 盘符 `C:/x` → `file:///C:/x`
+ * - 无目录前缀的行号链接 `README.md:3` / `.gitignore:3` → `./README.md:3`
+ * 避免 rehype-sanitize 将冒号前片段误判为未知协议而剥离 href/src。
+ */
+function rehypeNormalizeLocalFileLinks() {
+	return (tree: unknown) => {
+		const visit = (node: unknown) => {
+			if (!node || typeof node !== "object") return;
+			const el = node as { type?: string; properties?: Record<string, unknown>; children?: unknown[] };
+			if (el.type === "element" && el.properties) {
+				if (typeof el.properties.href === "string") {
+					el.properties.href = normalizeLocalFileUrlForSanitize(el.properties.href);
+				}
+				if (typeof el.properties.src === "string") {
+					el.properties.src = normalizeLocalFileUrlForSanitize(el.properties.src);
+				}
+			}
+			if (Array.isArray(el.children)) {
+				for (const child of el.children) visit(child);
+			}
+		};
+		visit(tree);
+	};
+}
 
 /** 流式代码块折叠态上下文：供 StreamMarkdown 在未闭合围栏与正式渲染切换时保留折叠态 */
 export const CodeBlockFoldContext = createContext<{
@@ -157,6 +233,7 @@ export const MarkdownBody = memo(function MarkdownBody({
 	basePath?: string;
 	baseDir?: string;
 }) {
+	const effectiveRawHtml = rawHtml && hasRawHtmlSyntax(text);
 	const highlight = useSyncExternalStore(subscribeHighlightPlugin, getHighlightPlugin, getHighlightPlugin);
 	const mathRenderer = useSyncExternalStore(subscribeMathRenderer, getMathRenderer, getMathRenderer);
 	// 仅当文本包含代码块时才异步加载 rehype-highlight，加载完成前正常渲染不高亮
@@ -164,7 +241,7 @@ export const MarkdownBody = memo(function MarkdownBody({
 	useEffect(() => {
 		if (codeCandidate && !highlight) void loadHighlightPlugin();
 	}, [codeCandidate, highlight]);
-	const mathCandidate = !disableMath && (rawHtml || /[$\\\\]|math/i.test(text));
+	const mathCandidate = !disableMath && /[$\\]|math/i.test(text);
 	useEffect(() => {
 		if (mathCandidate && !mathRenderer) void loadMathRenderer();
 	}, [mathCandidate, mathRenderer]);
@@ -186,8 +263,10 @@ export const MarkdownBody = memo(function MarkdownBody({
 			!disableMath && mathRenderer
 				? [[mathRenderer, { strict: false, throwOnError: false }], ...highlightPlugins]
 				: highlightPlugins;
-		return rawHtml ? [rehypeRaw, [rehypeSanitize, rawHtmlSanitizeSchema], ...baseRehype] : baseRehype;
-	}, [highlight, disableMath, mathRenderer, rawHtml]);
+		return effectiveRawHtml
+			? [rehypeRaw, rehypeNormalizeLocalFileLinks, [rehypeSanitize, rawHtmlSanitizeSchema], ...baseRehype]
+			: baseRehype;
+	}, [highlight, disableMath, mathRenderer, effectiveRawHtml]);
 	const processedText = useMemo(() => escapeNonMathDollars(linkifyFileMentions(text)), [text]);
 	const singleTilde = useSingleTildeStrikethrough();
 	const activeRemarks = singleTilde
@@ -229,14 +308,15 @@ export const Markdown = memo(function Markdown({
 	basePath,
 	baseDir,
 }: MarkdownProps) {
-	// rawHtml 下 HTML 可能跨块闭合，保守整段渲染；普通 Markdown 才按稳定块切分以命中 memo
-	const blocks = useMemo(() => (rawHtml ? [text] : splitStableMarkdownBlocks(text)), [text, rawHtml]);
+	const effectiveRawHtml = rawHtml && hasRawHtmlSyntax(text);
+	// 实际含 HTML 时可能跨块闭合，保守整段渲染；普通 Markdown 仍按稳定块切分以命中 memo
+	const blocks = useMemo(() => (effectiveRawHtml ? [text] : splitStableMarkdownBlocks(text)), [text, effectiveRawHtml]);
 	return (
 		<div className="md">
 			{blocks.length === 1 ? (
 				<MarkdownBody
 					text={text}
-					rawHtml={rawHtml}
+					rawHtml={effectiveRawHtml}
 					hardBreaks={hardBreaks}
 					disableMath={disableMath}
 					basePath={basePath}
@@ -247,7 +327,7 @@ export const Markdown = memo(function Markdown({
 					<MarkdownBody
 						key={idx}
 						text={block}
-						rawHtml={rawHtml}
+						rawHtml={effectiveRawHtml}
 						hardBreaks={hardBreaks}
 						disableMath={disableMath}
 						basePath={basePath}
@@ -380,6 +460,40 @@ function MdLink({ node: _node, href, children, ...rest }: JSX.IntrinsicElements[
 				target="_blank"
 				rel="noreferrer noopener"
 				title={t("markdownPreviewTip", { path: cleanPath })}
+			>
+				{wrappedChildren}
+			</a>
+		);
+	}
+	if (target.startsWith("#") && target.length > 1) {
+		return (
+			<a
+				href={href}
+				{...rest}
+				onClick={(e) => {
+					e.preventDefault();
+					e.stopPropagation();
+					const rawFrag = target.slice(1);
+					let decoded = rawFrag;
+					try {
+						decoded = decodeURIComponent(rawFrag);
+					} catch {
+						decoded = rawFrag;
+					}
+					const container = e.currentTarget.closest(".fp-markdown-zoom, .md") ?? document;
+					const candidates = [decoded, `user-content-${decoded}`];
+					if (decoded.startsWith("user-content-")) {
+						candidates.push(decoded.slice("user-content-".length));
+					}
+					for (const id of candidates) {
+						if (!id) continue;
+						const el = container.querySelector<HTMLElement>(`#${CSS.escape(id)}`);
+						if (el) {
+							el.scrollIntoView({ behavior: "smooth", block: "start" });
+							return;
+						}
+					}
+				}}
 			>
 				{wrappedChildren}
 			</a>

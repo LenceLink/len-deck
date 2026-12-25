@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createElement } from "react";
-import { MarkdownBody } from "../../web/src/components/Markdown.js";
+import { MarkdownBody, hasRawHtmlSyntax, maskMarkdownFrontmatter } from "../../web/src/components/Markdown.js";
 import { loadHighlightPlugin } from "../../web/src/markdown-highlight-loader.js";
 import { loadMathRenderer } from "../../web/src/markdown-math-loader.js";
 import { LanguageProvider } from "../../web/src/i18n.js";
@@ -194,5 +194,64 @@ describe("MarkdownBody rawHtml — sanitize 白名单", () => {
 		const unclosed = render("```sh\necho /tmp/a.ts $1 $2", false);
 		expect(unclosed).not.toContain("pi-path://");
 		expect(unclosed).not.toContain("\\$1");
+	});
+
+	it("rawHtml=true：支持 GitHub 常见标签并隐藏 HTML 注释", () => {
+		const html = render(
+			[
+				"<!-- prettier-ignore-start -->",
+				'<details open><summary>展开详情</summary><p><kbd>Ctrl</kbd>+<mark>高亮</mark> <abbr title="HyperText">HTML</abbr> <small>小字</small> <time dateTime="2026-01-01">2026</time></p></details>',
+				"<figure><figcaption>图注</figcaption></figure>",
+				"<!-- prettier-ignore-end -->",
+			].join("\n"),
+		);
+		expect(html).not.toContain("prettier-ignore");
+		expect(html).toContain("<details");
+		expect(html).toContain("<summary>展开详情</summary>");
+		expect(html).toContain("<kbd>Ctrl</kbd>");
+		expect(html).toContain("<mark>高亮</mark>");
+		expect(html).toContain("<abbr");
+		expect(html).toContain("<small>小字</small>");
+		expect(html).toContain("<time");
+		expect(html).toContain("<figure>");
+		expect(html).toContain("<figcaption>图注</figcaption>");
+	});
+
+	it("rawHtml=true：本地路径与行号链接不被 sanitize 剥离，危险协议仍被拦截", () => {
+		const localHtml = render(
+			'<div><a href="README.md:3">readme</a> <a href=".gitignore:3-10">ignore</a> <a href="C:/work/a.ts">win</a> <a href="file:///tmp/x.ts">file</a> <img src="sandbox:/tmp/a.png" width="120" /></div>',
+		);
+		expect(localHtml).toContain("README.md");
+		expect(localHtml).toContain(".gitignore");
+		expect(localHtml).toContain("C%3A%2Fwork%2Fa.ts");
+		expect(localHtml).toContain("%2Ftmp%2Fx.ts");
+		expect(localHtml).toContain("<img");
+		expect(localHtml).toContain('width="120"');
+
+		const unsafeHtml = render(
+			'<div><a href="javascript:1">js</a> <a href="vbscript:12">vb</a> <a href="data:text/html,hi">data</a></div>',
+		);
+		expect(unsafeHtml).not.toContain("javascript:");
+		expect(unsafeHtml).not.toContain("vbscript:");
+		expect(unsafeHtml).not.toContain("data:text/html");
+		expect(unsafeHtml).not.toContain("./javascript:");
+		expect(unsafeHtml).not.toContain("./vbscript:");
+	});
+
+	it("hasRawHtmlSyntax 按需激活判定准确，普通 Markdown 保持关闭", () => {
+		expect(hasRawHtmlSyntax("# 标题\n\n普通段落与 `<div>code</div>` 之外无 HTML")).toBe(true);
+		expect(hasRawHtmlSyntax("# 标题\n\n普通 **加粗** 与 [链接](https://example.com) 1 < 2")).toBe(false);
+		expect(hasRawHtmlSyntax("<!-- comment -->\n正文")).toBe(true);
+	});
+
+	it("maskMarkdownFrontmatter 仅遮蔽合法 YAML frontmatter，不误删普通分隔线", () => {
+		const withFm = "---\ntitle: 测试文档\ntags: [a, b]\n---\n# 正文标题\n内容";
+		expect(maskMarkdownFrontmatter(withFm)).toBe("# 正文标题\n内容");
+
+		const withBom = "\uFEFF---\ndescription: BOM 测试\n...\n正文";
+		expect(maskMarkdownFrontmatter(withBom)).toBe("正文");
+
+		const notFm = "---\n这不是键值对\n---\n后文";
+		expect(maskMarkdownFrontmatter(notFm)).toBe(notFm);
 	});
 });

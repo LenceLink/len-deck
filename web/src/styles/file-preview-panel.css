@@ -739,6 +739,35 @@
 	font-size: 0.82em;
 	color: var(--text-dim);
 }
+.fp-markdown details {
+	margin: 0.85em 0;
+	padding: 0.55em 0.85em;
+	border: 1px solid var(--border-soft);
+	border-radius: 8px;
+	background: var(--bg-elev);
+}
+.fp-markdown summary {
+	cursor: pointer;
+	font-weight: 600;
+	color: var(--text);
+	list-style-position: outside;
+}
+.fp-markdown details[open] > summary {
+	margin-bottom: 0.55em;
+	padding-bottom: 0.45em;
+	border-bottom: 1px solid var(--border-soft);
+}
+.fp-markdown mark {
+	padding: 0.08em 0.3em;
+	border-radius: 4px;
+	background: color-mix(in srgb, var(--amber) 26%, transparent);
+	color: var(--text);
+}
+.fp-markdown abbr[title] {
+	text-decoration: underline dotted;
+	text-underline-offset: 2px;
+	cursor: help;
+}
 
 .fp-edit-wrap {
 	position: relative;

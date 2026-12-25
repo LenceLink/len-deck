@@ -24,7 +24,7 @@ import type { UiSlotEntry } from "../ui-slots";
 import { TOC_FALLBACK_LABEL_KEY, assignHeadingIds, shouldShowToc, type TocHeading } from "../preview-toc";
 import { useOverlayZIndexHandle } from "../overlay-stack";
 import { useEscapeKey } from "../shortcut-stack";
-import { Markdown } from "./Markdown";
+import { Markdown, maskMarkdownFrontmatter } from "./Markdown";
 import { renderMergedToolbar } from "../slot-toolbar";
 import { useT } from "../i18n";
 import { getClientId } from "../chat/chat-storage";
@@ -843,7 +843,12 @@ export function FilePreview({
 			t(TOC_FALLBACK_LABEL_KEY),
 		);
 		nodes.forEach((el, index) => {
-			if (!el.id) el.id = heads[index].id;
+			if (el.id) {
+				// rawHtml 标题可能自带或被 sanitize 加上 user-content- 前缀，回写以保证 TOC 跳转与高亮一致
+				heads[index] = { ...heads[index], id: el.id };
+			} else {
+				el.id = heads[index].id;
+			}
 		});
 		setToc(heads);
 	}, [showMarkdown, loaded?.text, file.path, t]);
@@ -1241,8 +1246,12 @@ export function FilePreview({
 								</nav>
 							)}
 							<div className="fp-markdown-zoom" ref={markdownRef}>
-								{/* 传入当前预览文件路径，供 Markdown 相对链接与相对图片解析 */}
-								<Markdown text={loaded.text} basePath={file.path} />
+								{/* 传入当前预览文件路径，供 Markdown 相对链接与相对图片解析；仅 .md/.markdown 开启受控 rawHtml 与 frontmatter 遮蔽 */}
+								<Markdown
+									text={isMarkdownFile(file.name) ? maskMarkdownFrontmatter(loaded.text) : loaded.text}
+									basePath={file.path}
+									rawHtml={isMarkdownFile(file.name)}
+								/>
 							</div>
 						</div>
 					</div>
