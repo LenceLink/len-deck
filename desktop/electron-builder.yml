@@ -15,6 +15,8 @@ files:
   - plugins/catalog.json
   - docs/architecture-plugins.md
   - package.json
+  - LICENSE
+  - NOTICE
   # 桌面主进程 requires 它（内部用 debug/ms），不进打包名单就会在安装版里 MODULE_NOT_FOUND
   - node_modules/electron-chrome-extensions/**
   - node_modules/debug/**

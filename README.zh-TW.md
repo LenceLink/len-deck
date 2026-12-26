@@ -225,4 +225,6 @@ npm start
 
 ## 授權條款
 
+本專案基於 [xing-shuyin/pi-web-ui](https://github.com/xing-shuyin/pi-web-ui)（MIT 授權）修改而來，上游版權與授權詳情見 [NOTICE](./NOTICE)。
+
 本專案採用 [GNU AGPL v3.0 License](LICENSE)。

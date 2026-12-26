@@ -121,4 +121,6 @@ npm run dev
 
 感谢上游 [pi](https://github.com/badlogic/pi-mono) 及其贡献者提供编码智能体基础。
 
+本项目基于 [xing-shuyin/pi-web-ui](https://github.com/xing-shuyin/pi-web-ui)（MIT 许可证）修改而来，上游版权与许可证详情见 [NOTICE](./NOTICE)。
+
 采用 [GNU AGPL v3.0 许可证](./LICENSE)。

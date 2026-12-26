@@ -121,4 +121,6 @@ See the [development guide](./docs/development.md) for checks, builds, and contr
 
 Thanks to [pi](https://github.com/badlogic/pi-mono) and its contributors for the upstream coding-agent foundation.
 
+Based on [xing-shuyin/pi-web-ui](https://github.com/xing-shuyin/pi-web-ui) (MIT); see [NOTICE](./NOTICE) for upstream copyright and license details.
+
 Licensed under [GNU AGPL v3.0](./LICENSE).
