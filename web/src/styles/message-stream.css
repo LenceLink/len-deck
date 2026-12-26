@@ -1508,28 +1508,6 @@ span.msg-editor-hint svg {
 	overflow-x: visible;
 }
 
-/* 悬浮在代码上的工具条：实底圆角方框，代码从底下滚过去也不会把图标糊掉 */
-.codeblock-actions {
-	position: absolute;
-	top: 8px;
-	right: 8px;
-	z-index: 2;
-	display: inline-flex;
-	align-items: center;
-	gap: 2px;
-	padding: 2px;
-	background: var(--bg-elev2);
-	border: 1px solid var(--border);
-	border-radius: 9px;
-	box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
-	opacity: 0;
-	transition: opacity 0.15s ease;
-}
-.codeblock:hover .codeblock-actions,
-.codeblock-actions:focus-within {
-	opacity: 1;
-}
-
 .mermaid-block {
 	position: relative;
 	margin: 10px 0;

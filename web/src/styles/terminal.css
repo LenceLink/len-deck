@@ -67,8 +67,10 @@
 		margin-bottom: 2px;
 	}
 
-	.term-tab:hover {
-		background: var(--hover-bg);
+	@media (hover: hover) and (pointer: fine) {
+		.term-tab:hover {
+			background: var(--hover-bg);
+		}
 	}
 
 	.term-tab.active {
@@ -91,8 +93,10 @@
 		padding: 2px 2px;
 	}
 
-	.term-tab-main:hover {
-		color: var(--text);
+	@media (hover: hover) and (pointer: fine) {
+		.term-tab-main:hover {
+			color: var(--text);
+		}
 	}
 
 	.term-tab.active .term-tab-main {
@@ -145,19 +149,33 @@
 		transition: opacity 0.1s;
 	}
 
-	.term-tab:hover .term-tab-close,
 	.term-tab.active .term-tab-close {
 		opacity: 1;
 	}
 
-	.term-tab-close:hover {
-		color: var(--red);
-		background: var(--red-soft);
+	@media (hover: hover) and (pointer: fine) {
+		.term-tab:hover .term-tab-close {
+			opacity: 1;
+		}
 	}
 
-	.term-tab-rename:hover {
-		color: var(--amber);
-		background: color-mix(in srgb, var(--amber) 12%, transparent);
+	@media (hover: none), (pointer: coarse) {
+		.term-tab-close,
+		.term-drawer .td-tabs .term-tab-close {
+			opacity: 1;
+		}
+	}
+
+	@media (hover: hover) and (pointer: fine) {
+		.term-tab-close:hover {
+			color: var(--red);
+			background: var(--red-soft);
+		}
+
+		.term-tab-rename:hover {
+			color: var(--amber);
+			background: color-mix(in srgb, var(--amber) 12%, transparent);
+		}
 	}
 
 	.term-tab-rename-input {
@@ -194,9 +212,11 @@
 		font-weight: 600;
 	}
 
-	.term-folder-header:hover {
-		background: var(--hover-bg);
-		color: var(--text);
+	@media (hover: hover) and (pointer: fine) {
+		.term-folder-header:hover {
+			background: var(--hover-bg);
+			color: var(--text);
+		}
 	}
 
 	.term-folder-caret {
@@ -234,13 +254,20 @@
 		opacity: 0.7;
 	}
 
-	.codeblock-actions .copy-btn:hover,
 	.codeblock-actions .copy-btn:focus-visible,
-	.codeblock-actions .term-run-btn:hover,
 	.codeblock-actions .term-run-btn:focus-visible {
 		opacity: 1;
 		color: var(--text);
 		background: var(--hover-bg);
+	}
+
+	@media (hover: hover) and (pointer: fine) {
+		.codeblock-actions .copy-btn:hover,
+		.codeblock-actions .term-run-btn:hover {
+			opacity: 1;
+			color: var(--text);
+			background: var(--hover-bg);
+		}
 	}
 
 	.copy-btn,
@@ -270,18 +297,27 @@
 			color 0.15s ease;
 	}
 
-	.codeblock:hover .copy-btn,
-	.codeblock:hover .term-run-btn {
-		opacity: 0.55;
+	@media (hover: hover) and (pointer: fine) {
+		.codeblock:hover .copy-btn,
+		.codeblock:hover .term-run-btn {
+			opacity: 0.55;
+		}
 	}
 
-	.copy-btn:hover,
 	.copy-btn:focus-visible,
-	.term-run-btn:hover,
 	.term-run-btn:focus-visible {
 		opacity: 1;
 		color: var(--text);
 		background: transparent;
+	}
+
+	@media (hover: hover) and (pointer: fine) {
+		.copy-btn:hover,
+		.term-run-btn:hover {
+			opacity: 1;
+			color: var(--text);
+			background: transparent;
+		}
 	}
 }
 
@@ -291,84 +327,82 @@
  * 代价是视口里 scrollable 元素没盖到的那几像素漏成纯黑，看上去就是终端底下一条黑条。
  * 这里用更高权重（三连类）压掉它，不需要叹号 important。 */
 .term-xterm .xterm .xterm-viewport,
-.tui-overlay-xterm .xterm .xterm-viewport {
+.tui-overlay-xterm .xterm .xterm-viewport,
+.term-main .xterm .xterm-viewport {
 	background-color: var(--term-bg, #0b0d12);
 }
 
-/* 移动端终端快捷按键栏 */
-.term-mobile-keys {
-	display: none;
-	flex: none;
-	align-items: center;
-	gap: 6px;
-	padding: 4px 6px;
-	margin-top: 0;
-	border-top: 1px solid var(--border-soft);
-	overflow-x: auto;
-	overflow-y: hidden;
-	-webkit-overflow-scrolling: touch;
-	scrollbar-width: none;
-}
-
-.term-mobile-keys::-webkit-scrollbar {
-	display: none;
-}
-
-.term-key-btn {
-	flex: none;
-	height: 32px;
-	min-width: 38px;
-	padding: 0 10px;
-	border: 1px solid var(--border);
-	border-radius: 7px;
-	background: var(--bg-elev2);
-	color: var(--text);
-	font-family: var(--mono);
-	font-size: calc(12px * var(--ui-font-scale, 1));
-	font-weight: 500;
-	cursor: pointer;
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-	user-select: none;
-	-webkit-user-select: none;
-	touch-action: manipulation;
-}
-
-.term-key-btn:active,
-.term-key-btn.is-active {
-	background: var(--accent-soft);
-	border-color: var(--accent);
-	color: var(--accent);
-	font-weight: 600;
-}
-
-@media (pointer: coarse), (max-width: 768px) {
+@layer base {
+	/* 移动端终端快捷按键栏 */
 	.term-mobile-keys {
-		display: flex;
+		display: none;
+		flex: none;
+		align-items: center;
+		gap: 6px;
+		padding: 4px 6px;
+		margin-top: 0;
+		border-top: 1px solid var(--border-soft);
+		overflow-x: auto;
+		overflow-y: hidden;
+		-webkit-overflow-scrolling: touch;
+		scrollbar-width: none;
 	}
-}
 
-.term-xterm .xterm .xterm-viewport,
-.term-main .xterm .xterm-viewport {
-	background-color: var(--term-bg) !important;
-}
+	.term-mobile-keys::-webkit-scrollbar {
+		display: none;
+	}
 
-.codeblock-actions .copy-btn,
-.codeblock-actions .term-run-btn {
-	width: 24px;
-	height: 24px;
-}
+	.term-key-btn {
+		flex: none;
+		height: 32px;
+		min-width: 38px;
+		padding: 0 10px;
+		border: 1px solid var(--border);
+		border-radius: 7px;
+		background: var(--bg-elev2);
+		color: var(--text);
+		font-family: var(--mono);
+		font-size: calc(12px * var(--ui-font-scale, 1));
+		font-weight: 500;
+		cursor: pointer;
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		user-select: none;
+		-webkit-user-select: none;
+		touch-action: manipulation;
+	}
 
-/* 触屏热区：代码块复制 / 运行按钮至少 32px（选择器权重与上面的 24px 规则对齐，靠后生效） */
-@media (pointer: coarse) {
-	.copy-btn,
-	.term-run-btn,
+	.term-key-btn:active,
+	.term-key-btn.is-active {
+		background: var(--accent-soft);
+		border-color: var(--accent);
+		color: var(--accent);
+		font-weight: 600;
+	}
+
+	@media (pointer: coarse), (max-width: 768px) {
+		.term-mobile-keys {
+			display: flex;
+		}
+	}
+
 	.codeblock-actions .copy-btn,
 	.codeblock-actions .term-run-btn {
-		width: 32px;
-		height: 32px;
-		min-width: 32px;
-		min-height: 32px;
+		width: 24px;
+		height: 24px;
+	}
+
+	/* 触屏热区：代码块复制 / 运行按钮至少 32px（选择器权重与上面的 24px 规则对齐，靠后生效） */
+	@media (pointer: coarse) {
+		.copy-btn,
+		.term-run-btn,
+		.codeblock-actions .copy-btn,
+		.codeblock-actions .term-run-btn {
+			width: 32px;
+			height: 32px;
+			min-width: 32px;
+			min-height: 32px;
+		}
 	}
 }

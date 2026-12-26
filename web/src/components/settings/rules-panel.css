@@ -228,7 +228,7 @@
 	.rules-editor {
 		width: 100%;
 		max-width: 720px;
-		max-height: 86vh;
+		max-height: min(86dvh, calc(var(--vv-height, 100dvh) - 16px));
 		display: flex;
 		flex-direction: column;
 		overflow: hidden;

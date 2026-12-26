@@ -69,7 +69,7 @@
 }
 
 .ctx-menu.is-multi-col {
-	min-width: 360px;
+	min-width: min(360px, calc(100vw - 24px));
 	max-width: min(560px, calc(100vw - 24px));
 	columns: 2;
 	column-gap: 8px;

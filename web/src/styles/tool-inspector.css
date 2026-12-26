@@ -258,9 +258,11 @@
 		user-select: none;
 	}
 
-	.tool-inspector-hero-copy-btn:hover {
-		background: var(--hover-bg);
-		border-color: color-mix(in srgb, var(--text) 30%, transparent);
+	@media (hover: hover) and (pointer: fine) {
+		.tool-inspector-hero-copy-btn:hover {
+			background: var(--hover-bg);
+			border-color: color-mix(in srgb, var(--text) 30%, transparent);
+		}
 	}
 
 	.tool-inspector-hero-bash .tool-inspector-hero-icon {
@@ -295,9 +297,11 @@
 		transition: all 0.15s ease;
 	}
 
-	.tool-inspector-chip:hover {
-		background: var(--hover-bg);
-		border-color: color-mix(in srgb, var(--text) 25%, transparent);
+	@media (hover: hover) and (pointer: fine) {
+		.tool-inspector-chip:hover {
+			background: var(--hover-bg);
+			border-color: color-mix(in srgb, var(--text) 25%, transparent);
+		}
 	}
 
 	.tool-inspector-chip-icon {
@@ -321,11 +325,13 @@
 		text-shadow: 0 1px 1px rgba(0, 0, 0, 0.8);
 	}
 
-	.tool-inspector-btn:hover,
-	.pi-we-inspector-btn:hover {
-		background: var(--hover-bg);
-		border-color: color-mix(in srgb, var(--text) 30%, transparent);
-		color: var(--text);
+	@media (hover: hover) and (pointer: fine) {
+		.tool-inspector-btn:hover,
+		.pi-we-inspector-btn:hover {
+			background: var(--hover-bg);
+			border-color: color-mix(in srgb, var(--text) 30%, transparent);
+			color: var(--text);
+		}
 	}
 
 	.tool-inspector-close,
@@ -399,9 +405,11 @@
 		transition: all 0.15s ease;
 	}
 
-	.tool-inspector-btn-sm:hover {
-		background: var(--hover-bg);
-		border-color: color-mix(in srgb, var(--text) 30%, transparent);
+	@media (hover: hover) and (pointer: fine) {
+		.tool-inspector-btn-sm:hover {
+			background: var(--hover-bg);
+			border-color: color-mix(in srgb, var(--text) 30%, transparent);
+		}
 	}
 
 	.tool-inspector-thinking-container {
@@ -452,9 +460,11 @@
 		transition: background 0.15s ease;
 	}
 
-	.tool-inspector-details-toggle:hover {
-		background: var(--hover-bg);
-		color: var(--text);
+	@media (hover: hover) and (pointer: fine) {
+		.tool-inspector-details-toggle:hover {
+			background: var(--hover-bg);
+			color: var(--text);
+		}
 	}
 
 	.tool-inspector-details-count {
@@ -609,9 +619,11 @@
 		transition: all 0.15s ease;
 	}
 
-	.pi-we-ins-btn-sm:hover {
-		background: var(--hover-bg);
-		border-color: color-mix(in srgb, var(--text) 30%, transparent);
+	@media (hover: hover) and (pointer: fine) {
+		.pi-we-ins-btn-sm:hover {
+			background: var(--hover-bg);
+			border-color: color-mix(in srgb, var(--text) 30%, transparent);
+		}
 	}
 
 	.pi-we-ins-preview-media {
@@ -729,9 +741,11 @@
 		border-radius: 4px;
 	}
 
-	.universal-path-dropdown-toggle:hover {
-		color: var(--text);
-		background: var(--hover-bg);
+	@media (hover: hover) and (pointer: fine) {
+		.universal-path-dropdown-toggle:hover {
+			color: var(--text);
+			background: var(--hover-bg);
+		}
 	}
 
 	.universal-path-browse-btn {
@@ -751,9 +765,11 @@
 		transition: all 0.15s ease;
 	}
 
-	.universal-path-browse-btn:hover {
-		background: var(--hover-bg);
-		border-color: var(--accent);
+	@media (hover: hover) and (pointer: fine) {
+		.universal-path-browse-btn:hover {
+			background: var(--hover-bg);
+			border-color: var(--accent);
+		}
 	}
 
 	.universal-path-menu {
@@ -802,8 +818,10 @@
 		transition: background 0.15s ease;
 	}
 
-	.universal-path-menu-item:hover {
-		background: color-mix(in srgb, var(--accent) 12%, transparent);
+	@media (hover: hover) and (pointer: fine) {
+		.universal-path-menu-item:hover {
+			background: color-mix(in srgb, var(--accent) 12%, transparent);
+		}
 	}
 
 	.universal-path-menu-item .path-label {

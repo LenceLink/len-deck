@@ -274,9 +274,11 @@
 	position: relative;
 	z-index: 13;
 }
-.dialog-dismiss:hover {
-	color: var(--text);
-	background: var(--hover-bg);
+@media (hover: hover) and (pointer: fine) {
+	.dialog-dismiss:hover {
+		color: var(--text);
+		background: var(--hover-bg);
+	}
 }
 
 .dialog-head-actions {
@@ -305,9 +307,11 @@
 	align-items: center;
 	justify-content: center;
 }
-.dialog-toggle-collapse:hover {
-	color: var(--text);
-	background: var(--hover-bg);
+@media (hover: hover) and (pointer: fine) {
+	.dialog-toggle-collapse:hover {
+		color: var(--text);
+		background: var(--hover-bg);
+	}
 }
 
 .question-collapsed-preview {
@@ -368,18 +372,28 @@
 .dialog-option.opt-affirmative {
 	border-color: color-mix(in srgb, var(--green, #10b981) 40%, var(--border));
 }
-.dialog-option.opt-affirmative.sel,
-.dialog-option.opt-affirmative:hover {
+.dialog-option.opt-affirmative.sel {
 	border-color: var(--green, #10b981);
 	background: color-mix(in srgb, var(--green, #10b981) 12%, transparent);
+}
+@media (hover: hover) and (pointer: fine) {
+	.dialog-option.opt-affirmative:hover {
+		border-color: var(--green, #10b981);
+		background: color-mix(in srgb, var(--green, #10b981) 12%, transparent);
+	}
 }
 .dialog-option.opt-negative {
 	border-color: color-mix(in srgb, var(--red, #ef4444) 40%, var(--border));
 }
-.dialog-option.opt-negative.sel,
-.dialog-option.opt-negative:hover {
+.dialog-option.opt-negative.sel {
 	border-color: var(--red, #ef4444);
 	background: color-mix(in srgb, var(--red, #ef4444) 12%, transparent);
+}
+@media (hover: hover) and (pointer: fine) {
+	.dialog-option.opt-negative:hover {
+		border-color: var(--red, #ef4444);
+		background: color-mix(in srgb, var(--red, #ef4444) 12%, transparent);
+	}
 }
 
 .dialog-reject-box {
@@ -401,9 +415,11 @@
 	align-self: flex-start;
 	border-radius: 4px;
 }
-.dialog-reject-toggle:hover {
-	color: var(--text);
-	background: var(--hover-bg);
+@media (hover: hover) and (pointer: fine) {
+	.dialog-reject-toggle:hover {
+		color: var(--text);
+		background: var(--hover-bg);
+	}
 }
 .dialog-reject-input-row {
 	display: flex;
@@ -480,10 +496,12 @@
 	gap: 4px;
 	transition: all 0.12s;
 }
-.cmd-btn-text:hover {
-	color: var(--text);
-	border-color: var(--border);
-	background: var(--hover-bg);
+@media (hover: hover) and (pointer: fine) {
+	.cmd-btn-text:hover {
+		color: var(--text);
+		border-color: var(--border);
+		background: var(--hover-bg);
+	}
 }
 .dialog-cmd-code {
 	font-family: var(--mono);
@@ -514,8 +532,10 @@
 	display: flex;
 	padding: 1px 10px;
 }
-.dialog-cmd-line:hover {
-	background: var(--hover-bg);
+@media (hover: hover) and (pointer: fine) {
+	.dialog-cmd-line:hover {
+		background: var(--hover-bg);
+	}
 }
 .cmd-line-num {
 	flex-shrink: 0;
@@ -565,10 +585,15 @@
 		border-color 0.12s,
 		background 0.12s;
 }
-.dialog-option:hover,
 .dialog-option.sel {
 	border-color: var(--accent);
 	background: var(--accent-soft);
+}
+@media (hover: hover) and (pointer: fine) {
+	.dialog-option:hover {
+		border-color: var(--accent);
+		background: var(--accent-soft);
+	}
 }
 
 .dialog-hint {
@@ -652,9 +677,11 @@
 	cursor: pointer;
 	font-size: calc(13px * var(--ui-font-scale, 1));
 }
-.dialog-dismiss-inline:hover {
-	color: var(--text);
-	background: var(--hover-bg);
+@media (hover: hover) and (pointer: fine) {
+	.dialog-dismiss-inline:hover {
+		color: var(--text);
+		background: var(--hover-bg);
+	}
 }
 .question-auto-submit {
 	display: flex;
@@ -695,15 +722,19 @@
 	cursor: pointer;
 	font-size: calc(13px * var(--ui-font-scale, 1));
 }
-.dialog-prev:hover:not(:disabled) {
-	background: var(--hover-bg);
+@media (hover: hover) and (pointer: fine) {
+	.dialog-prev:hover:not(:disabled) {
+		background: var(--hover-bg);
+	}
 }
 .dialog-prev:disabled {
 	opacity: 0.45;
 	cursor: default;
 }
-.question-option:hover {
-	background: color-mix(in srgb, var(--accent) 7%, var(--bg-elev2));
+@media (hover: hover) and (pointer: fine) {
+	.question-option:hover {
+		background: color-mix(in srgb, var(--accent) 7%, var(--bg-elev2));
+	}
 }
 .question-option.active {
 	border-color: var(--accent);
@@ -842,9 +873,11 @@
 	transition: all 0.15s ease;
 	flex: none;
 }
-.question-step-pill:hover {
-	background: color-mix(in srgb, var(--accent) 10%, var(--bg));
-	color: var(--text);
+@media (hover: hover) and (pointer: fine) {
+	.question-step-pill:hover {
+		background: color-mix(in srgb, var(--accent) 10%, var(--bg));
+		color: var(--text);
+	}
 }
 .question-step-pill.active {
 	border-color: var(--accent);

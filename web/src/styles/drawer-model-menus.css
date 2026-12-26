@@ -20,9 +20,11 @@
 		border-color 0.15s,
 		background 0.15s;
 }
-.panel-toggle.has-label:hover {
-	border-color: var(--accent);
-	background: var(--accent-soft);
+@media (hover: hover) and (pointer: fine) {
+	.panel-toggle.has-label:hover {
+		border-color: var(--accent);
+		background: var(--accent-soft);
+	}
 }
 .drawer-backdrop {
 	position: fixed;
@@ -70,8 +72,10 @@
 	border-radius: 8px;
 	margin-bottom: 2px;
 }
-.cmd-item:hover {
-	background: var(--hover-bg);
+@media (hover: hover) and (pointer: fine) {
+	.cmd-item:hover {
+		background: var(--hover-bg);
+	}
 }
 
 .cmd-run {
@@ -87,9 +91,11 @@
 	color: var(--accent);
 	cursor: pointer;
 }
-.cmd-run:hover {
-	background: var(--accent);
-	color: var(--accent-contrast, #fff);
+@media (hover: hover) and (pointer: fine) {
+	.cmd-run:hover {
+		background: var(--accent);
+		color: var(--accent-contrast, #fff);
+	}
 }
 
 .cmd-main {
@@ -145,15 +151,17 @@
 	transition: opacity 0.1s;
 	font-size: calc(11px * var(--ui-font-scale, 1));
 }
-.cmd-item:hover .cmd-act {
-	opacity: 1;
-}
-.cmd-act:hover {
-	color: var(--text);
-	background: var(--hover-bg);
-}
-.cmd-act.del:hover {
-	color: var(--red);
+@media (hover: hover) and (pointer: fine) {
+	.cmd-item:hover .cmd-act {
+		opacity: 1;
+	}
+	.cmd-act:hover {
+		color: var(--text);
+		background: var(--hover-bg);
+	}
+	.cmd-act.del:hover {
+		color: var(--red);
+	}
 }
 .cmd-act.del.confirm {
 	opacity: 1;
@@ -235,17 +243,19 @@
 	user-select: none;
 	-webkit-touch-callout: none;
 }
-.ctx-item:hover {
-	background: var(--hover-bg);
-	color: var(--text);
-}
 .ctx-item:disabled {
 	opacity: 0.55;
 	cursor: default;
 }
-.ctx-item:disabled:hover {
-	background: transparent;
-	color: var(--text-dim);
+@media (hover: hover) and (pointer: fine) {
+	.ctx-item:hover {
+		background: var(--hover-bg);
+		color: var(--text);
+	}
+	.ctx-item:disabled:hover {
+		background: transparent;
+		color: var(--text-dim);
+	}
 }
 .ctx-item svg {
 	flex: none;
@@ -258,17 +268,24 @@
 .ctx-item.danger svg {
 	color: var(--red);
 }
-.ctx-item.danger:hover {
-	background: color-mix(in srgb, var(--red) 14%, transparent);
-	color: var(--red);
+@media (hover: hover) and (pointer: fine) {
+	.ctx-item.danger:hover {
+		background: color-mix(in srgb, var(--red) 14%, transparent);
+		color: var(--red);
+	}
 }
-.ctx-item.danger.armed,
-.ctx-item.danger.armed:hover {
+.ctx-item.danger.armed {
 	background: var(--red);
 	color: var(--on-red);
 }
+@media (hover: hover) and (pointer: fine) {
+	.ctx-item.danger.armed:hover {
+		background: var(--red);
+		color: var(--on-red);
+	}
+}
 .ctx-item.danger.armed svg {
-	color: #fff;
+	color: var(--on-red);
 }
 .dd-item.active {
 	background: var(--accent-soft);
@@ -368,8 +385,10 @@
 	font-size: calc(12px * var(--ui-font-scale, 1));
 	cursor: pointer;
 }
-.dd-refresh:hover {
-	color: var(--accent);
+@media (hover: hover) and (pointer: fine) {
+	.dd-refresh:hover {
+		color: var(--accent);
+	}
 }
 
 .dd-refresh.dd-more-link {
@@ -447,8 +466,10 @@
 	white-space: nowrap;
 }
 /* 覆盖基类 :hover（同特异性时后者胜出，所以显式重写）；禁用态不高亮 */
-.dd-actions .dd-refresh:hover:not(:disabled) {
-	color: var(--accent);
+@media (hover: hover) and (pointer: fine) {
+	.dd-actions .dd-refresh:hover:not(:disabled) {
+		color: var(--accent);
+	}
 }
 .dd-actions .dd-refresh:disabled {
 	opacity: 0.6;
@@ -497,8 +518,10 @@
 	font-size: calc(12px * var(--ui-font-scale, 1));
 	color: var(--text-dim);
 }
-.ddu-notes > summary:hover {
-	color: var(--accent);
+@media (hover: hover) and (pointer: fine) {
+	.ddu-notes > summary:hover {
+		color: var(--accent);
+	}
 }
 .ddu-notes-body {
 	max-height: 240px;

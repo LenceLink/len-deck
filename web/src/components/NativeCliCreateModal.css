@@ -84,9 +84,11 @@
 		cursor: pointer;
 	}
 
-	.native-cli-create-install:hover:not(:disabled) {
-		border-color: var(--accent);
-		color: var(--accent);
+	@media (hover: hover) and (pointer: fine) {
+		.native-cli-create-install:hover:not(:disabled) {
+			border-color: var(--accent);
+			color: var(--accent);
+		}
 	}
 
 	.native-cli-create-install:disabled {
@@ -126,10 +128,16 @@
 		text-overflow: ellipsis;
 	}
 
-	.native-cli-create-option:hover:not(:disabled),
 	.native-cli-create-option[aria-expanded="true"] {
 		border-color: var(--accent);
 		background: var(--accent-soft);
+	}
+
+	@media (hover: hover) and (pointer: fine) {
+		.native-cli-create-option:hover:not(:disabled) {
+			border-color: var(--accent);
+			background: var(--accent-soft);
+		}
 	}
 
 	.native-cli-create-option:focus-visible,
@@ -286,29 +294,29 @@
 			grid-template-columns: minmax(0, 1fr);
 		}
 	}
-}
 
-/* 把触发按钮压成图标方块、隐藏文字；CLI 只在悬停/聚焦时从左侧滑出。 */
-.native-cli-create-entry > button {
-	box-sizing: border-box;
-	flex-shrink: 0;
-	width: var(--native-cli-action-width);
-	min-width: var(--native-cli-action-width);
-	padding-inline: 0;
-	gap: 0;
-	justify-content: center;
-}
+	/* 把触发按钮压成图标方块、隐藏文字；CLI 只在悬停/聚焦时从左侧滑出。 */
+	.native-cli-create-entry > button {
+		box-sizing: border-box;
+		flex-shrink: 0;
+		width: var(--native-cli-action-width);
+		min-width: var(--native-cli-action-width);
+		padding-inline: 0;
+		gap: 0;
+		justify-content: center;
+	}
 
-.native-cli-create-entry > button > :is(.bar-item-text, span:not([class])) {
-	display: none;
-}
+	.native-cli-create-entry > button > :is(.bar-item-text, span:not([class])) {
+		display: none;
+	}
 
-.native-cli-create-entry[data-cli-expanded] > button {
-	border-color: transparent;
-	border-radius: 0 5px 5px 0;
-	background: transparent;
-	color: inherit;
-	box-shadow: none;
-}
+	.native-cli-create-entry[data-cli-expanded] > button {
+		border-color: transparent;
+		border-radius: 0 5px 5px 0;
+		background: transparent;
+		color: inherit;
+		box-shadow: none;
+	}
 
-/* 顶栏改用独立栏位条目 host:new-cli-chat，这里不再保留 inline 变体样式。 */
+	/* 顶栏改用独立栏位条目 host:new-cli-chat，这里不再保留 inline 变体样式。 */
+}

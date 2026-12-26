@@ -25,7 +25,12 @@
 		color: var(--text);
 		cursor: pointer;
 	}
-	.quote-selection-button:hover,
+	@media (hover: hover) and (pointer: fine) {
+		.quote-selection-button:hover {
+			border-color: var(--accent);
+			color: var(--accent);
+		}
+	}
 	.quote-selection-button:focus-visible {
 		border-color: var(--accent);
 		color: var(--accent);
@@ -51,7 +56,12 @@
 	.quick-ask-launcher.is-dragging {
 		cursor: grabbing;
 	}
-	.quick-ask-launcher:hover,
+	@media (hover: hover) and (pointer: fine) {
+		.quick-ask-launcher:hover {
+			color: var(--accent);
+			border-color: var(--accent);
+		}
+	}
 	.quick-ask-launcher:focus-visible,
 	.quick-ask-launcher.has-answer {
 		color: var(--accent);
@@ -170,7 +180,12 @@
 		color: var(--text-muted);
 		cursor: pointer;
 	}
-	.quick-ask-header .btn-icon:hover,
+	@media (hover: hover) and (pointer: fine) {
+		.quick-ask-header .btn-icon:hover {
+			background: var(--hover-bg);
+			color: var(--text);
+		}
+	}
 	.quick-ask-header .btn-icon:focus-visible {
 		background: var(--hover-bg);
 		color: var(--text);
@@ -309,10 +324,12 @@
 		font-size: calc(11px * var(--ui-font-scale, 1));
 		cursor: pointer;
 	}
-	.quick-ask-chip:hover {
-		border-color: var(--accent);
-		background: var(--hover-bg);
-		color: var(--accent);
+	@media (hover: hover) and (pointer: fine) {
+		.quick-ask-chip:hover {
+			border-color: var(--accent);
+			background: var(--hover-bg);
+			color: var(--accent);
+		}
 	}
 	.quick-ask-actions {
 		display: flex;
@@ -338,8 +355,10 @@
 		word-break: break-word;
 		cursor: pointer;
 	}
-	.quick-ask-actions > button:hover {
-		color: var(--text);
+	@media (hover: hover) and (pointer: fine) {
+		.quick-ask-actions > button:hover {
+			color: var(--text);
+		}
 	}
 	.quick-ask-actions > button > svg {
 		flex-shrink: 0;
@@ -562,8 +581,10 @@
 		color: var(--text-muted);
 		cursor: pointer;
 	}
-	.quick-ask-reference-tag > button:hover {
-		color: var(--text);
+	@media (hover: hover) and (pointer: fine) {
+		.quick-ask-reference-tag > button:hover {
+			color: var(--text);
+		}
 	}
 	.quick-ask-reference-count {
 		flex-shrink: 0;
@@ -644,8 +665,10 @@
 	.quick-ask-attachment-menu > button > svg {
 		flex-shrink: 0;
 	}
-	.quick-ask-attachment-menu > button:hover {
-		background: var(--hover-bg);
+	@media (hover: hover) and (pointer: fine) {
+		.quick-ask-attachment-menu > button:hover {
+			background: var(--hover-bg);
+		}
 	}
 	.quick-ask-attachment-menu > button:disabled {
 		opacity: 0.4;
@@ -703,7 +726,12 @@
 		cursor: pointer;
 		font-size: calc(18px * var(--ui-font-scale, 1));
 	}
-	.quote-remove:hover,
+	@media (hover: hover) and (pointer: fine) {
+		.quote-remove:hover {
+			color: var(--red);
+			background: var(--red-soft);
+		}
+	}
 	.quote-remove:focus-visible {
 		color: var(--red);
 		background: var(--red-soft);

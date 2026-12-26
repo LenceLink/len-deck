@@ -87,10 +87,16 @@
 			width 0.13s ease;
 	}
 
-	.term-drawer .td-grip:hover::after,
 	body.td-resizing .term-drawer .td-grip::after {
 		background: var(--accent);
 		width: 52px;
+	}
+
+	@media (hover: hover) and (pointer: fine) {
+		.term-drawer .td-grip:hover::after {
+			background: var(--accent);
+			width: 52px;
+		}
 	}
 
 	body.td-resizing {
@@ -137,12 +143,14 @@
 		padding: 0;
 	}
 
-	.term-drawer .td-head .panel-new:hover,
-	.term-drawer .td-head .panel-refresh:hover,
-	.term-drawer .td-head .slot-btn:hover {
-		background: var(--hover-bg);
-		border-color: transparent;
-		color: var(--text);
+	@media (hover: hover) and (pointer: fine) {
+		.term-drawer .td-head .panel-new:hover,
+		.term-drawer .td-head .panel-refresh:hover,
+		.term-drawer .td-head .slot-btn:hover {
+			background: var(--hover-bg);
+			border-color: transparent;
+			color: var(--text);
+		}
 	}
 
 	.term-drawer .td-head .panel-new svg,
@@ -186,9 +194,11 @@
 			color 0.12s ease;
 	}
 
-	.td-tab:hover {
-		background: var(--hover-bg);
-		color: var(--text-dim);
+	@media (hover: hover) and (pointer: fine) {
+		.td-tab:hover {
+			background: var(--hover-bg);
+			color: var(--text-dim);
+		}
 	}
 
 	.td-tab.on {
@@ -257,14 +267,19 @@
 		flex: none;
 	}
 
-	.td-tab:hover .td-tab-act,
 	.td-tab.on .td-tab-act {
 		opacity: 1;
 	}
 
-	.td-tab .td-tab-act:hover {
-		background: var(--hover-bg);
-		color: var(--text);
+	@media (hover: hover) and (pointer: fine) {
+		.td-tab:hover .td-tab-act {
+			opacity: 1;
+		}
+
+		.td-tab .td-tab-act:hover {
+			background: var(--hover-bg);
+			color: var(--text);
+		}
 	}
 
 	.td-tab .td-tab-act svg {
@@ -305,9 +320,11 @@
 		cursor: pointer;
 	}
 
-	.td-group:hover {
-		background: var(--hover-bg);
-		color: var(--text-dim);
+	@media (hover: hover) and (pointer: fine) {
+		.td-group:hover {
+			background: var(--hover-bg);
+			color: var(--text-dim);
+		}
 	}
 
 	.td-group .td-caret {
@@ -365,14 +382,16 @@
 		cursor: pointer;
 	}
 
-	.td-actions .icon-btn:hover {
-		background: var(--hover-bg);
-		color: var(--text);
-	}
+	@media (hover: hover) and (pointer: fine) {
+		.td-actions .icon-btn:hover {
+			background: var(--hover-bg);
+			color: var(--text);
+		}
 
-	.td-actions .icon-btn.danger:hover {
-		background: var(--red-soft);
-		color: var(--red);
+		.td-actions .icon-btn.danger:hover {
+			background: var(--red-soft);
+			color: var(--red);
+		}
 	}
 
 	.td-actions .icon-btn svg {
@@ -430,9 +449,11 @@
 			color 0.12s ease;
 	}
 
-	.term-drawer .td-tabs .term-tab:hover {
-		background: var(--hover-bg);
-		color: var(--text-dim);
+	@media (hover: hover) and (pointer: fine) {
+		.term-drawer .td-tabs .term-tab:hover {
+			background: var(--hover-bg);
+			color: var(--text-dim);
+		}
 	}
 
 	.term-drawer .td-tabs .term-tab.active {
@@ -514,14 +535,28 @@
 		flex: none;
 	}
 
-	.term-drawer .td-tabs .term-tab:hover .term-tab-close,
 	.term-drawer .td-tabs .term-tab.active .term-tab-close {
 		opacity: 1;
 	}
 
-	.term-drawer .td-tabs .term-tab-close:hover {
-		background: var(--hover-bg);
-		color: var(--text);
+	@media (hover: hover) and (pointer: fine) {
+		.term-drawer .td-tabs .term-tab:hover .term-tab-close {
+			opacity: 1;
+		}
+	}
+
+	@media (hover: none), (pointer: coarse) {
+		.term-tab-close,
+		.term-drawer .td-tabs .term-tab-close {
+			opacity: 1;
+		}
+	}
+
+	@media (hover: hover) and (pointer: fine) {
+		.term-drawer .td-tabs .term-tab-close:hover {
+			background: var(--hover-bg);
+			color: var(--text);
+		}
 	}
 
 	.term-drawer .td-tabs .term-tab-close svg {
@@ -657,9 +692,11 @@
 		cursor: pointer;
 	}
 
-	.bottom-dock .bd-tab:hover {
-		background: var(--hover-bg);
-		color: var(--text-dim);
+	@media (hover: hover) and (pointer: fine) {
+		.bottom-dock .bd-tab:hover {
+			background: var(--hover-bg);
+			color: var(--text-dim);
+		}
 	}
 
 	.bottom-dock .bd-tab.on {
@@ -688,14 +725,16 @@
 		cursor: pointer;
 	}
 
-	.bottom-dock .bd-acts .icon-btn:hover {
-		background: var(--hover-bg);
-		color: var(--text);
-	}
+	@media (hover: hover) and (pointer: fine) {
+		.bottom-dock .bd-acts .icon-btn:hover {
+			background: var(--hover-bg);
+			color: var(--text);
+		}
 
-	.bottom-dock .bd-acts .icon-btn.danger:hover {
-		background: var(--red-soft);
-		color: var(--red);
+		.bottom-dock .bd-acts .icon-btn.danger:hover {
+			background: var(--red-soft);
+			color: var(--red);
+		}
 	}
 
 	.bottom-dock .bd-acts .icon-btn svg {
@@ -797,9 +836,11 @@
 		cursor: pointer;
 	}
 
-	.gd-branch:hover {
-		color: var(--text);
-		border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+	@media (hover: hover) and (pointer: fine) {
+		.gd-branch:hover {
+			color: var(--text);
+			border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+		}
 	}
 
 	.gd-branch-glyph {
@@ -848,8 +889,10 @@
 		border-radius: 6px;
 	}
 
-	.gd-branch-row:hover {
-		background: var(--hover-bg);
+	@media (hover: hover) and (pointer: fine) {
+		.gd-branch-row:hover {
+			background: var(--hover-bg);
+		}
 	}
 
 	.gd-branch-pick {
@@ -921,17 +964,19 @@
 		height: 11px;
 	}
 
-	.gd-branch-row:hover .gd-branch-del {
-		opacity: 1;
-	}
+	@media (hover: hover) and (pointer: fine) {
+		.gd-branch-row:hover .gd-branch-del {
+			opacity: 1;
+		}
 
-	.gd-branch-del:hover {
-		background: var(--hover-bg);
-		color: var(--text);
-	}
+		.gd-branch-del:hover {
+			background: var(--hover-bg);
+			color: var(--text);
+		}
 
-	.gd-branch-del.force:hover {
-		color: var(--amber);
+		.gd-branch-del.force:hover {
+			color: var(--amber);
+		}
 	}
 
 	.gd-branch-del:disabled {
@@ -964,9 +1009,11 @@
 		cursor: pointer;
 	}
 
-	.gd-titlebar .gd-actions .icon-btn:hover {
-		background: var(--hover-bg);
-		color: var(--text);
+	@media (hover: hover) and (pointer: fine) {
+		.gd-titlebar .gd-actions .icon-btn:hover {
+			background: var(--hover-bg);
+			color: var(--text);
+		}
 	}
 
 	.gd-titlebar .gd-actions .icon-btn svg {
@@ -1008,8 +1055,10 @@
 			color 0.14s ease;
 	}
 
-	.gd-seg button:hover {
-		color: var(--text-dim);
+	@media (hover: hover) and (pointer: fine) {
+		.gd-seg button:hover {
+			color: var(--text-dim);
+		}
 	}
 
 	.gd-seg button.on {
@@ -1111,9 +1160,11 @@
 		cursor: pointer;
 	}
 
-	.scm-view .scm-back:hover {
-		background: var(--hover-bg);
-		color: var(--text);
+	@media (hover: hover) and (pointer: fine) {
+		.scm-view .scm-back:hover {
+			background: var(--hover-bg);
+			color: var(--text);
+		}
 	}
 
 	.scm-view .scm-back svg {
@@ -1177,8 +1228,10 @@
 		min-width: 0;
 	}
 
-	.gd-commit-bar .gd-foot .link:hover {
-		color: var(--accent);
+	@media (hover: hover) and (pointer: fine) {
+		.gd-commit-bar .gd-foot .link:hover {
+			color: var(--accent);
+		}
 	}
 
 	.gd-commit-bar .gd-foot .link svg {

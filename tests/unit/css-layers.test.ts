@@ -23,6 +23,13 @@ const COMPONENT_CSS_FILES = [
 	join(STYLES_DIR, "drawer.css"),
 ];
 
+const COMPONENT_DIRECT_CSS_FILES = [
+	join(STYLES_DIR, "terminal.css"),
+	join(STYLES_DIR, "scm.css"),
+	join(STYLES_DIR, "canvas.css"),
+	join(WEB_SRC, "components", "NativeCliCreateModal.css"),
+];
+
 const MAX_BASE_IMPORTANT = 1;
 
 /** web/src/styles/*.css 的 !important 存量白名单（只降不升；新增样式禁止再写） */
@@ -30,7 +37,6 @@ const ALLOWED_STYLES_DIR_IMPORTANT: Record<string, number> = {
 	"file-preview-panel.css": 1, // .fp-code-text.hljs 压过 highlight.js / 主题 .hljs 实心背景（历史遗留）
 	"file-preview.css": 2, // 高亮层字重/字形锁定，避免与 textarea 折行错位
 	"native-cli.css": 1, // .native-cli-main.hidden 隐藏兜底（迁入自 web/src 根目录的存量）
-	"terminal.css": 1, // xterm 视口底色盖 xterm.css 的 #000（第三方样式）
 };
 
 function readText(path: string): string {
@@ -47,7 +53,7 @@ function countImportant(css: string): number {
 }
 
 /** 词法块扫描：返回顶层所有非 `@layer <name> {` 块的描述（含行号） */
-function findUnlayeredTopLevelRules(css: string): string[] {
+function findUnlayeredTopLevelRules(css: string, maxSelectorLength = 80): string[] {
 	const offenders: string[] = [];
 	let i = 0;
 	let depth = 0;
@@ -83,7 +89,7 @@ function findUnlayeredTopLevelRules(css: string): string[] {
 			if (depth === 0) {
 				const head = prelude.trim();
 				if (!/^@layer\s+[a-z-]+$/.test(head)) {
-					offenders.push(`L${preludeLine}: ${head.slice(0, 80) || "(空选择器)"}`);
+					offenders.push(`L${preludeLine}: ${head.slice(0, maxSelectorLength) || "(空选择器)"}`);
 				}
 			}
 			depth++;
@@ -223,10 +229,23 @@ describe("CSS 分层契约（@layer guard, base, theme）", () => {
 			if (!/\blayer\s*\(/.test(m[2] ?? "")) bareImports.push(join(STYLES_DIR, m[1]!));
 		}
 		expect(bareImports.length, "domains.css 应存在裸导入（文件内自带 @layer）的样式").toBeGreaterThan(0);
-		const targets = [...bareImports, ...COMPONENT_CSS_FILES];
+		const terminalCss = join(STYLES_DIR, "terminal.css");
+		const targets = [...bareImports, ...COMPONENT_CSS_FILES, ...COMPONENT_DIRECT_CSS_FILES];
 		const offenders: string[] = [];
 		for (const file of targets) {
-			for (const hit of findUnlayeredTopLevelRules(readText(file))) {
+			const hits = findUnlayeredTopLevelRules(readText(file), file === terminalCss ? Infinity : 80);
+			for (const hit of hits) {
+				if (file === terminalCss) {
+					const head = hit.replace(/^L\d+:\s*/, "");
+					const selectors = head
+						.split(",")
+						.map((selector) => selector.trim())
+						.filter(Boolean);
+					// terminal.css 只允许保留 xterm 视口底色这一个无层覆盖块（压三方未分层 #000）
+					if (selectors.length > 0 && selectors.every((selector) => /\.xterm-viewport$/.test(selector))) {
+						continue;
+					}
+				}
 				offenders.push(`${relative(ROOT, file).split("\\").join("/")} ${hit}`);
 			}
 		}
@@ -234,6 +253,21 @@ describe("CSS 分层契约（@layer guard, base, theme）", () => {
 			offenders,
 			"裸导入/组件直引 CSS 必须整体包进 @layer base { ... }，顶层不得出现无层规则（无层声明会压过所有层与主题）",
 		).toEqual([]);
+	});
+
+	it("terminal.css 仅保留一个无层 xterm-viewport 覆盖块且零 !important", () => {
+		const terminalCss = join(STYLES_DIR, "terminal.css");
+		const css = readText(terminalCss);
+		const hits = findUnlayeredTopLevelRules(css, Infinity);
+		expect(hits, "terminal.css 顶层只应有 xterm 视口底色一个无层覆盖块").toHaveLength(1);
+		const selectors = hits[0]!
+			.replace(/^L\d+:\s*/, "")
+			.split(",")
+			.map((selector) => selector.trim())
+			.filter(Boolean);
+		expect(selectors.length).toBeGreaterThan(0);
+		expect(selectors.every((selector) => /\.xterm-viewport$/.test(selector))).toBe(true);
+		expect(countImportant(css), "terminal.css 不得再用 !important 压 xterm.css").toBe(0);
 	});
 
 	it("所有 @layer <name> { 块只使用层序声明中定义的合法层名，且 drawer 排在 shell 之前", () => {

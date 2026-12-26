@@ -8,10 +8,10 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const CSS = readWebCss().replace(/^\t/gm, "");
 
 function bodyOf(selector: string): string {
-	const re = new RegExp(`(?:^|\\})\\s*${selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*\\{([^}]*)\\}`, "m");
-	const hit = re.exec(CSS)?.[1];
-	expect(hit, `styles.css 里没有规则：${selector}`).toBeDefined();
-	return hit!;
+	const re = new RegExp(`(?:^|\\})\\s*${selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*\\{([^}]*)\\}`, "gm");
+	const hits = [...CSS.matchAll(re)].map((m) => m[1] ?? "");
+	expect(hits.length, `styles.css 里没有规则：${selector}`).toBeGreaterThan(0);
+	return hits.join("\n");
 }
 
 describe("输入框上方的带子里是消息正文", () => {

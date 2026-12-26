@@ -1136,8 +1136,8 @@ body.is-desktop-mac:not(.is-desktop-fullscreen) .topbar {
 	position: absolute;
 	top: calc(100% + 6px);
 	right: 0;
-	min-width: 340px;
-	max-width: 480px;
+	min-width: min(340px, calc(100vw - 16px));
+	max-width: min(480px, calc(100vw - 16px));
 	max-height: 520px;
 	overflow-y: auto;
 
@@ -1457,6 +1457,10 @@ body.is-desktop-mac:not(.is-desktop-fullscreen) .topbar {
 
 /* 390px 窄屏：取消 440px 最小宽度撑破视口，标题可收缩、关闭键留在弹窗内可点 */
 @media (max-width: 768px) {
+	.dd-menu {
+		min-width: 0;
+		max-width: calc(100vw - 16px);
+	}
 	.dd-menu.dd-menu-model,
 	.modal.dd-menu-model {
 		min-width: 0;

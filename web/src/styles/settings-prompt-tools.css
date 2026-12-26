@@ -855,7 +855,7 @@ button.source-default-toggle {
 .skill-inspect-dialog {
 	max-width: 680px;
 	width: 90vw;
-	max-height: 85vh;
+	max-height: min(85dvh, calc(var(--vv-height, 100dvh) - 16px));
 	display: flex;
 	flex-direction: column;
 	background: var(--bg-elev);

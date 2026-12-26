@@ -69,8 +69,10 @@
 		font-size: calc(12px * var(--ui-font-scale, 1));
 		cursor: pointer;
 	}
-	.scheduler-link:hover {
-		text-decoration: underline;
+	@media (hover: hover) and (pointer: fine) {
+		.scheduler-link:hover {
+			text-decoration: underline;
+		}
 	}
 	.scheduler-history {
 		list-style: none;
@@ -194,9 +196,11 @@
 			color 0.15s;
 		padding: 0;
 	}
-	.scheduler-modal-close:hover {
-		background: var(--hover-bg);
-		color: var(--text);
+	@media (hover: hover) and (pointer: fine) {
+		.scheduler-modal-close:hover {
+			background: var(--hover-bg);
+			color: var(--text);
+		}
 	}
 	.scheduler-modal .modal-body {
 		flex: 1 1 auto;
@@ -292,8 +296,10 @@
 		cursor: pointer;
 		transition: all 0.15s ease;
 	}
-	.scheduler-seg-btn:hover {
-		color: var(--text);
+	@media (hover: hover) and (pointer: fine) {
+		.scheduler-seg-btn:hover {
+			color: var(--text);
+		}
 	}
 	.scheduler-seg-btn.active {
 		background: var(--accent);
@@ -318,14 +324,16 @@
 		align-items: center;
 		transition: all 0.15s ease;
 	}
-	.scheduler-pill-btn:hover {
-		color: var(--text);
-		border-color: var(--text-faint);
+	@media (hover: hover) and (pointer: fine) {
+		.scheduler-pill-btn:hover {
+			color: var(--text);
+			border-color: var(--text-faint);
+		}
 	}
 	.scheduler-pill-btn.active {
 		background: var(--accent-soft);
 		border-color: var(--accent);
-		color: #c4b5fd;
+		color: var(--accent);
 		font-weight: 600;
 	}
 	.scheduler-sub-row {
@@ -402,10 +410,12 @@
 		cursor: pointer;
 		transition: all 0.15s ease;
 	}
-	.scheduler-tpl-chip:hover {
-		background: var(--accent-soft);
-		color: #c4b5fd;
-		border-color: var(--accent);
+	@media (hover: hover) and (pointer: fine) {
+		.scheduler-tpl-chip:hover {
+			background: var(--accent-soft);
+			color: var(--accent);
+			border-color: var(--accent);
+		}
 	}
 	.scheduler-prompt-area {
 		font-family: var(--mono);
@@ -501,7 +511,7 @@
 			padding: 8px;
 		}
 		.modal.scheduler-modal {
-			max-height: 94vh;
+			max-height: min(94dvh, calc(var(--vv-height, 100dvh) - 16px));
 			border-radius: 10px;
 		}
 		.scheduler-modal .modal-head,

@@ -218,8 +218,10 @@
 		color: var(--text-faint);
 	}
 
-	.gtd-close-btn:hover {
-		color: var(--text);
+	@media (hover: hover) and (pointer: fine) {
+		.gtd-close-btn:hover {
+			color: var(--text);
+		}
 	}
 
 	.gtd-badge {
@@ -394,8 +396,10 @@
 			border-color 0.15s;
 	}
 
-	.gtd-tab:hover {
-		color: var(--text);
+	@media (hover: hover) and (pointer: fine) {
+		.gtd-tab:hover {
+			color: var(--text);
+		}
 	}
 
 	.gtd-tab.active {
@@ -707,9 +711,11 @@
 		place-items: center;
 	}
 
-	.group-drawer-close-btn:hover {
-		background: var(--hover-bg);
-		color: var(--text);
+	@media (hover: hover) and (pointer: fine) {
+		.group-drawer-close-btn:hover {
+			background: var(--hover-bg);
+			color: var(--text);
+		}
 	}
 
 	.group-drawer-body {
@@ -764,8 +770,10 @@
 		transition: border-color 0.15s;
 	}
 
-	.grp-bot-card:hover {
-		border-color: color-mix(in srgb, var(--accent) 50%, var(--border));
+	@media (hover: hover) and (pointer: fine) {
+		.grp-bot-card:hover {
+			border-color: color-mix(in srgb, var(--accent) 50%, var(--border));
+		}
 	}
 
 	.grp-bot-card-top {
@@ -895,9 +903,11 @@
 			color 0.15s;
 	}
 
-	.grp-bot-open:hover {
-		border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
-		color: var(--accent);
+	@media (hover: hover) and (pointer: fine) {
+		.grp-bot-open:hover {
+			border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+			color: var(--accent);
+		}
 	}
 
 	.grp-bot-remote {
@@ -1046,8 +1056,10 @@
 		transition: border-color 0.15s;
 	}
 
-	.group-webhook-card:hover {
-		border-color: color-mix(in srgb, var(--accent) 50%, var(--border));
+	@media (hover: hover) and (pointer: fine) {
+		.group-webhook-card:hover {
+			border-color: color-mix(in srgb, var(--accent) 50%, var(--border));
+		}
 	}
 
 	.group-webhook-card.disabled {
@@ -1126,14 +1138,16 @@
 			background-color 0.15s;
 	}
 
-	.group-webhook-actions .btn-icon-subtle:hover {
-		background: var(--hover-bg);
-		color: var(--text);
-	}
+	@media (hover: hover) and (pointer: fine) {
+		.group-webhook-actions .btn-icon-subtle:hover {
+			background: var(--hover-bg);
+			color: var(--text);
+		}
 
-	.group-webhook-actions .btn-icon-subtle.danger:hover {
-		background: color-mix(in srgb, var(--red) 15%, transparent);
-		color: var(--red);
+		.group-webhook-actions .btn-icon-subtle.danger:hover {
+			background: color-mix(in srgb, var(--red) 15%, transparent);
+			color: var(--red);
+		}
 	}
 
 	.group-webhook-field {
@@ -1232,6 +1246,7 @@
 	.group-webhook-modal-dialog {
 		max-width: 540px;
 		width: 94vw;
+		max-height: min(94dvh, calc(var(--vv-height, 100dvh) - 16px));
 		background: var(--bg-elev);
 		border: 1px solid var(--border);
 		border-radius: 14px;
@@ -1299,9 +1314,11 @@
 			color 0.15s;
 	}
 
-	.gwm-close-btn:hover {
-		background: var(--hover-bg);
-		color: var(--text);
+	@media (hover: hover) and (pointer: fine) {
+		.gwm-close-btn:hover {
+			background: var(--hover-bg);
+			color: var(--text);
+		}
 	}
 
 	.gwm-body {
@@ -1309,7 +1326,7 @@
 		display: flex;
 		flex-direction: column;
 		gap: 16px;
-		max-height: calc(85vh - 120px);
+		max-height: calc(min(85dvh, var(--vv-height, 100dvh)) - 120px);
 		overflow-y: auto;
 	}
 
@@ -1373,14 +1390,16 @@
 			box-shadow 0.15s;
 	}
 
-	.gwm-type-card:hover {
-		border-color: var(--accent);
-		transform: translateY(-1px);
+	@media (hover: hover) and (pointer: fine) {
+		.gwm-type-card:hover {
+			border-color: var(--accent);
+			transform: translateY(-1px);
+		}
 	}
 
 	.gwm-type-card.selected {
 		border-color: var(--accent);
-		background: linear-gradient(180deg, var(--accent-soft) 0%, rgba(99, 102, 241, 0.04) 100%);
+		background: var(--selected-bg);
 		box-shadow: 0 0 0 1px var(--accent);
 	}
 
@@ -1453,7 +1472,7 @@
 		align-items: flex-start;
 		justify-content: space-between;
 		padding: 10px 12px;
-		background: rgba(255, 255, 255, 0.02);
+		background: color-mix(in srgb, var(--text) 3%, transparent);
 		border: 1px solid var(--border);
 		border-radius: 8px;
 		cursor: pointer;
@@ -1520,9 +1539,11 @@
 		user-select: none;
 	}
 
-	.gwm-event-chip:hover {
-		border-color: var(--accent);
-		color: var(--text);
+	@media (hover: hover) and (pointer: fine) {
+		.gwm-event-chip:hover {
+			border-color: var(--accent);
+			color: var(--text);
+		}
 	}
 
 	.gwm-event-chip.active {
@@ -1553,7 +1574,7 @@
 
 	.gwm-footer {
 		padding: 14px 22px;
-		background: rgba(0, 0, 0, 0.18);
+		background: color-mix(in srgb, var(--text) 4%, transparent);
 		border-top: 1px solid var(--border-soft);
 		display: flex;
 		align-items: center;
@@ -1567,10 +1588,12 @@
 		color: var(--button-primary-fg);
 	}
 
-	.gwm-footer .btn.primary:hover:not(:disabled) {
-		background: var(--button-primary-hover-bg);
-		border-color: var(--button-primary-hover-bg);
-		color: var(--button-primary-hover-fg);
+	@media (hover: hover) and (pointer: fine) {
+		.gwm-footer .btn.primary:hover:not(:disabled) {
+			background: var(--button-primary-hover-bg);
+			border-color: var(--button-primary-hover-bg);
+			color: var(--button-primary-hover-fg);
+		}
 	}
 
 	.gwm-footer .btn.secondary {
@@ -1579,8 +1602,10 @@
 		color: var(--button-fg);
 	}
 
-	.gwm-footer .btn.secondary:hover:not(:disabled) {
-		background: var(--hover-bg);
-		border-color: var(--button-hover-border);
+	@media (hover: hover) and (pointer: fine) {
+		.gwm-footer .btn.secondary:hover:not(:disabled) {
+			background: var(--hover-bg);
+			border-color: var(--button-hover-border);
+		}
 	}
 }

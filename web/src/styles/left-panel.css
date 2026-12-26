@@ -1465,11 +1465,11 @@ svg.status-spinner-right {
 	color: var(--amber);
 }
 .category-badge-pill.tui {
-	background: rgba(255, 255, 255, 0.08);
+	background: color-mix(in srgb, var(--text) 8%, transparent);
 	color: var(--text-faint);
 }
 .category-badge-pill.elsewhere {
-	background: rgba(255, 255, 255, 0.08);
+	background: color-mix(in srgb, var(--text) 8%, transparent);
 	color: var(--text-dim);
 	border: 1px dashed var(--border);
 	font-weight: 500;

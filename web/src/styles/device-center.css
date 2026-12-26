@@ -65,10 +65,12 @@
 			border-color 0.15s;
 	}
 
-	.dg-head-pill:hover {
-		background: var(--hover-bg);
-		color: var(--text);
-		border-color: color-mix(in srgb, var(--green) 40%, var(--border-soft));
+	@media (hover: hover) and (pointer: fine) {
+		.dg-head-pill:hover {
+			background: var(--hover-bg);
+			color: var(--text);
+			border-color: color-mix(in srgb, var(--green) 40%, var(--border-soft));
+		}
 	}
 
 	.dg-head-pill-dot {
@@ -106,9 +108,11 @@
 			border-color 0.15s;
 	}
 
-	.dg-nav-tab:hover {
-		color: var(--text);
-		background: var(--hover-bg);
+	@media (hover: hover) and (pointer: fine) {
+		.dg-nav-tab:hover {
+			color: var(--text);
+			background: var(--hover-bg);
+		}
 	}
 
 	.dg-nav-tab.active {
@@ -220,9 +224,11 @@
 		cursor: pointer;
 	}
 
-	.dg-tools-close-btn:hover {
-		color: var(--text);
-		border-color: color-mix(in srgb, var(--text) 25%, var(--border));
+	@media (hover: hover) and (pointer: fine) {
+		.dg-tools-close-btn:hover {
+			color: var(--text);
+			border-color: color-mix(in srgb, var(--text) 25%, var(--border));
+		}
 	}
 
 	.dg-tools-shelf-content {
@@ -823,8 +829,10 @@
 		transition: background 0.15s;
 	}
 
-	.dc-bot-option:hover {
-		background: var(--hover-bg);
+	@media (hover: hover) and (pointer: fine) {
+		.dc-bot-option:hover {
+			background: var(--hover-bg);
+		}
 	}
 
 	.dc-bot-option.is-selected {
@@ -878,7 +886,7 @@
 		display: flex;
 		flex-direction: column;
 		width: min(92vw, 680px);
-		height: min(84vh, 640px);
+		height: min(84dvh, 640px, calc(var(--vv-height, 100dvh) - 16px));
 		min-width: 0;
 		max-width: 100%;
 		padding: 14px;
@@ -1316,9 +1324,11 @@
 		cursor: pointer;
 	}
 
-	.dg-side-toggle:hover {
-		background: var(--hover-bg);
-		color: var(--text);
+	@media (hover: hover) and (pointer: fine) {
+		.dg-side-toggle:hover {
+			background: var(--hover-bg);
+			color: var(--text);
+		}
 	}
 
 	.dg-side-members {
@@ -1372,9 +1382,11 @@
 		cursor: default;
 	}
 
-	.dg-side-row:hover {
-		background: var(--hover-bg);
-		color: var(--text);
+	@media (hover: hover) and (pointer: fine) {
+		.dg-side-row:hover {
+			background: var(--hover-bg);
+			color: var(--text);
+		}
 	}
 
 	.dg-side-row.is-selected {
@@ -1556,9 +1568,11 @@
 		height: 15px;
 	}
 
-	.dc-nav-item:hover {
-		background: var(--hover-bg);
-		color: var(--text);
+	@media (hover: hover) and (pointer: fine) {
+		.dc-nav-item:hover {
+			background: var(--hover-bg);
+			color: var(--text);
+		}
 	}
 
 	.dc-nav-item.is-active {
@@ -1696,9 +1710,11 @@
 		flex: none;
 	}
 
-	.dc-button:hover,
-	.dc-icon-button:hover {
-		border-color: var(--text-faint);
+	@media (hover: hover) and (pointer: fine) {
+		.dc-button:hover,
+		.dc-icon-button:hover {
+			border-color: var(--text-faint);
+		}
 	}
 
 	.dc-button.is-primary {
@@ -2137,8 +2153,10 @@
 			color 0.15s;
 	}
 
-	.dg-attention-chip:hover {
-		background: color-mix(in srgb, var(--amber) 24%, transparent);
+	@media (hover: hover) and (pointer: fine) {
+		.dg-attention-chip:hover {
+			background: color-mix(in srgb, var(--amber) 24%, transparent);
+		}
 	}
 
 	.dg-attention-chip.active {
@@ -2223,8 +2241,10 @@
 		border-color: rgba(239, 68, 68, 0.3);
 	}
 
-	.dg-task-stop-action:hover {
-		background: var(--red-soft, rgba(239, 68, 68, 0.15));
+	@media (hover: hover) and (pointer: fine) {
+		.dg-task-stop-action:hover {
+			background: var(--red-soft, rgba(239, 68, 68, 0.15));
+		}
 	}
 
 	.dg-pipeline-step-wrapper {
@@ -2387,9 +2407,11 @@
 		text-align: left;
 	}
 
-	.dg-steer-preset-chip:hover:not(:disabled) {
-		background: var(--hover-bg);
-		border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
+	@media (hover: hover) and (pointer: fine) {
+		.dg-steer-preset-chip:hover:not(:disabled) {
+			background: var(--hover-bg);
+			border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
+		}
 	}
 
 	.dg-steer-input-section {
@@ -2500,9 +2522,11 @@
 		flex-shrink: 0;
 	}
 
-	.dg-bb-tab:hover {
-		background: var(--hover-bg);
-		color: var(--text);
+	@media (hover: hover) and (pointer: fine) {
+		.dg-bb-tab:hover {
+			background: var(--hover-bg);
+			color: var(--text);
+		}
 	}
 
 	.dg-bb-tab.active {
@@ -2654,8 +2678,10 @@
 		background: var(--bg-elev2, var(--bg-elev));
 	}
 
-	.dft-summary:hover {
-		background: var(--hover-bg);
+	@media (hover: hover) and (pointer: fine) {
+		.dft-summary:hover {
+			background: var(--hover-bg);
+		}
 	}
 
 	.dft-title-icon {
@@ -3046,9 +3072,11 @@
 			color 0.15s;
 	}
 
-	.des-refresh-btn:hover:not(:disabled) {
-		background: var(--hover-bg);
-		color: var(--text);
+	@media (hover: hover) and (pointer: fine) {
+		.des-refresh-btn:hover:not(:disabled) {
+			background: var(--hover-bg);
+			color: var(--text);
+		}
 	}
 
 	.des-refresh-btn:disabled {
@@ -3101,8 +3129,10 @@
 		flex-shrink: 0;
 	}
 
-	.des-alert-close:hover {
-		opacity: 1;
+	@media (hover: hover) and (pointer: fine) {
+		.des-alert-close:hover {
+			opacity: 1;
+		}
 	}
 
 	.des-alert-error {
@@ -3353,8 +3383,10 @@
 		color: var(--accent-contrast, #fff);
 	}
 
-	.des-btn-primary:hover:not(:disabled) {
-		opacity: 0.9;
+	@media (hover: hover) and (pointer: fine) {
+		.des-btn-primary:hover:not(:disabled) {
+			opacity: 0.9;
+		}
 	}
 
 	.des-btn-secondary {
@@ -3363,8 +3395,10 @@
 		color: var(--text);
 	}
 
-	.des-btn-secondary:hover:not(:disabled) {
-		background: var(--hover-bg);
+	@media (hover: hover) and (pointer: fine) {
+		.des-btn-secondary:hover:not(:disabled) {
+			background: var(--hover-bg);
+		}
 	}
 
 	.des-btn-danger-sm {
@@ -3377,9 +3411,11 @@
 		cursor: pointer;
 	}
 
-	.des-btn-danger-sm:hover:not(:disabled) {
-		background: var(--red);
-		color: var(--on-red, #fff);
+	@media (hover: hover) and (pointer: fine) {
+		.des-btn-danger-sm:hover:not(:disabled) {
+			background: var(--red);
+			color: var(--on-red, #fff);
+		}
 	}
 
 	.des-btn-danger-sm:disabled {
