@@ -1,37 +1,11 @@
 /* === Turn Diff Summary & Review Drawer === */
+/* 外框、底色与头部展开箭头统一复用 .toolcall / .chead，仅保留 diff 卡片专属元素样式 */
 .turn-diff-card {
-	margin: 6px 0 10px;
-	border: 1px solid var(--border);
-	border-radius: 8px;
-	background: var(--bg-soft, rgba(255, 255, 255, 0.025));
-	overflow: hidden;
 	font-size: calc(12.5px * var(--ui-font-scale, 1));
 }
-.turn-diff-card-head {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: 8px;
-	padding: 7px 10px;
-	background: var(--bg-elevated, rgba(255, 255, 255, 0.02));
-}
-.turn-diff-card-toggle {
-	display: inline-flex;
-	align-items: center;
-	gap: 6px;
-	background: none;
-	border: none;
-	color: var(--text);
-	cursor: pointer;
-	padding: 0;
-	font-size: inherit;
+.turn-diff-card-title {
 	font-weight: 500;
-	min-width: 0;
-}
-.turn-diff-card-caret {
-	color: var(--text-muted);
-	font-size: calc(11px * var(--ui-font-scale, 1));
-	width: 12px;
+	color: var(--text);
 }
 .turn-diff-card-actions {
 	display: inline-flex;
@@ -40,20 +14,22 @@
 	flex-shrink: 0;
 }
 .turn-diff-stat-add {
-	color: #3fb950;
+	color: var(--green, #3fb950);
 	font-family: var(--font-mono);
 	font-size: calc(11.5px * var(--ui-font-scale, 1));
 	font-weight: 600;
+	flex-shrink: 0;
 }
 .turn-diff-stat-del {
-	color: #f85149;
+	color: var(--red, #f85149);
 	font-family: var(--font-mono);
 	font-size: calc(11.5px * var(--ui-font-scale, 1));
 	font-weight: 600;
+	flex-shrink: 0;
 }
 .turn-diff-btn {
-	border: 1px solid var(--border);
-	border-radius: 5px;
+	border: 1px solid var(--border-soft);
+	border-radius: 6px;
 	padding: 3px 8px;
 	font-size: calc(11.5px * var(--ui-font-scale, 1));
 	cursor: pointer;
@@ -61,12 +37,14 @@
 	color: var(--text);
 	-webkit-tap-highlight-color: transparent;
 }
-.turn-diff-btn:hover:not(:disabled) {
-	background: var(--bg-hover, rgba(255, 255, 255, 0.06));
+@media (hover: hover) and (pointer: fine) {
+	.turn-diff-btn:hover:not(:disabled) {
+		background: var(--bg-hover, rgba(255, 255, 255, 0.06));
+	}
 }
 .turn-diff-btn:active:not(:disabled) {
-	background: color-mix(in srgb, var(--accent) 26%, var(--bg));
-	border-color: color-mix(in srgb, var(--accent) 65%, var(--border));
+	background: var(--press-bg);
+	border-color: color-mix(in srgb, var(--accent) 55%, var(--border-soft));
 }
 .turn-diff-btn:disabled {
 	opacity: 0.45;
@@ -81,7 +59,7 @@
 	font-size: calc(11px * var(--ui-font-scale, 1));
 }
 .turn-diff-file-list {
-	border-top: 1px solid var(--border);
+	border-top: 1px solid var(--border-soft);
 	display: flex;
 	flex-direction: column;
 }

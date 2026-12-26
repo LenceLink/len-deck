@@ -1,10 +1,11 @@
 import { useMemo, useState } from "react";
+import { FiEdit3 } from "react-icons/fi";
 import type { UiTurnDiff } from "../../../server/protocol";
 import { appSend } from "../app-globals";
 import { useI18n } from "../i18n";
 import { appConfirm } from "./AppDialog";
+import { CollapsibleHead } from "./CollapsibleHead";
 import { splitDirAndBase } from "./turn-review-diff";
-import { noteUserLayoutChange } from "./scroll-viewport-controller";
 
 export const OPEN_TURN_REVIEW_EVENT = "pi:open-turn-review";
 export const CLOSE_TURN_REVIEW_EVENT = "pi:close-turn-review";
@@ -58,46 +59,54 @@ export function TurnDiffSummaryCard({ diff, isStreaming }: { diff: UiTurnDiff; i
 	const hiddenCount = Math.max(0, diff.files.length - previewFiles.length);
 
 	return (
-		<div className="turn-diff-card">
-			<div className="turn-diff-card-head">
-				<button
-					type="button"
-					className="turn-diff-card-toggle"
-					onClick={() => {
-						// 展开/收起本轮变更清单是用户显式改布局：不参与自由浏览阅读锚点补偿
-						noteUserLayoutChange();
-						setCollapsed((v) => !v);
-					}}
-					title={t("turnDiffToggleList")}
-				>
-					<span className="turn-diff-card-caret">{collapsed ? "▸" : "▾"}</span>
-					<span className="turn-diff-card-title">
-						{zh
-							? t("turnDiffChangedFiles", { n: diff.files.length })
-							: `${diff.files.length} file${diff.files.length > 1 ? "s" : ""} changed`}
-					</span>
-					<span className="turn-diff-stat-add">+{totals.additions}</span>
-					<span className="turn-diff-stat-del">-{totals.deletions}</span>
-				</button>
-				<div className="turn-diff-card-actions">
-					{totals.activeCount > 0 ? (
-						<button
-							type="button"
-							className="turn-diff-btn subtle"
-							disabled={isStreaming}
-							onClick={() => void handleRevertTurn()}
-							title={t("turnDiffRevertAllTip")}
+		<div className="toolcall turn-diff-card">
+			<CollapsibleHead
+				open={!collapsed}
+				onToggle={() => setCollapsed((v) => !v)}
+				headClassName="toolcall-head turn-diff-card-head"
+				titleText={t("turnDiffToggleList")}
+				toggleClassName="turn-diff-card-toggle"
+				icon={<FiEdit3 />}
+				iconClassName="toolcall-icon tc-tone-edit"
+				titleClassName="turn-diff-card-title"
+				after={
+					<>
+						<span className="turn-diff-stat-add">+{totals.additions}</span>
+						<span className="turn-diff-stat-del">-{totals.deletions}</span>
+						<span className="toolcall-spacer" />
+						<div
+							className="turn-diff-card-actions"
+							onClick={(e) => e.stopPropagation()}
+							onKeyDown={(e) => e.stopPropagation()}
 						>
-							{t("turnDiffUndo")}
-						</button>
-					) : (
-						<span className="turn-diff-reverted-pill">{t("turnDiffRevertedAll")}</span>
-					)}
-					<button type="button" className="turn-diff-btn primary" onClick={() => dispatchOpenTurnReview(diff.turnId)}>
-						{t("turnDiffReviewMore")}
-					</button>
-				</div>
-			</div>
+							{totals.activeCount > 0 ? (
+								<button
+									type="button"
+									className="turn-diff-btn subtle"
+									disabled={isStreaming}
+									onClick={() => void handleRevertTurn()}
+									title={t("turnDiffRevertAllTip")}
+								>
+									{t("turnDiffUndo")}
+								</button>
+							) : (
+								<span className="turn-diff-reverted-pill">{t("turnDiffRevertedAll")}</span>
+							)}
+							<button
+								type="button"
+								className="turn-diff-btn primary"
+								onClick={() => dispatchOpenTurnReview(diff.turnId)}
+							>
+								{t("turnDiffReviewMore")}
+							</button>
+						</div>
+					</>
+				}
+			>
+				{zh
+					? t("turnDiffChangedFiles", { n: diff.files.length })
+					: `${diff.files.length} file${diff.files.length > 1 ? "s" : ""} changed`}
+			</CollapsibleHead>
 			{!collapsed && (
 				<div className="turn-diff-file-list">
 					{previewFiles.map((f) => {
