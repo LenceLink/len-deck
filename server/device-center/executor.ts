@@ -584,11 +584,28 @@ export function createDeviceTaskExecutor(options: DeviceTaskExecutorOptions) {
 					}
 					if (message.type === "snapshot") state = message.state;
 					else if (message.type === "snapshot_delta") {
-						if (!state || state.conversationId !== message.conversationId || state.rev !== message.baseRev) {
+						const replaceTail = message.replaceTail ?? 0;
+						const invalidReplaceTail =
+							typeof replaceTail !== "number" ||
+							!Number.isInteger(replaceTail) ||
+							replaceTail < 0 ||
+							!state ||
+							replaceTail > state.messages.length;
+						if (
+							!state ||
+							state.conversationId !== message.conversationId ||
+							state.rev !== message.baseRev ||
+							invalidReplaceTail
+						) {
 							send({ type: "get_state" });
 							return;
 						}
-						state = { ...message.state, messages: [...state.messages, ...message.appended] };
+						const baseMessages =
+							replaceTail > 0 ? state.messages.slice(0, state.messages.length - replaceTail) : state.messages;
+						state = {
+							...message.state,
+							messages: message.appended.length > 0 ? [...baseMessages, ...message.appended] : baseMessages,
+						};
 					} else return;
 					if (state.clientId !== clientId) {
 						finish("Unexpected snapshot client ownership");

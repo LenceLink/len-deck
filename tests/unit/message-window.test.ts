@@ -60,7 +60,7 @@ describe("shared execution owner isolation", () => {
 });
 
 describe("readMessageWindowConfig", () => {
-	it("缺省 300 条；off/0/false/no 关闭；非法值回落默认", () => {
+	it("缺省 200 条；off/0/false/no 关闭；非法值回落默认", () => {
 		expect(readMessageWindowConfig({} as NodeJS.ProcessEnv).windowSize).toBe(DEFAULT_HISTORY_WINDOW);
 		for (const off of ["0", "off", "false", "no"]) {
 			expect(readMessageWindowConfig({ PI_WEB_HISTORY_WINDOW: off } as NodeJS.ProcessEnv).windowSize).toBe(0);
@@ -383,7 +383,7 @@ describe("MessageWindowTap", () => {
 });
 
 describe("resolveClientMessageWindowConfig（移动端自适应收窄）", () => {
-	it("移动端视口收窄为 100 条 / 300 KB；桌面端保持服务端默认；显式关闭时保持关闭", () => {
+	it("移动端视口收窄为 200 条 / 900 KB；桌面端保持服务端默认；显式关闭时保持关闭", () => {
 		const base = readMessageWindowConfig({} as NodeJS.ProcessEnv);
 		expect(resolveClientMessageWindowConfig(base, 390)).toEqual({
 			windowSize: MOBILE_HISTORY_WINDOW,
@@ -409,5 +409,63 @@ describe("resolveClientMessageWindowConfig（移动端自适应收窄）", () =>
 		const snap = out[0] as Extract<ServerMessage, { type: "snapshot" }>;
 		expect(snap.state.messages).toHaveLength(MOBILE_HISTORY_WINDOW);
 		expect(snap.state.historyStart).toBe(20);
+	});
+
+	it("首屏消息条数桌面与移动端统一为 200 条", () => {
+		expect(DEFAULT_HISTORY_WINDOW).toBe(200);
+		expect(MOBILE_HISTORY_WINDOW).toBe(200);
+	});
+
+	it("snapshot_delta 携带 replaceTail 时正确更新全量缓存并在越过窗口起点时安全降级为全量 snapshot（保留 draft/turnDiffs/engineChrome）", () => {
+		const out: ServerMessage[] = [];
+		const tap = new MessageWindowTap((m) => out.push(m), { windowSize: 3, charBudget: 0, pageSize: 3 });
+		const full = [msg("m0"), msg("m1"), msg("m2"), msg("m3"), msg("m4")];
+		const draft = { text: "草稿未发" } as any;
+		const turnDiffs = [{ turnId: "t1", files: [] }] as any;
+		const engineChrome = { engine: "pi" } as any;
+		tap.accept({
+			type: "snapshot",
+			state: { conversationId: "c1", rev: 1, messages: full, draft, turnDiffs } as any,
+			engineChrome,
+		});
+		const first = out[0] as Extract<ServerMessage, { type: "snapshot" }>;
+		expect(first.state.historyStart).toBe(2);
+		expect(first.state.historyTotal).toBe(5);
+
+		// 常规截尾替换最后 1 条并追加 1 条：未越过 entry.start=2，保持 snapshot_delta
+		tap.accept({
+			type: "snapshot_delta",
+			conversationId: "c1",
+			rev: 2,
+			baseRev: 1,
+			replaceTail: 1,
+			appended: [msg("m4-v2"), msg("m5")],
+			state: { conversationId: "c1", rev: 2 } as any,
+		});
+		const d1 = out[1] as Extract<ServerMessage, { type: "snapshot_delta" }>;
+		expect(d1.type).toBe("snapshot_delta");
+		expect(d1.replaceTail).toBe(1);
+		expect(d1.state.historyStart).toBe(2);
+		expect(d1.state.historyTotal).toBe(6);
+
+		// 截尾越过客户端可见窗口起点（当前可见 4 条 m2..m5，replaceTail=5 越过 start=2）：自动降级为全量 snapshot，并补回省略的 draft / turnDiffs / engineChrome
+		tap.accept({
+			type: "snapshot_delta",
+			conversationId: "c1",
+			rev: 3,
+			baseRev: 2,
+			replaceTail: 5,
+			appended: [msg("m1-new")],
+			state: { conversationId: "c1", rev: 3 } as any,
+		});
+		const d2 = out[2] as Extract<ServerMessage, { type: "snapshot" }>;
+		expect(d2.type).toBe("snapshot");
+		expect(d2.state.messages.map((m) => m.id)).toEqual(["m0", "m1-new"]);
+		expect(d2.state.historyStart).toBe(0);
+		expect(d2.state.historyTotal).toBe(2);
+		expect(d2.state.historyGeneration).not.toBe(first.state.historyGeneration);
+		expect(d2.state.draft).toEqual(draft);
+		expect(d2.state.turnDiffs).toEqual(turnDiffs);
+		expect(d2.engineChrome).toEqual(engineChrome);
 	});
 });

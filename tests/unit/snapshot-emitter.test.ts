@@ -686,4 +686,79 @@ describe("SnapshotEmitter · 三引擎接入与域隔离守卫", () => {
 		expect(src).not.toContain("baseRev: this.emittedRev - 1");
 		expect(src).not.toContain('type: "snapshot_delta"');
 	});
+
+	it("末尾 1~4 条消息替换（含同时追加）走 snapshot_delta 并携带 replaceTail；超限或首条变化回落全量", () => {
+		const emitter = new SnapshotEmitter();
+		const m0 = msg("m0");
+		const m1 = msg("m1");
+		const m2 = msg("m2");
+		const m3 = msg("m3");
+		const m4 = msg("m4");
+
+		const f1 = emitter.buildFrame({
+			conversationId: "c1",
+			rev: 1,
+			messages: [m0, m1, m2, m3, m4],
+			buildLightState: (incremental) => makeLightState(1, incremental),
+		});
+		expect(f1.type).toBe("snapshot");
+
+		// 末尾 1 条引用变化 + 追加 1 条新消息 → replaceTail: 1
+		const m4v2 = msg("m4");
+		const m5 = msg("m5");
+		const f2 = emitter.buildFrame({
+			conversationId: "c1",
+			rev: 2,
+			messages: [m0, m1, m2, m3, m4v2, m5],
+			buildLightState: (incremental) => makeLightState(2, incremental),
+		});
+		expect(f2.type).toBe("snapshot_delta");
+		if (f2.type !== "snapshot_delta") return;
+		expect(f2.baseRev).toBe(1);
+		expect(f2.replaceTail).toBe(1);
+		expect(f2.appended).toEqual([m4v2, m5]);
+
+		// 末尾恰好 4 条变化（保留前缀 m0, m1）→ replaceTail: 4
+		const f3 = emitter.buildFrame({
+			conversationId: "c1",
+			rev: 3,
+			messages: [m0, m1, msg("m2-v2")],
+			buildLightState: (incremental) => makeLightState(3, incremental),
+		});
+		expect(f3.type).toBe("snapshot_delta");
+		if (f3.type !== "snapshot_delta") return;
+		expect(f3.baseRev).toBe(2);
+		expect(f3.replaceTail).toBe(4);
+		expect(f3.appended.map((m) => m.id)).toEqual(["m2-v2"]);
+
+		// 公共前缀为 0（第 1 条也变了）→ 必须回落全量 snapshot
+		const f4 = emitter.buildFrame({
+			conversationId: "c1",
+			rev: 4,
+			messages: [msg("m0-new"), m1],
+			buildLightState: (incremental) => makeLightState(4, incremental),
+		});
+		expect(f4.type).toBe("snapshot");
+
+		// 纯截断（appended 为空，保留公共前缀 m0-new）→ replaceTail: 1, appended: []
+		const f5 = emitter.buildFrame({
+			conversationId: "c1",
+			rev: 5,
+			messages: [f4.type === "snapshot" ? f4.state.messages[0]! : msg("x")],
+			buildLightState: (incremental) => makeLightState(5, incremental),
+		});
+		expect(f5.type).toBe("snapshot_delta");
+		if (f5.type !== "snapshot_delta") return;
+		expect(f5.replaceTail).toBe(1);
+		expect(f5.appended).toEqual([]);
+
+		// 清空到 cur=[] → 公共前缀为 0，必须回落全量 snapshot
+		const f6 = emitter.buildFrame({
+			conversationId: "c1",
+			rev: 6,
+			messages: [],
+			buildLightState: (incremental) => makeLightState(6, incremental),
+		});
+		expect(f6.type).toBe("snapshot");
+	});
 });

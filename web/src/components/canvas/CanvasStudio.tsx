@@ -401,14 +401,25 @@ export function CanvasStudio({
 		} else if (msg.type === "canvas_node_messages") {
 			if (msg.graphId !== graphIdRef.current) return;
 			const incoming = [...(msg.messages ?? []), ...(msg.appended ?? [])];
-			if (incoming.length === 0) return;
+			const replaceTail =
+				typeof msg.replaceTail === "number" && Number.isInteger(msg.replaceTail) && msg.replaceTail > 0
+					? msg.replaceTail
+					: 0;
+			if (incoming.length === 0 && replaceTail === 0) return;
 			setNodeMessages((prev) => {
-				const seen = new Set((prev[nodeLogKey(msg.graphId, msg.nodeId)] ?? []).map((m) => m.id));
-				const merged = [...(prev[nodeLogKey(msg.graphId, msg.nodeId)] ?? [])];
+				const prevList = prev[nodeLogKey(msg.graphId, msg.nodeId)] ?? [];
+				const merged = replaceTail > 0 ? prevList.slice(0, Math.max(0, prevList.length - replaceTail)) : [...prevList];
+				const idxById = new Map<string, number>();
+				for (let i = 0; i < merged.length; i++) idxById.set(merged[i]!.id, i);
 				for (const m of incoming) {
-					if (!m || seen.has(m.id)) continue;
-					seen.add(m.id);
-					merged.push(m);
+					if (!m) continue;
+					const existingIdx = idxById.get(m.id);
+					if (existingIdx !== undefined) {
+						merged[existingIdx] = m;
+					} else {
+						idxById.set(m.id, merged.length);
+						merged.push(m);
+					}
 				}
 				return { ...prev, [nodeLogKey(msg.graphId, msg.nodeId)]: merged.slice(-200) };
 			});

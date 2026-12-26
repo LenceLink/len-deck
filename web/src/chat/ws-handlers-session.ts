@@ -6,6 +6,7 @@ import { getHostTelemetrySnapshot, updateHostTelemetry } from "../host-telemetry
 import { clearLiveTools, pruneLiveTools, pushToolDelta, pushToolStatus } from "../live-tool-store";
 import { pushMessageDelta } from "../messages-store";
 import { resolveNewChatResult } from "../new-chat-request";
+import { isEchoMessageId } from "../optimistic-queue";
 import { settleIntent } from "../pending-workspace";
 import { resendUnconfirmedAnswers, resetUnconfirmedAnswers } from "../question-answer-relay";
 import { syncUnreadFromServer } from "../unread-conversations";
@@ -161,7 +162,22 @@ export const sessionWsHandlers: Record<string, WsMessageHandler> = {
 			// 尚无基线快照时严禁执行后续 pruneLiveTools / syncPendingQuestion 副作用
 			return;
 		}
-		if (cur.conversationId !== msg.conversationId || cur.rev !== msg.baseRev || curSharedOwner !== nextSharedOwner) {
+		const replaceTail = msg.replaceTail ?? 0;
+		const serverMsgCount =
+			typeof replaceTail === "number" && replaceTail > 0
+				? cur.messages.reduce((n, m) => (isEchoMessageId(m.id) ? n : n + 1), 0)
+				: cur.messages.length;
+		const invalidReplaceTail =
+			typeof replaceTail !== "number" ||
+			!Number.isInteger(replaceTail) ||
+			replaceTail < 0 ||
+			replaceTail > serverMsgCount;
+		if (
+			cur.conversationId !== msg.conversationId ||
+			cur.rev !== msg.baseRev ||
+			curSharedOwner !== nextSharedOwner ||
+			invalidReplaceTail
+		) {
 			ctx.scheduleResync();
 			// 任意失配帧都等待 resync 拿到全量快照，立即返回避免提前裁剪 liveTools 或覆盖 pendingQuestion
 			return;
@@ -171,7 +187,11 @@ export const sessionWsHandlers: Record<string, WsMessageHandler> = {
 			return;
 		}
 		ctx.dispatch({ type: "snapshot_delta", msg });
-		if (msg.appended.length > 0) {
+		if (replaceTail > 0) {
+			const serverMsgs = cur.messages.filter((m) => !isEchoMessageId(m.id));
+			const trimmedTail = serverMsgs.slice(0, serverMsgs.length - replaceTail);
+			pruneLiveTools({ messages: msg.appended.length > 0 ? [...trimmedTail, ...msg.appended] : trimmedTail });
+		} else if (msg.appended.length > 0) {
 			pruneLiveTools({ messages: msg.appended });
 		}
 		ctx.syncPendingQuestion(msg.state.pendingQuestion, activeId || msg.conversationId);

@@ -396,4 +396,114 @@ describe("sessionWsHandlers.snapshot_delta · 失配零副作用", () => {
 		});
 		expect(s2.state?.turnDiffs).toEqual([]);
 	});
+
+	it("snapshot_delta 携带 replaceTail 时截尾拼接并同步 historyTotal；超界时拒收", () => {
+		const m1 = { id: "m1", role: "user", content: [] } as any;
+		const m2 = { id: "m2", role: "assistant", content: [] } as any;
+		const m2v2 = { id: "m2", role: "assistant", content: [{ type: "text", text: "updated" }] } as any;
+		const m3 = { id: "m3", role: "toolResult", content: [] } as any;
+
+		const s0 = reducer(makeChatState(makeUi({ conversationId: "conv-1", rev: 1 })), {
+			type: "snapshot",
+			state: makeUi({
+				conversationId: "conv-1",
+				rev: 1,
+				messages: [m1, m2],
+				historyStart: 10,
+				historyTotal: 12,
+			}),
+		});
+
+		const s1 = reducer(s0, {
+			type: "snapshot_delta",
+			msg: {
+				type: "snapshot_delta",
+				conversationId: "conv-1",
+				rev: 2,
+				baseRev: 1,
+				replaceTail: 1,
+				appended: [m2v2, m3],
+				state: makeUi({ conversationId: "conv-1", rev: 2 }),
+			} as any,
+		});
+		expect(s1.state?.messages).toEqual([m1, m2v2, m3]);
+		expect(s1.state?.historyTotal).toBe(13);
+
+		// replaceTail 超过当前消息长度：防御性拒收，原样返回 state
+		const s2 = reducer(s1, {
+			type: "snapshot_delta",
+			msg: {
+				type: "snapshot_delta",
+				conversationId: "conv-1",
+				rev: 3,
+				baseRev: 2,
+				replaceTail: 5,
+				appended: [],
+				state: makeUi({ conversationId: "conv-1", rev: 3 }),
+			} as any,
+		});
+		expect(s2).toBe(s1);
+	});
+
+	it("snapshot_delta 携带 replaceTail 且尾部含乐观 echo 时，先剥离 echo 再截服务端尾并保留 echo", () => {
+		const m1 = { id: "m1", role: "user", content: [] } as any;
+		const m2 = { id: "m2", role: "assistant", content: [{ type: "text", text: "old" }] } as any;
+		const m2v2 = { id: "m2", role: "assistant", content: [{ type: "text", text: "new" }] } as any;
+		const echoMsg = { id: "echo-1", role: "user", content: [{ type: "text", text: "pending" }] } as any;
+
+		let st = reducer(makeChatState(makeUi({ conversationId: "conv-1", rev: 1 })), {
+			type: "snapshot",
+			state: makeUi({ conversationId: "conv-1", rev: 1, messages: [m1, m2] }),
+		});
+		// 注入客户端乐观 echo（位于尾部）
+		st = {
+			...st,
+			optimisticQueue: {
+				...st.optimisticQueue,
+				echoes: [
+					{
+						messageId: "echo-1",
+						conversationId: "conv-1",
+						rawText: "pending",
+						formattedText: "pending",
+						baselineUserMsgMatches: 1,
+						createdAt: Date.now(),
+						clientTurnId: "turn-echo-1",
+					},
+				],
+			} as any,
+			state: { ...st.state!, messages: [m1, m2, echoMsg] },
+		};
+
+		// 服务端替换 m2 -> m2v2（replaceTail=1）：必须截掉 m2 而不是误截 echo-1，随后 echo-1 重新挂在末尾
+		const s1 = reducer(st, {
+			type: "snapshot_delta",
+			msg: {
+				type: "snapshot_delta",
+				conversationId: "conv-1",
+				rev: 2,
+				baseRev: 1,
+				replaceTail: 1,
+				appended: [m2v2],
+				state: makeUi({ conversationId: "conv-1", rev: 2 }),
+			} as any,
+		});
+		expect(s1.state?.messages.map((m) => m.id)).toEqual(["m1", "m2", "echo-1"]);
+		expect((s1.state?.messages[1] as any)?.content?.[0]?.text).toBe("new");
+
+		// 若 replaceTail=3（超过真实服务端消息数 2，尽管含 echo 总长是 3）：必须拒收
+		const s2 = reducer(s1, {
+			type: "snapshot_delta",
+			msg: {
+				type: "snapshot_delta",
+				conversationId: "conv-1",
+				rev: 3,
+				baseRev: 2,
+				replaceTail: 3,
+				appended: [],
+				state: makeUi({ conversationId: "conv-1", rev: 3 }),
+			} as any,
+		});
+		expect(s2).toBe(s1);
+	});
 });

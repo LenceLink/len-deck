@@ -214,15 +214,25 @@ export class CanvasOrchestrator {
 		}
 	}
 
-	private pushNodeMessages(graphId: string, nodeId: string, incoming: UiMessage[]): void {
-		if (!Array.isArray(incoming) || incoming.length === 0) return;
+	private pushNodeMessages(graphId: string, nodeId: string, incoming: UiMessage[], replaceTail = 0): void {
+		const validReplace = Number.isInteger(replaceTail) && replaceTail > 0 ? replaceTail : 0;
+		if ((!Array.isArray(incoming) || incoming.length === 0) && validReplace === 0) return;
 		const key = this.logKey(graphId, nodeId);
 		const list = this.nodeMessages.get(key) ?? [];
-		const seen = new Set(list.map((m) => m.id));
+		if (validReplace > 0) {
+			list.splice(Math.max(0, list.length - validReplace), validReplace);
+		}
+		const idxById = new Map<string, number>();
+		for (let i = 0; i < list.length; i++) idxById.set(list[i]!.id, i);
 		for (const m of incoming) {
-			if (!m || typeof m.id !== "string" || seen.has(m.id)) continue;
-			seen.add(m.id);
-			list.push(m);
+			if (!m || typeof m.id !== "string") continue;
+			const existingIdx = idxById.get(m.id);
+			if (existingIdx !== undefined) {
+				list[existingIdx] = m;
+			} else {
+				idxById.set(m.id, list.length);
+				list.push(m);
+			}
 		}
 		while (list.length > 200) list.shift();
 		this.nodeMessages.set(key, list);
@@ -230,6 +240,7 @@ export class CanvasOrchestrator {
 			type: "canvas_node_messages",
 			graphId,
 			nodeId,
+			...(validReplace > 0 ? { replaceTail: validReplace } : {}),
 			appended: incoming.slice(-20),
 			streaming: true,
 		});
@@ -1409,8 +1420,9 @@ export class CanvasOrchestrator {
 					);
 				}
 			} else if (msg.type === "snapshot" || msg.type === "snapshot_delta") {
-				const messages = ((msg as any).state?.messages || (msg as any).appended || []) as UiMessage[];
-				if (messages.length > 0) this.pushNodeMessages(graph.id, node.id, messages);
+				const messages = (msg.type === "snapshot" ? msg.state.messages : msg.appended) ?? [];
+				const replaceTail = msg.type === "snapshot_delta" ? (msg.replaceTail ?? 0) : 0;
+				if (messages.length > 0 || replaceTail > 0) this.pushNodeMessages(graph.id, node.id, messages, replaceTail);
 				for (const m of messages) {
 					if (signal.aborted) return;
 					if (m.toolName) {

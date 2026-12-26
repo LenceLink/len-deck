@@ -1,11 +1,11 @@
 import { randomUUID } from "node:crypto";
-import type { ServerMessage, UiMessage } from "./protocol.js";
+import type { EngineChromeSnapshot, ServerMessage, UiMessage, UiState } from "./protocol.js";
 
-export const DEFAULT_HISTORY_WINDOW = 300;
+export const DEFAULT_HISTORY_WINDOW = 200;
 export const DEFAULT_HISTORY_CHARS = 1_500_000;
 export const DEFAULT_HISTORY_PAGE = DEFAULT_HISTORY_WINDOW;
 export const MOBILE_VIEWPORT_MAX_WIDTH = 768;
-export const MOBILE_HISTORY_WINDOW = 250;
+export const MOBILE_HISTORY_WINDOW = 200;
 export const MOBILE_HISTORY_CHARS = 900_000;
 const MAX_PAGE = 2000;
 const MAX_CACHED_CONVERSATIONS = 64;
@@ -41,7 +41,7 @@ export function readMessageWindowConfig(env: NodeJS.ProcessEnv): MessageWindowCo
 	return { ...DEFAULT_CONFIG, windowSize: Math.floor(n) };
 }
 
-/** 按客户端视口自适应收敛消息窗口：移动端默认 100 条 / 300 KB，不放大服务端显式配置或关闭状态 */
+/** 按客户端视口自适应收敛消息窗口：移动端默认 200 条 / 900 KB，不放大服务端显式配置或关闭状态 */
 export function resolveClientMessageWindowConfig(
 	base: MessageWindowConfig,
 	viewportWidth?: number,
@@ -89,7 +89,7 @@ export function estimateMessageChars(m: UiMessage, maxMediaFieldChars = Number.P
 	return n;
 }
 
-/** 窗口预算中单张图片 base64 的折算上限，避免单张高清截图打穿移动端 300KB 预算把首屏砍成只剩 1 条 */
+/** 窗口预算中单张图片 base64 的折算上限，避免单张高清截图打穿移动端 900KB 预算把首屏砍成只剩 1 条 */
 const MAX_WINDOW_MEDIA_FIELD_CHARS = 50_000;
 /** 窗口起点落在 toolResult 上时，最多向前微调的条数上限，用于带入配对的 assistant(toolCall) 而不突破预算太多 */
 const MAX_TOOL_PAIR_BACKTRACK = 10;
@@ -132,6 +132,10 @@ interface ConvWindow {
 	start: number;
 	generation: string;
 	ids: string[];
+	/** 最近一次合并后的轻量状态（用于越窗降级全量 snapshot 时补回 delta 省略的 draft / turnDiffs） */
+	lastLightState?: Omit<UiState, "messages" | "rev"> & { rev: number };
+	/** 最近一次全量快照携带的 engineChrome（越窗降级时透传） */
+	engineChrome?: EngineChromeSnapshot;
 }
 
 export class MessageWindowTap {
@@ -179,6 +183,9 @@ export class MessageWindowTap {
 			const full = state.messages;
 			const entry = this.entry(state.conversationId);
 			this.updateBaseline(entry, full);
+			const { messages: _omitMessages, ...lightState } = state;
+			entry.lastLightState = lightState;
+			if (msg.engineChrome !== undefined) entry.engineChrome = msg.engineChrome;
 			this.lastConversationId = state.conversationId;
 			this.send({
 				...msg,
@@ -198,11 +205,45 @@ export class MessageWindowTap {
 				this.send(msg);
 				return;
 			}
-			if (msg.appended.length > 0) {
-				entry.full = entry.full.concat(msg.appended);
-				entry.ids.push(...msg.appended.map((m) => m.id));
+			const replaceTail =
+				typeof msg.replaceTail === "number" && Number.isInteger(msg.replaceTail) && msg.replaceTail > 0
+					? msg.replaceTail
+					: 0;
+			const prevLight = entry.lastLightState;
+			const mergedLight: Omit<UiState, "messages" | "rev"> & { rev: number } = {
+				...msg.state,
+				...(msg.state.draft === undefined && prevLight?.draft !== undefined ? { draft: prevLight.draft } : {}),
+				...(msg.state.turnDiffs === undefined && prevLight?.turnDiffs !== undefined
+					? { turnDiffs: prevLight.turnDiffs }
+					: {}),
+			};
+			entry.lastLightState = mergedLight;
+			const keepLen = Math.max(0, entry.full.length - replaceTail);
+			const crossesWindowStart = replaceTail > 0 && keepLen < entry.start;
+			if (replaceTail > 0 || msg.appended.length > 0) {
+				const baseFull = replaceTail > 0 ? entry.full.slice(0, keepLen) : entry.full;
+				const baseIds = replaceTail > 0 ? entry.ids.slice(0, keepLen) : entry.ids;
+				entry.full = msg.appended.length > 0 ? baseFull.concat(msg.appended) : baseFull;
+				entry.ids = msg.appended.length > 0 ? baseIds.concat(msg.appended.map((m) => m.id)) : baseIds;
 			}
 			this.lastConversationId = msg.conversationId;
+			if (crossesWindowStart) {
+				// 截尾越过客户端可见窗口起点时，安全降级为窗口化全量 snapshot，补回被 delta 省略的 draft / turnDiffs 与 engineChrome
+				entry.start = pickWindowStart(entry.full, this.cfg);
+				entry.generation = randomUUID();
+				this.send({
+					type: "snapshot",
+					state: {
+						...mergedLight,
+						messages: entry.start > 0 ? entry.full.slice(entry.start) : entry.full,
+						historyStart: entry.start,
+						historyTotal: entry.full.length,
+						historyGeneration: entry.generation,
+					},
+					...(entry.engineChrome ? { engineChrome: entry.engineChrome } : {}),
+				});
+				return;
+			}
 			this.send({
 				...msg,
 				state: {

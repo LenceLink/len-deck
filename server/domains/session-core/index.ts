@@ -12,7 +12,9 @@ export {
 	type SnapshotSchedulerHostOptions,
 } from "./snapshot-scheduler-host.js";
 export {
+	MAX_SNAPSHOT_DELTA_REPLACE_TAIL,
 	SnapshotEmitter,
+	computeMessagesDelta,
 	isAppendOnlyMessages,
 	stripTurnDiffPatches,
 	type SnapshotFrame,

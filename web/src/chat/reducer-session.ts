@@ -2,6 +2,7 @@ import { mergeEarlierPage } from "../history-window";
 import { applyMessageDelta } from "../message-delta";
 import { enqueueNotice } from "../notice-policy";
 import {
+	isEchoMessageId,
 	markOptimisticPromptEchoQueued,
 	markOptimisticQueueDisconnected,
 	reconcileOptimisticPromptEchoes,
@@ -134,7 +135,22 @@ export function reduceSessionAction(state: ChatState, action: Action): ChatState
 				}
 			}
 			const nextTransition = resolveSnapshotTransition(state.transition, prevConvId, state.engine, action.state);
-			const echoReconciled = reconcileOptimisticPromptEchoes(state.optimisticQueue, action.state);
+			const prevSameConv = state.state?.conversationId === action.state.conversationId ? state.state : null;
+			const incomingSnapshot: UiState =
+				prevSameConv &&
+				((action.state.draft === undefined && prevSameConv.draft !== undefined) ||
+					(action.state.turnDiffs === undefined && prevSameConv.turnDiffs !== undefined))
+					? {
+							...action.state,
+							...(action.state.draft === undefined && prevSameConv.draft !== undefined
+								? { draft: prevSameConv.draft }
+								: {}),
+							...(action.state.turnDiffs === undefined && prevSameConv.turnDiffs !== undefined
+								? { turnDiffs: prevSameConv.turnDiffs }
+								: {}),
+						}
+					: action.state;
+			const echoReconciled = reconcileOptimisticPromptEchoes(state.optimisticQueue, incomingSnapshot);
 			const reconciled = reconcileOptimisticQueue(echoReconciled.tracker, echoReconciled.state);
 			const nextNotices = appendDisconnectLossNotice(
 				state.notices,
@@ -192,13 +208,21 @@ export function reduceSessionAction(state: ChatState, action: Action): ChatState
 		case "snapshot_delta": {
 			const ui = state.state;
 			const d = action.msg;
+			const replaceTail = d.replaceTail ?? 0;
 			if (
 				!ui ||
 				ui.conversationId !== d.conversationId ||
 				ui.rev !== d.baseRev ||
-				(ui.sharedConversation?.owner ?? "") !== (d.state.sharedConversation?.owner ?? "")
+				(ui.sharedConversation?.owner ?? "") !== (d.state.sharedConversation?.owner ?? "") ||
+				typeof replaceTail !== "number" ||
+				!Number.isInteger(replaceTail) ||
+				replaceTail < 0
 			)
 				return state;
+			// replaceTail 是相对服务端真实消息尾部的计数；先剥离客户端乐观 echo / 附件桥接卡再校验与截尾，
+			// 避免错删 echo 或留下旧服务端尾消息，随后交由 reconcileOptimisticPromptEchoes 重新对账挂载
+			const serverMessages = replaceTail > 0 ? ui.messages.filter((m) => !isEchoMessageId(m.id)) : ui.messages;
+			if (replaceTail > serverMessages.length) return state;
 			// d.state 是服务端下发的除 messages 外的完整轻量快照，不能再展开 ...ui，
 			// 否则服务端省略的可选字段（externalWorking / lastTurnClientId / nativeCli /
 			// subagentHandoffs / errorMessage 等）会在前端永久粘滞旧值。
@@ -211,7 +235,7 @@ export function reduceSessionAction(state: ChatState, action: Action): ChatState
 			const carried: Partial<UiState> = {};
 			if (d.state.historyStart === undefined && ui.historyStart !== undefined) carried.historyStart = ui.historyStart;
 			if (d.state.historyTotal === undefined && ui.historyTotal !== undefined) {
-				carried.historyTotal = ui.historyTotal + d.appended.length;
+				carried.historyTotal = Math.max(0, ui.historyTotal - replaceTail + d.appended.length);
 			}
 			if (d.state.historyGeneration === undefined && ui.historyGeneration !== undefined) {
 				carried.historyGeneration = ui.historyGeneration;
@@ -219,12 +243,14 @@ export function reduceSessionAction(state: ChatState, action: Action): ChatState
 			if (d.state.draft === undefined && ui.draft !== undefined) carried.draft = ui.draft;
 			// turnDiffs：未变化时服务端在 snapshot_delta 中省略以节省带宽，仅当未下发（undefined）时沿用旧值
 			if (d.state.turnDiffs === undefined && ui.turnDiffs !== undefined) carried.turnDiffs = ui.turnDiffs;
+			const baseMessages = replaceTail > 0 ? serverMessages.slice(0, serverMessages.length - replaceTail) : ui.messages;
+			const nextMessages = d.appended.length > 0 ? [...baseMessages, ...d.appended] : baseMessages;
 			const rawMerged: UiState = {
 				...d.state,
 				// 协议上 state.conversationId 必填；兼容精简夹具缺失时回落到帧信封上的会话 ID。
 				conversationId: d.state.conversationId ?? d.conversationId,
 				...carried,
-				messages: d.appended.length > 0 ? [...ui.messages, ...d.appended] : ui.messages,
+				messages: nextMessages,
 			};
 			const echoReconciled = reconcileOptimisticPromptEchoes(state.optimisticQueue, rawMerged);
 			const reconciled = reconcileOptimisticQueue(echoReconciled.tracker, echoReconciled.state);

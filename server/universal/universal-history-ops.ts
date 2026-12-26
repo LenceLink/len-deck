@@ -36,6 +36,8 @@ export interface UniversalHistoryOpsHost {
 	readonly isStreaming: boolean;
 	readonly driver: BaseAgentDriver;
 	readonly store: UniversalSessionStore;
+	/** 标记消息序列发生结构性变更（如编辑重问截断），使下一次快照强制全量避免与前端乐观截断叠加 */
+	markMessagesMutated?(schedule?: boolean): void;
 	/** 真实 UniversalSession 实例（满足 AgySessionAdapterHost 全量字段，禁止传窄对象） */
 	readonly agyHost: AgySessionAdapterHost;
 	readonly notifyPeerViewers?: (
@@ -474,6 +476,7 @@ export async function editMessage(
 			return;
 		}
 		conv.messages.splice(cutIdx);
+		host.markMessagesMutated?.();
 		recalcStats(host, conv);
 		delete conv.turnTiming;
 		conv.updatedAt = Date.now();
@@ -514,6 +517,7 @@ export async function editMessage(
 	}
 
 	conv.messages.splice(cutIdx);
+	host.markMessagesMutated?.();
 	recalcStats(host, conv);
 	delete conv.turnTiming;
 	const oldDriverSid = conv.driverSessionId;

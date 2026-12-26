@@ -88,6 +88,7 @@ export type ServerCoreMessage =
 			graphId: string;
 			nodeId: string;
 			messages?: UiMessage[];
+			replaceTail?: number;
 			appended?: UiMessage[];
 			streaming?: boolean;
 			error?: string;
@@ -183,6 +184,8 @@ export type ServerCoreMessage =
 			conversationId: string;
 			rev: number;
 			baseRev: number;
+			/** 截去当前消息列表末尾的条数后再拼接 appended（缺省或 0 表示纯末尾追加） */
+			replaceTail?: number;
 			appended: UiMessage[];
 			state: Omit<UiState, "messages" | "rev"> & { rev: number };
 	  }

@@ -44,12 +44,40 @@ export function stripTurnDiffPatches(turnDiffs: UiTurnDiff[] | undefined): UiTur
 /** 帧构造返回类型：仅可能是全量 `snapshot` 或增量 `snapshot_delta`。 */
 export type SnapshotFrame = Extract<ServerMessage, { type: "snapshot" | "snapshot_delta" }>;
 
+/** `snapshot_delta` 允许原地替换末尾消息的最大条数；超出说明靠前历史发生变化，回落全量 `snapshot`。 */
+export const MAX_SNAPSHOT_DELTA_REPLACE_TAIL = 4;
+
 /**
  * 判定新消息列表是否只是在旧列表末尾追加（逐项引用相等且长度不减）。
  * `prev` 为 null 表示尚未发过任何帧，不能走增量。
  */
 export function isAppendOnlyMessages(prev: readonly UiMessage[] | null, cur: readonly UiMessage[]): boolean {
 	return prev !== null && prev.length <= cur.length && prev.every((m, i) => m === cur[i]);
+}
+
+/**
+ * 计算 `prev -> cur` 是否可通过 `snapshot_delta`（纯追加或替换末尾少量消息）表达。
+ * - `replaceTail === 0`：纯追加（允许 `prev` 为空数组，保持既有契约）；
+ * - `0 < replaceTail <= maxReplaceTail`：要求至少保留 1 条公共前缀，避免把整段会话替换伪装成增量；
+ * - 其余情况返回 `null`，由调用方回落全量 `snapshot`。
+ */
+export function computeMessagesDelta(
+	prev: readonly UiMessage[] | null,
+	cur: readonly UiMessage[],
+	maxReplaceTail = MAX_SNAPSHOT_DELTA_REPLACE_TAIL,
+): { replaceTail: number; appended: UiMessage[] } | null {
+	if (prev === null) return null;
+	const minLen = Math.min(prev.length, cur.length);
+	let common = 0;
+	while (common < minLen && prev[common] === cur[common]) {
+		common += 1;
+	}
+	const replaceTail = prev.length - common;
+	if (replaceTail === 0) {
+		return { replaceTail: 0, appended: cur.slice(common) };
+	}
+	if (common === 0 || replaceTail > maxReplaceTail) return null;
+	return { replaceTail, appended: cur.slice(common) };
 }
 
 /** `SnapshotEmitter.buildFrame` 的入参（由各引擎按自身状态提供）。 */
@@ -88,17 +116,18 @@ export class SnapshotEmitter {
 		const baseRev = this.emittedRev;
 		const prev = this.emittedMessages;
 		const seqMatch = opts.mutationSeq === undefined || this.emittedMutationSeq === opts.mutationSeq;
-		const incremental =
+		const delta =
 			!opts.forceFull &&
 			opts.allowIncremental !== false &&
 			seqMatch &&
 			prev !== null &&
 			baseRev > 0 &&
-			this.emittedConvId === opts.conversationId &&
-			isAppendOnlyMessages(prev, opts.messages);
+			this.emittedConvId === opts.conversationId
+				? computeMessagesDelta(prev, opts.messages)
+				: null;
 		let frame: SnapshotFrame;
 		let nextTurnDiffs: UiTurnDiff[] | undefined;
-		if (incremental && prev !== null) {
+		if (delta !== null && prev !== null) {
 			const lightState = opts.buildLightState(true);
 			nextTurnDiffs = lightState.turnDiffs;
 			let deltaState = lightState;
@@ -114,7 +143,8 @@ export class SnapshotEmitter {
 				conversationId: opts.conversationId,
 				rev: opts.rev,
 				baseRev,
-				appended: opts.messages.slice(prev.length),
+				...(delta.replaceTail > 0 ? { replaceTail: delta.replaceTail } : {}),
+				appended: delta.appended,
 				state: deltaState,
 			};
 		} else {
