@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { FiChevronDown, FiChevronRight } from "react-icons/fi";
 import type { UiTurnDiff, UiTurnDiffFile } from "../../../server/protocol";
 import { appSend } from "../app-globals";
 import { withToken } from "../auth-token";
@@ -336,7 +337,7 @@ export function TurnReviewDrawer({ turnDiffs, isStreaming }: { turnDiffs?: UiTur
 											toggleFile(key);
 										}}
 									>
-										<span className="turn-review-caret">{isOpen ? "▾" : "▸"}</span>
+										<span className="turn-review-caret">{isOpen ? <FiChevronDown /> : <FiChevronRight />}</span>
 										<span className={`turn-diff-status-dot status-${file.status}`}>
 											{file.status === "added" ? "A" : file.status === "deleted" ? "D" : "M"}
 										</span>

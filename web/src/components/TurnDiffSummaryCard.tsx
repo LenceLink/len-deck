@@ -1,5 +1,4 @@
 import { useMemo, useState } from "react";
-import { FiEdit3 } from "react-icons/fi";
 import type { UiTurnDiff } from "../../../server/protocol";
 import { appSend } from "../app-globals";
 import { useI18n } from "../i18n";
@@ -59,15 +58,15 @@ export function TurnDiffSummaryCard({ diff, isStreaming }: { diff: UiTurnDiff; i
 	const hiddenCount = Math.max(0, diff.files.length - previewFiles.length);
 
 	return (
-		<div className="toolcall turn-diff-card">
+		<div className="turn-diff-card">
 			<CollapsibleHead
 				open={!collapsed}
 				onToggle={() => setCollapsed((v) => !v)}
-				headClassName="toolcall-head turn-diff-card-head"
+				headClassName="turn-diff-card-head"
 				titleText={t("turnDiffToggleList")}
 				toggleClassName="turn-diff-card-toggle"
-				icon={<FiEdit3 />}
-				iconClassName="toolcall-icon tc-tone-edit"
+				icon={null}
+				iconClassName="turn-diff-card-icon-empty"
 				titleClassName="turn-diff-card-title"
 				after={
 					<>

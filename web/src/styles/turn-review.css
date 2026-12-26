@@ -1,7 +1,15 @@
 /* === Turn Diff Summary & Review Drawer === */
-/* 外框、底色与头部展开箭头统一复用 .toolcall / .chead，仅保留 diff 卡片专属元素样式 */
+/* 保留独立汇总卡（浅底 + 细边框）与过程工具卡拉开层次，仅展开箭头复用 .chead / .chead-toggle */
 .turn-diff-card {
+	margin: 8px 0 10px;
+	border: 1px solid var(--border-soft);
+	border-radius: 10px;
+	background: var(--bg);
+	overflow: hidden;
 	font-size: calc(12.5px * var(--ui-font-scale, 1));
+}
+.turn-diff-card-icon-empty {
+	display: none;
 }
 .turn-diff-card-title {
 	font-weight: 500;
@@ -252,10 +260,10 @@
 }
 .turn-review-file-card {
 	flex-shrink: 0;
-	border: 1px solid var(--border);
-	border-radius: 8px;
+	border: 1px solid var(--border-soft);
+	border-radius: 10px;
 	overflow: hidden;
-	background: var(--bg-soft, rgba(255, 255, 255, 0.015));
+	background: var(--bg);
 }
 .turn-review-file-head {
 	display: flex;
@@ -263,21 +271,31 @@
 	gap: 7px;
 	padding: 8px 10px;
 	cursor: pointer;
-	background: var(--bg-elevated, rgba(255, 255, 255, 0.03));
+	background: transparent;
 	user-select: none;
 	-webkit-tap-highlight-color: transparent;
 }
-.turn-review-file-head:hover {
-	background: var(--bg-hover, rgba(255, 255, 255, 0.05));
+@media (hover: hover) and (pointer: fine) {
+	.turn-review-file-head:hover {
+		background: var(--bg-hover, rgba(255, 255, 255, 0.05));
+	}
 }
 .turn-review-file-head:active:not(:has(button:active)) {
-	background: color-mix(in srgb, var(--text) 12%, transparent);
+	background: var(--press-bg);
 }
 .turn-review-caret {
-	color: var(--text-muted);
-	font-size: calc(11px * var(--ui-font-scale, 1));
-	width: 12px;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	color: var(--text-faint);
+	width: 20px;
+	height: 20px;
 	flex-shrink: 0;
+}
+.turn-review-caret > svg {
+	width: 16px;
+	height: 16px;
+	flex: none;
 }
 .turn-review-file-path-wrap {
 	display: flex;
