@@ -218,12 +218,14 @@ export function LayoutTab({ layout, uiSlots, uiDiagnostics, isDsh, setPartial, o
 				const renderRow = (it: UiSlotEntry, rowItems: UiSlotEntry[]) => {
 					const idx = rowItems.findIndex((e) => e.id === it.id);
 					const required = REQUIRED_TOPBAR_ITEM_IDS.has(it.id);
+					// 与 TopBar.menuIcon 同口径：仅保留 emoji/符号字形，避免宿主英文图标代号（plus/terminal 等）穿透成裸文本
+					const glyph = it.icon && !/[a-z]/i.test(it.icon) ? it.icon : "";
 					return (
 						<div key={it.id} className="set-row">
 							<label className="set-toggle" title={required ? t("uiLayoutRequired") : it.id}>
 								<input type="checkbox" checked={!it.hidden} disabled={required} onChange={() => toggleUiHidden(it)} />
 								<span>
-									{it.icon ? `${it.icon} ` : ""}
+									{glyph ? `${glyph} ` : ""}
 									{it.label}
 								</span>
 							</label>

@@ -71,4 +71,45 @@ describe("LayoutTab", () => {
 		act(() => button!.click());
 		expect(setPartial).toHaveBeenCalledWith({ uiLayout: {} });
 	});
+
+	it("过滤宿主英文图标代号，仅保留 emoji/符号字形", () => {
+		const uiSlots = new Proxy(
+			{
+				"topbar.primary": [
+					{
+						id: "host:new",
+						slot: "topbar.primary",
+						source: "host",
+						label: "新对话",
+						icon: "plus",
+						align: "start",
+						hidden: false,
+						arrangedBy: [],
+						userOverrides: [],
+					},
+					{
+						id: "plugin:pin",
+						slot: "topbar.primary",
+						source: "plugin:pin",
+						label: "置顶",
+						icon: "📌",
+						align: "start",
+						hidden: false,
+						arrangedBy: [],
+						userOverrides: [],
+					},
+				],
+			} as Record<UiSlotId, any[]>,
+			{
+				get: (target, key: string) => target[key as UiSlotId] ?? [],
+			},
+		);
+		const container = mount({ uiSlots });
+		const labels = Array.from(container.querySelectorAll(".set-ui-slot .set-row .set-toggle span")).map(
+			(el) => el.textContent,
+		);
+		expect(labels).toContain("新对话");
+		expect(labels).not.toContain("plus 新对话");
+		expect(labels).toContain("📌 置顶");
+	});
 });
