@@ -13,9 +13,10 @@ describe("主题分组与现代经典主题测试", () => {
 		const builtins = themes.filter((t) => t.group === "builtin");
 
 		const classicIds = classics.map((t) => t.id);
-		expect(classicIds).toEqual(["white", "catppuccin", "catppuccin-latte"]);
+		expect(classicIds).toEqual(["white", "catppuccin"]);
 
 		const builtinIds = builtins.map((t) => t.id);
+		expect(builtinIds).toContain("catppuccin-latte");
 		expect(builtinIds).toContain("tokyo-night");
 		expect(builtinIds).toContain("nord");
 		expect(builtinIds).toContain("solarized-light");

@@ -2402,7 +2402,7 @@ writeTheme(
 writeTheme(
 	"Catppuccin 浅色",
 	"catppuccin-latte.css",
-	emitTheme("Catppuccin 浅色", CATPPUCCIN_LATTE, hljsCatppuccinLatte, "Catppuccin Latte", "classic"),
+	emitTheme("Catppuccin 浅色", CATPPUCCIN_LATTE, hljsCatppuccinLatte, "Catppuccin Latte", "builtin"),
 );
 writeTheme("东京之夜", "tokyo-night.css", emitTheme("东京之夜", TOKYO_NIGHT, hljsTokyoNight, "Tokyo Night", "classic"));
 writeTheme("北欧极光", "nord.css", emitTheme("北欧极光", NORD, hljsNord, "Nord", "classic"));
