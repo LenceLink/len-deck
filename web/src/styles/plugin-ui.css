@@ -175,8 +175,24 @@
 	cursor: pointer;
 	white-space: nowrap;
 }
+/* 复用左侧会话栏同款两档令牌：悬停/按压 8% 浅蓝，选中 16% 淡蓝 + 黑字，清掉全局按压内阴影避免双层叠深 */
+@media (hover: hover) and (pointer: fine) {
+	.slot-tabs-bar [role="tab"]:not([aria-selected="true"]):hover {
+		background: var(--session-hover-bg);
+		color: var(--text);
+	}
+}
+@media (hover: none), (pointer: coarse) {
+	.slot-tabs-bar [role="tab"]:active {
+		box-shadow: none;
+	}
+	.slot-tabs-bar [role="tab"]:not([aria-selected="true"]):active {
+		background: var(--session-hover-bg);
+		color: var(--text);
+	}
+}
 .slot-tabs-bar [role="tab"][aria-selected="true"] {
-	background: var(--bg-elev2);
+	background: var(--session-active-bg);
 	color: var(--text);
 }
 .slot-tabs-extra {
