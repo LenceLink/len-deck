@@ -39,6 +39,8 @@ export function useAppScmTab({
 			chat.terminals,
 			chat.state?.cwd,
 			chat.state?.conversationId,
+			chat.state?.readOnly,
+			chat.state?.sharedConversation?.readOnly,
 		],
 	);
 	const scmTerminal = useMemo(

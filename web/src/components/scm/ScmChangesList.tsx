@@ -25,6 +25,8 @@ export interface ScmChangesListProps {
 	/** 还没拿到 status（首次查询 / 断线） */
 	pending: boolean;
 	connected: boolean;
+	/** 只读观战或写命令在途时禁用暂存/取消暂存/丢弃入口 */
+	actionsDisabled?: boolean;
 	onSelect: (file: ScmFileLike) => void;
 	onStage: (file: ScmFileLike) => void;
 	onUnstage: (file: ScmFileLike) => void;
@@ -51,6 +53,7 @@ export function ScmChangesList({
 	notRepo,
 	pending,
 	connected,
+	actionsDisabled = false,
 	onSelect,
 	onStage,
 	onUnstage,
@@ -81,7 +84,7 @@ export function ScmChangesList({
 			className="scm-act scm-stage-all"
 			title={t("scmStageAllTip")}
 			aria-label={t("scmStageAllTip")}
-			disabled={notRepo || pending || !hasUnstaged}
+			disabled={actionsDisabled || notRepo || pending || !hasUnstaged}
 			onClick={onStageAll}
 		>
 			<FiPlus />
@@ -99,7 +102,7 @@ export function ScmChangesList({
 						className="scm-act scm-unstage-all"
 						title={t("scmUnstageAllTip")}
 						aria-label={t("scmUnstageAllTip")}
-						disabled={notRepo || allGroups.staged.length === 0}
+						disabled={actionsDisabled || notRepo || allGroups.staged.length === 0}
 						onClick={onUnstageAll}
 					>
 						<FiMinus />
@@ -148,6 +151,7 @@ export function ScmChangesList({
 										key={`staged:${f.path}`}
 										f={f}
 										stagedRow
+										actionsDisabled={actionsDisabled}
 										stat={stats.get(f.path)}
 										selected={selectedPath === f.path}
 										onSelect={onSelect}
@@ -172,6 +176,7 @@ export function ScmChangesList({
 										key={`changes:${f.path}`}
 										f={f}
 										stagedRow={false}
+										actionsDisabled={actionsDisabled}
 										stat={stats.get(f.path)}
 										selected={selectedPath === f.path}
 										onSelect={onSelect}
@@ -192,6 +197,7 @@ export function ScmChangesList({
 interface FileRowProps {
 	f: ScmFileLike;
 	stagedRow: boolean;
+	actionsDisabled: boolean;
 	stat?: ScmStatLike;
 	selected: boolean;
 	onSelect: (f: ScmFileLike) => void;
@@ -200,7 +206,17 @@ interface FileRowProps {
 	onDiscard: (f: ScmFileLike) => void;
 }
 
-function FileRow({ f, stagedRow, stat, selected, onSelect, onStage, onUnstage, onDiscard }: FileRowProps) {
+function FileRow({
+	f,
+	stagedRow,
+	actionsDisabled,
+	stat,
+	selected,
+	onSelect,
+	onStage,
+	onUnstage,
+	onDiscard,
+}: FileRowProps) {
 	const t = useT();
 	const kind: ScmFileKind = scmFileKind(f);
 	const partial = kind === "both";
@@ -229,6 +245,7 @@ function FileRow({ f, stagedRow, stat, selected, onSelect, onStage, onUnstage, o
 				<input
 					type="checkbox"
 					checked={stagedRow}
+					disabled={actionsDisabled}
 					aria-label={tickTitle}
 					onChange={() => (stagedRow ? onUnstage(f) : onStage(f))}
 				/>
@@ -251,6 +268,7 @@ function FileRow({ f, stagedRow, stat, selected, onSelect, onStage, onUnstage, o
 						className="scm-act"
 						title={t("scmUnstageTip", { path: f.path })}
 						aria-label={t("scmUnstageTip", { path: f.path })}
+						disabled={actionsDisabled}
 						onClick={(e) => {
 							e.stopPropagation();
 							onUnstage(f);
@@ -264,6 +282,7 @@ function FileRow({ f, stagedRow, stat, selected, onSelect, onStage, onUnstage, o
 						className="scm-act"
 						title={t("scmStageTip", { path: f.path })}
 						aria-label={t("scmStageTip", { path: f.path })}
+						disabled={actionsDisabled}
 						onClick={(e) => {
 							e.stopPropagation();
 							onStage(f);
@@ -286,6 +305,7 @@ function FileRow({ f, stagedRow, stat, selected, onSelect, onStage, onUnstage, o
 								? t("scmDiscardUntrackedTip", { path: f.path })
 								: t("scmDiscardTip", { path: f.path })
 						}
+						disabled={actionsDisabled}
 						onClick={(e) => {
 							e.stopPropagation();
 							onDiscard(f);

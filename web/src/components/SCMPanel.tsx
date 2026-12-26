@@ -970,13 +970,15 @@ export function ScmPanel({
 	useEffect(() => {
 		const prev = prevTerminalsRef.current;
 		prevTerminalsRef.current = chat.terminals;
-		if (!active) return;
 		const finishedGitWrite = chat.terminals.some((tm) => {
 			if (tm.running !== false) return false;
 			const wasRunning = prev.find((p) => p.id === tm.id)?.running === true;
 			return wasRunning && (tm.title.startsWith("git ") || tm.title === "rm");
 		});
+		// 手机端写操作会自动切到终端抽屉并关闭 SCM 抽屉（active=false），
+		// 命令结束必须照常解除 opBusy，否则切回后所有写按钮会失效直到 60s 超时。
 		if (finishedGitWrite) clearOpBusy();
+		if (!active) return;
 		if (finishedGitWrite && chat.ready && chat.status === "open") {
 			refresh(false, true);
 			if (viewMode === "history" && status) loadHistory();
@@ -1540,6 +1542,7 @@ export function ScmPanel({
 						notRepo={notRepo}
 						pending={!status}
 						connected={chat.status === "open"}
+						actionsDisabled={readOnly || opBusy}
 						onSelect={showFileDiff}
 						onStage={handleStage}
 						onUnstage={handleUnstage}
