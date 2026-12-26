@@ -296,15 +296,22 @@ describe("移动端触屏可达性真浏览器回归", () => {
 		if (!cdp) throw new Error("CDP 不可用");
 
 		const measurePressed = async (el: HTMLElement) => {
+			const row = el.closest<HTMLElement>(".lp-row")!;
 			const rect = el.getBoundingClientRect();
 			const x = Math.round(rect.left + rect.width / 2);
 			const y = Math.round(rect.top + rect.height / 2);
 			await cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", clickCount: 1 });
-			// .session-item 有 transition: background 0.1s ease，等过渡到达稳态再读计算色
+			// .lp-row 有 transition: background 0.1s ease，等过渡到达稳态再读计算色
 			await new Promise((r) => setTimeout(r, 160));
 			await flushLayout();
-			const cs = getComputedStyle(el);
-			const res = { bg: cs.backgroundColor, shadow: cs.boxShadow, isActivePseudo: el.matches(":active") };
+			const csBtn = getComputedStyle(el);
+			const csRow = getComputedStyle(row);
+			const res = {
+				bg: csRow.backgroundColor,
+				btnBg: csBtn.backgroundColor,
+				shadow: csBtn.boxShadow,
+				isActivePseudo: el.matches(":active"),
+			};
 			await cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", clickCount: 1 });
 			await new Promise((r) => setTimeout(r, 160));
 			await flushLayout();
@@ -313,15 +320,18 @@ describe("移动端触屏可达性真浏览器回归", () => {
 
 		const runningPressed = await measurePressed(runningBtn);
 		const historyPressed = await measurePressed(historyBtn);
-		const activeBg = getComputedStyle(activeBtn).backgroundColor;
+		const activeBg = getComputedStyle(activeBtn.closest<HTMLElement>(".lp-row")!).backgroundColor;
 
 		expect(runningPressed.isActivePseudo).toBe(true);
 		expect(historyPressed.isActivePseudo).toBe(true);
-		// 两条线都不应叠上全局 :where(button):active 的 inset 8% 内阴影
+		// 两条线内层按钮都不应叠上全局 :where(button):active 的 inset 8% 内阴影，且背景透明由外层 .lp-row 统一着色
 		expect(runningPressed.shadow).toBe("none");
 		expect(historyPressed.shadow).toBe("none");
-		// 普通历史行与运行中行按压背景必须完全一致，且区别于已切换的 .active 深蓝底
+		expect(runningPressed.btnBg).toBe("rgba(0, 0, 0, 0)");
+		expect(historyPressed.btnBg).toBe("rgba(0, 0, 0, 0)");
+		// 普通历史行与运行中行外层 .lp-row 按压背景必须完全一致，且区别于已切换的 .active 深蓝底
 		expect(historyPressed.bg).toBe(runningPressed.bg);
+		expect(historyPressed.bg).not.toBe("rgba(0, 0, 0, 0)");
 		expect(historyPressed.bg).not.toBe(activeBg);
 	});
 

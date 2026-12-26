@@ -873,14 +873,14 @@ button.session-item.elsewhere-item.confirm {
 .lp-project-node {
 	display: flex;
 	flex-direction: column;
-	margin-bottom: 2px;
+	margin-bottom: 0;
 	/* 拖拽插入指示线是绝对定位的，需要节点当定位上下文 */
 	position: relative;
 }
 .lp-project-node + .lp-project-node {
-	margin-top: 4px;
+	margin-top: 0;
 	border-top: 1px solid var(--border);
-	padding-top: 4px;
+	padding-top: 0;
 }
 
 .lp-project-node.dragging {
@@ -991,7 +991,8 @@ button.lp-collapsed-history-tip {
 	align-items: center;
 	position: relative;
 	width: 100%;
-	border-radius: 6px;
+	min-height: 36px;
+	border-radius: 0;
 	transition: background 0.15s ease;
 }
 /* 仅真实悬停指针设备启用行悬停底色：触屏点按文件夹收起后 :hover 会粘滞，残留浅背景 */
@@ -1059,8 +1060,11 @@ button.lp-collapsed-history-tip {
 	padding: 0 4px;
 }
 
-/* 触屏没有真实 hover：按压底色统一画在外层整行（满宽对齐分隔线），避免内层 :active 与外层 .is-pressed 双层叠色及宽窄跳变 */
+/* 触屏没有真实 hover：按压底色统一画在外层整行（上下左右严丝合缝贴齐分隔线），避免内层 :active 与外层 .is-pressed 双层叠色 */
 @media (hover: none), (pointer: coarse) {
+	.lp-project-head-row {
+		min-height: 42px;
+	}
 	.lp-project-head-row.is-pressed,
 	.lp-project-head-row:has(.lp-project-header-item:active) {
 		background: var(--press-bg);
@@ -1068,7 +1072,7 @@ button.lp-collapsed-history-tip {
 	.lp-project-head-row .lp-project-header-item,
 	.lp-project-head-row .lp-project-header-item.active,
 	.lp-project-head-row .lp-project-header-item.switching {
-		height: 34px;
+		height: 42px;
 	}
 }
 .lp-project-header-item .lp-project-chevron {
@@ -1237,10 +1241,15 @@ button.lp-collapsed-history-tip {
 	margin-top: 0;
 	margin-bottom: 0;
 }
+.lp-project-tree-children .lp-row {
+	border-radius: 6px;
+	margin-bottom: 1px;
+	transition: background 0.1s ease;
+}
 .lp-project-tree-children .session-item {
 	height: 28px;
-	margin-bottom: 1px;
-	padding: 0 8px 0 24px;
+	margin-bottom: 0;
+	padding: 0 4px 0 24px;
 	border-radius: 5px;
 	display: flex;
 	align-items: center;
@@ -1254,16 +1263,20 @@ button.lp-collapsed-history-tip {
 	transition: background 0.1s ease;
 }
 @media (hover: hover) and (pointer: fine) {
-	.lp-project-tree-children .session-item:hover {
+	.lp-project-tree-children .lp-row:has(> .session-item:hover:not(.active):not(.elsewhere-static)) {
 		background: var(--session-hover-bg);
+	}
+	.lp-project-tree-children .session-item:hover {
+		background: transparent;
 	}
 }
 @media (hover: none), (pointer: coarse) {
 	.lp-project-tree-children .session-item:active,
 	.lp-project-tree-children .session-item.active:active {
 		box-shadow: none;
+		background: transparent;
 	}
-	.lp-project-tree-children .session-item:active:not(.active):not(.elsewhere-static) {
+	.lp-project-tree-children .lp-row:has(> .session-item:active:not(.active):not(.elsewhere-static)) {
 		background: var(--session-hover-bg);
 	}
 }
@@ -1280,14 +1293,17 @@ button.lp-collapsed-history-tip {
 	padding-left: calc(24px + var(--depth, 0) * 12px);
 }
 
+.lp-project-tree-children .lp-row:has(> .session-item.active) {
+	background: var(--session-active-bg);
+}
 .lp-project-tree-children .session-item.active {
 	height: 28px;
-	background: var(--session-active-bg);
+	background: transparent;
 	font-weight: 600;
 	color: var(--text);
 	border: none;
 	border-radius: 6px;
-	padding: 0 8px 0 24px;
+	padding: 0 4px 0 24px;
 }
 
 .conv-title-text {
