@@ -533,6 +533,12 @@ body.rp-resizing .rp-sash.dragging::after {
 	}
 }
 @media (hover: none), (pointer: coarse) {
+	/* 统一清掉全局 :where(button):active 的 8% 内阴影，避免普通会话行与 background: var(--session-hover-bg) 双层叠加成深蓝，
+	   导致与带 box-shadow: none 的 .is-running 行按压色不一致 */
+	.session-item:active,
+	.session-item.active:active {
+		box-shadow: none;
+	}
 	.session-item:active:not(.active):not(.elsewhere-static) {
 		background: var(--session-hover-bg);
 		color: var(--text);
@@ -1226,6 +1232,10 @@ button.lp-collapsed-history-tip {
 	}
 }
 @media (hover: none), (pointer: coarse) {
+	.lp-project-tree-children .session-item:active,
+	.lp-project-tree-children .session-item.active:active {
+		box-shadow: none;
+	}
 	.lp-project-tree-children .session-item:active:not(.active):not(.elsewhere-static) {
 		background: var(--session-hover-bg);
 	}
