@@ -2,6 +2,7 @@ import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode 
 import { createPortal } from "react-dom";
 import { BrandDeviceMenu } from "./BrandDeviceMenu";
 import {
+	FiArrowLeft,
 	FiBox,
 	FiChevronDown,
 	FiDownload,
@@ -12,7 +13,6 @@ import {
 	FiGitBranch,
 	FiGithub,
 	FiMenu,
-	FiMessageSquare,
 	FiSearch,
 	FiSun,
 	FiPlus,
@@ -552,19 +552,8 @@ export function TopBar({
 				<span>{t("nativeCli")}</span>
 			</button>
 		) : null,
-		"host:chat": chatTabVisible ? (
-			<button
-				type="button"
-				role="tab"
-				aria-selected={false}
-				className="tb-tab"
-				data-tip={t("chat")}
-				onClick={() => onViewChange("chat")}
-			>
-				<FiMessageSquare />
-				<span>{t("chat")}</span>
-			</button>
-		) : null,
+		// 二级全屏页统一由顶栏最左固定返回键（.tb-back-chat）承担，不再通过 host:chat 槽位重复渲染。
+		"host:chat": null,
 		"host:native-cli": null,
 		"host:terminal": tabOn("terminal") ? (
 			<button
@@ -959,7 +948,7 @@ export function TopBar({
 	};
 	const flowItems: { id: string; entry: UiSlotEntry | null; node: ReactNode }[] = [];
 	for (const it of topEntries) {
-		if (it.id === "host:native-cli" || (it.id === "host:chat" && !chatTabVisible)) continue;
+		if (it.id === "host:native-cli" || it.id === "host:chat") continue;
 		const isItemHidden = it.id === "host:browser" && isDesktopShell() ? false : it.entry?.hidden;
 		if (isItemHidden) continue;
 		if (isTabGatedOff(it.id)) continue;
@@ -1148,6 +1137,22 @@ export function TopBar({
 
 	return (
 		<header className={`topbar${hideTopbarText ? " no-labels" : ""}`} data-pi-anchor="topbar">
+			{chatTabVisible && (
+				<button
+					type="button"
+					className="tb-tab tb-back-chat"
+					data-tip={t("worktreeBackToChat")}
+					data-tip-align="right"
+					aria-label={t("worktreeBackToChat")}
+					onClick={() => {
+						onViewChange("chat");
+						focusComposer();
+					}}
+				>
+					<FiArrowLeft />
+					<span>{t("worktreeBackToChat")}</span>
+				</button>
+			)}
 			<div
 				className={`topbar-flow${draggingId ? " tb-reordering" : ""}`}
 				ref={flowRef}
@@ -1218,8 +1223,11 @@ export function TopBar({
 								);
 							}
 							if (it.source === "host") {
-								const node = hostNodes[it.id];
-								if (node) {
+								// 已登记在 hostNodes 中的宿主项若按当前上下文返回 null（条件隐藏），
+								// 必须直接跳过，不能穿透到下方无图标的通用 tb-row 兜底分支。
+								if (it.id in hostNodes) {
+									const node = hostNodes[it.id];
+									if (!node) return null;
 									return (
 										<div key={it.id} className="plugin-topbar-menu-keep" onClick={() => setTopbarMenuOpen(false)}>
 											{node}

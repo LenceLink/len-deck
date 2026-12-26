@@ -1291,6 +1291,14 @@
 		left: auto;
 		right: 0;
 	}
+	.topbar > .tb-back-chat {
+		flex-shrink: 0;
+	}
+	.topbar > .tb-back-chat[data-tip]::after {
+		left: 0;
+		right: auto;
+		transform: none;
+	}
 
 	.plugin-topbar-menu.portal [data-tip]:hover::after {
 		display: none;

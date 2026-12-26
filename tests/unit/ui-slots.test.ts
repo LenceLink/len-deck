@@ -512,8 +512,9 @@ describe("buildUiSlots / 第 3 层：插件 arrange", () => {
 		}
 	});
 
-	it("HIDDEN_FROM_LAYOUT_ITEM_IDS 锁定手机端抽屉按钮与两个已并入项目树的左栏分区不进入布局设置", () => {
+	it("HIDDEN_FROM_LAYOUT_ITEM_IDS 锁定手机端抽屉按钮、二级页返回对话与已并入项目树的左栏分区不进入布局设置", () => {
 		expect([...HIDDEN_FROM_LAYOUT_ITEM_IDS].sort()).toEqual([
+			"host:chat",
 			"host:files",
 			"host:history",
 			"host:lp-history",

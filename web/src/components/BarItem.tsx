@@ -22,7 +22,6 @@ import {
 	FiGithub,
 	FiLayers,
 	FiMenu,
-	FiMessageSquare,
 	FiPlus,
 	FiRefreshCw,
 	FiSearch,
@@ -923,13 +922,8 @@ export function BarItem({
 
 	switch (id) {
 		case "host:chat":
-			// 聊天区一直在中间：终端 / 源码管理只是面板打开（再点一次就收起），不需要"回对话"标签。
-			if (!view || view === "chat" || view === "native-cli" || view === "terminal" || view === "git") return null;
-			iconNode = <FiMessageSquare className="bar-item-icon" />;
-			labelText = named(t("chat"));
-			isTab = true;
-			onClick = () => onViewChange?.("chat");
-			break;
+			// 二级全屏页的「返回对话」统一由顶栏最左固定返回键承担，不再通过 host:chat 槽位渲染。
+			return null;
 		case "host:native-cli":
 			return null;
 		case "host:terminal":

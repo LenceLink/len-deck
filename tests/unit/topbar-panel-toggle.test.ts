@@ -72,7 +72,6 @@ function mount(
 					},
 					view,
 					onOpenProjectPicker: () => {},
-					...topPatch,
 					plugins: plugins ?? [],
 					onViewChange: () => {},
 					onOpenPanel: (side: "left" | "right") => opened.push(side),
@@ -85,6 +84,7 @@ function mount(
 					themes: [],
 					theme: null,
 					onThemeChange: () => {},
+					...topPatch,
 				} as unknown as Parameters<typeof TopBar>[0]),
 			),
 		);
@@ -132,7 +132,7 @@ describe("TopBar 是单一扁直流（无按种类包裹的容器、无贴边例
 	it("两个 spacer 把条目分成 start / center / end 三段（align 真的换位置）", () => {
 		const { container } = mount("canvas", [
 			{ ...hostEntry("host:brand"), align: "start" },
-			{ ...hostEntry("host:chat"), align: "center" },
+			{ ...hostEntry("host:canvas"), align: "center" },
 			{ ...hostEntry("host:tasks"), align: "end" },
 		]);
 		const [sp1, sp2] = spacerIndexes(container);
@@ -155,7 +155,7 @@ describe("TopBar 是单一扁直流（无按种类包裹的容器、无贴边例
 
 	it("全部条目设为居中时，条目两侧各有一个 spacer（平分空间，真正居中而非偏右）", () => {
 		const { container } = mount("canvas", [
-			{ ...hostEntry("host:chat"), align: "center" },
+			{ ...hostEntry("host:canvas"), align: "center" },
 			{ ...hostEntry("host:terminal"), align: "center" },
 		]);
 		const [sp1, sp2] = spacerIndexes(container);
@@ -496,7 +496,7 @@ describe("TopBar 槽位渲染（顺序即 slot 顺序，插件条目与宿主条
 	it("视图 tab 按 slot 顺序直排（不再写死 chat/terminal/git，也不再包容器）", () => {
 		const { container } = mount(
 			"canvas",
-			[hostEntry("host:git"), hostEntry("host:chat"), hostEntry("host:terminal")],
+			[hostEntry("host:git"), hostEntry("host:canvas"), hostEntry("host:terminal")],
 			undefined,
 			undefined,
 			undefined,
@@ -504,7 +504,7 @@ describe("TopBar 槽位渲染（顺序即 slot 顺序，插件条目与宿主条
 		);
 		const tabs = Array.from(container.querySelectorAll('[role="tab"]'));
 		expect(tabs.length).toBe(3);
-		expect(tabs.findIndex((b) => b.getAttribute("aria-selected") === "true")).toBe(2);
+		expect(tabs.findIndex((b) => b.getAttribute("aria-selected") === "true")).toBe(1);
 		tabs.forEach((t) => expect(t.parentElement?.classList.contains("topbar-flow")).toBe(true));
 	});
 
@@ -578,7 +578,7 @@ describe("TopBar 实测宽度溢出（放不下的自动进「⋯」）", () => 
 		const rows = [
 			hostEntry("host:brand"),
 			hostEntry("host:open-project"),
-			hostEntry("host:chat"),
+			hostEntry("host:canvas"),
 			hostEntry("host:terminal"),
 			hostEntry("host:git"),
 			hostEntry("host:new-chat"),
@@ -598,11 +598,52 @@ describe("TopBar 靠左图标提示向右偏移（防左缘溢出裁剪）", () 
 	it("无 center 段、仅有 start 与 end 段时，单 spacer 挂 tb-spacer-end 类名区分右段", () => {
 		const { container } = mount("canvas", [
 			{ ...hostEntry("host:open-project"), align: "start" },
-			{ ...hostEntry("host:chat"), align: "end" },
+			{ ...hostEntry("host:canvas"), align: "end" },
 		]);
 		const spacers = container.querySelectorAll(".topbar-flow > .tb-spacer");
 		expect(spacers.length).toBe(1);
 		expect(spacers[0]!.classList.contains("tb-spacer-end")).toBe(true);
+	});
+
+	it("二级全屏页在顶栏最左固定显示返回对话按钮，一级页不显示；点击切回 chat", () => {
+		const onViewChange = vi.fn();
+		const { container: chatContainer } = mount("chat", [hostEntry("host:terminal")], undefined, undefined, undefined, {
+			onViewChange,
+		});
+		expect(chatContainer.querySelector("header.topbar > button.tb-back-chat")).toBeNull();
+		act(() => root!.unmount());
+		root = null;
+		document.body.innerHTML = "";
+
+		const { container: canvasContainer } = mount(
+			"canvas",
+			[hostEntry("host:terminal")],
+			undefined,
+			undefined,
+			undefined,
+			{ onViewChange },
+		);
+		const backBtn = canvasContainer.querySelector<HTMLButtonElement>("header.topbar > button.tb-back-chat");
+		expect(backBtn).toBeTruthy();
+		expect(backBtn!.querySelector("svg")).toBeTruthy();
+		expect(backBtn!.getAttribute("data-tip-align")).toBe("right");
+		act(() => backBtn!.click());
+		expect(onViewChange).toHaveBeenCalledWith("chat");
+	});
+
+	it("溢出菜单中条件隐藏的宿主项（hostNodes 为 null）直接跳过，不穿透为无图标裸文本按钮", () => {
+		const { container } = mount(
+			"chat",
+			[hostEntry("host:terminal")],
+			[hostEntry("host:chat"), hostEntry("host:github")],
+		);
+		act(() => container.querySelector<HTMLButtonElement>(".plugin-topbar-more > button")!.click());
+		const menu = document.querySelector(".plugin-topbar-menu");
+		expect(menu).toBeTruthy();
+		// host:chat 已被跳过，不渲染无图标的 tb-row 兜底项；仅保留编辑图标按钮
+		const rows = Array.from(menu!.querySelectorAll<HTMLButtonElement>("button.tb-row"));
+		expect(rows.every((r) => r.querySelector("svg") !== null)).toBe(true);
+		expect(rows.some((r) => r.textContent?.includes("host:chat"))).toBe(false);
 	});
 
 	it("下拉面板类条目（language/theme/update）在顶栏只渲染单层触发按钮，不嵌套双层 data-tip", () => {
