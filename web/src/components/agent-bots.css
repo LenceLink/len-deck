@@ -48,7 +48,7 @@
 		justify-content: space-between;
 		/* 左内边距 0：图标起点交给 `.lp-bots-toggle` 的 `--lp-title-pad`，
 		   与群组 / 项目区块标题的文字左对齐（同一组令牌见 styles.css 的 `.lp-panel`）。 */
-		padding: 2px 10px 2px 0;
+		padding: 0 10px 0 0;
 		min-height: 28px;
 	}
 
@@ -60,7 +60,10 @@
 	}
 
 	.lp-bots-toggle {
-		display: inline-flex;
+		display: flex;
+		flex: 1 1 auto;
+		min-width: 0;
+		height: 100%;
 		align-items: center;
 		gap: var(--lp-title-gap, 5px);
 		border: none;
@@ -68,7 +71,7 @@
 		color: var(--text-dim);
 		font-size: calc(12px * var(--ui-font-scale, 1));
 		font-weight: 600;
-		padding: 4px var(--lp-title-pad, 10px);
+		padding: 0 var(--lp-title-pad, 10px);
 		border-radius: 6px;
 		cursor: pointer;
 		max-width: 100%;
