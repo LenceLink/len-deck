@@ -878,9 +878,9 @@ button.session-item.elsewhere-item.confirm {
 	position: relative;
 }
 .lp-project-node + .lp-project-node {
-	margin-top: 6px;
+	margin-top: 4px;
 	border-top: 1px solid var(--border);
-	padding-top: 6px;
+	padding-top: 4px;
 }
 
 .lp-project-node.dragging {
@@ -1059,11 +1059,16 @@ button.lp-collapsed-history-tip {
 	padding: 0 4px;
 }
 
-/* 触屏没有真实 hover：点按项目头改用 :active 与短暂 .is-pressed 提供全站统一按压底色，松手/定时后消失不残留 */
+/* 触屏没有真实 hover：按压底色统一画在外层整行（满宽对齐分隔线），避免内层 :active 与外层 .is-pressed 双层叠色及宽窄跳变 */
 @media (hover: none), (pointer: coarse) {
 	.lp-project-head-row.is-pressed,
-	.lp-project-head-row .lp-project-header-item:active {
+	.lp-project-head-row:has(.lp-project-header-item:active) {
 		background: var(--press-bg);
+	}
+	.lp-project-head-row .lp-project-header-item,
+	.lp-project-head-row .lp-project-header-item.active,
+	.lp-project-head-row .lp-project-header-item.switching {
+		height: 34px;
 	}
 }
 .lp-project-header-item .lp-project-chevron {
