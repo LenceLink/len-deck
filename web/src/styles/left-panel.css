@@ -878,8 +878,7 @@ button.session-item.elsewhere-item.confirm {
 	position: relative;
 }
 .lp-project-node + .lp-project-node {
-	margin-top: 0;
-	border-top: 1px solid var(--border);
+	margin-top: 2px;
 	padding-top: 0;
 }
 
@@ -991,8 +990,8 @@ button.lp-collapsed-history-tip {
 	align-items: center;
 	position: relative;
 	width: 100%;
-	min-height: 36px;
-	border-radius: 0;
+	min-height: 32px;
+	border-radius: 6px;
 	transition: background 0.15s ease;
 }
 /* 仅真实悬停指针设备启用行悬停底色：触屏点按文件夹收起后 :hover 会粘滞，残留浅背景 */
@@ -1060,10 +1059,10 @@ button.lp-collapsed-history-tip {
 	padding: 0 4px;
 }
 
-/* 触屏没有真实 hover：按压底色统一画在外层整行（上下左右严丝合缝贴齐分隔线），避免内层 :active 与外层 .is-pressed 双层叠色 */
+/* 触屏没有真实 hover：按压底色统一画在外层整行，避免内层 :active 与外层 .is-pressed 双层叠色 */
 @media (hover: none), (pointer: coarse) {
 	.lp-project-head-row {
-		min-height: 42px;
+		min-height: 38px;
 	}
 	.lp-project-head-row.is-pressed,
 	.lp-project-head-row:has(.lp-project-header-item:active) {
@@ -1072,7 +1071,7 @@ button.lp-collapsed-history-tip {
 	.lp-project-head-row .lp-project-header-item,
 	.lp-project-head-row .lp-project-header-item.active,
 	.lp-project-head-row .lp-project-header-item.switching {
-		height: 42px;
+		height: 38px;
 	}
 }
 .lp-project-header-item .lp-project-chevron {
@@ -1235,7 +1234,7 @@ button.lp-collapsed-history-tip {
 	flex-direction: column;
 	padding-left: 0;
 	margin-top: 1px;
-	margin-bottom: 4px;
+	margin-bottom: 6px;
 }
 .lp-project-tree-children.is-collapsed:not(.has-running-rows) {
 	margin-top: 0;
