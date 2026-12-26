@@ -120,13 +120,18 @@ export function hasRawHtmlSyntax(text: string): boolean {
 	return RAW_HTML_SYNTAX_RE.test(text);
 }
 
+/** 拆分 Markdown 文件首部 YAML frontmatter 与正文（要求内部至少含一行 key: 键值对） */
+export function splitMarkdownFrontmatter(text: string): { frontmatter: string; body: string } {
+	const match = /^\uFEFF?---[ \t]*\r?\n([\s\S]*?)\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/.exec(text);
+	if (!match) return { frontmatter: "", body: text };
+	const frontmatter = match[1] ?? "";
+	if (!/^[ \t]*[A-Za-z0-9_.-]+[ \t]*:/m.test(frontmatter)) return { frontmatter: "", body: text };
+	return { frontmatter, body: text.slice(match[0].length) };
+}
+
 /** 剥离 Markdown 文件首部 YAML frontmatter（仅用于文件预览，要求内部至少含一行 key: 键值对） */
 export function maskMarkdownFrontmatter(text: string): string {
-	const match = /^\uFEFF?---[ \t]*\r?\n([\s\S]*?)\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/.exec(text);
-	if (!match) return text;
-	const body = match[1] ?? "";
-	if (!/^[ \t]*[A-Za-z0-9_.-]+[ \t]*:/m.test(body)) return text;
-	return text.slice(match[0].length);
+	return splitMarkdownFrontmatter(text).body;
 }
 
 const KNOWN_OR_DANGEROUS_SCHEME_RE =

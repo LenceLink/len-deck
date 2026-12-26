@@ -24,7 +24,7 @@ import type { UiSlotEntry } from "../ui-slots";
 import { TOC_FALLBACK_LABEL_KEY, assignHeadingIds, shouldShowToc, type TocHeading } from "../preview-toc";
 import { useOverlayZIndexHandle } from "../overlay-stack";
 import { useEscapeKey } from "../shortcut-stack";
-import { Markdown, maskMarkdownFrontmatter } from "./Markdown";
+import { Markdown, splitMarkdownFrontmatter } from "./Markdown";
 import { renderMergedToolbar } from "../slot-toolbar";
 import { useT } from "../i18n";
 import { getClientId } from "../chat/chat-storage";
@@ -831,6 +831,12 @@ export function FilePreview({
 	const [tocActive, setTocActive] = useState("");
 	const markdownRef = useRef<HTMLDivElement>(null);
 
+	// 拆分首部 YAML frontmatter：正文继续走 Markdown 渲染，frontmatter 单独展示在预览顶部
+	const markdownDoc = useMemo(() => {
+		if (!loaded || !isMarkdownFile(file.name)) return { frontmatter: "", body: loaded?.text ?? "" };
+		return splitMarkdownFrontmatter(loaded.text);
+	}, [loaded, file.name]);
+
 	useEffect(() => {
 		const root = markdownRef.current;
 		if (!root || !showMarkdown) {
@@ -1246,9 +1252,17 @@ export function FilePreview({
 								</nav>
 							)}
 							<div className="fp-markdown-zoom" ref={markdownRef}>
-								{/* 传入当前预览文件路径，供 Markdown 相对链接与相对图片解析；仅 .md/.markdown 开启受控 rawHtml 与 frontmatter 遮蔽 */}
+								{markdownDoc.frontmatter && (
+									<details className="fp-frontmatter" open>
+										<summary>{t("mdFrontmatter")}</summary>
+										<pre>
+											<code>{markdownDoc.frontmatter}</code>
+										</pre>
+									</details>
+								)}
+								{/* 传入当前预览文件路径，供 Markdown 相对链接与相对图片解析；仅 .md/.markdown 开启受控 rawHtml 并拆分展示 frontmatter */}
 								<Markdown
-									text={isMarkdownFile(file.name) ? maskMarkdownFrontmatter(loaded.text) : loaded.text}
+									text={isMarkdownFile(file.name) ? markdownDoc.body : loaded.text}
 									basePath={file.path}
 									rawHtml={isMarkdownFile(file.name)}
 								/>

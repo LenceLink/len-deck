@@ -396,6 +396,54 @@
 	zoom: var(--fp-zoom, 1);
 }
 
+/* Markdown 预览顶部单独展示的 YAML frontmatter（正文已剥离 frontmatter，避免 --- 被解析成水平线） */
+.fp-markdown .fp-frontmatter {
+	width: 100%;
+	max-width: 860px;
+	margin: 0 auto 1.2em;
+	padding: 0;
+	border: 1px solid var(--border-soft);
+	border-radius: 8px;
+	background: var(--bg-elev);
+	overflow: hidden;
+}
+.fp.fullscreen .fp-markdown .fp-frontmatter {
+	max-width: none;
+}
+.fp-markdown .fp-frontmatter > summary {
+	padding: 6px 12px;
+	font-family: var(--mono);
+	font-size: calc(11.5px * var(--ui-font-scale, 1));
+	font-weight: 600;
+	color: var(--text-dim);
+	user-select: none;
+}
+.fp-markdown .fp-frontmatter[open] > summary {
+	margin-bottom: 0;
+	padding-bottom: 6px;
+	border-bottom: 1px solid var(--border-soft);
+}
+.fp-markdown .fp-frontmatter > pre {
+	margin: 0;
+	padding: 10px 12px;
+	overflow-x: auto;
+	background: transparent;
+	border: 0;
+	font-family: var(--mono);
+	font-size: calc(12px * var(--ui-font-scale, 1));
+	line-height: 1.6;
+	color: var(--text);
+	white-space: pre-wrap;
+	word-break: break-word;
+	overflow-wrap: anywhere;
+	user-select: text;
+}
+.fp-markdown .fp-frontmatter > pre > code {
+	font-family: inherit;
+	font-size: inherit;
+	white-space: inherit;
+}
+
 .fp-toc-layout {
 	display: flex;
 	align-items: flex-start;

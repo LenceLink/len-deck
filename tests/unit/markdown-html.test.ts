@@ -1,7 +1,12 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createElement } from "react";
-import { MarkdownBody, hasRawHtmlSyntax, maskMarkdownFrontmatter } from "../../web/src/components/Markdown.js";
+import {
+	MarkdownBody,
+	hasRawHtmlSyntax,
+	maskMarkdownFrontmatter,
+	splitMarkdownFrontmatter,
+} from "../../web/src/components/Markdown.js";
 import { loadHighlightPlugin } from "../../web/src/markdown-highlight-loader.js";
 import { loadMathRenderer } from "../../web/src/markdown-math-loader.js";
 import { LanguageProvider } from "../../web/src/i18n.js";
@@ -253,5 +258,19 @@ describe("MarkdownBody rawHtml — sanitize 白名单", () => {
 
 		const notFm = "---\n这不是键值对\n---\n后文";
 		expect(maskMarkdownFrontmatter(notFm)).toBe(notFm);
+	});
+
+	it("splitMarkdownFrontmatter 同时返回原始 frontmatter 与剥离后的正文", () => {
+		const withFm = "---\nname: demo\ndescription: 演示\n---\n# 标题";
+		expect(splitMarkdownFrontmatter(withFm)).toEqual({
+			frontmatter: "name: demo\ndescription: 演示",
+			body: "# 标题",
+		});
+
+		const withBom = "\uFEFF---\ntitle: 测试\n...\n正文";
+		expect(splitMarkdownFrontmatter(withBom)).toEqual({ frontmatter: "title: 测试", body: "正文" });
+
+		const plain = "# 只有正文\n内容";
+		expect(splitMarkdownFrontmatter(plain)).toEqual({ frontmatter: "", body: plain });
 	});
 });

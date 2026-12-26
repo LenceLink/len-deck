@@ -867,6 +867,7 @@
 	"previewTocShow": "Show heading navigation",
 	"previewTocHide": "Hide heading navigation",
 	"previewTocLabel": "Heading navigation",
+	"mdFrontmatter": "YAML Frontmatter",
 	"showHtmlSource": "Show HTML source",
 	"showHtmlPreview": "Show HTML preview",
 	"openInNewTab": "Open in new tab",

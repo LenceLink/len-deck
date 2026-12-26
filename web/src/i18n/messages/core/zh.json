@@ -867,6 +867,7 @@
 	"previewTocShow": "显示标题导航",
 	"previewTocHide": "隐藏标题导航",
 	"previewTocLabel": "标题导航",
+	"mdFrontmatter": "YAML Frontmatter",
 	"showHtmlSource": "显示 HTML 源码",
 	"showHtmlPreview": "显示 HTML 预览",
 	"openInNewTab": "在新标签页打开",
