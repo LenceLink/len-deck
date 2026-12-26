@@ -81,6 +81,17 @@
 		}
 	}
 
+	/* 触屏按压「智能体」标题时将按压底色统一铺满整行，内层按钮清零防短块截断与双层叠色 */
+	@media (hover: none), (pointer: coarse) {
+		.lp-bots-header:has(> .lp-bots-toggle:active) {
+			background: var(--press-bg);
+		}
+		.lp-bots-header > .lp-bots-toggle:active {
+			background: transparent;
+			box-shadow: none;
+		}
+	}
+
 	.lp-bots-title {
 		overflow: hidden;
 		text-overflow: ellipsis;
