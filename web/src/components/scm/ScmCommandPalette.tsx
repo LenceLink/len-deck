@@ -37,7 +37,8 @@ function matches(action: ScmPaletteAction, query: string): boolean {
 export function ScmCommandPalette({ open, onClose, labels, actions }: Props) {
 	const zIndex = useOverlayZIndex(open);
 	const [query, setQuery] = useState("");
-	const [cursor, setCursor] = useState(0);
+	// 触屏设备打开且未输入搜索时默认不预选（-1），避免第一项常驻高亮像被选中
+	const [cursor, setCursor] = useState(() => (shouldAutoFocus() ? 0 : -1));
 	const inputRef = useRef<HTMLInputElement | null>(null);
 	const listRef = useRef<HTMLDivElement | null>(null);
 	useEscapeKey(onClose, open);
@@ -45,8 +46,9 @@ export function ScmCommandPalette({ open, onClose, labels, actions }: Props) {
 	useEffect(() => {
 		if (!open) return;
 		setQuery("");
-		setCursor(0);
-		if (!shouldAutoFocus()) return;
+		const autoFocus = shouldAutoFocus();
+		setCursor(autoFocus ? 0 : -1);
+		if (!autoFocus) return;
 		const timer = window.setTimeout(() => inputRef.current?.focus(), 0);
 		return () => window.clearTimeout(timer);
 	}, [open]);
@@ -54,10 +56,14 @@ export function ScmCommandPalette({ open, onClose, labels, actions }: Props) {
 	const normalized = query.trim().toLowerCase();
 	const rows = useMemo(() => actions.filter((a) => matches(a, normalized)), [actions, normalized]);
 
-	// 过滤 / 状态变化后游标落到第一条可执行项：不让 Enter 落在灰掉的行上。
+	// 过滤 / 状态变化后游标落到第一条可执行项；触屏设备无论是否搜索均不自动预选（-1），仅按方向键才高亮
 	useEffect(() => {
+		if (!shouldAutoFocus()) {
+			setCursor(-1);
+			return;
+		}
 		const first = rows.findIndex((r) => !r.disabled);
-		setCursor(first < 0 ? 0 : first);
+		setCursor(first < 0 ? -1 : first);
 	}, [rows]);
 
 	const groups = useMemo(() => {
@@ -74,7 +80,7 @@ export function ScmCommandPalette({ open, onClose, labels, actions }: Props) {
 	}, [rows]);
 
 	useEffect(() => {
-		if (!open) return;
+		if (!open || cursor < 0) return;
 		const el = listRef.current?.querySelector<HTMLElement>(`[data-idx="${cursor}"]`);
 		el?.scrollIntoView({ block: "nearest" });
 	}, [cursor, open]);
@@ -90,7 +96,7 @@ export function ScmCommandPalette({ open, onClose, labels, actions }: Props) {
 	const step = (delta: number) => {
 		if (rows.length === 0) return;
 		setCursor((prev) => {
-			let next = prev;
+			let next = prev < 0 ? (delta > 0 ? -1 : rows.length) : prev;
 			for (let i = 0; i < rows.length; i++) {
 				next += delta;
 				if (next < 0) next = rows.length - 1;
@@ -110,7 +116,7 @@ export function ScmCommandPalette({ open, onClose, labels, actions }: Props) {
 			step(-1);
 		} else if (event.key === "Enter") {
 			event.preventDefault();
-			run(rows[cursor]);
+			if (cursor >= 0) run(rows[cursor]);
 		}
 	};
 
@@ -158,7 +164,9 @@ export function ScmCommandPalette({ open, onClose, labels, actions }: Props) {
 										className={`scm-pal-row${index === cursor ? " on" : ""}${
 											action.tone === "danger" ? " danger" : ""
 										}`}
-										onMouseMove={() => setCursor(index)}
+										onPointerMove={(e) => {
+											if (e.pointerType === "mouse") setCursor(index);
+										}}
 										onClick={() => run(action)}
 										title={action.hint ?? action.label}
 									>
