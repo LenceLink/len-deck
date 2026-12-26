@@ -89,6 +89,8 @@ export interface AppViewLayoutResult {
 	bottomTab: string;
 	setBottomTab: Dispatch<SetStateAction<string>>;
 	gitDrawerOpen: boolean;
+	/** 右栏当前选中的标签 id（镜像 SlotTabs 选中态，并作为外部同步源传给 SlotTabs）。 */
+	rightTab: string;
 	zenMode: boolean;
 	toggleZenMode: () => void;
 	openTerminalDrawer: () => void;
@@ -123,11 +125,14 @@ export function useAppViewLayout({
 	const [termDrawerOpen, setTermDrawerOpen] = useState(false);
 	const [termCollapsed, setTermCollapsed] = useState(false);
 	const [bottomTab, setBottomTab] = useState<string>(BOTTOM_TAB_TERMINAL);
-	// 右栏当前标签的镜像（SlotTabs 自己持有选中态并写 localStorage，这里只是读一份用于高亮）。
+	// 右栏当前标签的镜像（SlotTabs 自己持有选中态并写 localStorage，这里同步一份用于高亮与外部指定）。
 	const [rightTab, setRightTab] = useState<string>(readRightDockTab);
+	const [isMobile, setIsMobile] = useState(() => window.matchMedia("(max-width: 768px)").matches);
+	const [drawer, setDrawer] = useState<"left" | "right" | null>(null);
 	const terminalOpenRequested = useRef(false);
 	// 源码管理标签在右栏里显示着（= 顶栏 Git 高亮 / 再点一次收起）。
-	const gitDrawerOpen = !rightCollapsed && rightTab === RIGHT_TAB_SCM;
+	// 手机上还要求右抽屉真的处于拉开状态，否则被终端抽屉顶掉/从未拉开的右抽屉会让第一次点 Git 误走“收起”分支而不打开。
+	const gitDrawerOpen = !rightCollapsed && rightTab === RIGHT_TAB_SCM && (!isMobile || drawer === "right");
 	const toggleLeft = useCallback(() => {
 		setLeftCollapsed((v) => {
 			try {
@@ -147,7 +152,6 @@ export function useAppViewLayout({
 		if (!rightCollapsed || view !== "git") return;
 		setView(termDrawerOpen ? "terminal" : "chat");
 	}, [rightCollapsed, view, termDrawerOpen, setView]);
-	const [drawer, setDrawer] = useState<"left" | "right" | null>(null);
 	// 切换主视图（如从左栏进入设备中心 / 画布）时自动收起移动抽屉，避免遮罩残留；
 	// 例外：切往 "git" 往往是右抽屉内切到「源码管理」标签触发，保留右抽屉避免闪关。
 	const prevViewForDrawerRef = useRef(view);
@@ -158,7 +162,6 @@ export function useAppViewLayout({
 		}
 	}, [view]);
 	const layoutRef = useRef<HTMLDivElement | null>(null);
-	const [isMobile, setIsMobile] = useState(() => window.matchMedia("(max-width: 768px)").matches);
 	useEffect(() => {
 		const open = () => {
 			setView("chat");
@@ -181,6 +184,7 @@ export function useAppViewLayout({
 					localStorage.setItem(panelCollapsedKey("right"), "0");
 				} catch {}
 			}
+			setRightTab(RIGHT_TAB_FILES);
 			window.dispatchEvent(
 				new CustomEvent("pi:select-slot-tab", { detail: { group: "rightpanel", id: RIGHT_TAB_FILES } }),
 			);
@@ -294,8 +298,6 @@ export function useAppViewLayout({
 					setDrawer(null);
 				} else {
 					openGitDrawer();
-					// 手机上右栏是抽屉，必须显式拉开；桌面端右栏本就是常驻的一块。
-					setDrawer(isMobile ? "right" : null);
 				}
 				return;
 			}
@@ -316,7 +318,6 @@ export function useAppViewLayout({
 			termDrawerOpen,
 			gitDrawerOpen,
 			closeDrawer,
-			isMobile,
 			setView,
 		],
 	);
@@ -367,6 +368,7 @@ export function useAppViewLayout({
 		bottomTab,
 		setBottomTab,
 		gitDrawerOpen,
+		rightTab,
 		zenMode,
 		toggleZenMode,
 		openTerminalDrawer,

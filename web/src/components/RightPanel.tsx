@@ -65,6 +65,8 @@ interface RightPanelProps {
 	scmTab?: ReactNode;
 	/** 当前选中的标签 id（files / scm / 插件 id），用来把顶栏 Git 高亮对上。 */
 	onActiveTabChange?: (id: string) => void;
+	/** 外部指定的选中标签 id（顶栏 Git / 打开目录等入口用它驱动 SlotTabs 选中态）。 */
+	activeTab?: string;
 	quickAskReferenceMenus?: boolean;
 	plugins?: UiPluginInfo[];
 	pluginsEpoch?: number;
@@ -89,6 +91,7 @@ export const RightPanel = memo(function RightPanel({
 	uiContextFile,
 	scmTab,
 	onActiveTabChange,
+	activeTab,
 	quickAskReferenceMenus = true,
 	plugins,
 	pluginsEpoch,
@@ -1059,6 +1062,7 @@ export const RightPanel = memo(function RightPanel({
 					epoch={pluginsEpoch ?? 0}
 					send={send ?? NOOP_SEND}
 					onActiveChange={onActiveTabChange}
+					activeTabId={activeTab}
 					tabs={orderTabs([
 						...(filesTabHidden
 							? []

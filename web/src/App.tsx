@@ -198,6 +198,7 @@ export function App() {
 		bottomTab,
 		setBottomTab,
 		gitDrawerOpen,
+		rightTab,
 		zenMode,
 		toggleZenMode,
 		openTerminalDrawer,
@@ -1704,6 +1705,7 @@ export function App() {
 								send={send}
 								scmTab={scmTab}
 								onActiveTabChange={handleRightTabChange}
+								activeTab={rightTab}
 							/>
 						</DeferredMount>
 					</div>

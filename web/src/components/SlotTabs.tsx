@@ -28,6 +28,8 @@ interface SlotTabsProps {
 	className?: string;
 	/** 通知调用方当前选中的标签（右栏 / 底部面板用它同步顶栏高亮）。 */
 	onActiveChange?: (id: string) => void;
+	/** 外部指定的选中标签；首次挂载与后续变化都以此为准（避免首次挂载晚于 pi:select-slot-tab 事件时丢选择）。 */
+	activeTabId?: string;
 }
 
 function tabStorageKey(storageKey: string): string {
@@ -68,12 +70,26 @@ export function SlotTabs({
 	extra,
 	className,
 	onActiveChange,
+	activeTabId,
 }: SlotTabsProps): JSX.Element | null {
 	const baseId = useId();
-	const [activeId, setActiveId] = useState<string>(() => loadActiveId(storageKey, tabs) ?? tabs[0]?.id ?? "");
+	const [activeId, setActiveId] = useState<string>(() => {
+		if (activeTabId !== undefined && tabs.some((x) => x.id === activeTabId)) return activeTabId;
+		return loadActiveId(storageKey, tabs) ?? tabs[0]?.id ?? "";
+	});
 	const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
 	const savedRef = useRef<string>("");
 	const notifiedRef = useRef<string>("");
+	// 外部指定标签变化时同步内部选中态（首次挂载已由 useState 初始化覆盖，这里只处理后续变化）。
+	const prevActiveTabIdRef = useRef<string | undefined>(activeTabId);
+	useEffect(() => {
+		if (activeTabId === undefined || activeTabId === prevActiveTabIdRef.current) return;
+		prevActiveTabIdRef.current = activeTabId;
+		if (!tabs.some((x) => x.id === activeTabId)) return;
+		setActiveId(activeTabId);
+		savedRef.current = `${storageKey}:${activeTabId}`;
+		saveActiveId(storageKey, activeTabId);
+	}, [activeTabId, storageKey, tabs]);
 
 	const index = tabs.findIndex((x) => x.id === activeId);
 	const active = index >= 0 ? tabs[index] : tabs[0];
