@@ -2352,8 +2352,10 @@ div.chead[role="button"] {
 	user-select: none;
 	-webkit-touch-callout: none;
 }
-div.chead[role="button"]:hover {
-	background: var(--bg-elev2);
+@media (hover: hover) and (pointer: fine) {
+	div.chead[role="button"]:hover {
+		background: var(--bg-elev2);
+	}
 }
 div.chead[role="button"]:focus-visible,
 .chead-toggle:focus-visible,
@@ -2380,9 +2382,11 @@ div.chead[role="button"]:focus-visible,
 	line-height: 1;
 	cursor: pointer;
 }
-.chead-toggle:hover {
-	color: var(--text);
-	background: var(--bg-elev2);
+@media (hover: hover) and (pointer: fine) {
+	.chead-toggle:hover {
+		color: var(--text);
+		background: var(--bg-elev2);
+	}
 }
 
 .chead-copy,

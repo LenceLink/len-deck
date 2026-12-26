@@ -88,8 +88,10 @@
 .turn-diff-file-row:last-child {
 	border-bottom: none;
 }
-.turn-diff-file-row:hover {
-	background: var(--bg-hover, rgba(255, 255, 255, 0.04));
+@media (hover: hover) and (pointer: fine) {
+	.turn-diff-file-row:hover {
+		background: var(--bg-hover, rgba(255, 255, 255, 0.04));
+	}
 }
 .turn-diff-file-row.reverted {
 	opacity: 0.6;
