@@ -27,16 +27,16 @@
 	.lp-mobile-more {
 		display: inline-flex;
 	}
-	/* 显式覆盖 left-panel.css 中同层 :hover/:focus-within 的 (0,3,0) 权重，避免触屏点「…」时浮出操作栏盖住按钮 */
+	/* 显式覆盖 left-panel.css 中同层 :hover/:has(:focus-visible) 的权重，避免触屏点「…」时浮出操作栏盖住按钮 */
 	.lp-row .lp-del:not(.confirm),
 	.lp-row:hover .lp-del:not(.confirm),
-	.lp-row:focus-within .lp-del:not(.confirm),
+	.lp-row:has(:focus-visible) .lp-del:not(.confirm),
 	.lp-row .lp-del.lp-rename,
 	.lp-row:hover .lp-del.lp-rename,
-	.lp-row:focus-within .lp-del.lp-rename,
+	.lp-row:has(:focus-visible) .lp-del.lp-rename,
 	.lp-project-actions,
 	.lp-project-head-row:hover .lp-project-actions,
-	.lp-project-head-row:focus-within .lp-project-actions {
+	.lp-project-head-row:has(:focus-visible) .lp-project-actions {
 		display: none;
 	}
 	.lp-row:hover .project-time,

@@ -66,7 +66,7 @@
 	white-space: nowrap;
 }
 .codeblock:hover .codeblock-actions,
-.codeblock-actions:focus-within {
+.codeblock-actions:has(:focus-visible) {
 	opacity: 1;
 }
 @media (hover: none) {

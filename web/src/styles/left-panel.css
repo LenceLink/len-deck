@@ -1895,7 +1895,7 @@ svg.status-spinner-right {
 	height: 12px;
 }
 .lp-row:hover .lp-del,
-.lp-row:focus-within .lp-del {
+.lp-row:has(:focus-visible) .lp-del {
 	display: inline-flex;
 }
 

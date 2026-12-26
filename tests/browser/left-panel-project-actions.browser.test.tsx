@@ -10,6 +10,12 @@ async function flushLayout(): Promise<void> {
 	});
 }
 
+/** 等待 CSS transition 完成（如 .codeblock-actions 的 opacity 0.15s） */
+async function waitTransition(): Promise<void> {
+	await new Promise<void>((resolve) => setTimeout(resolve, 250));
+	await flushLayout();
+}
+
 let activeRoot: Root | null = null;
 let activeHost: HTMLDivElement | null = null;
 
@@ -29,8 +35,19 @@ afterEach(async () => {
 	await flushLayout();
 });
 
-describe("左栏项目行操作按钮焦点回归", () => {
-	it("鼠标点击项目行收起后，残留焦点不应让 .lp-project-actions 常驻显示；键盘聚焦仍显示", async () => {
+/** 从 body 起按 Tab 直到目标元素获得焦点（验证键盘 :focus-visible 可达性） */
+async function tabTo(target: HTMLElement): Promise<void> {
+	target.blur();
+	await flushLayout();
+	for (let i = 0; i < 5 && document.activeElement !== target; i += 1) {
+		await userEvent.keyboard("{Tab}");
+		await flushLayout();
+	}
+	expect(document.activeElement).toBe(target);
+}
+
+describe("操作按钮焦点可见性回归", () => {
+	it("项目行：鼠标点击收起后残留焦点不常驻显示 .lp-project-actions；键盘聚焦仍显示", async () => {
 		await page.viewport(1280, 800);
 		mount(
 			<div className="panel left" style={{ width: 320 }}>
@@ -70,13 +87,72 @@ describe("左栏项目行操作按钮焦点回归", () => {
 		expect(getComputedStyle(actions).display).toBe("none");
 
 		// 键盘 Tab 聚焦（:focus-visible）仍应展示操作按钮，保持键盘可达性
-		head.blur();
-		await flushLayout();
-		for (let i = 0; i < 5 && document.activeElement !== head; i += 1) {
-			await userEvent.keyboard("{Tab}");
-			await flushLayout();
-		}
-		expect(document.activeElement).toBe(head);
+		await tabTo(head);
 		expect(getComputedStyle(actions).display).not.toBe("none");
+	});
+
+	it("会话行：鼠标点击后残留焦点不常驻显示 .lp-del；键盘聚焦仍显示", async () => {
+		await page.viewport(1280, 800);
+		mount(
+			<div className="panel left" style={{ width: 320 }}>
+				<div className="lp-row" data-testid="sess-row" style={{ position: "relative" }}>
+					<button type="button" className="session-item" data-testid="sess-main">
+						<span className="conv-title-text">会话</span>
+					</button>
+					<button type="button" className="lp-del" data-testid="sess-del">
+						×
+					</button>
+				</div>
+			</div>,
+		);
+		await flushLayout();
+
+		const main = document.querySelector<HTMLButtonElement>("[data-testid='sess-main']")!;
+		const del = document.querySelector<HTMLElement>("[data-testid='sess-del']")!;
+		await userEvent.unhover(document.body);
+		await flushLayout();
+		expect(getComputedStyle(del).display).toBe("none");
+
+		await userEvent.click(main);
+		await userEvent.unhover(main);
+		await flushLayout();
+		expect(document.activeElement).toBe(main);
+		expect(getComputedStyle(del).display).toBe("none");
+
+		await tabTo(main);
+		expect(getComputedStyle(del).display).not.toBe("none");
+	});
+
+	it("代码块：鼠标点击后残留焦点不常驻提亮 .codeblock-actions；键盘聚焦仍提亮", async () => {
+		await page.viewport(1280, 800);
+		mount(
+			<div className="panel left" style={{ width: 320 }}>
+				<div className="codeblock" data-testid="codeblock">
+					<div className="codeblock-actions" data-testid="codeblock-actions">
+						<button type="button" className="copy-btn" data-testid="codeblock-copy">
+							复制
+						</button>
+					</div>
+					<pre>const a = 1;</pre>
+				</div>
+			</div>,
+		);
+		await flushLayout();
+
+		const copy = document.querySelector<HTMLButtonElement>("[data-testid='codeblock-copy']")!;
+		const actions = document.querySelector<HTMLElement>("[data-testid='codeblock-actions']")!;
+		await userEvent.unhover(document.body);
+		await waitTransition();
+		expect(getComputedStyle(actions).opacity).toBe("0.82");
+
+		await userEvent.click(copy);
+		await userEvent.unhover(copy);
+		await waitTransition();
+		expect(document.activeElement).toBe(copy);
+		expect(getComputedStyle(actions).opacity).toBe("0.82");
+
+		await tabTo(copy);
+		await waitTransition();
+		expect(getComputedStyle(actions).opacity).toBe("1");
 	});
 });
