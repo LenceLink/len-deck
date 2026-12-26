@@ -14,6 +14,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { createLogger } from "./logger.js";
 
 const agentLog = createLogger("agent-service");
+const extensionLog = createLogger("extension");
 import {
 	deliverMobileNotificationEvent,
 	mobileNotificationOutcome,
@@ -5757,9 +5758,15 @@ export class ClientSession implements DispatchSession {
 			const count = countExtensionError(buckets, key);
 			const plan = extensionErrorLogPlan(count);
 			if (plan.log) {
-				const head = `[extension] ${prefix?.text ?? "当前对话"}${where ? ` (${where})` : ""}: ${message}`;
-				const repeat = count > 1 ? ` (×${count}, identical reports suppressed in this session)` : "";
-				console.error(`${head}${repeat}${plan.withStack && err?.stack ? `\n${err.stack}` : ""}`);
+				extensionLog.error("extension_error", {
+					convId: conversationId ?? "",
+					extensionPath: err?.extensionPath,
+					event: err?.event,
+					prefix: prefix?.text,
+					error: message,
+					count,
+					...(plan.withStack && err?.stack ? { stack: err.stack } : {}),
+				});
 			}
 			// 界面通知本来就只报一次；日志按数量级采样，两者都不随轮次增长。
 			if (count > 1) return;
@@ -9664,10 +9671,6 @@ export class ClientSession implements DispatchSession {
 				throw new Error("这个智能体的模型由身份固定：请到设备中心改 Bot，或新开一条私聊。 / Bot model is fixed");
 		}
 		await session.setModel(model);
-		agentLog.info("model_switch", {
-			modelId: `${model.provider}/${model.id}`,
-			source: "applySessionModel",
-		});
 		const available = this.getAvailableThinkingLevels(session);
 		if (available.length > 0 && !available.includes(session.thinkingLevel)) {
 			const aligned = clampThinkingLevelToAvailable(session.thinkingLevel, available);
@@ -14314,7 +14317,7 @@ export class ClientSession implements DispatchSession {
 						if (this.disposed || this.activeId !== convId || this.cwd !== newCwd) return;
 						this.flushSnapshot();
 					} catch (err) {
-						agentLog.warn("project_restore_failed", { cwd: newCwd, err });
+						agentLog.warn("project_restore_failed", { convId, cwd: newCwd, err });
 					}
 				})();
 			}
@@ -15528,6 +15531,7 @@ export class ClientSession implements DispatchSession {
 		if (this.quiesceBlocked()) return;
 		const normalizedAllowedTools = normalizeSessionAllowedTools(allowedTools);
 		const timing = startLoadTiming();
+		const sessionOpenT0 = performance.now();
 		let outcome: "loaded" | "reused" | "stopped" | "error" = "stopped";
 		let openedRuntime: AgentSessionRuntime | null = null;
 		let openedTerminals: TerminalManager | null = null;
@@ -15887,7 +15891,9 @@ export class ClientSession implements DispatchSession {
 						if (!this.botExecution) await this.restoreProjectModelForCwd(targetCwd);
 						if (this.disposed || this.activeId !== convId || this.cwd !== targetCwd) return;
 						this.flushSnapshot();
-					} catch {}
+					} catch (err) {
+						agentLog.warn("project_restore_failed", { convId, cwd: targetCwd, err });
+					}
 				})();
 			}
 			this.conv.lastActiveAt = Date.now();
@@ -15908,13 +15914,24 @@ export class ClientSession implements DispatchSession {
 				textEn: "Session loaded",
 			});
 			outcome = "loaded";
-			agentLog.info("session_open", { path: targetPath, convId: conv.id, cwd: targetCwd });
+			const openDurMs = Math.round(performance.now() - sessionOpenT0);
+			agentLog.info("session_open", { path: targetPath, convId: conv.id, cwd: targetCwd, durMs: openDurMs });
+			if (openDurMs >= 2000) {
+				agentLog.warn("session_open_slow", { convId: conv.id, durMs: openDurMs });
+			}
 			timing.mark("workspace-and-settings");
 			this.flushSnapshot();
 			timing.mark("snapshot-send");
 		} catch (err) {
 			outcome = "error";
-			agentLog.warn("session_open_failed", { path: path || sessionId || "", err });
+			const failDurMs = Math.round(performance.now() - sessionOpenT0);
+			agentLog.warn("session_open_failed", { path: path || sessionId || "", err, durMs: failDurMs });
+			if (failDurMs >= 2000) {
+				agentLog.warn("session_open_slow", {
+					convId: openedConversationId ?? (path || sessionId || ""),
+					durMs: failDurMs,
+				});
+			}
 			openedTerminals?.killAll();
 			if (openedRuntime) await openedRuntime.dispose().catch(() => {});
 			this.emit({
@@ -16872,7 +16889,9 @@ export class ClientSession implements DispatchSession {
 						await this.restoreProjectModelForCwd(abs);
 						if (this.disposed || this.activeId !== convId || this.cwd !== abs) return;
 						this.flushSnapshot();
-					} catch {}
+					} catch (err) {
+						agentLog.warn("project_restore_failed", { convId, cwd: abs, err });
+					}
 				})();
 			}
 			this.applyCwdSideEffects(abs);

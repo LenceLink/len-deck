@@ -15,6 +15,7 @@ import type { SchedulerStore } from "../scheduler-tasks.js";
 import type { UnifiedSessionIndex } from "../unified-sessions.js";
 
 const dispatchLog = createLogger("ws-dispatch");
+const wsLog = createLogger("ws");
 const SLOW_DISPATCH_THRESHOLD_MS = 2_000;
 
 export interface WsDispatchRoutesDeps {
@@ -276,6 +277,7 @@ function dispatchInlineMessageInner(ctx: WsDispatchRoutesContext, deps: WsDispat
 		case "set_room_mode": {
 			const ok = service.setRoomMode?.(clientId, msg.roomId, msg.mode) === true;
 			if (!ok) {
+				wsLog.warn("room_mode_switch_failed", { clientId, roomId: msg.roomId, mode: msg.mode });
 				send({
 					type: "notice",
 					level: "warning",
@@ -402,7 +404,7 @@ function dispatchInlineMessageInner(ctx: WsDispatchRoutesContext, deps: WsDispat
 			const raw = (msg as unknown as { type?: unknown }).type;
 			const name = typeof raw === "string" ? raw : String(raw);
 			const r = recordUnknownWsType(name);
-			if (r.warn) console.warn(`[ws] unknown message type "${name}" (x${r.count})`);
+			if (r.warn) wsLog.warn("unknown_message_type", { name, count: r.count });
 			break;
 		}
 	}

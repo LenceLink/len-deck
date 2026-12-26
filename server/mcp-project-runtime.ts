@@ -139,7 +139,7 @@ export class McpProjectRuntimeRegistry {
 			busy: 1,
 		};
 		this.projects.set(key, entry);
-		mcpLog.info("mcp_project_created", { cwd: projectCwd });
+		mcpLog.debug("mcp_project_created", { cwd: projectCwd });
 		watcher.start();
 		entry.ready = Promise.resolve().then(async () => {
 			if (!current()) return;

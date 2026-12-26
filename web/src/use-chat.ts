@@ -41,6 +41,16 @@ function readUiLocale(): string {
 import { normTargetPath, sessionStreamConversationId, shouldDropMessageDuringTransition } from "./chat/transition-drop";
 export { shouldDropMessageDuringTransition } from "./chat/transition-drop";
 
+/** 解析/连接类调试日志限频 10s，避免断线重连或脏帧时刷屏。 */
+const debugLogLastAt = new Map<string, number>();
+function debugLogThrottled(key: string, ...args: unknown[]): void {
+	const now = Date.now();
+	const last = debugLogLastAt.get(key) ?? 0;
+	if (now - last < 10_000) return;
+	debugLogLastAt.set(key, now);
+	console.debug(...args);
+}
+
 const WS_OPEN = typeof WebSocket !== "undefined" && WebSocket.OPEN !== undefined ? WebSocket.OPEN : 1;
 const WS_CLOSING = typeof WebSocket !== "undefined" && WebSocket.CLOSING !== undefined ? WebSocket.CLOSING : 2;
 const WS_CLOSED = typeof WebSocket !== "undefined" && WebSocket.CLOSED !== undefined ? WebSocket.CLOSED : 3;
@@ -567,7 +577,8 @@ export function useChat() {
 			let msg: ServerMessage;
 			try {
 				msg = JSON.parse(ev.data as string) as ServerMessage;
-			} catch {
+			} catch (err) {
+				debugLogThrottled("ws_message_parse", "[use-chat] WebSocket message parse failed", err);
 				return;
 			}
 			const activeTransition = chatApi.current.chat.transition;
@@ -617,7 +628,9 @@ export function useChat() {
 			}, delay);
 		};
 
-		ws.onerror = () => {};
+		ws.onerror = (ev) => {
+			debugLogThrottled("ws_error", "[use-chat] WebSocket error", ev);
+		};
 
 		if (preOpened && ws.readyState === WebSocket.OPEN) {
 			ws.onopen?.(new Event("open"));

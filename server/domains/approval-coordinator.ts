@@ -1,4 +1,7 @@
 import type { ServerMessage, UiToolApproval } from "../protocol.js";
+import { createLogger } from "../logger.js";
+
+const approvalLog = createLogger("approval");
 import {
 	approvalSuppressionReason,
 	checkDangerousToolCall,
@@ -70,6 +73,8 @@ export function evaluateToolApprovalGate(opts: {
 export class ApprovalCoordinator<TMeta = unknown> {
 	private readonly pending = new Map<string, ManagedApprovalEntry<TMeta>>();
 	private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
+	/** 审批入队时间戳，用于计算审批等待耗时 waitMs。 */
+	private readonly enqueuedAt = new Map<string, number>();
 
 	constructor(private readonly hooks: ApprovalCoordinatorHooks) {}
 
@@ -86,6 +91,11 @@ export class ApprovalCoordinator<TMeta = unknown> {
 		onRespond: (decision: ApprovalDecision, editedParams?: Record<string, unknown>, reason?: string) => void;
 	}): boolean {
 		if (!this.hooks.hasAttachedClients()) {
+			approvalLog.warn("approval_auto_denied", {
+				convId: opts.approval.conversationId ?? "",
+				toolName: opts.toolName,
+				reason: "no attached client",
+			});
 			opts.onRespond("deny", undefined, "no attached client");
 			this.hooks.emitNotice(
 				"warning",
@@ -104,6 +114,7 @@ export class ApprovalCoordinator<TMeta = unknown> {
 			meta: opts.meta,
 			onRespond: opts.onRespond,
 		});
+		this.enqueuedAt.set(opts.id, Date.now());
 
 		const timeoutMs = unattendedApprovalTimeoutMs(this.hooks.getClientId());
 		if (timeoutMs !== null) {
@@ -112,6 +123,13 @@ export class ApprovalCoordinator<TMeta = unknown> {
 				const entry = this.pending.get(opts.id);
 				if (!entry) return;
 				this.pending.delete(opts.id);
+				this.enqueuedAt.delete(opts.id);
+				approvalLog.warn("approval_auto_denied", {
+					convId: entry.approval.conversationId ?? "",
+					toolName: entry.toolName,
+					reason: "unattended timeout",
+					timeoutMs,
+				});
 				entry.onRespond("deny", undefined, "unattended timeout");
 				this.hooks.send({ type: "tool_approval_resolved", id: opts.id });
 				this.hooks.flushSnapshot();
@@ -134,6 +152,15 @@ export class ApprovalCoordinator<TMeta = unknown> {
 		if (!entry) return false;
 		this.pending.delete(id);
 		this.clearTimer(id);
+		const waitMs = Math.max(0, Date.now() - (this.enqueuedAt.get(id) ?? Date.now()));
+		this.enqueuedAt.delete(id);
+		approvalLog.info("approval_resolved", {
+			convId: entry.approval.conversationId ?? "",
+			toolName: entry.toolName,
+			decision,
+			reason: reason ?? "",
+			waitMs,
+		});
 		entry.onRespond(decision, editedParams, reason);
 		this.hooks.send({ type: "tool_approval_resolved", id });
 		this.hooks.flushSnapshot();
@@ -144,17 +171,25 @@ export class ApprovalCoordinator<TMeta = unknown> {
 		if (this.pending.size === 0) return;
 		const entries = [...this.pending.entries()];
 		let changed = false;
+		let deniedCount = 0;
 		for (const [id, entry] of entries) {
 			if (convId && entry.approval.conversationId && entry.approval.conversationId !== convId) {
 				continue;
 			}
 			this.pending.delete(id);
 			this.clearTimer(id);
+			this.enqueuedAt.delete(id);
 			entry.onRespond("deny", undefined, reason);
 			this.hooks.send({ type: "tool_approval_resolved", id });
 			changed = true;
+			deniedCount++;
 		}
 		if (changed) {
+			approvalLog.warn("approval_deny_all", {
+				convId: convId ?? "",
+				count: deniedCount,
+				reason,
+			});
 			this.hooks.flushSnapshot();
 		}
 	}
@@ -185,6 +220,7 @@ export class ApprovalCoordinator<TMeta = unknown> {
 		}
 		this.timers.clear();
 		this.pending.clear();
+		this.enqueuedAt.clear();
 	}
 
 	private clearTimer(id: string): void {

@@ -32,6 +32,22 @@ export type WsConnectionDeps = WsHelloDeps;
 const SNAPSHOT_BACKPRESSURE_FACTOR = 3;
 const SNAPSHOT_BACKPRESSURE_MIN_BYTES = 262_144;
 const SNAPSHOT_RETRY_MS = 250;
+/** 超大快照告警阈值与按 clientId 的 30s 限频窗，避免大快照刷屏日志。 */
+const SNAPSHOT_LARGE_WARN_BYTES = 2 * 1024 * 1024;
+const SNAPSHOT_LARGE_WARN_INTERVAL_MS = 30_000;
+const snapshotLargeWarnAt = new Map<string, number>();
+
+function shouldWarnLargeSnapshot(clientId: string, now: number): boolean {
+	const last = snapshotLargeWarnAt.get(clientId) ?? 0;
+	if (now - last < SNAPSHOT_LARGE_WARN_INTERVAL_MS) return false;
+	snapshotLargeWarnAt.set(clientId, now);
+	if (snapshotLargeWarnAt.size > 1024) {
+		for (const [id, at] of snapshotLargeWarnAt) {
+			if (now - at >= SNAPSHOT_LARGE_WARN_INTERVAL_MS) snapshotLargeWarnAt.delete(id);
+		}
+	}
+	return true;
+}
 
 const serializedCache = new WeakMap<ServerMessage, string>();
 
@@ -145,7 +161,17 @@ export function createWsConnectionHandler(deps: WsHelloDeps): (ws: WebSocket) =>
 				return;
 			}
 			const wire = serializeShared(msg);
-			if (msg.type === "snapshot") lastSnapshotBytes = wire.length * 2;
+			if (msg.type === "snapshot") {
+				lastSnapshotBytes = wire.length * 2;
+				const bytes = Buffer.byteLength(wire, "utf8");
+				if (bytes >= SNAPSHOT_LARGE_WARN_BYTES && ctx.clientId && shouldWarnLargeSnapshot(ctx.clientId, Date.now())) {
+					wsLog.warn("ws_snapshot_large", {
+						clientId: ctx.clientId,
+						convId: msg.state.conversationId ?? "",
+						bytes,
+					});
+				}
+			}
 			ws.send(wire);
 			tracked.lastSendAt = Date.now();
 		};
@@ -335,9 +361,6 @@ export function createWsConnectionHandler(deps: WsHelloDeps): (ws: WebSocket) =>
 								if (!cs || cs.disposed) continue;
 								// 仅当确实无活跃客户端附着时才中止，避免误杀已重连或被接管的会话
 								if (typeof cs.sinkCount === "function" && cs.sinkCount() > 0) return;
-								console.log(
-									`[ws-disconnect-abort] clientId=${disconnectedClientId} 未在 ${disconnectAbortMs}ms 内重连（close=${code ?? "unknown"}），自动中止会话`,
-								);
 								wsLog.warn("ws_disconnect_abort_fired", {
 									clientId: disconnectedClientId,
 									delayMs: disconnectAbortMs,

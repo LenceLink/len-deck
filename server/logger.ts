@@ -187,15 +187,74 @@ function truncateString(s: string): string {
 	return s.length > MAX_FIELD_STRING_LEN ? `${s.slice(0, MAX_FIELD_STRING_LEN)}...` : s;
 }
 
+// 敏感 query 参数键：token/secret/password/key 等（含下划线/短横线分隔与常见驼峰形态）
+const SENSITIVE_QUERY_KEY_RE =
+	/(?:^|[_-])(?:token|secret|password|passwd|auth|authorization|cookie|apikey|api[_-]?key|access_token|refresh_token|id_token|key|credential|private_key)(?:$|[_-])|(?:token|secret|password|passwd|apikey|authorization|cookie|credential)$/i;
+
+function isSensitiveQueryKey(key: string): boolean {
+	return SENSITIVE_QUERY_KEY_RE.test(key);
+}
+
+/**
+ * 剥离 URL 中的凭据信息：
+ * - 移除 userinfo（`username:password@`）；
+ * - 移除敏感 query 参数（token/key/api_key/apikey/secret/password/auth/access_token 等）；
+ * - 非合法 URL 原样返回，避免破坏普通日志文本。
+ */
+export function redactUrl(raw: string): string {
+	if (typeof raw !== "string" || !raw) return raw;
+	let url: URL;
+	try {
+		url = new URL(raw);
+	} catch {
+		return raw;
+	}
+	let changed = false;
+	if (url.username || url.password) {
+		url.username = "";
+		url.password = "";
+		changed = true;
+	}
+	for (const key of [...url.searchParams.keys()]) {
+		if (isSensitiveQueryKey(key)) {
+			url.searchParams.delete(key);
+			changed = true;
+		}
+	}
+	return changed ? url.toString() : raw;
+}
+
+// 字符串内嵌 URL 的 `user:pass@` 凭据（如错误文本回显带凭据的地址）
+const INLINE_URL_CREDENTIAL_RE = /(https?:\/\/)[^\s/@]+:[^\s/@]+@/gi;
+
+function redactInlineUrlCredentials(text: string): string {
+	return text.replace(INLINE_URL_CREDENTIAL_RE, "$1[REDACTED]@");
+}
+
+// 字段级敏感 key：分隔符形态（token / api_key / x-api-key 等）
+const SENSITIVE_FIELD_KEY_RE =
+	/(^|_|-)(token|secret|password|passwd|authorization|cookie|apikey|api[_-]?key|credential|private_key)($|_|-)/i;
+// 字段级敏感 key：驼峰形态（accessToken / refreshToken / apiKey / authHeader 等）
+const SENSITIVE_CAMEL_FIELD_KEY_RE =
+	/(?:^|[a-z0-9])(?:accessToken|refreshToken|idToken|sessionToken|csrfToken|authToken|bearerToken|apiKey|authHeader|authorizationHeader|cookieHeader|secretKey|privateKey|clientSecret|password|passwd)$/i;
+// 统计/布尔/路径类元字段白名单：即使名字含 token/secret/cookie 也不脱敏（单数 token 字符串仍须脱敏）
+const SAFE_FIELD_KEY_RE =
+	/^(?:tokens|token_?count|max_?tokens?|input_?tokens?|output_?tokens?|total_?tokens?|has[A-Z]\w*|had[A-Z]\w*|secret(?:Path|File|Dir)|.*(?:Count|Size|Bytes|Ms|At|Path|File|Dir))$/;
+
+function isSensitiveFieldKey(key: string): boolean {
+	if (SAFE_FIELD_KEY_RE.test(key)) return false;
+	return SENSITIVE_FIELD_KEY_RE.test(key) || SENSITIVE_CAMEL_FIELD_KEY_RE.test(key);
+}
+
 function sanitizeValue(value: unknown): unknown {
 	if (value === null || value === undefined) return undefined;
-	if (typeof value === "string") return truncateString(value);
+	if (typeof value === "string") return truncateString(redactInlineUrlCredentials(value));
 	if (typeof value === "number" || typeof value === "boolean") return value;
-	if (value instanceof Error) return truncateString(value.message || value.name);
+	if (value instanceof Error) return truncateString(redactInlineUrlCredentials(value.message || value.name));
 	try {
-		return truncateString(JSON.stringify(value));
+		return truncateString(redactInlineUrlCredentials(JSON.stringify(value)));
 	} catch {
-		return truncateString(String(value));
+		return truncateString(redactInlineUrlCredentials(String(value)));
 	}
 }
 
@@ -203,6 +262,12 @@ function sanitizeFields(fields?: LogFields): Record<string, unknown> {
 	const out: Record<string, unknown> = {};
 	if (!fields) return out;
 	for (const [k, v] of Object.entries(fields)) {
+		if (v === null || v === undefined) continue;
+		// 数字/布尔值属于统计或开关元数据，直接保留；其余敏感 key 一律脱敏
+		if (isSensitiveFieldKey(k) && typeof v !== "number" && typeof v !== "boolean") {
+			out[k] = "[REDACTED]";
+			continue;
+		}
 		const cleaned = sanitizeValue(v);
 		if (cleaned !== undefined) out[k] = cleaned;
 	}
@@ -378,16 +443,101 @@ export function createLogger(scope: string, baseFields?: LogFields): ScopedLogge
 	};
 }
 
+const MAX_PREVIEW_DEPTH = 3;
+const MAX_PREVIEW_ITEMS = 20;
+const MAX_PREVIEW_STRING = 256;
+
+interface PreviewResult {
+	text: string;
+	truncated: boolean;
+}
+
+function previewValue(value: unknown, depth: number, seen: WeakSet<object>): PreviewResult {
+	if (value === null) return { text: "null", truncated: false };
+	if (value === undefined) return { text: "undefined", truncated: false };
+	if (typeof value === "string") {
+		if (value.length > MAX_PREVIEW_STRING) {
+			return { text: `${JSON.stringify(value.slice(0, MAX_PREVIEW_STRING))}…`, truncated: true };
+		}
+		return { text: JSON.stringify(value), truncated: false };
+	}
+	if (typeof value === "number" || typeof value === "boolean" || typeof value === "bigint") {
+		return { text: String(value), truncated: false };
+	}
+	if (typeof value === "function") return { text: "[Function]", truncated: false };
+	if (typeof value === "symbol") return { text: String(value), truncated: false };
+	if (value instanceof Error) return { text: `Error: ${value.message}`, truncated: false };
+	if (value instanceof Date) return { text: value.toISOString(), truncated: false };
+	if (depth >= MAX_PREVIEW_DEPTH) {
+		return { text: Array.isArray(value) ? `[Array(${value.length})]` : "[Object]", truncated: true };
+	}
+	if (seen.has(value)) return { text: "[Circular]", truncated: true };
+	seen.add(value);
+	try {
+		if (Array.isArray(value)) {
+			const parts: string[] = [];
+			let truncated = false;
+			const limit = Math.min(value.length, MAX_PREVIEW_ITEMS);
+			for (let i = 0; i < limit; i++) {
+				const item = previewValue(value[i], depth + 1, seen);
+				if (item.truncated) truncated = true;
+				parts.push(item.text);
+			}
+			if (value.length > MAX_PREVIEW_ITEMS) {
+				truncated = true;
+				parts.push(`…(${value.length - MAX_PREVIEW_ITEMS} more)`);
+			}
+			return { text: `[${parts.join(", ")}]`, truncated };
+		}
+		const obj = value as Record<string, unknown>;
+		const keys = Object.keys(obj);
+		const parts: string[] = [];
+		let truncated = false;
+		const limit = Math.min(keys.length, MAX_PREVIEW_ITEMS);
+		for (let i = 0; i < limit; i++) {
+			const key = keys[i]!;
+			const item = previewValue(obj[key], depth + 1, seen);
+			if (item.truncated) truncated = true;
+			parts.push(`${key}: ${item.text}`);
+		}
+		if (keys.length > MAX_PREVIEW_ITEMS) {
+			truncated = true;
+			parts.push(`…(${keys.length - MAX_PREVIEW_ITEMS} more)`);
+		}
+		return { text: `{${parts.join(", ")}}`, truncated };
+	} finally {
+		seen.delete(value);
+	}
+}
+
+/** 控制台捕获前预截断：避免超长字符串或大对象在 util.format 中全量序列化刷屏 */
+function preShrinkConsoleArg(arg: unknown): unknown {
+	if (typeof arg === "string") {
+		return arg.length > MAX_CONSOLE_MSG_LEN ? `${arg.slice(0, MAX_CONSOLE_MSG_LEN)}...` : arg;
+	}
+	if (arg === null || typeof arg !== "object" || arg instanceof Error) return arg;
+	try {
+		const preview = previewValue(arg, 0, new WeakSet<object>());
+		if (!preview.truncated) return arg;
+		return preview.text.length > MAX_CONSOLE_MSG_LEN
+			? `${preview.text.slice(0, MAX_CONSOLE_MSG_LEN)}...`
+			: preview.text;
+	} catch {
+		return "[unserializable object]";
+	}
+}
+
 function captureConsoleArgs(level: "info" | "warn" | "error", args: unknown[]): void {
 	const state = getState();
 	if (!state.fileEnabled || LEVEL_RANK[level] < LEVEL_RANK[state.level]) return;
 	if (args.length === 0) return;
 
+	const safeArgs = args.map(preShrinkConsoleArg);
 	let text: string;
 	try {
-		text = format(...args);
+		text = format(...safeArgs);
 	} catch {
-		text = args.map((a) => String(a)).join(" ");
+		text = safeArgs.map((a) => String(a)).join(" ");
 	}
 	const trimmed = text.trim();
 	if (!trimmed) return;

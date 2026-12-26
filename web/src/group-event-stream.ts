@@ -1,5 +1,14 @@
 import type { DeviceTaskProgress } from "../../server/protocol";
 
+/** 进度事件解析失败限频 10s，避免脏帧刷屏。 */
+let lastProgressParseWarnAt = 0;
+function debugProgressParseFailure(err: unknown): void {
+	const now = Date.now();
+	if (now - lastProgressParseWarnAt < 10_000) return;
+	lastProgressParseWarnAt = now;
+	console.debug("[group-event-stream] progress event parse failed", err);
+}
+
 export function openGroupEventStream(
 	url: string,
 	callbacks: {
@@ -53,7 +62,9 @@ export function openGroupEventStream(
 				...(value.text !== undefined ? { text: value.text } : {}),
 				...(value.toolName !== undefined ? { toolName: value.toolName } : {}),
 			});
-		} catch {}
+		} catch (err) {
+			debugProgressParseFailure(err);
+		}
 	});
 	return () => {
 		disposed = true;

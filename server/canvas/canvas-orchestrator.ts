@@ -109,7 +109,9 @@ export class CanvasOrchestrator {
 	private broadcast(msg: ServerMessage): void {
 		try {
 			this.broadcaster?.(msg);
-		} catch {}
+		} catch (err) {
+			log.debug("canvas.broadcast_failed", { err });
+		}
 	}
 
 	/**
@@ -121,10 +123,13 @@ export class CanvasOrchestrator {
 			const merged = loadCanvasGraph(this.dataDir, graph.id);
 			applyCanvasRuntimeFields(merged, graph);
 			this.broadcast({ type: "canvas_graph_state", graph: merged });
-		} catch {
+		} catch (err) {
+			log.debug("canvas.runtime_reload_failed", { graphId: graph.id, err });
 			try {
 				this.broadcast({ type: "canvas_graph_state", graph });
-			} catch {}
+			} catch (fallbackErr) {
+				log.debug("canvas.broadcast_failed", { err: fallbackErr });
+			}
 		}
 	}
 
@@ -146,7 +151,9 @@ export class CanvasOrchestrator {
 					return [...capped];
 				}
 			}
-		} catch {}
+		} catch (err) {
+			log.debug("canvas.node_log_parse_failed", { graphId, nodeId, err });
+		}
 		return [];
 	}
 

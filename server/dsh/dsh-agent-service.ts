@@ -2680,7 +2680,8 @@ export class DshClientSession implements DispatchSession {
 				} catch {}
 			}
 			this.emit({ type: "sessions", sessions: summaries, cwd: this.cwd, total: summaries.length });
-		} catch {
+		} catch (err) {
+			log.warn("dsh.list_sessions_failed", { clientId: this.clientId, cwd: this.cwd, err });
 			this.emit({ type: "sessions", sessions: [], cwd: this.cwd });
 		}
 	}
@@ -3359,7 +3360,8 @@ export class DshClientSession implements DispatchSession {
 			}
 			results.sort((a, b) => b.modified - a.modified);
 			this.emit({ type: "session_search_results", reqId, query, ok: true, results: results.slice(0, 50) });
-		} catch {
+		} catch (err) {
+			log.warn("dsh.session_search_failed", { clientId: this.clientId, cwd: this.cwd, err });
 			this.emit({ type: "session_search_results", reqId, query, ok: false, results: [] });
 		}
 	}
@@ -4762,7 +4764,8 @@ export class DshClientSession implements DispatchSession {
 				} catch {}
 			}
 			return out;
-		} catch {
+		} catch (err) {
+			log.debug("dsh.list_history_for_plugins_failed", { clientId: this.clientId, cwd: this.cwd, err });
 			return [];
 		}
 	}
@@ -4787,7 +4790,9 @@ export class DshClientSession implements DispatchSession {
 					}
 				} catch {}
 			}
-		} catch {}
+		} catch (err) {
+			log.debug("dsh.search_for_plugins_failed", { clientId: this.clientId, cwd: this.cwd, err });
+		}
 		return out;
 	}
 

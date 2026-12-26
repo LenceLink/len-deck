@@ -26,7 +26,7 @@ import { FetchUrlError, readBeforeAbort, safeFetch, validateFetchUrl, type Looku
 import { PRESET_FIELD_NAMES, normalizePresetFieldSelection } from "./preset-fields.js";
 import { defaultFetcher } from "./update-check.js";
 import { normalizePresetPlugins } from "./preset-plugin-dependencies.js";
-import { createLogger } from "./logger.js";
+import { createLogger, redactUrl } from "./logger.js";
 
 const log = createLogger("preset-share");
 
@@ -815,7 +815,7 @@ export async function fetchPresetCatalog(
 		return { ok: true, entries: parsed.entries, source: valid.url, cached: false, fetchedAt: now };
 	} catch (err) {
 		const message = err instanceof Error ? err.message : String(err);
-		log.warn("preset.catalog_fetch_failed", { url: valid.url, error: message });
+		log.warn("preset.catalog_fetch_failed", { url: redactUrl(valid.url), error: message });
 		return {
 			ok: false,
 			entries: hit?.entries ?? [],

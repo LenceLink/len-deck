@@ -14,8 +14,11 @@ import { resolveEngineCliLaunch } from "../engine-cli.js";
 import { spawnChild } from "../spawn-child.js";
 import { createLogger } from "../logger.js";
 
-/** 单帧最大载荷上限（128MB），兼容长会话/多图全量快照首帧并防止畸形帧头触发 OOM */
-export const MAX_CONNECT_FRAME_BYTES = 128 * 1024 * 1024;
+const connectLog = createLogger("agy-connect");
+
+/** 可恢复的底层传输断流特征（与 agy-native-stream 重连判定同口径） */
+const RECOVERABLE_STREAM_ERROR_RE =
+	/\b(terminated|econnreset|socket hang up|fetch failed|epipe|etimedout|econnrefused|premature close|err_stream_premature_close|network error|connection reset|broken pipe)\b/i;
 /** Unary RPC 默认超时（毫秒），防止服务端半开连接或卡死时调用永久挂起 */
 const DEFAULT_UNARY_TIMEOUT_MS = 15_000;
 /** 带媒体附件的 SendUserCascadeMessage 超时（毫秒），兼容视频等媒体同步生成摘要耗时 */
@@ -37,7 +40,8 @@ function getLongLivedStreamDispatcher(): UndiciAgent {
 	return longLivedStreamDispatcher;
 }
 
-const connectLog = createLogger("agy-connect");
+/** 单帧最大载荷上限（128MB），兼容长会话/多图全量快照首帧并防止畸形帧头触发 OOM */
+export const MAX_CONNECT_FRAME_BYTES = 128 * 1024 * 1024;
 
 /** 对任意错误文本脱敏，防止服务端回显 csrfToken 泄露到日志 */
 function redactSecret(text: string, secret?: string): string {
@@ -1445,13 +1449,18 @@ export class AgyConnectClient {
 			}
 		} catch (err) {
 			if (options?.signal?.aborted) return;
-			connectLog.warn("connect.stream.aborted", {
+			const errMsg = redactSecret(err instanceof Error ? err.message : String(err), meta.csrfToken);
+			const recoverable = RECOVERABLE_STREAM_ERROR_RE.test(errMsg);
+			const abortedFields = {
 				method,
 				routeKey: this.routeKey,
 				streamDone,
+				recoverable,
 				// 流内错误可能回显服务端响应文本，统一脱敏 csrfToken 后再落日志
-				error: redactSecret(err instanceof Error ? err.message : String(err), meta.csrfToken),
-			});
+				error: errMsg,
+			};
+			if (recoverable) connectLog.debug("connect.stream.aborted", abortedFields);
+			else connectLog.warn("connect.stream.aborted", abortedFields);
 			throw err;
 		} finally {
 			if (!streamDone) {
@@ -1579,6 +1588,7 @@ export class AgyConnectClient {
 		}
 		const ctrl = new AbortController();
 		this.summaryStreamAbort = ctrl;
+		let summaryStreamError: string | null = null;
 
 		void this.subscribeSummaries(
 			(updates) => {
@@ -1612,10 +1622,7 @@ export class AgyConnectClient {
 		)
 			.catch((err) => {
 				if (ctrl.signal.aborted) return;
-				console.warn(
-					`[agy-connect] JetboxSubscribeToSummaries 异常断开（pending=${this.pendingTitleWatchers.size}）:`,
-					err instanceof Error ? err.message : String(err),
-				);
+				summaryStreamError = err instanceof Error ? err.message : String(err);
 			})
 			.finally(() => {
 				if (this.summaryStreamAbort === ctrl) {
@@ -1626,6 +1633,7 @@ export class AgyConnectClient {
 				if (typeof backoffMs !== "number") {
 					connectLog.warn("connect.summary_stream.give_up", {
 						pending: this.pendingTitleWatchers.size,
+						...(summaryStreamError ? { error: summaryStreamError } : {}),
 					});
 					return;
 				}
@@ -1634,6 +1642,7 @@ export class AgyConnectClient {
 					attempt: this.summaryStreamReconnectAttempts,
 					backoffMs,
 					pending: this.pendingTitleWatchers.size,
+					...(summaryStreamError ? { error: summaryStreamError } : {}),
 				});
 				this.summaryStreamReconnectTimer = setTimeout(() => {
 					this.summaryStreamReconnectTimer = null;

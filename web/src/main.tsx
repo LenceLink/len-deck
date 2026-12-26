@@ -12,7 +12,7 @@ import { installScrollbarGutterVar } from "./scrollbar-gutter";
 import { appBase } from "./base-url";
 import { installChunkRecovery } from "./chunk-recovery";
 import { isMobileRuntime } from "./mobile-runtime";
-import { syncMobileNotificationKinds } from "./notify";
+import { syncMobileNotificationKindsSafely } from "./notify";
 
 const recoverChunk = isMobileRuntime() ? () => false : installChunkRecovery(__BUILD_ID__);
 
@@ -111,7 +111,7 @@ initAuthToken();
 
 if (isMobileRuntime()) {
 	const syncKinds = () => {
-		void syncMobileNotificationKinds().catch((error) => console.warn("Push event settings failed:", error));
+		void syncMobileNotificationKindsSafely();
 	};
 	syncKinds();
 	window.addEventListener("pi-web-ui:sound-settings", syncKinds);

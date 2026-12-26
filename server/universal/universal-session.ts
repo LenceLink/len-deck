@@ -1925,7 +1925,7 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 		if (this.stateStore) {
 			this.stateStore.saveSessionTitle(saveCwd, target.id, title);
 		}
-		sessionLog.info("title_updated", {
+		sessionLog.debug("title_updated", {
 			convId: target.id,
 			sid,
 			cwd: saveCwd,
@@ -1952,7 +1952,7 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 		if (typeof nextDriver.setThinkingLevel === "function") {
 			nextDriver.setThinkingLevel(this.thinkingLevel);
 		}
-		sessionLog.info("driver_create", {
+		sessionLog.debug("driver_create", {
 			convId: this.activeConvId || undefined,
 			engine: this.engine,
 			driverId: nextDriver.id,
@@ -2022,7 +2022,7 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 						pooled.setThinkingLevel(this.thinkingLevel);
 					}
 					this.driverSlots.set(nextKey, pooled);
-					sessionLog.info("driver_reuse", {
+					sessionLog.debug("driver_reuse", {
 						convId: conv?.id,
 						sid: conv?.driverSessionId || undefined,
 						engine: this.engine,
@@ -2086,7 +2086,7 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 			if (canReuseCached && conv?.driverSessionId && !reusedNativeStream?.call(reused, conv.driverSessionId)) {
 				reused.invalidateSession?.(conv.driverSessionId);
 			}
-			sessionLog.info("driver_reuse", {
+			sessionLog.debug("driver_reuse", {
 				convId: conv?.id,
 				sid: conv?.driverSessionId || undefined,
 				engine: this.engine,
@@ -2107,7 +2107,7 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 
 		this.activeDriverSlotKey = nextKey;
 		this.driverSlots.set(nextKey, this.driver);
-		sessionLog.info("slot_switch", {
+		sessionLog.debug("slot_switch", {
 			convId: (targetConv ?? this.activeConv)?.id,
 			engine: this.engine,
 			driverId: this.driver.id,

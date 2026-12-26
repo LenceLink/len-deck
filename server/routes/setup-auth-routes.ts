@@ -10,6 +10,9 @@ import { isLoopbackAddress, loadServerFileConfig, saveServerFileConfig, tokenWar
 import { saveSetupConfig } from "../setup-config.js";
 import { renderSetupHtml } from "../setup-page.js";
 import { buildLangCookie, readLangCookie, renderUnauthorizedHtml, resolvePageLang } from "../unauthorized-page.js";
+import { createLogger } from "../logger.js";
+
+const authLog = createLogger("auth");
 
 export interface SetupAuthRouteDeps {
 	dataDir: string;
@@ -233,6 +236,13 @@ export function registerSetupAndAuthRoutes(app: Express, deps: SetupAuthRouteDep
 			next();
 			return;
 		}
+		// 仅记录是否存在候选凭据，绝不输出 token/cookie 原文
+		authLog.debug("auth_rejected", {
+			remote: req.socket?.remoteAddress ?? "",
+			path: req.path,
+			hadCookie: Boolean(cookie),
+			hasTokenCandidate: requestTokens(req).length > 0,
+		});
 		const isHtml = Boolean(req.headers.accept?.includes("text/html"));
 		if (isHtml) {
 			const isLoopback = isLoopbackAddress(req.socket?.remoteAddress);

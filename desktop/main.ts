@@ -1536,9 +1536,33 @@ function resolveDesktopUpdaterMode(): { mode: "auto" | "manual"; reason: Updater
 
 let lastUpdaterPhase = "";
 let lastUpdaterTenth = -1;
-/** 本地 feed 测试模式下把状态迁移打到主进程日志里：实机验证不依赖点界面。 */
+let lastUpdaterErrorKey = "";
+/** 本地 feed 测试模式下把状态迁移打到主进程日志里：实机验证不依赖点界面；生产环境只保证错误态不被静默吞掉。 */
 function logUpdaterTransition(state: ReturnType<UpdaterController["getState"]>): void {
-	if (updaterFeedOverride() === null) return;
+	if (updaterFeedOverride() === null) {
+		// 生产环境没有本地 feed：正常迁移不刷日志，但错误态（壳或运行时）至少要告警一次。
+		const errorState =
+			state.phase === "error"
+				? { phase: state.phase, errorCode: state.errorCode, error: state.error }
+				: state.runtime.phase === "error"
+					? {
+							phase: `runtime.${state.runtime.phase}`,
+							errorCode: state.runtime.errorCode,
+							error: state.runtime.error,
+						}
+					: null;
+		if (!errorState) {
+			lastUpdaterErrorKey = "";
+			return;
+		}
+		const key = `${errorState.phase}|${errorState.errorCode ?? ""}|${errorState.error ?? ""}`;
+		if (key === lastUpdaterErrorKey) return;
+		lastUpdaterErrorKey = key;
+		console.warn(
+			`[updater] phase=${errorState.phase} errorCode=${errorState.errorCode ?? "-"} error=${(errorState.error ?? "").slice(0, 500)}`,
+		);
+		return;
+	}
 	const tenth = state.phase === "downloading" ? Math.floor(state.percent / 10) : -1;
 	if (state.phase === lastUpdaterPhase && tenth === lastUpdaterTenth) return;
 	lastUpdaterPhase = state.phase;

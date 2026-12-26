@@ -1465,7 +1465,7 @@ export class AgyNativeDriver extends BaseAgentDriver {
 
 	/** 仅释放本 driver 持有的流订阅与本地缓存。 严禁调用 `deleteTrajectory`，也绝不关闭或杀掉全局共享的 `agy server`。 */
 	dispose(): void {
-		agyNativeLog.info("driver_dispose", {
+		agyNativeLog.debug("driver_dispose", {
 			sid: this.activeSessionId || undefined,
 			hadActiveTurn: Boolean(this.activeTurn),
 			streamCount: this.streams.sessionStreams.size,

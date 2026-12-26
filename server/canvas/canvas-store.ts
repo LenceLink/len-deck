@@ -205,8 +205,8 @@ export function listCanvasGraphs(dataDir: string): CanvasGraphSummary[] {
 
 	const list: CanvasGraphSummary[] = [];
 	for (const f of files) {
+		const full = join(dir, f);
 		try {
-			const full = join(dir, f);
 			const content = JSON.parse(readFileSync(full, "utf8")) as CanvasGraph;
 			if (content && content.id) {
 				list.push({
@@ -217,7 +217,9 @@ export function listCanvasGraphs(dataDir: string): CanvasGraphSummary[] {
 					updatedAt: content.updatedAt ?? Date.now(),
 				});
 			}
-		} catch {}
+		} catch (err) {
+			log.warn("canvas.graph_corrupt", { file: full, err });
+		}
 	}
 	return list.sort((a, b) => b.updatedAt - a.updatedAt);
 }

@@ -101,6 +101,8 @@ export class RoomHubCore<TRoomPayload extends RoomHubPayloadBase = RoomHubPayloa
 	private readonly options: RoomHubCoreOptions<TRoomPayload>;
 	private readonly logger: ReturnType<typeof createLogger>;
 	private readonly now: () => number;
+	/** 同一 viewer 短时间内的重复 open 日志去重（Pi 附着流程会预附着再重建绑定）。 */
+	private readonly lastOpenLogAt = new Map<string, { key: string; at: number }>();
 	constructor(adapter: RoomHubCoreAdapter<TRoomPayload, TConv>, options: RoomHubCoreOptions<TRoomPayload> = {}) {
 		this.adapter = adapter;
 		this.options = options;
@@ -110,12 +112,32 @@ export class RoomHubCore<TRoomPayload extends RoomHubPayloadBase = RoomHubPayloa
 		this.registry = new ConversationRegistry<TRoomPayload>({
 			...options.registryOptions,
 			onEvict: (room) => {
-				// Room 被驱逐时清掉指向它的 viewer 附着态（保留 viewSeq 供后续帧淘汰）
+				// Room 被驱逐时清掉指向它的 viewer 附着态（保留 viewSeq 供后续帧淘汰），并记录共享释放
 				for (const [clientId, view] of this.viewers) {
-					if (view.roomId === room.meta.roomId) this.resetViewerKeepingSeq(clientId, view);
+					if (view.roomId === room.meta.roomId) {
+						this.logSharedReleased(clientId, room, "room_evicted");
+						this.resetViewerKeepingSeq(clientId, view);
+					}
 				}
 				userOnEvict?.(room);
 			},
+		});
+	}
+	private roomOwnerId(room: ConversationRoomRecord<TRoomPayload>): string {
+		return room.payload?.ownerClientId ?? "";
+	}
+	private roomConvId(room: ConversationRoomRecord<TRoomPayload>): string {
+		return room.payload?.convId ?? room.meta.roomId;
+	}
+	/** 记录一次共享释放（仅非房主 viewer 的共享附着才记录）。 */
+	private logSharedReleased(clientId: string, room: ConversationRoomRecord<TRoomPayload>, reason: string): void {
+		const ownerClientId = this.roomOwnerId(room);
+		if (!ownerClientId || ownerClientId === clientId) return;
+		this.logger.info("room_shared_released", {
+			viewerClientId: clientId,
+			ownerClientId,
+			convId: this.roomConvId(room),
+			reason,
 		});
 	}
 	private makePayload(ownerClientId: string, convId: string): TRoomPayload {
@@ -152,15 +174,23 @@ export class RoomHubCore<TRoomPayload extends RoomHubPayloadBase = RoomHubPayloa
 		if (!ownerClientId) return;
 		this.syncFromOwners();
 		for (const room of [...this.registry.listRooms()]) {
-			if (room.payload?.ownerClientId === ownerClientId) this.registry.evictRoom(room.meta.roomId);
+			if (room.payload?.ownerClientId === ownerClientId) {
+				for (const [clientId, view] of this.viewers) {
+					if (view.roomId === room.meta.roomId) {
+						this.logSharedReleased(clientId, room, "owner_disposed");
+						this.resetViewerKeepingSeq(clientId, view);
+					}
+				}
+				this.registry.evictRoom(room.meta.roomId);
+			}
 		}
 		this.pruneViewers(true);
 	}
 	/** 彻底移除某客户端的 viewer 记录与 Room 附着。 */
 	removeViewer(clientId: string): void {
 		if (!clientId) return;
+		this.detachViewer(clientId, "remove_viewer");
 		this.viewers.delete(clientId);
-		this.registry.detach(clientId);
 		this.pruneViewers();
 	}
 	/** 记录客户端最近一次携带的 viewSeq（按引擎语义覆盖或单调取大）。 */
@@ -387,8 +417,13 @@ export class RoomHubCore<TRoomPayload extends RoomHubPayloadBase = RoomHubPayloa
 		viewSeq?: number,
 		modeSource?: RoomAttachModeSource,
 	): boolean {
-		if (!this.registry.getRoom(roomId) || !clientId) return false;
+		const room = this.registry.getRoom(roomId);
+		if (!room || !clientId) return false;
 		const prev = this.viewers.get(clientId) ?? {};
+		if (prev.roomId && prev.roomId !== roomId) {
+			const oldRoom = this.registry.getRoom(prev.roomId);
+			if (oldRoom) this.logSharedReleased(clientId, oldRoom, "reattach");
+		}
 		const providedSeq = typeof viewSeq === "number" && Number.isFinite(viewSeq) ? viewSeq : undefined;
 		let nextSeq: number;
 		let savedSeq: number | undefined;
@@ -403,6 +438,7 @@ export class RoomHubCore<TRoomPayload extends RoomHubPayloadBase = RoomHubPayloa
 			nextSeq = prev.viewSeq ?? 0;
 			savedSeq = prev.viewSeq;
 		}
+		const nextModeSource = modeSource ?? (prev.roomId === roomId ? prev.modeSource : "default");
 		try {
 			this.registry.attach(roomId, { clientId, mode, viewSeq: nextSeq, send });
 		} catch (err) {
@@ -413,10 +449,31 @@ export class RoomHubCore<TRoomPayload extends RoomHubPayloadBase = RoomHubPayloa
 			...prev,
 			roomId,
 			mode,
-			...(modeSource ? { modeSource } : { modeSource: prev.roomId === roomId ? prev.modeSource : "default" }),
+			modeSource: nextModeSource,
 			...(savedSeq !== undefined ? { viewSeq: savedSeq } : {}),
 		});
 		this.pruneViewers();
+		const ownerClientId = this.roomOwnerId(room);
+		if (ownerClientId && ownerClientId !== clientId) {
+			const key = `${room.meta.roomId}|${mode}|${nextModeSource}|${ownerClientId}`;
+			const now = this.now();
+			const last = this.lastOpenLogAt.get(clientId);
+			if (!last || last.key !== key || now - last.at >= 1000) {
+				this.lastOpenLogAt.set(clientId, { key, at: now });
+				if (this.lastOpenLogAt.size > 1024) {
+					for (const [id, rec] of this.lastOpenLogAt) {
+						if (now - rec.at >= 1000) this.lastOpenLogAt.delete(id);
+					}
+				}
+				this.logger.info("room_shared_open", {
+					viewerClientId: clientId,
+					ownerClientId,
+					convId: this.roomConvId(room),
+					mode,
+					modeSource: nextModeSource,
+				});
+			}
+		}
 		return true;
 	}
 	/** 包装订阅端 send：统一注入 Room 帧装饰并登记，避免 broadcastFrame 二次装饰。 */
@@ -428,10 +485,12 @@ export class RoomHubCore<TRoomPayload extends RoomHubPayloadBase = RoomHubPayloa
 		return wrapped;
 	}
 	/** 解除客户端附着（保留最近 viewSeq）。 */
-	detachViewer(clientId: string): void {
+	detachViewer(clientId: string, reason = "detach"): void {
 		if (!clientId) return;
 		const prev = this.viewers.get(clientId);
+		const room = prev?.roomId ? this.registry.getRoom(prev.roomId) : undefined;
 		if (prev) this.resetViewerKeepingSeq(clientId, prev);
+		if (room) this.logSharedReleased(clientId, room, reason);
 		this.registry.detach(clientId);
 		this.pruneViewers();
 	}
@@ -443,9 +502,32 @@ export class RoomHubCore<TRoomPayload extends RoomHubPayloadBase = RoomHubPayloa
 		modeSource: RoomAttachModeSource = "manual",
 	): boolean {
 		const room = this.registry.getRoom(roomId) ?? this.findRoom({ conversationId: roomId });
-		if (!room || !this.registry.setMode(room.meta.roomId, clientId, mode)) return false;
+		const convId = room ? this.roomConvId(room) : roomId;
 		const prev = this.viewers.get(clientId) ?? {};
+		const prevSubscriber = room?.subscribers.get(clientId);
+		const from = prev.mode ?? prevSubscriber?.mode ?? "";
+		if (!room || !this.registry.setMode(room.meta.roomId, clientId, mode)) {
+			// manual 失败由 ws 分发层记录，避免同一失败双打；内部自动回落失败在此记录
+			if (modeSource !== "manual") {
+				this.logger.warn("room_mode_switch_failed", {
+					viewerClientId: clientId,
+					convId,
+					roomId: room?.meta.roomId ?? roomId,
+					from,
+					to: mode,
+					source: modeSource,
+				});
+			}
+			return false;
+		}
 		this.viewers.set(clientId, { ...prev, roomId: room.meta.roomId, mode, modeSource });
+		this.logger.info("room_mode_switched", {
+			viewerClientId: clientId,
+			convId,
+			from,
+			to: mode,
+			source: modeSource,
+		});
 		return true;
 	}
 	unicast(roomId: string, clientId: string, msg: ServerMessage): boolean {
@@ -455,7 +537,7 @@ export class RoomHubCore<TRoomPayload extends RoomHubPayloadBase = RoomHubPayloa
 	onConversationSwitched(clientId: string, convId: string): void {
 		const view = this.viewers.get(clientId);
 		if (!view?.roomId || (convId && view.roomId === convId)) return;
-		this.detachViewer(clientId);
+		this.detachViewer(clientId, "conversation_switched");
 	}
 	/** 统计同屏订阅者数（订阅者 + 在线的非伪持有方，去重）。 */
 	subscriberCount(room: ConversationRoomRecord<TRoomPayload>, viewerClientId?: string): number {
@@ -587,6 +669,7 @@ export class RoomHubCore<TRoomPayload extends RoomHubPayloadBase = RoomHubPayloa
 	}
 	dispose(): void {
 		this.viewers.clear();
+		this.lastOpenLogAt.clear();
 		this.registry.dispose();
 	}
 }

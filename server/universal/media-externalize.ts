@@ -1,5 +1,11 @@
 import { saveAttachmentSync } from "../attachment-store.js";
 import type { UiContentBlock, UiImageBlock, UiMessage } from "../protocol.js";
+import { createLogger } from "../logger.js";
+
+const mediaLog = createLogger("media-externalize");
+/** 外置失败按 30s 限频，避免批量消息逐条刷屏。 */
+const EXTERNALIZE_FAILED_WARN_INTERVAL_MS = 30_000;
+let lastExternalizeFailedWarnAt = 0;
 
 const DATA_URL_RE = /^data:([^;]+);base64,(.+)$/s;
 const DEFAULT_MIN_BYTES = 32 * 1024;
@@ -45,7 +51,12 @@ function externalizeBlock(block: UiContentBlock, minBytes: number): UiContentBlo
 		const rec = saveAttachmentSync(buf, mimeType);
 		if (!rec?.url) return block;
 		return { ...block, dataUrl: rec.url };
-	} catch {
+	} catch (err) {
+		const now = Date.now();
+		if (now - lastExternalizeFailedWarnAt >= EXTERNALIZE_FAILED_WARN_INTERVAL_MS) {
+			lastExternalizeFailedWarnAt = now;
+			mediaLog.warn("media_externalize_failed", { mime: mimeType, bytes: buf.length, err });
+		}
 		return block;
 	}
 }

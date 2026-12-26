@@ -83,6 +83,15 @@ export async function syncMobileNotificationKinds(settings = loadNotifySettings(
 	await adapter.setKinds(kinds);
 }
 
+/** 同步移动端推送事件订阅；失败只告警，供启动与设置保存复用。 */
+export async function syncMobileNotificationKindsSafely(settings = loadNotifySettings()): Promise<void> {
+	try {
+		await syncMobileNotificationKinds(settings);
+	} catch (error) {
+		console.warn("Push event settings failed:", error);
+	}
+}
+
 export async function setNotificationsEnabled(enabled: boolean): Promise<boolean> {
 	const permission = enabled ? await requestNotificationPermission() : notificationPermission();
 	const next = enabled && permission === "granted";
@@ -101,7 +110,7 @@ export function saveNotifySettings(settings: NotifySettings): void {
 	try {
 		localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
 	} catch {}
-	void syncMobileNotificationKinds(settings).catch((error) => console.warn("Push event settings failed:", error));
+	void syncMobileNotificationKindsSafely(settings);
 }
 
 export function notificationsSupported(): boolean {

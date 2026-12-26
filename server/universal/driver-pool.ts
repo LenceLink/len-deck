@@ -47,14 +47,14 @@ export function parkIdleDriver(poolKey: string, driver: BaseAgentDriver): boolea
 	for (const [k, entry] of idleDriverPool) {
 		if (!isPoolableDriver(entry.driver)) {
 			idleDriverPool.delete(k);
-			poolLog.info("pool.park.drop_dead_entry", { poolKey: k, driverId: entry.driver.id });
+			poolLog.debug("pool.park.drop_dead_entry", { poolKey: k, driverId: entry.driver.id });
 		}
 	}
 
 	const existing = idleDriverPool.get(poolKey);
 	if (existing && existing.driver !== driver) {
 		idleDriverPool.delete(poolKey);
-		poolLog.info("pool.park.replace_existing", {
+		poolLog.debug("pool.park.replace_existing", {
 			poolKey,
 			oldDriverId: existing.driver.id,
 			newDriverId: driver.id,
@@ -75,7 +75,7 @@ export function parkIdleDriver(poolKey: string, driver: BaseAgentDriver): boolea
 		driver,
 		parkedAt: Date.now(),
 	});
-	poolLog.info("pool.park.ok", { poolKey, driverId: driver.id, poolSize: idleDriverPool.size });
+	poolLog.debug("pool.park.ok", { poolKey, driverId: driver.id, poolSize: idleDriverPool.size });
 	return true;
 }
 
@@ -118,7 +118,7 @@ export function disposeAllIdleDrivers(): void {
 			});
 		}
 	}
-	poolLog.info("pool.dispose_all", { count: entries.length });
+	poolLog.debug("pool.dispose_all", { count: entries.length });
 }
 
 /** 仅用于监控/测试：返回当前全局闲置池中存活 driver 数量 */

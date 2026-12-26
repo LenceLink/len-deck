@@ -382,7 +382,7 @@ export class AgyNativeStreamManager {
 				this.armIdleStreamTimer(entry);
 				return;
 			}
-			agyNativeLog.info("agy_native.stream.idle_closed", {
+			agyNativeLog.debug("agy_native.stream.idle_closed", {
 				cascadeId: entry.cascadeId,
 				idleMs: Date.now() - entry.lastActiveAt,
 			});
@@ -474,9 +474,13 @@ export class AgyNativeStreamManager {
 					this.streamReconnectAttempts.set(cascadeId, attempt + 1);
 					const delayMs = Math.min(this.opts.reconnectMaxMs, this.opts.reconnectBaseMs * Math.pow(2, attempt));
 					this.clearReconnectTimer(cascadeId);
-					console.warn(
-						`[agy-native] 活跃轮次状态流中断，准备第 ${attempt + 1}/${this.opts.reconnectMaxAttempts} 次重连（cascadeId=${cascadeId} delayMs=${delayMs}）：${messageOf(err)}`,
-					);
+					agyNativeLog.debug("active_turn_stream_reconnect", {
+						sid: cascadeId,
+						attempt: attempt + 1,
+						maxAttempts: this.opts.reconnectMaxAttempts,
+						delayMs,
+						error: messageOf(err),
+					});
 					const timer = setTimeout(() => {
 						this.streamReconnectTimers.delete(cascadeId);
 						if (this.host.isDisposed() || this.host.isAborted() || turn.finished || turn.aborted) return;
@@ -488,6 +492,12 @@ export class AgyNativeStreamManager {
 					return;
 				}
 				this.streamReconnectAttempts.delete(cascadeId);
+				agyNativeLog.warn("active_turn_stream_reconnect_exhausted", {
+					sid: cascadeId,
+					attempt,
+					maxAttempts: this.opts.reconnectMaxAttempts,
+					error: messageOf(err),
+				});
 			}
 			if (!turn.reachedTerminal && !turn.aborted && !disposed && !aborted) {
 				turn.streamError = turn.streamError ?? (err ? messageOf(err) : "Antigravity 状态流意外中断");
@@ -536,10 +546,10 @@ export class AgyNativeStreamManager {
 				attempt: attempt + 1,
 				maxAttempts: this.opts.reconnectMaxAttempts,
 				delayMs,
+				coldStart: isColdStartNotRunning,
 				error: errMsg,
 			};
-			if (isColdStartNotRunning) agyNativeLog.info("external_stream_reconnect", logFields);
-			else agyNativeLog.warn("external_stream_reconnect", logFields);
+			agyNativeLog.debug("external_stream_reconnect", logFields);
 		}
 		this.clearReconnectTimer(cascadeId);
 		const timer = setTimeout(() => {

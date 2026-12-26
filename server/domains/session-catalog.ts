@@ -133,7 +133,6 @@ export class PiSessionCatalog {
 		if (this.warnedCwdKeys.has(cwdKey)) return;
 		if (this.warnedCwdKeys.size > 500) this.warnedCwdKeys.clear();
 		this.warnedCwdKeys.add(cwdKey);
-		console.warn(`[sessions] 会话列表读取失败（cwd=${cwdKey}）`);
 		sessionLog.warn("session_list_load_failed", { cwdKey });
 	}
 

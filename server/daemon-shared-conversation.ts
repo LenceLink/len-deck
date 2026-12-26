@@ -13,6 +13,14 @@ import {
 	type SessionOwnerInfo,
 } from "./external-running-index.js";
 import type { QuestionAnswer, RoomAttachMode, ServerMessage } from "./protocol.js";
+import { createLogger } from "./logger.js";
+
+const sharedLog = createLogger("shared-conversation");
+
+/** 宿主若自带 RoomHub，则生命周期日志已由 RoomHubCore 统一输出，此处不重复记录。 */
+function hostHasRoomHub(host: unknown): boolean {
+	return Boolean(host && typeof host === "object" && "roomHub" in host);
+}
 
 /** 共享会话用到的持有方最小结构（ClientSession 结构兼容）。 */
 export interface SharedClient {
@@ -83,20 +91,44 @@ export function openSharedConversation<C extends SharedClient>(
 	const owner = host.clients.get(ownerClientId);
 	const conversation = owner?.getConversation(convId);
 	if (!viewer || !owner || !conversation) return false;
+	const prevBinding = host.sharedViewers.get(viewerClientId);
 	host.closeSharedConversation(viewerClientId);
+	const mode: RoomAttachMode = options.readOnly === true ? "ro" : "rw";
+	const modeSource: RoomAttachModeSource = options.modeSource ?? (options.readOnly === true ? "manual" : "default");
 	const binding: SharedViewerBinding<C> = {
 		owner,
 		conversation,
 		ownerClientId,
 		conversationId: convId,
 		readOnly: options.readOnly === true,
-		modeSource: options.modeSource ?? (options.readOnly === true ? "manual" : "default"),
+		modeSource,
 		sessionFile: conversation.session?.sessionFile,
 		close: () => {},
 		send,
 	};
 	host.sharedViewers.set(viewerClientId, binding);
 	host.subscribeSharedConversation(viewerClientId, binding);
+	if (!hostHasRoomHub(host)) {
+		sharedLog.info("room_shared_open", {
+			viewerClientId,
+			ownerClientId,
+			convId,
+			mode,
+			modeSource,
+		});
+	}
+	if (prevBinding && prevBinding.conversationId === convId) {
+		const from: RoomAttachMode = prevBinding.readOnly ? "ro" : "rw";
+		if (from !== mode || prevBinding.modeSource !== modeSource) {
+			sharedLog.info("room_mode_switched", {
+				viewerClientId,
+				convId,
+				from,
+				to: mode,
+				source: modeSource,
+			});
+		}
+	}
 	return true;
 }
 
@@ -221,9 +253,20 @@ export function subscribeSharedConversation<C extends SharedClient>(
 			if (binding.readOnly && binding.modeSource === "auto-live") {
 				const frameStreaming = (message.state as { isStreaming?: boolean } | undefined)?.isStreaming === true;
 				if (!owner.conversationStreaming(conversation) && !frameStreaming) {
+					const from: RoomAttachMode = binding.readOnly ? "ro" : "rw";
 					const nextMode = host.onAutoReadOnlyReleased?.(viewerClientId, convId) ?? "rw";
 					binding.readOnly = nextMode === "ro";
 					binding.modeSource = "default";
+					// 宿主有 onAutoReadOnlyReleased 时由 RoomHubCore 记录切换，避免重复
+					if (!host.onAutoReadOnlyReleased && from !== nextMode) {
+						sharedLog.info("room_mode_switched", {
+							viewerClientId,
+							convId,
+							from,
+							to: nextMode,
+							source: "default",
+						});
+					}
 				}
 			}
 			const sharedConversation = {
@@ -285,10 +328,19 @@ export function releaseSharedClient<C extends SharedClient>(host: SharedConversa
 export function closeSharedConversation<C extends SharedClient>(
 	host: SharedConversationHost<C>,
 	viewerClientId: string,
+	reason = "close",
 ): void {
 	const binding = host.sharedViewers.get(viewerClientId);
 	host.sharedViewers.delete(viewerClientId);
 	binding?.close();
+	if (binding && !hostHasRoomHub(host)) {
+		sharedLog.info("room_shared_released", {
+			viewerClientId,
+			ownerClientId: binding.ownerClientId,
+			convId: binding.conversationId,
+			reason,
+		});
+	}
 }
 
 export function sharedConversationTarget<C extends SharedClient>(

@@ -132,7 +132,8 @@ export function botChatBusy(botId: string): boolean {
 	if (!botId || !host?.isBusy) return false;
 	try {
 		return host.isBusy(botId) === true;
-	} catch {
+	} catch (err) {
+		botChatLog.warn("bot_chat_busy_check_failed", { botId, err });
 		return false;
 	}
 }
@@ -142,7 +143,8 @@ export async function resolveBotChatBot(botId: string): Promise<LocalBot | undef
 	try {
 		const bot = await host.resolve(botId);
 		return bot && bot.enabled ? bot : undefined;
-	} catch {
+	} catch (err) {
+		botChatLog.warn("bot_chat_resolve_failed", { botId, err });
 		return undefined;
 	}
 }

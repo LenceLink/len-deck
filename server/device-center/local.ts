@@ -293,7 +293,7 @@ export async function installLocalDeviceCenter(options: Options) {
 		} catch (error) {
 			// 远端 Hub 暂时连不上不该把本机房间一起拖下水：先用本机身份把运行时拉起来，
 			// 下次 `reconnect()`（轮询/配对/执行开关变化）会再试一次真实身份。
-			console.warn("[device-center] Hub connection failed; local rooms stay available", error);
+			localHubLog.warn("hub_connection_failed", { err: error });
 			return options.connect(forAgent(hub.config), syncBots);
 		}
 	}
@@ -973,23 +973,19 @@ export async function installLocalDeviceCenter(options: Options) {
 								if (connection) return { connection, expiresAt: connection.expiresAt, transport: "lan" };
 								if (!valid()) return null;
 								if (!p2pAvailable) {
-									console.warn(
-										`[DeviceCenter] Device ${id} P2P unavailable: target reports no helper (update the device)`,
-									);
+									localHubLog.debug("device_p2p_unavailable", { deviceId: id, reason: "no-helper-on-target" });
 									return null;
 								}
 								if (!(await deviceP2PAvailable())) {
-									console.warn(
-										`[DeviceCenter] Device ${id} P2P unavailable: no usable helper here (run npm run build:device-p2p, check PI_DEVICE_P2P, or 16 sessions are already open)`,
-									);
+									localHubLog.debug("device_p2p_unavailable", { deviceId: id, reason: "no-local-helper" });
 									return null;
 								}
 								const result = await connectDeviceP2P(
 									(offer, signal) => open(true, offer, signal),
 									controller.signal,
-									(reason) => console.warn(`[DeviceCenter] Device ${id} P2P failed: ${reason}; using Hub relay`),
+									(reason) => localHubLog.debug("device_p2p_fallback_relay", { deviceId: id, reason }),
 								);
-								if (result?.relayed) console.warn(`[DeviceCenter] Device ${id} P2P is relayed through TURN`);
+								if (result?.relayed) localHubLog.debug("device_p2p_relayed", { deviceId: id });
 								return result;
 							},
 							renew: async () => {

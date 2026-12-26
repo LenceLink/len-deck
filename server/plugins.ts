@@ -1179,7 +1179,7 @@ export class PluginManager {
 			return () => {};
 		}
 		table.set(tool.name, tool);
-		console.log(`[plugin:${pluginId}] registered AI tool: ${tool.name}`);
+		pluginLog.debug("plugin_agent_tool_registered", { pluginId, tool: tool.name });
 		try {
 			this.onAgentToolsChanged?.();
 		} catch (err) {
@@ -1255,7 +1255,7 @@ export class PluginManager {
 
 		table.set(name, markerTool);
 		registerMarker(markerTool);
-		console.log(`[plugin:${pluginId}] registered inline marker: ${name}`);
+		pluginLog.debug("plugin_marker_registered", { pluginId, marker: name });
 
 		try {
 			this.onMarkersChanged?.();
@@ -1307,7 +1307,7 @@ export class PluginManager {
 		}
 		const def: PluginCommandDef = { ...cmd, name };
 		table.set(name, def);
-		console.log(`[plugin:${pluginId}] registered command: /${name}`);
+		pluginLog.debug("plugin_command_registered", { pluginId, command: name });
 		try {
 			this.onCommandsChanged?.();
 		} catch (err) {
@@ -1680,14 +1680,16 @@ export class PluginManager {
 		// 整批加载结束后的结构化汇总（只读统计，不改变加载结果）。
 		const active = found.filter((f) => this.loaded.has(f.id)).length;
 		const failed = found.filter((f) => !this.loaded.has(f.id) && this.attempted.has(f.id)).length;
-		pluginLog.info("plugins_loaded", {
+		const loadedFields = {
 			generation,
 			pluginScope: scope,
 			total: found.length,
 			active,
 			failed,
 			durMs: Date.now() - startedAt,
-		});
+		};
+		if (failed > 0) pluginLog.warn("plugins_loaded", loadedFields);
+		else pluginLog.debug("plugins_loaded", loadedFields);
 		return found.map((f) => {
 			const base = this.loaded.get(f.id)?.info ?? f;
 			const withPhase = { ...base, active: this.loaded.has(f.id) };
@@ -1777,7 +1779,7 @@ export class PluginManager {
 		// quiet（来自 dispose 的全量收摊）不动 epoch：`reload()` 自己会加一次。
 		if (!opts?.quiet) {
 			this.epochCounter += 1;
-			console.log(`[plugin:${id}] removed`);
+			pluginLog.debug("plugin_removed", { pluginId: id });
 		}
 	}
 
@@ -3839,11 +3841,11 @@ export class PluginManager {
 				const level = normalizePluginLogLevel(levelOrArg);
 				const text = formatPluginLogText(levelOrArg === level ? args : [levelOrArg, ...args]);
 				self.appendPluginLog(info.id, level, text);
-				const line = `[plugin:${info.id}]${text ? ` ${text}` : ""}`;
-				if (level === "error") console.error(line);
-				else if (level === "warn") console.warn(line);
-				else if (level === "debug") console.debug(line);
-				else console.log(line);
+				const fields = { pluginId: info.id, message: text };
+				if (level === "error") pluginLog.error("plugin_log", fields);
+				else if (level === "warn") pluginLog.warn("plugin_log", fields);
+				else if (level === "debug") pluginLog.debug("plugin_log", fields);
+				else pluginLog.info("plugin_log", fields);
 			},
 			effect: (label, dispose) => {
 				if (typeof dispose !== "function") return () => {};
@@ -3957,7 +3959,7 @@ export class PluginManager {
 				legacyWarned: gateWarned,
 				settingsHandlers,
 			});
-			console.log(`[plugin:${info.id}] activated (v${info.version ?? "?"})`);
+			pluginLog.debug("plugin_activated", { pluginId: info.id, version: info.version ?? "?" });
 			void this.maybeConsentNotice(info, stateDir, permsDeclared);
 		} catch (err) {
 			const failed = effects.release();

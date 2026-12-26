@@ -8,9 +8,43 @@ import { getMcpAccessToken, refreshMcpAccessToken } from "./mcp-oauth.js";
 import type { PluginAgentTool } from "./plugins.js";
 import type { UiMcpToolInfo } from "./protocol.js";
 import { spawnChildPiped, type SpawnedChild } from "./spawn-child.js";
-import { createLogger } from "./logger.js";
+import { createLogger, redactUrl } from "./logger.js";
 
 const mcpLog = createLogger("mcp");
+
+const SENSITIVE_LAUNCH_FLAG_RE =
+	/(^|\s)(--?(?:token|api[-_]?key|apikey|secret|password|passwd|auth|authorization|cookie|credential|access[-_]?token|private[-_]?key))(=|\s+)(?:"[^"]*"|'[^']*'|\S+)/gi;
+const INLINE_URL_CREDENTIAL_RE = /(https?:\/\/)[^\s/@]+:[^\s/@]+@/gi;
+
+/** 启动参数打印前对敏感 flag 值（--token/--api-key/--secret/--password 及其 = 形式）做掩码 */
+function maskSensitiveLaunchArgs(line: string): string {
+	return line.replace(SENSITIVE_LAUNCH_FLAG_RE, "$1$2$3[REDACTED]");
+}
+
+/** stderr 单条截断并脱敏 URL 内嵌凭据，避免日志被刷屏或泄露口令 */
+function sanitizeStderrChunk(text: string): string {
+	const redacted = text.replace(INLINE_URL_CREDENTIAL_RE, "$1[REDACTED]@");
+	return redacted.length > 512 ? `${redacted.slice(0, 512)}...` : redacted;
+}
+
+function formatMcpLogArgs(args: unknown[]): string {
+	return args
+		.map((arg) => {
+			if (typeof arg === "string") return arg;
+			if (arg instanceof Error) return arg.message;
+			try {
+				return typeof arg === "object" ? JSON.stringify(arg) : String(arg);
+			} catch {
+				return String(arg);
+			}
+		})
+		.join(" ");
+}
+
+/** 默认 MCP 日志适配器：常规连接/刷新类消息走 debug，异常由各调用点结构化 warn/error 记录 */
+const defaultMcpLog = (...args: unknown[]): void => {
+	mcpLog.debug("mcp_log", { message: formatMcpLogArgs(args) });
+};
 
 export function expandEnvVars(val: string): string {
 	return val.replace(/\$\{([^}]+)\}/g, (_, k) => process.env[k] ?? "");
@@ -117,7 +151,7 @@ export class McpClient {
 		private readonly clientOpts: McpClientOptions = {},
 	) {
 		this.name = name;
-		this.log = log ?? (() => {});
+		this.log = log ?? defaultMcpLog;
 	}
 
 	/**
@@ -148,7 +182,8 @@ export class McpClient {
 			return `Bearer ${token}`;
 		} catch (err) {
 			signal?.throwIfAborted();
-			this.log(`[mcp:${this.name}] oauth:`, err instanceof Error ? err.message : err);
+			const oauthError = err instanceof Error ? err.message : String(err);
+			mcpLog.warn("mcp_oauth_error", { name: this.name, error: oauthError });
 			return null;
 		}
 	}
@@ -192,7 +227,8 @@ export class McpClient {
 		} catch (err) {
 			throw new Error(this.launchFailure(command, err instanceof Error ? err.message : String(err)));
 		}
-		this.log(`[mcp:${this.name}] starting: ${[launch.file, ...launch.args].join(" ")}`);
+		const launchLine = maskSensitiveLaunchArgs([launch.file, ...launch.args].join(" "));
+		mcpLog.debug("mcp_starting", { name: this.name, command: launchLine });
 		const spawned = spawnChildPiped({
 			cmd: launch.file,
 			args: launch.args,
@@ -203,7 +239,9 @@ export class McpClient {
 		this.child = child;
 		this.childStop = spawned.stop;
 		child.stdin.on("error", () => {});
-		child.stderr.on("data", (d) => this.log(`[mcp:${this.name}] stderr:`, d.toString().trimEnd()));
+		child.stderr.on("data", (d) =>
+			mcpLog.debug("mcp_stderr", { name: this.name, chunk: sanitizeStderrChunk(d.toString().trimEnd()) }),
+		);
 		child.on("error", (err) => {
 			// spawn 失败不会有 exit 事件：留着 child 会让后续调用误以为「进程还在」，一路等到超时
 			mcpLog.error("mcp_spawn_failed", { name: this.name, error: err.message.slice(0, 500) });
@@ -215,7 +253,6 @@ export class McpClient {
 			this.buffer = "";
 			if (!this.shuttingDown) {
 				mcpLog.warn("mcp_process_exit", { name: this.name, code: code ?? null, signal: sig ?? null });
-				this.log(`[mcp:${this.name}] 进程退出 (${sig ?? code})，下次调用将自动重启`);
 				this.rejectAll(new Error(`[mcp:${this.name}] 进程退出 (${sig ?? code})`));
 			}
 		});
@@ -241,7 +278,7 @@ export class McpClient {
 				tools?: McpToolDefinition[];
 			};
 			this.tools = Array.isArray(listed.tools) ? listed.tools : [];
-			this.log(`[mcp:${this.name}] ready, ${this.tools.length} tools`);
+			mcpLog.debug("mcp_ready", { name: this.name, tools: this.tools.length, transport: "stdio" });
 			if (this.shuttingDown) {
 				this.stopChild();
 				if (this.child === child) this.child = null;
@@ -260,7 +297,7 @@ export class McpClient {
 	private async startHttp(timeoutMs = 8000): Promise<void> {
 		const url = this.spec.url;
 		if (!url) throw new Error("MCP HTTP 服务器规格未声明 url");
-		this.log(`[mcp:${this.name}] connecting (HTTP): ${url}`);
+		mcpLog.debug("mcp_connecting", { name: this.name, url: redactUrl(url) });
 		this.sessionId = null;
 		this.initialized = false;
 		this.startedCount++;
@@ -286,7 +323,7 @@ export class McpClient {
 			};
 			this.tools = Array.isArray(listed?.tools) ? listed.tools : [];
 			this.initialized = true;
-			this.log(`[mcp:${this.name}] ready (HTTP), ${this.tools.length} tools`);
+			mcpLog.debug("mcp_ready", { name: this.name, tools: this.tools.length, transport: "http" });
 		} catch (err) {
 			mcpLog.warn("mcp_http_start_failed", {
 				name: this.name,
@@ -328,7 +365,7 @@ export class McpClient {
 			tools?: McpToolDefinition[];
 		};
 		this.tools = Array.isArray(listed.tools) ? listed.tools : [];
-		this.log(`[mcp:${this.name}] tools refreshed, ${this.tools.length} tools`);
+		mcpLog.debug("mcp_tools_refreshed", { name: this.name, tools: this.tools.length });
 		this.onToolsChanged?.();
 		return this.tools;
 	}
@@ -1142,7 +1179,7 @@ export class McpBridge {
 
 	constructor(
 		private dataDir: string,
-		private log: (...a: unknown[]) => void = () => {},
+		private log: (...a: unknown[]) => void = defaultMcpLog,
 		private opts: McpBridgeOptions = {},
 	) {
 		this.agentDir = opts.agentDir;

@@ -44,7 +44,7 @@ import { createConnection } from "node:net";
 import { delimiter, join, resolve } from "node:path";
 import { homedir } from "node:os";
 import { resolveDataDir, setConfiguredDataDir } from "./data-dir.js";
-import { createLogger, getLogFilePath, initLogger, installConsoleCapture } from "./logger.js";
+import { createLogger, getLogFilePath, initLogger, installConsoleCapture, redactUrl } from "./logger.js";
 import { initProviderProcessGovernance } from "./provider-processes.js";
 import { startRuntimeHealthMonitor } from "./runtime-health-log.js";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -217,7 +217,7 @@ const SESSION_DIR_ROOT = join(getAgentDir(), "sessions");
 
 const proxyInfo = initHttpProxy(getAgentDir());
 if (proxyInfo.active) {
-	console.log(`[proxy] Outbound HTTP proxy enabled: ${proxyInfo.proxyUrl}`);
+	console.log(`[proxy] Outbound HTTP proxy enabled: ${redactUrl(proxyInfo.proxyUrl ?? "")}`);
 }
 
 // node / npm 装在版本管理器（fnm / nvm-windows / Volta / Scoop）下时，目录只由交互式 shell 的
@@ -908,7 +908,6 @@ const mcpProjects = new McpProjectRuntimeRegistry({
 		for (const svc of activeEngines()) svc.refreshMcpProject?.(cwd);
 	},
 	onNotice: (_cwd, level, text, textEn) => pushNoticeToAll(level, text, textEn),
-	log: (...a) => console.log("[mcp]", ...a),
 });
 engineRuntime.setMcpProjects(mcpProjects);
 pluginMgr.mcpProjects = mcpProjects;

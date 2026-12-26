@@ -489,8 +489,15 @@ export function createWsHelloDispatch(
 					});
 				}
 			}
+			const attachT0 = performance.now();
+			const helloEngine = resolveClientEngine(cid);
 			const slowTimer = setTimeout(() => {
 				if (ctx.closed) return;
+				helloLog.warn("ws_hello_attach_slow", {
+					clientId: cid,
+					engine: helloEngine,
+					elapsedMs: Math.round(performance.now() - attachT0),
+				});
 				ctx.send({
 					type: "notice",
 					level: "warning",
@@ -529,7 +536,7 @@ export function createWsHelloDispatch(
 					},
 				});
 			}
-			const helloSvc = ensureEngine(resolveClientEngine(cid));
+			const helloSvc = ensureEngine(helloEngine);
 			const helloGen = ++ctx.attachGen;
 			(ctx.broker ? ctx.broker.attachInitial() : helloSvc.attach(cid, ctx.send, ctx.sendShared))
 				.then((cs) => {
@@ -544,6 +551,11 @@ export function createWsHelloDispatch(
 						else helloSvc.detach(cid, ctx.send);
 						return;
 					}
+					helloLog.debug("ws_hello_attach_ok", {
+						clientId: cid,
+						engine: helloEngine,
+						durMs: Math.round(performance.now() - attachT0),
+					});
 					pluginMgr
 						.ensureLoaded(() => service.get(cid)?.getLang() ?? "en")
 						.then((plugins) => {
@@ -568,7 +580,8 @@ export function createWsHelloDispatch(
 							} catch {}
 							replayQueued();
 						})
-						.catch(() => {
+						.catch((err: unknown) => {
+							helloLog.warn("ws_plugin_load_failed", { clientId: cid, err });
 							if (ctx.closed) return;
 							cs.flushSnapshot(true);
 							void cs.pushProjects();
@@ -587,6 +600,7 @@ export function createWsHelloDispatch(
 						service.detach(cid, ctx.send);
 					}
 					if (err instanceof QuiesceRejectedError) {
+						helloLog.warn("ws_hello_quiesced", { clientId: cid });
 						ctx.closed = true;
 						if (ws.readyState === WebSocket.OPEN) {
 							try {
@@ -604,6 +618,12 @@ export function createWsHelloDispatch(
 						}
 						return;
 					}
+					helloLog.error("ws_hello_attach_failed", {
+						clientId: cid,
+						engine: helloEngine,
+						durMs: Math.round(performance.now() - attachT0),
+						err,
+					});
 					// attach 失败时重置连接会话绑定，允许客户端重发 hello 重试，避免 clientId 残留导致后续命令永久滞留
 					ctx.clientId = null;
 					ctx.abortOnDisconnectMs = null;

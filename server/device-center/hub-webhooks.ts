@@ -1,6 +1,9 @@
 import { createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import type { Request } from "express";
 import type { DeviceHubStore, GroupWebhookEventType } from "./store.js";
+import { createLogger } from "../logger.js";
+
+const log = createLogger("device-webhooks");
 
 export const ALLOWED_WEBHOOK_EVENTS: readonly GroupWebhookEventType[] = [
 	"message",
@@ -217,10 +220,26 @@ export function dispatchGroupWebhook(
 
 		for (const webhook of matching) {
 			if (webhook.relayViaHub !== false) {
-				void postWebhook(webhook.url!, webhook.secret, event, payloadStr);
+				void postWebhook(webhook.url!, webhook.secret, event, payloadStr)
+					.then((r) => {
+						if (!r.success) {
+							log.warn("webhook_deliver_failed", {
+								webhookId: webhook.id,
+								event,
+								status: r.status,
+								error: r.error,
+							});
+						}
+					})
+					.catch((err) => {
+						// 只记录投递标识与错误，严禁把 webhook secret 或完整 payload 写进日志。
+						log.warn("webhook_deliver_failed", { webhookId: webhook.id, event, err });
+					});
 			}
 		}
-	} catch {}
+	} catch (err) {
+		log.warn("webhook_dispatch_failed", { roomId, event, err });
+	}
 }
 
 const MAX_WEBHOOK_REDIRECTS = 3;

@@ -214,7 +214,7 @@ export function createPluginBridge(ctx: PluginBridgeCtx): PluginBridge {
 		Promise.reject(new Error("当前引擎不支持无头调用（仅标准 pi 引擎）"));
 	pluginMgr.onAgentToolsChanged = () => {
 		ctx.service.applyPluginAgentTools();
-		void pluginMgr.pushToAll().catch(() => {});
+		void pluginMgr.pushToAll().catch((err: unknown) => bridgeLog.warn("plugin_push_failed", { err }));
 	};
 	pluginMgr.onCommandsChanged = () => ctx.service.applyPluginCommandCatalog();
 	pluginMgr.onMarkersChanged = () => ctx.service.applyPluginMarkers?.();
@@ -247,7 +247,8 @@ export function createPluginBridge(ctx: PluginBridgeCtx): PluginBridge {
 			try {
 				const inst = ctx.getPiServiceInstance();
 				return inst ? inst.pluginClient() : undefined;
-			} catch {
+			} catch (err) {
+				bridgeLog.warn("plugin_provider_failed", { provider: "pickClient", err });
 				return undefined;
 			}
 		};
@@ -258,7 +259,8 @@ export function createPluginBridge(ctx: PluginBridgeCtx): PluginBridge {
 				const running = typeof cs.listRunningForPlugins === "function" ? cs.listRunningForPlugins() : [];
 				const history = typeof cs.listHistoryForPlugins === "function" ? await cs.listHistoryForPlugins(50) : [];
 				return [...running, ...history];
-			} catch {
+			} catch (err) {
+				bridgeLog.warn("plugin_provider_failed", { provider: "conversationLister", err });
 				return [];
 			}
 		};
@@ -267,7 +269,8 @@ export function createPluginBridge(ctx: PluginBridgeCtx): PluginBridge {
 				const cs = pickClient() as PluginSearchClient | undefined;
 				if (!cs || typeof cs.searchForPlugins !== "function") return [];
 				return await cs.searchForPlugins(query, limit ?? 20);
-			} catch {
+			} catch (err) {
+				bridgeLog.warn("plugin_provider_failed", { provider: "conversationSearcher", err });
 				return [];
 			}
 		};
@@ -286,7 +289,8 @@ export function createPluginBridge(ctx: PluginBridgeCtx): PluginBridge {
 				const cs = pickClient() as PluginModelsClient | undefined;
 				if (!cs || typeof cs.listModelsForPlugins !== "function") return [];
 				return await cs.listModelsForPlugins();
-			} catch {
+			} catch (err) {
+				bridgeLog.warn("plugin_provider_failed", { provider: "modelLister", err });
 				return [];
 			}
 		};
@@ -343,10 +347,6 @@ export function createPluginBridge(ctx: PluginBridgeCtx): PluginBridge {
 			]);
 			for (const result of results) {
 				if (result.status === "rejected") {
-					console.warn(
-						"[mobile-push] notification queue failed",
-						result.reason instanceof Error ? result.reason.message : "unknown error",
-					);
 					bridgeLog.warn("notification_queue_failed", {
 						error: result.reason instanceof Error ? result.reason.message.slice(0, 500) : "unknown error",
 					});
@@ -444,7 +444,6 @@ export function createPluginBridge(ctx: PluginBridgeCtx): PluginBridge {
 			},
 		).then((r) => {
 			if (!r.ok) {
-				console.warn(`[catalog] 插件目录预同步失败（不阻断启动）: ${r.error}`);
 				bridgeLog.warn("plugin_catalog_sync_failed", {
 					error: String(r.error ?? "unknown").slice(0, 500),
 				});

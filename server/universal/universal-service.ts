@@ -491,6 +491,8 @@ export class UniversalAgentService implements EngineService {
 		// 未命中该 Room：直接返回 false，避免跨引擎路由被「恒 true」短路
 		if (!targetRoom) return false;
 		const session = this.sessions.get(viewerClientId);
+		const prevView = hub.viewerOf(viewerClientId);
+		const from: RoomAttachMode | "" = prevView?.roomId === targetRoom.meta.roomId ? (prevView.mode ?? "") : "";
 		if (!hub.setMode(targetRoom.meta.roomId, viewerClientId, mode, "manual")) {
 			// 调用方正查看该会话且非本地流式房主，但因时序或 Room 重建漏登记订阅者时，按目标模式自愈补挂
 			const active = session && !session.isDisposed ? session.activeConversationId() : "";
@@ -511,6 +513,13 @@ export class UniversalAgentService implements EngineService {
 				"manual",
 			);
 			if (!attached) return false;
+			serviceLog.info("room_mode_switched", {
+				viewerClientId,
+				convId: targetRoom.payload?.convId ?? targetRoom.meta.roomId,
+				from,
+				to: mode,
+				source: "manual",
+			});
 		}
 		if (session && !session.isDisposed) {
 			const active = session.activeConversationId();

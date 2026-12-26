@@ -57,6 +57,17 @@ export function makeWsUpgradeHandler(
 	wss: WebSocketServer,
 	deps: GuardDeps,
 ): (req: IncomingMessage, socket: Duplex, head: Buffer) => void {
+	const logRejected = (reason: string, pathname: string, req: IncomingMessage, proxyPrefix?: string): void => {
+		// 严禁记录 token/cookie 原文，仅记录来源与请求头中的 host/origin 用于定位拒绝原因
+		wsLog.warn("ws_upgrade_rejected", {
+			pathname,
+			reason,
+			remote: req.socket?.remoteAddress ?? "",
+			host: req.headers.host ?? "",
+			origin: req.headers.origin ?? "",
+			...(proxyPrefix ? { proxyPrefix } : {}),
+		});
+	};
 	return (req, socket, head) => {
 		let pathname = "/";
 		try {
@@ -65,10 +76,12 @@ export function makeWsUpgradeHandler(
 		const proxyHit = deps.findProxy(pathname);
 		if (proxyHit) {
 			if (!deps.originAllowed(req)) {
+				logRejected("origin_forbidden", pathname, req, proxyHit.prefix);
 				rejectUpgrade(socket, "HTTP/1.1 403 Forbidden");
 				return;
 			}
 			if (deps.hasAuthToken() && !deps.tokenOk(req)) {
+				logRejected("token_invalid", pathname, req, proxyHit.prefix);
 				rejectUpgrade(socket, "HTTP/1.1 401 Unauthorized");
 				return;
 			}
@@ -81,9 +94,25 @@ export function makeWsUpgradeHandler(
 					target.destroy();
 				} catch {}
 			};
-			target.on("error", tearDown);
+			target.on("error", (err) => {
+				wsLog.warn("ws_proxy_upstream_error", {
+					prefix: proxyHit.prefix,
+					host: proxyHit.host,
+					port: proxyHit.port,
+					err,
+				});
+				tearDown();
+			});
 			socket.on("error", tearDown);
-			target.setTimeout(10000, tearDown);
+			target.setTimeout(10000, () => {
+				wsLog.warn("ws_proxy_upstream_error", {
+					prefix: proxyHit.prefix,
+					host: proxyHit.host,
+					port: proxyHit.port,
+					err: new Error("upstream timeout"),
+				});
+				tearDown();
+			});
 			target.on("connect", () => {
 				target.setTimeout(0);
 				let fwdPath = String(req.url ?? "/").slice(proxyHit.prefix.length) || "/";
@@ -109,14 +138,17 @@ export function makeWsUpgradeHandler(
 			return;
 		}
 		if (pathname !== "/ws") {
+			logRejected("unknown_path", pathname, req);
 			socket.destroy();
 			return;
 		}
 		if (!deps.originAllowed(req)) {
+			logRejected("origin_forbidden", pathname, req);
 			rejectUpgrade(socket, "HTTP/1.1 403 Forbidden");
 			return;
 		}
 		if (deps.hasAuthToken() && !deps.tokenOk(req)) {
+			logRejected("token_invalid", pathname, req);
 			rejectUpgrade(socket, "HTTP/1.1 401 Unauthorized");
 			return;
 		}
