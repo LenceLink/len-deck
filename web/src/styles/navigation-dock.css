@@ -1,0 +1,799 @@
+.file-pill {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	vertical-align: baseline;
+	margin: 0 3px;
+	padding: 1px 7px;
+	border-radius: 6px;
+	background: var(--bg-elev2);
+	border: 1px solid var(--border);
+	color: var(--accent, #60a5fa);
+	font-family: var(--mono, ui-monospace, monospace);
+	font-size: 0.88em;
+	font-weight: 500;
+	line-height: 1.4;
+	cursor: pointer;
+	text-decoration: none;
+	user-select: none;
+	transition:
+		background-color 0.15s ease,
+		border-color 0.15s ease,
+		color 0.15s ease,
+		transform 0.1s ease;
+}
+
+.file-pill:hover {
+	background: color-mix(in srgb, var(--accent) 16%, var(--bg-elev2));
+	border-color: var(--accent, #60a5fa);
+
+	color: var(--text);
+	transform: translateY(-1px);
+}
+
+.file-pill:active {
+	transform: translateY(0);
+}
+
+.file-pill-icon {
+	display: inline-block;
+	font-size: 0.9em;
+	line-height: 1;
+	opacity: 0.85;
+}
+
+.file-pill-name {
+	display: inline-block;
+	white-space: nowrap;
+	max-width: 280px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+/* 贯通列：从顶栏下沿一直到底部状态栏，与顶栏/面板同底色连成一片 L 形表面；
+	   不画外框、不画阴影 —— 割裂感来自「两张卡片拼在一起」，这里只留一条发丝线。 */
+.side-dock {
+	position: relative;
+	z-index: 3;
+	flex-shrink: 0;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 6px;
+	padding: 8px 0;
+	width: var(--side-dock-w, 56px);
+	max-height: 100%;
+	min-height: 0;
+	background: var(--bg-elev);
+	user-select: none;
+}
+
+.side-dock-left {
+	border-right: 1px solid var(--border-soft);
+}
+
+.side-dock-right {
+	border-left: 1px solid var(--border-soft);
+}
+
+/* 条目全部被 BarItem 判空时（当前视图不支持该入口）不留一条空列占位 */
+.side-dock:not(:has(.bar-item)) {
+	display: none;
+}
+
+.side-dock-slot {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	min-height: 0;
+	width: 100%;
+}
+
+.side-dock-slot-start,
+.side-dock-slot-end {
+	flex: 1 1 0;
+}
+
+.side-dock-slot-start {
+	justify-content: flex-start;
+}
+
+.side-dock-slot-end {
+	justify-content: flex-end;
+}
+
+.side-dock-slot-center {
+	flex: 0 0 auto;
+}
+
+/* 图标列本体：无卡片、无背景；overflow-x: clip 干掉「竖向列表里冒横向滚动条」（
+	   overflow-y: auto 会把另一轴从 visible 计算成 auto），tooltip 已移到 .rail-tip 单例层。 */
+.side-dock-seg {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 2px;
+	width: 100%;
+	min-height: 0;
+	max-height: 100%;
+	padding: 2px 0;
+	overflow-y: auto;
+	overflow-x: clip;
+	overscroll-behavior: contain;
+	scrollbar-width: none;
+}
+
+.side-dock-seg::-webkit-scrollbar {
+	width: 0;
+	height: 0;
+}
+
+/* 「悬浮」变体（默认关闭）：同样贯通整列，只是把图标装进一条全高胶囊里。
+	   旧实现是 top:50% + 70vh 的浮标，永远不可能上下贯通。 */
+.side-dock-float {
+	background: transparent;
+	border: 0;
+}
+
+.side-dock-float .side-dock-seg {
+	width: auto;
+	padding: 6px 3px;
+	background: var(--bg-elev2);
+	border: 1px solid var(--border);
+	border-radius: 12px;
+	box-shadow: 0 12px 32px -18px #000;
+}
+
+.side-dock-float.side-dock-left .side-dock-seg {
+	border-left: 0;
+	border-radius: 0 12px 12px 0;
+}
+
+.side-dock-float.side-dock-right .side-dock-seg {
+	border-right: 0;
+	border-radius: 12px 0 0 12px;
+}
+
+/* 胶囊里没有给边缘竖条留余量，激活态只靠 accent-soft 底色 */
+.side-dock-float .bar-item.active::before {
+	display: none;
+}
+
+/* 收起后是一条贴边细条，布局宽度真正让出来，但依然贯通全高 */
+.side-dock-collapsed {
+	width: 22px;
+	padding: 6px 0;
+}
+
+.side-dock-btn {
+	width: 30px;
+	height: 30px;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	border: none;
+	background: transparent;
+	border-radius: 50%;
+	color: var(--text-dim);
+	cursor: pointer;
+	position: relative;
+	font-size: calc(15px * var(--ui-font-scale, 1));
+	padding: 0;
+	transition:
+		background-color 0.15s ease,
+		color 0.15s ease;
+}
+
+.side-dock-btn:hover {
+	background: var(--bg-elev2);
+	color: var(--text);
+}
+
+.side-dock-btn.active {
+	background: var(--accent-soft);
+	color: var(--accent);
+}
+
+.side-dock-toggle-btn {
+	width: 22px;
+	height: 22px;
+	font-size: calc(12px * var(--ui-font-scale, 1));
+	border-radius: 5px;
+}
+
+.side-dock-collapse-btn {
+	width: 22px;
+	height: 18px;
+	font-size: calc(11px * var(--ui-font-scale, 1));
+	color: var(--text-faint);
+	opacity: 0.65;
+}
+
+.side-dock-collapse-btn:hover {
+	opacity: 1;
+	color: var(--text);
+}
+
+/* 栏内提示统一走 .rail-tip；禁掉各处 [data-tip]::after 伪元素 —— 它们是绝对定位的，
+	   落在滚动容器里会制造几十像素不可见悬浮溢出（旧版横向滚动条的同类问题）。 */
+.side-dock [data-tip]::after {
+	content: none;
+}
+
+/* 栏内 tooltip：单例 fixed 浮层，绝不进滚动容器（放进去会撑出横向滚动条）。 */
+.rail-tip {
+	position: fixed;
+	/* 显式 max-content：否则 fixed 元素会按「left 到视口右缘」收缩宽度，
+		   右侧栏往左推的 tooltip 只剩几十像素，文字只能折行（左侧离右缘远看不出问题）。 */
+	width: max-content;
+	max-width: min(280px, 46vw);
+	padding: 5px 9px;
+	border: 1px solid var(--border);
+	border-radius: 8px;
+	background: var(--tooltip-bg);
+	color: var(--text);
+	font-size: calc(11.5px * var(--ui-font-scale, 1));
+	line-height: 1.5;
+	white-space: pre-line;
+	overflow-wrap: anywhere;
+	pointer-events: none;
+	box-shadow: 0 10px 24px -14px #000;
+}
+
+.status-item-wrap,
+.bar-item-wrap {
+	display: inline-flex;
+	align-items: center;
+	position: relative;
+}
+
+.bar-item {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	height: 28px;
+	padding: 0 8px;
+	font-size: calc(12px * var(--ui-font-scale, 1));
+	line-height: 1;
+	color: var(--text-dim);
+	background: transparent;
+	border: 1px solid transparent;
+	border-radius: 7px;
+	cursor: pointer;
+	text-decoration: none;
+	white-space: nowrap;
+	flex: none;
+	user-select: none;
+	-webkit-user-select: none;
+	transition:
+		background-color 0.15s ease,
+		color 0.15s ease,
+		border-color 0.15s ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+	.bar-item:hover {
+		color: var(--text);
+		background: var(--bg-elev2);
+		border-color: var(--border);
+	}
+}
+
+.bar-item.active {
+	color: var(--accent);
+	background: var(--accent-soft);
+	border-color: transparent;
+	font-weight: 500;
+}
+
+@media (hover: hover) and (pointer: fine) {
+	.bar-item.active:hover {
+		border-color: var(--accent);
+	}
+}
+
+.topbar .bar-item:not(.active),
+.topbar button.bar-item:not(.active) {
+	border-color: transparent;
+	color: var(--text);
+	outline: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+	.topbar .bar-item:not(.active):not([aria-expanded="true"]):hover,
+	.topbar button.bar-item:not(.active):not([aria-expanded="true"]):hover {
+		border-color: transparent;
+		background: color-mix(in srgb, var(--text) 10%, transparent);
+		color: var(--text);
+		outline: none;
+		box-shadow: none;
+	}
+}
+
+.topbar .bar-item.active,
+.topbar button.bar-item.active {
+	border-color: transparent;
+	background: var(--accent-soft);
+	color: var(--accent);
+	outline: none;
+	box-shadow: none;
+}
+
+.topbar .bar-item.active:hover,
+.topbar button.bar-item.active:hover {
+	border-color: transparent;
+	background: var(--accent-soft);
+	color: var(--accent);
+	outline: none;
+	box-shadow: none;
+}
+
+.bar-item-icon {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 15px;
+	height: 15px;
+	min-width: 15px;
+	font-size: calc(14px * var(--ui-font-scale, 1));
+	flex-shrink: 0;
+	color: inherit;
+}
+
+.bar-item-icon svg,
+.bar-item-icon.plugin-icon-svg svg {
+	width: 100%;
+	height: 100%;
+	display: block;
+	flex-shrink: 0;
+}
+
+.bar-item-glyph {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	font-size: calc(14px * var(--ui-font-scale, 1));
+	line-height: 1;
+}
+
+.bar-item-text {
+	display: inline-block;
+	font-size: calc(12px * var(--ui-font-scale, 1));
+	line-height: 1;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	max-width: 220px;
+}
+
+.bar-item-badge {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	font-size: calc(10px * var(--ui-font-scale, 1));
+	min-width: 14px;
+	height: 14px;
+	padding: 0 3px;
+	border-radius: 999px;
+	background: var(--accent);
+	color: var(--accent-contrast, #fff);
+	font-weight: 600;
+	line-height: 1;
+	margin-left: 2px;
+}
+
+.bar-item-badge.bg-task-badge {
+	background: var(--red);
+	color: var(--on-red);
+}
+
+.bar-item-brand {
+	font-weight: 700;
+	color: var(--accent);
+	gap: 6px;
+}
+
+.bar-item-brand-logo {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 26px;
+	height: 26px;
+	border-radius: 7px;
+	background: linear-gradient(135deg, #8b5cf6, #6366f1);
+	color: #fff;
+	font-weight: 700;
+	font-size: calc(16px * var(--ui-font-scale, 1));
+	line-height: 1;
+	flex-shrink: 0;
+	box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
+}
+
+.bar-item-char {
+	font-size: calc(12.5px * var(--ui-font-scale, 1));
+	font-weight: 700;
+	color: var(--text-dim);
+}
+
+.bar-item-select {
+	appearance: none;
+	padding-right: 18px;
+	background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='rgba(150,150,150,0.6)' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
+	background-repeat: no-repeat;
+	background-position: right 4px center;
+	background-size: 11px 11px;
+}
+
+.bar-item.panel-toggle {
+	display: none;
+}
+
+@media (max-width: 768px) {
+	.bar-item.panel-toggle {
+		display: inline-flex;
+	}
+}
+
+.topbar .dd-caret,
+.bar-item .dd-caret,
+.dropdown:has(> .bar-item) .dd-caret {
+	display: none;
+}
+
+.topbar.no-labels .bar-item > .bar-item-text,
+.topbar.no-labels
+	.bar-item
+	> span:not(.bar-item-icon):not(.brand-logo):not(.bar-item-brand-logo):not(.plugin-icon-svg):not(
+		.plugin-icon-glyph
+	):not(.bg-task-badge):not(.update-badge):not(.update-dot) {
+	display: none;
+}
+
+.topbar.no-labels .bar-item:not(.brand):not(.bar-item-brand) {
+	width: var(--topbar-ctl-h, 28px);
+	height: var(--topbar-ctl-h, 28px);
+	padding: 0;
+	justify-content: center;
+	border-radius: 50%;
+}
+
+/* 纯图标顶栏下，角标改为按钮内右上角悬浮（零占位，避免撑宽按钮把后续图标挤进溢出菜单） */
+.topbar.no-labels .bar-item:has(.bg-task-badge, .update-badge, .update-dot),
+.topbar.no-labels .chip:has(.bg-task-badge, .update-badge, .update-dot) {
+	position: relative;
+}
+
+.topbar.no-labels .bar-item > .bg-task-badge,
+.topbar.no-labels .chip > .bg-task-badge,
+.topbar.no-labels .bar-item > .update-badge,
+.topbar.no-labels .chip > .update-badge {
+	position: absolute;
+	top: 0;
+	right: 0;
+	z-index: 1;
+	min-width: 14px;
+	height: 14px;
+	padding: 0 3px;
+	margin-left: 0;
+	border-radius: 999px;
+	font-size: calc(9.5px * var(--ui-font-scale, 1));
+	font-weight: 700;
+	line-height: 1;
+	justify-content: center;
+	box-shadow: 0 0 0 1.5px var(--topbar-bg, var(--bg-elev));
+	pointer-events: none;
+}
+
+.topbar.no-labels .bar-item > .update-dot,
+.topbar.no-labels .chip > .update-dot {
+	position: absolute;
+	top: 3px;
+	right: 3px;
+	pointer-events: none;
+}
+
+.topbar.no-labels .bar-item.brand,
+.topbar.no-labels .bar-item-brand {
+	width: auto;
+	height: auto;
+	padding: 0;
+	background: transparent;
+	border: none;
+	box-shadow: none;
+	border-radius: 0;
+}
+
+.topbar.no-labels .bar-item-brand > .bar-item-text,
+.topbar.no-labels .brand > .brand-name {
+	display: none;
+}
+
+.topbar.no-labels .bar-item-brand > .brand-logo,
+.topbar.no-labels .bar-item-brand > .bar-item-brand-logo {
+	display: inline-flex;
+}
+
+.statusbar .bar-item,
+.statusbar .bar-item.chip,
+.statusbar .chip,
+.footer .bar-item,
+.footer .bar-item.chip,
+.footer .chip {
+	height: 18px;
+	min-height: 18px;
+
+	padding: 0 4px;
+	position: relative;
+	font-size: calc(11px * var(--ui-font-scale, 1));
+	line-height: 18px;
+	gap: 3px;
+	color: var(--text-dim);
+	background: transparent;
+	border: 1px solid transparent;
+	border-radius: 2px;
+	box-shadow: none;
+	cursor: pointer;
+	transition:
+		background 0.12s ease,
+		color 0.12s ease;
+}
+
+.statusbar span.bar-item:not([role="button"]):not([tabindex]),
+.footer span.bar-item:not([role="button"]):not([tabindex]) {
+	cursor: default;
+}
+
+@media (hover: hover) and (pointer: fine) {
+	.statusbar .bar-item:hover,
+	.statusbar .bar-item.chip:hover,
+	.statusbar .chip:hover,
+	.footer .bar-item:hover,
+	.footer .bar-item.chip:hover,
+	.footer .chip:hover {
+		background: var(--glow-12);
+		color: var(--text);
+		border-color: transparent;
+		border-radius: 2px;
+	}
+}
+
+.statusbar .bar-item.active,
+.statusbar .bar-item.chip.active,
+.statusbar .chip.active,
+.footer .bar-item.active,
+.footer .bar-item.chip.active,
+.footer .chip.active {
+	background: var(--bg-elev2);
+	color: var(--text);
+}
+
+.statusbar .bar-item-text,
+.footer .bar-item-text {
+	font-size: calc(11px * var(--ui-font-scale, 1));
+	line-height: 1.2;
+}
+
+.statusbar .bar-item-char,
+.footer .bar-item-char {
+	font-size: calc(11px * var(--ui-font-scale, 1));
+	line-height: 1;
+	font-weight: 600;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	color: var(--text-faint);
+	opacity: 0.85;
+	margin-right: 0;
+}
+
+.statusbar .bar-item.status-cost,
+.footer .bar-item.status-cost {
+	gap: 0;
+}
+
+.statusbar .bar-item-icon,
+.footer .bar-item-icon {
+	font-size: calc(11px * var(--ui-font-scale, 1));
+	width: 11px;
+	height: 11px;
+	min-width: 11px;
+	opacity: 0.75;
+	transition: opacity 0.15s ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+	.statusbar .bar-item:hover .bar-item-icon,
+	.footer .bar-item:hover .bar-item-icon {
+		opacity: 1;
+	}
+}
+
+.statusbar .bar-item-icon svg,
+.footer .bar-item-icon svg {
+	width: 11px;
+	height: 11px;
+}
+
+.statusbar .bar-item-badge,
+.footer .bar-item-badge {
+	background: none;
+	color: var(--accent);
+	font-size: calc(10px * var(--ui-font-scale, 1));
+	font-weight: 700;
+	min-width: 0;
+	height: auto;
+
+	padding: 0;
+	margin-left: 0;
+	border-radius: 0;
+	font-variant-numeric: tabular-nums;
+}
+
+.statusbar button[data-bar-item="plugin:response-speed:response-speed-badge"],
+.footer button[data-bar-item="plugin:response-speed:response-speed-badge"] {
+	display: inline-flex;
+	align-items: center;
+	gap: 3.5px;
+	height: 18px;
+	min-height: 18px;
+	line-height: 18px;
+	padding: 0 5px;
+	border-radius: 4px;
+	color: var(--text-dim);
+	background: transparent;
+	border: 1px solid transparent;
+	box-shadow: none;
+	cursor: pointer;
+	transition:
+		background 0.15s ease,
+		color 0.15s ease,
+		border-color 0.15s ease;
+}
+@media (hover: hover) and (pointer: fine) {
+	.statusbar button[data-bar-item="plugin:response-speed:response-speed-badge"]:hover,
+	.footer button[data-bar-item="plugin:response-speed:response-speed-badge"]:hover {
+		background: var(--bg-elev2);
+		color: var(--text);
+	}
+}
+.statusbar [data-bar-item="plugin:response-speed:response-speed-badge"] .bar-item-icon,
+.footer [data-bar-item="plugin:response-speed:response-speed-badge"] .bar-item-icon {
+	color: var(--amber, #f59e0b);
+	font-size: calc(11px * var(--ui-font-scale, 1));
+	width: 11px;
+	height: 11px;
+	opacity: 0.95;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex-shrink: 0;
+}
+.statusbar [data-bar-item="plugin:response-speed:response-speed-badge"] .bar-item-icon svg,
+.footer [data-bar-item="plugin:response-speed:response-speed-badge"] .bar-item-icon svg {
+	stroke-width: 2.2;
+	stroke: currentColor;
+}
+.statusbar [data-bar-item="plugin:response-speed:response-speed-badge"] .bar-item-text,
+.footer [data-bar-item="plugin:response-speed:response-speed-badge"] .bar-item-text {
+	font-family: var(--mono);
+	font-size: calc(11px * var(--ui-font-scale, 1));
+	font-weight: 550;
+	font-variant-numeric: tabular-nums;
+	letter-spacing: 0.2px;
+	line-height: 1;
+}
+
+@media (max-width: 768px) {
+	.statusbar .bar-item-text,
+	.footer .bar-item-text,
+	.statusbar .bar-item-char,
+	.footer .bar-item-char {
+		font-size: calc(10.5px * var(--ui-font-scale, 1));
+		line-height: 1.2;
+	}
+}
+
+.side-dock .bar-item-wrap,
+.side-dock .bar-item-engine-wrap,
+.side-dock .engine-picker-wrap {
+	width: auto;
+	display: inline-flex;
+	justify-content: center;
+	align-items: center;
+}
+
+.side-dock .bar-item-text {
+	display: none;
+}
+
+.side-dock .engine-picker-btn .engine-badge,
+.side-dock .engine-picker-btn .engine-picker-name,
+.side-dock .engine-picker-btn .dd-caret {
+	display: none;
+}
+
+.side-dock .bar-item,
+.side-dock [data-tip] {
+	position: relative;
+}
+
+/* 栏内按钮：36px 命中区 / 11px 圆角 / 17px 图标，与顶栏 8px 圆角按钮同族 */
+.side-dock .bar-item {
+	width: 36px;
+	height: 36px;
+	padding: 0;
+	font-size: calc(17px * var(--ui-font-scale, 1));
+	border-radius: 11px;
+	justify-content: center;
+	background: transparent;
+	border: 1px solid transparent;
+}
+
+@media (hover: hover) and (pointer: fine) {
+	.side-dock .bar-item:hover {
+		background: var(--bg-elev2);
+		color: var(--text);
+		border-color: transparent;
+	}
+}
+
+.side-dock .bar-item.active {
+	background: var(--accent-soft);
+	color: var(--accent);
+	border-color: transparent;
+}
+
+@media (hover: hover) and (pointer: fine) {
+	.side-dock .bar-item.active:hover {
+		border-color: var(--accent);
+	}
+}
+
+/* 激活竖条：贴窗缘、内缩 2px（宽 56 − 按钮 36 = 左右各 10，再 −8 就是 2px） */
+.side-dock-left .bar-item.active::before,
+.side-dock-right .bar-item.active::before {
+	content: "";
+	position: absolute;
+	top: 50%;
+	transform: translateY(-50%);
+	width: 3px;
+	height: 18px;
+	background: var(--accent);
+}
+
+.side-dock-left .bar-item.active::before {
+	left: -8px;
+	border-radius: 0 3px 3px 0;
+}
+
+.side-dock-right .bar-item.active::before {
+	right: -8px;
+	border-radius: 3px 0 0 3px;
+}
+
+/* 触屏 / 窄屏：列收窄、命中区拉大（44 太宽会砐到内容，38 是触控下限） */
+@media (max-width: 768px) {
+	.layout {
+		--side-dock-w: 46px;
+	}
+
+	.side-dock {
+		gap: 4px;
+		padding: 6px 0;
+	}
+
+	.side-dock .bar-item {
+		width: 38px;
+		height: 38px;
+		font-size: calc(18px * var(--ui-font-scale, 1));
+		border-radius: 11px;
+	}
+
+	.side-dock-left .bar-item.active::before {
+		left: -4px;
+	}
+
+	.side-dock-right .bar-item.active::before {
+		right: -4px;
+	}
+}

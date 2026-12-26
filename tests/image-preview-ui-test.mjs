@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { chromium } from "playwright-core";
 import { CHROME_PATH } from "./lib/chrome.mjs";
+import { inlineCss } from "./lib/inline-css.mjs";
 
 const repo = fileURLToPath(new URL("../", import.meta.url)).replaceAll("\\", "/");
 const root = await mkdtemp(join(process.env.PI_TEST_TMP_DIR || tmpdir(), "pi-image-preview-"));
@@ -67,6 +68,7 @@ await build({
 	jsx: "automatic",
 	define: { "process.env.NODE_ENV": '"development"' },
 });
+const inlinedStyles = inlineCss(`${repo}/web/src/styles.css`);
 const server = createServer(async (req, res) => {
 	try {
 		const route = new URL(req.url, `http://127.0.0.1:${port}`).pathname;
@@ -82,9 +84,13 @@ const server = createServer(async (req, res) => {
 			res.end(JSON.stringify({ packs: [], defaultLocale: "zh" }));
 			return;
 		}
+		if (route === "/styles.css") {
+			res.setHeader("content-type", "text/css");
+			res.end(inlinedStyles);
+			return;
+		}
 		const paths = {
 			"/app.js": join(root, "app.js"),
-			"/styles.css": `${repo}/web/src/styles.css`,
 			"/plugin/entry.mjs": `${repo}/plugins/image-ocr/client/entry.mjs`,
 			"/plugin/worker.js": `${repo}/plugins/image-ocr/client/worker.js`,
 		};

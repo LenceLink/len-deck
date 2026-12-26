@@ -11,6 +11,7 @@ import { build } from "esbuild";
 import { WebSocketServer } from "ws";
 import { chromium } from "playwright-core";
 import { CHROME_PATH } from "./lib/chrome.mjs";
+import { inlineCss } from "./lib/inline-css.mjs";
 import { createDeviceRelay } from "../server/device-center/relay.ts";
 import { createDeviceConnector } from "../server/device-center/connector.ts";
 import { desktopPage } from "../server/device-center/desktop-page.ts";
@@ -35,7 +36,7 @@ React.createElement('aside',{style:{width:360,marginLeft:'auto'}},React.createEl
 	format: "iife",
 	define: { "process.env.NODE_ENV": '"production"', "import.meta.env.BASE_URL": '"/"' },
 });
-const css = await readFile("web/src/styles.css", "utf8");
+const css = inlineCss("web/src/styles.css");
 const tiny = Buffer.from(
 	(await readFile("tests/unit/device-center-desktop.test.ts", "utf8")).match(
 		/const tinyImage = Buffer.from\(\s*"([^"]+)"/,

@@ -138,7 +138,9 @@ describe("CSS 分层契约（@layer guard, base, theme）", () => {
 			order,
 			"web/src/styles.css 必须显式声明层序 `@layer guard, base, theme[, <component>];`（顺序即优先级：普通声明后层 > 前层）",
 		).not.toBeNull();
-		expect(css.indexOf(order![0])).toBeLessThan(css.indexOf("@layer base {"));
+		const firstBaseImport = css.search(/@import\s+["']\.\/styles\/[^"']+\.css["']\s+layer\(base\)\s*;/);
+		expect(firstBaseImport, "styles.css 应以 layer(base) @import 引入 styles/*.css 域样式").toBeGreaterThan(-1);
+		expect(css.indexOf(order![0])).toBeLessThan(firstBaseImport);
 		// CSS Cascade Layers 规范：带 layer() 的 @import 会先建立层序，因此层序声明必须在所有带 layer() 的 @import 之前。
 		const firstLayeredImport = css.search(/@import\s+[^;]*\blayer\s*\(/);
 		if (firstLayeredImport !== -1) {
@@ -149,20 +151,47 @@ describe("CSS 分层契约（@layer guard, base, theme）", () => {
 		}
 	});
 
-	it("styles.css 把基线样式包进 @layer base { ... }", () => {
+	it("styles.css 通过 @import ... layer(base) 引入 styles/*.css 域样式，且文件内部不得再嵌套 @layer", () => {
 		const css = readText(STYLES_CSS);
-		expect(css, "web/src/styles.css 必须含 `@layer base {`（整份基线样式都在 base 层里）").toContain("@layer base {");
+		const imports = [...css.matchAll(/@import\s+["']\.\/styles\/([^"']+\.css)["']\s*([^;]*);/g)];
+		expect(imports.length, "styles.css 应以 @import 引入 styles/*.css 域样式").toBeGreaterThan(0);
+		expect(
+			imports.some((m) => m[1] === "tokens-reset.css"),
+			"styles.css 缺少 tokens-reset.css 导入",
+		).toBe(true);
+		const offenders: string[] = [];
+		for (const m of imports) {
+			const file = m[1]!;
+			const qualifier = (m[2] ?? "").trim();
+			// domains.css 是域样式汇总裸入口，其内部各导入自行显式归层。
+			if (file === "domains.css") {
+				if (qualifier) offenders.push(`${file}（应保持裸导入）`);
+				continue;
+			}
+			if (!/\blayer\s*\(\s*base\s*\)/.test(qualifier)) {
+				offenders.push(`${file}（缺少 layer(base) 归层）`);
+			}
+			const content = readText(join(STYLES_DIR, file));
+			if (/^\s*@layer\s+[a-z-]+\s*\{/m.test(content)) {
+				offenders.push(`${file}（文件内部不得再写 @layer，避免形成 base.base 嵌套子层）`);
+			}
+		}
+		expect(
+			offenders,
+			"styles.css 导入的 styles/*.css 必须通过 @import ... layer(base) 归层，文件正文不得再包一层 @layer",
+		).toEqual([]);
 	});
 
-	it("例外规则所在的 @layer guard { ... }（若存在）必须排在 @layer base { 之后", () => {
+	it("例外规则所在的 @layer guard { ... }（若存在）必须排在所有 @import 之后", () => {
 		const css = readText(STYLES_CSS);
 		const guardAt = css.indexOf("@layer guard {");
-		const baseAt = css.indexOf("@layer base {");
 		if (guardAt === -1) return;
+		const lastImportAt = css.lastIndexOf("@import");
+		expect(lastImportAt, "styles.css 应包含 @import").toBeGreaterThan(-1);
 		expect(
 			guardAt,
-			"@layer guard { 必须写在 @layer base { 之后：同文件内按文本顺序阅读时它才是「例外收口」而不是主体",
-		).toBeGreaterThan(baseAt);
+			"@layer guard { 必须写在所有 @import 之后：同文件内按文本顺序阅读时它才是「例外收口」而不是主体",
+		).toBeGreaterThan(lastImportAt);
 		const guardBody = css.slice(guardAt);
 		expect(guardBody, "@layer guard 内的 !important 是唯一合法用法（用来压内联样式）").toContain("!important");
 	});

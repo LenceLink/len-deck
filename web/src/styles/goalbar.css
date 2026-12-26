@@ -1,0 +1,561 @@
+.goalbar {
+	position: relative;
+	z-index: 2;
+
+	margin: 0 var(--chat-inset) 8px;
+	border: 1px solid var(--border);
+	border-radius: 12px;
+
+	padding: 8px 10px;
+	display: flex;
+	flex-direction: column;
+	align-items: stretch;
+	gap: 6px;
+
+	min-width: 0;
+	max-width: 100%;
+}
+
+.goalbar-row {
+	display: flex;
+	align-items: center;
+
+	flex-wrap: wrap;
+	justify-content: flex-end;
+	gap: 8px;
+
+	min-width: 0;
+	max-width: 100%;
+}
+
+.goalbar-icon {
+	color: var(--amber);
+	display: inline-flex;
+	align-items: center;
+	font-size: calc(15px * var(--ui-font-scale, 1));
+	flex-shrink: 0;
+}
+
+.goalbar-spin {
+	display: inline-block;
+	animation: goalbar-spin 1s linear infinite;
+}
+
+@keyframes goalbar-spin {
+	to {
+		transform: rotate(360deg);
+	}
+}
+
+.goalbar-btn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 5px;
+	line-height: 1.4;
+	white-space: nowrap;
+	background: var(--accent);
+	color: var(--accent-contrast, #fff);
+	border: none;
+	border-radius: 8px;
+	padding: 5px 12px;
+	font-size: calc(12px * var(--ui-font-scale, 1));
+	cursor: pointer;
+	flex-shrink: 0;
+}
+
+.goalbar-btn:disabled {
+	opacity: 0.45;
+	cursor: default;
+}
+
+/* `提炼` / `计划` / `写目标` 的基态改写在中性规则里（见下方 `.goalbar-btn.action`），
+	   旧的两条实心 accent / amber 已删：同一个变体只能有一个基态真相。
+	   `.goalbar-btn.mode.active` 也一并收进通用 pressed 规则（状态的视觉键只认 aria-pressed）。 */
+.goalbar-btn.mode {
+	background: var(--bg-elev2);
+	color: var(--text-dim);
+	border: 1px solid var(--border);
+}
+
+/* 按下态只认 aria-pressed（状态的语义单源），基态一律中性。
+	   `提炼` / `计划` 原先直接穿实心 accent / amber，等于把「最强调」花在了「关」上，
+	   补出来的 active 只能靠加粗描边，扫一眼依旧分不出开没开（#961）。
+	   顺序有约束：pressed 规则必须在下面各变体之后，靠同特异性后写道赢。 */
+.goalbar-btn.action {
+	background: transparent;
+	color: var(--text-dim);
+	border: 1px solid var(--border);
+	box-shadow: none;
+}
+
+.goalbar-btn.action.wizard {
+	background: color-mix(in srgb, var(--amber) 10%, transparent);
+	color: var(--text);
+	border-color: color-mix(in srgb, var(--amber) 42%, var(--border));
+}
+
+.goalbar-btn.action.plan {
+	background: transparent;
+	color: var(--text);
+	border-color: color-mix(in srgb, var(--accent) 42%, var(--border));
+}
+
+/* pressed 与各变体同特异性（`.action` 是 (0,3,0)，`[aria-pressed]` 只算 (0,1,0)，
+	   所以光加 `.goalbar-btn[aria-pressed]` 会被 `.goalbar-btn.action.plan` 压住），
+	   并且必须排在各变体基态之后。 */
+.goalbar-btn[aria-pressed="true"],
+.goalbar-btn.action[aria-pressed="true"] {
+	background: var(--accent-soft);
+	color: var(--text);
+	border-color: var(--accent);
+	box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.goalbar-btn.wizard[aria-pressed="true"] {
+	background: color-mix(in srgb, var(--amber) 26%, transparent);
+	color: var(--text);
+	border-color: var(--amber);
+	box-shadow: inset 0 0 0 1px var(--amber);
+}
+
+.goalbar-stale {
+	font-size: calc(11px * var(--ui-font-scale, 1));
+	line-height: 1.4;
+	color: var(--amber);
+	min-width: 0;
+	max-width: 100%;
+	overflow-wrap: anywhere;
+	word-break: break-word;
+}
+
+.goalbar-active.wizard {
+	border-color: var(--amber);
+}
+
+.msg-goal-wizard.msg-custom {
+	border-left: 3px solid var(--amber);
+}
+
+.goalbar-icon-btn {
+	background: transparent;
+	border: none;
+	color: var(--text-dim);
+	cursor: pointer;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	line-height: 1;
+	padding: 4px;
+	border-radius: 6px;
+	font-size: calc(15px * var(--ui-font-scale, 1));
+	flex-shrink: 0;
+}
+
+.goalbar-icon-btn:hover {
+	color: var(--text);
+	background: var(--bg-elev2);
+}
+
+.goalbar-icon-btn.on {
+	color: var(--accent);
+}
+
+.goalbar-dsh-note {
+	margin: 0;
+	color: var(--text-dim);
+	font-size: calc(12px * var(--ui-font-scale, 1));
+}
+
+.goalbar-lead {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	margin-right: auto;
+	min-width: 0;
+	font-size: calc(13px * var(--ui-font-scale, 1));
+	font-weight: 600;
+	color: var(--text);
+	white-space: nowrap;
+}
+
+.goalbar-lead > svg {
+	color: var(--accent);
+	flex-shrink: 0;
+}
+
+.goalbar-sep {
+	flex: 0 0 auto;
+	width: 1px;
+	height: 16px;
+	background: var(--border);
+}
+
+.goalbar-opt {
+	display: inline-flex;
+	align-items: center;
+
+	column-gap: 4px;
+	cursor: pointer;
+	line-height: 1.3;
+	min-width: 0;
+	max-width: 100%;
+
+	overflow: hidden;
+}
+
+.goalbar-opt-label {
+	flex: 0 0 auto;
+	white-space: nowrap;
+}
+
+.goalbar-opt b {
+	color: var(--text);
+	font-weight: 600;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.goalbar-round {
+	display: inline-flex;
+	align-items: center;
+	gap: 3px;
+	height: 24px;
+	padding: 0 9px;
+	border: 1px solid var(--border);
+	border-radius: 999px;
+	background: var(--bg-elev2);
+	color: var(--text-dim);
+	font-size: calc(12px * var(--ui-font-scale, 1));
+	line-height: 1.3;
+	white-space: nowrap;
+
+	min-width: 0;
+	max-width: 100%;
+}
+
+.goalbar-round:focus-within {
+	border-color: var(--accent);
+}
+
+.goalbar-round > span {
+	flex: 0 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: var(--text-faint);
+}
+
+.goalbar-round input {
+	width: 30px;
+	padding: 0;
+	font-size: calc(12px * var(--ui-font-scale, 1));
+	color: var(--text);
+	background: transparent;
+	border: none;
+	outline: none;
+	text-align: center;
+}
+
+.goalbar-round input:focus {
+	border-color: var(--accent);
+}
+
+.goalbar-round input::placeholder {
+	color: var(--text-faint);
+}
+
+.goalbar-active {
+	border-color: var(--amber);
+}
+
+.goalbar-active.reviewing {
+	border-color: var(--green);
+}
+
+.goalbar-active-row {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	font-size: calc(13px * var(--ui-font-scale, 1));
+
+	min-width: 0;
+	max-width: 100%;
+	flex-wrap: wrap;
+}
+
+.goalbar-text {
+	display: -webkit-box;
+	-webkit-line-clamp: 2;
+	-webkit-box-orient: vertical;
+	overflow: hidden;
+	color: var(--text);
+	flex: 1;
+	min-width: 0;
+}
+
+.goalbar-chip {
+	flex-shrink: 0;
+	font-size: calc(11px * var(--ui-font-scale, 1));
+	padding: 2px 8px;
+	border-radius: 10px;
+	background: var(--bg-elev2);
+	color: var(--text-dim);
+	white-space: nowrap;
+
+	max-width: 100%;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.goalbar-chip.reviewing {
+	background: var(--green);
+	color: var(--on-green);
+}
+
+.goalbar-chip.pass {
+	background: var(--green);
+	color: var(--on-green);
+}
+
+.goalbar-chip.fail {
+	background: var(--red);
+	color: var(--on-red);
+}
+
+.goalbar-chip.blocked {
+	background: var(--amber);
+	color: var(--on-amber);
+}
+
+.goalbar-detail {
+	color: var(--text-dim);
+	font-size: calc(12px * var(--ui-font-scale, 1));
+	flex-shrink: 0;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	max-width: 30%;
+}
+
+.goalbar-x {
+	background: transparent;
+	border: none;
+	color: var(--text-dim);
+	cursor: pointer;
+	padding: 4px;
+	display: inline-flex;
+	border-radius: 6px;
+	flex-shrink: 0;
+}
+
+.goalbar-x:disabled {
+	opacity: 0.4;
+	cursor: default;
+}
+
+.goalbar-x.stopping {
+	color: var(--red);
+}
+
+.goalbar-x.stopping:hover {
+	background: var(--red-soft);
+	border-radius: 6px;
+}
+
+.goalbar-x:hover:not(:disabled) {
+	color: var(--red);
+	background: var(--bg-elev2);
+}
+
+.goalbar-slot {
+	flex: none;
+	min-height: 0;
+}
+
+.goalbar-slot:has(.goalbar-collapsed) {
+	position: relative;
+}
+
+.goalbar-collapsed {
+	position: absolute;
+	left: 0;
+	right: 0;
+
+	bottom: 100%;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: 6px;
+	margin: 0 var(--chat-inset) 4px;
+	min-width: 0;
+	max-width: 100%;
+
+	overflow: hidden;
+
+	pointer-events: none;
+}
+
+.goalbar-collapsed > * {
+	pointer-events: auto;
+}
+
+.main:has(.dialog-inline) .goalbar-collapsed {
+	position: static;
+	margin: 0 var(--chat-inset) 6px;
+	pointer-events: auto;
+}
+
+.main:has(.plan-board) .goalbar-collapsed {
+	position: static;
+	margin: 0 var(--chat-inset) 6px;
+	pointer-events: auto;
+}
+
+.goalbar-hint {
+	border: none;
+	color: var(--text-dim);
+	font-size: calc(12px * var(--ui-font-scale, 1));
+	padding: 4px 10px;
+	cursor: pointer;
+	border-radius: 999px;
+	display: inline-flex;
+	align-items: center;
+	gap: 7px;
+
+	min-width: 0;
+	max-width: 100%;
+	border: 1px dashed var(--border);
+	background: var(--chip-bg, var(--bg-elev2));
+	transition:
+		border-color 0.15s,
+		color 0.15s;
+}
+
+.goalbar-hint svg {
+	color: var(--amber);
+}
+
+.goalbar-hint:hover {
+	color: var(--text);
+	border-color: var(--amber);
+	border-style: solid;
+}
+
+.goalbar-hint span {
+	white-space: nowrap;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.msg-goal-review {
+	border-left: 3px solid var(--amber);
+}
+
+.msg-goal-review.msg-custom {
+	background: transparent;
+}
+
+@media (max-width: 768px) {
+	.goalbar {
+		gap: 4px;
+		padding: 4px 6px;
+	}
+
+	.goalbar-row {
+		gap: 4px;
+	}
+	.goalbar-row > .goalbar-btn {
+		flex: 1 1 auto;
+	}
+
+	/* 单行在窄屏换行：标题独占首行，配置 chip 并排平分 */
+	.goalbar-lead {
+		flex: 1 1 100%;
+		font-size: calc(12.5px * var(--ui-font-scale, 1));
+	}
+
+	.goalbar-sep {
+		display: none;
+	}
+
+	.goalbar-opt {
+		flex-direction: column;
+		align-items: stretch;
+		justify-content: center;
+		gap: 0;
+		padding: 0;
+		line-height: 1.2;
+	}
+	.goalbar-opt-label {
+		font-size: calc(10px * var(--ui-font-scale, 1));
+		color: var(--text-faint);
+	}
+
+	.goalbar-round {
+		flex: 0 0 68px;
+		flex-direction: column;
+		align-items: stretch;
+		justify-content: center;
+		gap: 0;
+		width: 68px;
+		height: 33px;
+		padding: 2px 4px;
+		border-radius: 9px;
+		white-space: normal;
+	}
+	.goalbar-round > span {
+		font-size: calc(10px * var(--ui-font-scale, 1));
+		line-height: 1.2;
+		text-align: center;
+	}
+	.goalbar-round input {
+		width: 100%;
+		min-width: 0;
+		height: 19px;
+	}
+
+	.goalbar-row > .dropdown {
+		flex: 1 1 0;
+		min-width: 0;
+	}
+	.goalbar-row > .dropdown > .chip {
+		min-height: 33px;
+		padding: 2px 6px;
+		text-align: center;
+	}
+
+	.goalbar-active-row {
+		flex-wrap: wrap;
+		row-gap: 6px;
+	}
+	.goalbar-active-row .goalbar-icon {
+		order: 0;
+	}
+	.goalbar-active-row .goalbar-text {
+		order: 1;
+
+		flex: 1 1 calc(100% - 84px);
+		max-width: calc(100% - 84px);
+		-webkit-line-clamp: 3;
+	}
+	.goalbar-active-row .goalbar-x {
+		order: 2;
+	}
+	.goalbar-active-row .goalbar-chip {
+		order: 3;
+	}
+	.goalbar-active-row .goalbar-detail {
+		order: 4;
+		flex: 1 1 60%;
+		max-width: 100%;
+	}
+	.goalbar-stale {
+		order: 5;
+		flex: 1 1 100%;
+	}
+}

@@ -6,12 +6,21 @@ import { readWebCss } from "../helpers/read-web-css.js";
 const CSS = readWebCss();
 const DOCK_TSX = readFileSync(fileURLToPath(new URL("../../web/src/components/SideDock.tsx", import.meta.url)), "utf8");
 
-/** 取出某个选择器的规则体（只取第一处，够用）。 */
+/** 取出某个选择器的规则体（按花括号配对，不依赖缩进）。 */
 function ruleBody(selector: string): string {
-	const at = CSS.indexOf(`${selector} {`);
-	if (at < 0) return "";
-	const end = CSS.indexOf("\n\t}", at);
-	return end < 0 ? "" : CSS.slice(at, end);
+	const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+	const match = new RegExp(`^${escaped}\\s*\\{`, "m").exec(CSS);
+	if (!match) return "";
+	const start = match.index + match[0].length;
+	let depth = 1;
+	for (let i = start; i < CSS.length; i++) {
+		if (CSS[i] === "{") depth++;
+		else if (CSS[i] === "}") {
+			depth--;
+			if (depth === 0) return CSS.slice(start, i);
+		}
+	}
+	return "";
 }
 
 /**
@@ -64,7 +73,7 @@ describe("侧栏贯通列（SideDock）", () => {
 	});
 
 	it("触屏/窄屏有独立的列宽与命中区（手机版不吃掉内容宽度）", () => {
-		const at = CSS.indexOf("@media (max-width: 768px) {\n\t\t.layout {\n\t\t\t--side-dock-w: 46px;");
+		const at = CSS.indexOf("@media (max-width: 768px) {\n\t.layout {\n\t\t--side-dock-w: 46px;");
 		expect(at).toBeGreaterThan(0);
 		const slice = CSS.slice(at, at + 900);
 		expect(slice).toContain(".side-dock .bar-item");

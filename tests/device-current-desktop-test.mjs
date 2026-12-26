@@ -5,6 +5,7 @@ import { build } from "esbuild";
 import { WebSocketServer } from "ws";
 import { chromium } from "playwright-core";
 import { CHROME_PATH } from "./lib/chrome.mjs";
+import { inlineCss } from "./lib/inline-css.mjs";
 import { wrapperHtml, portalHeaders, transformPortalHtml } from "../server/device-center/path-portal.ts";
 import { desktopPreviewPage } from "../server/device-center/desktop-preview-page.ts";
 import { desktopPage } from "../server/device-center/desktop-page.ts";
@@ -25,7 +26,7 @@ function App(){React.useEffect(()=>{void openPageDesktop(false,'Studio Mac')},[]
 	format: "iife",
 	define: { "process.env.NODE_ENV": '"production"', "import.meta.env.BASE_URL": '"/"' },
 });
-const css = await readFile("web/src/styles.css", "utf8");
+const css = inlineCss("web/src/styles.css");
 let base,
 	jpeg,
 	opens = 0,

@@ -41,7 +41,7 @@ describe("输入框高度自适应与手动拉高交互规则", () => {
 
 	it("拖动热区只覆盖中间手柄（不许铺满整条输入框上沿拦截触摸手势）", () => {
 		// 只取顶层 .composer-resize 规则块（避开 .main-minimal-empty 等后代选择器与 -tip 变体）
-		const block = /^\t\.composer-resize\s*\{([\s\S]*?)^\t\}/m.exec(STYLES_SRC)?.[1] ?? "";
+		const block = /^\.composer-resize\s*\{([\s\S]*?)^\}/m.exec(STYLES_SRC)?.[1] ?? "";
 		expect(block).not.toBe("");
 		expect(block).toMatch(/left:\s*50%/);
 		expect(block).toMatch(/width:\s*\d+px/);

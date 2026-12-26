@@ -100,7 +100,7 @@ describe("品牌徽标固定样式与全主题/纯图标模式守护", () => {
 	});
 
 	it("纯图标模式（.topbar.no-labels）下品牌徽标保持展示且不被塑形为 28px 圆形", () => {
-		const css = readWebCss().replace(/^\t/gm, "");
+		const css = readWebCss();
 		expect(css).toContain(".topbar.no-labels .bar-item.brand");
 		expect(css).toContain(".topbar.no-labels .bar-item-brand");
 		expect(css).toContain(

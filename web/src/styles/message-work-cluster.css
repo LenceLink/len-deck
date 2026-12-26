@@ -1,0 +1,530 @@
+.sampling-controls {
+	border-top: 1px solid var(--border);
+	padding: 7px 10px 8px;
+	color: var(--text-dim);
+	font-size: calc(11px * var(--ui-font-scale, 1));
+}
+.sampling-controls summary {
+	width: fit-content;
+	cursor: pointer;
+	user-select: none;
+	color: var(--text-dim);
+}
+.sampling-controls-grid {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 7px 12px;
+	padding-top: 9px;
+}
+.sampling-controls-grid label {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	white-space: nowrap;
+}
+.sampling-controls-grid input[type="number"],
+.sampling-controls-grid button {
+	min-height: 26px;
+	border: 1px solid var(--border);
+	border-radius: 5px;
+	background: var(--bg-elev);
+	color: var(--text);
+	padding: 3px 7px;
+	font: inherit;
+	cursor: pointer;
+}
+
+/* ==================== 自定义扩展样式（迁移自 pi-web-ui） ==================== */
+
+/* 用户长消息折叠 */
+.user-msg-fold-wrap {
+	clear: both;
+}
+.user-msg-fold-wrap.is-clamped {
+	max-height: 220px;
+	overflow: hidden;
+}
+.user-msg-fold-wrap.is-folded {
+	max-height: 170px;
+	overflow: hidden;
+	-webkit-mask-image: linear-gradient(to bottom, #000 68%, transparent 100%);
+	mask-image: linear-gradient(to bottom, #000 68%, transparent 100%);
+}
+.user-msg-fold-btn {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	margin: 6px 0 0;
+	padding: 3px 10px;
+	border: 1px solid var(--border);
+	border-radius: 999px;
+	background: var(--bg-elev);
+	color: var(--text-dim);
+	font-size: calc(12px * var(--ui-font-scale, 1));
+	cursor: pointer;
+}
+.user-msg-fold-btn:hover {
+	color: var(--text);
+	border-color: var(--accent);
+}
+
+/* 工作过程聚类（Working / Worked 限高滚动栏） */
+.work-cluster {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	width: 100%;
+	min-width: 0;
+	padding-top: 4px;
+}
+.work-cluster-meta {
+	margin-bottom: 0;
+}
+.main.hide-model-row .work-cluster-meta {
+	display: none;
+}
+.work-cluster-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+}
+.work-cluster-cache-btn {
+	appearance: none;
+	border: none;
+	background: transparent;
+	padding: 0 2px;
+	margin: 0 -2px;
+	font: inherit;
+	color: inherit;
+	cursor: pointer;
+	border-radius: 4px;
+	touch-action: manipulation;
+	text-decoration: underline dotted color-mix(in srgb, currentColor 45%, transparent);
+	text-underline-offset: 2px;
+}
+.work-cluster-cache-btn[aria-expanded="true"],
+.work-cluster-cache-btn:active {
+	color: var(--text);
+	background: color-mix(in srgb, var(--text) 8%, transparent);
+}
+@media (hover: hover) and (pointer: fine) {
+	.work-cluster-cache-btn:hover {
+		color: var(--text);
+		background: color-mix(in srgb, var(--text) 8%, transparent);
+	}
+}
+.work-cluster-cache-panel {
+	display: flex;
+	flex-direction: column;
+	width: min(380px, calc(100vw - 24px));
+	min-width: 0;
+	max-width: min(440px, calc(100vw - 24px));
+	overflow: hidden;
+}
+.work-cluster-cache-header {
+	flex: 0 0 auto;
+}
+.work-cluster-cache-header-right {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+}
+.work-cluster-cache-close {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 28px;
+	height: 28px;
+	padding: 0;
+	border: none;
+	border-radius: 6px;
+	background: transparent;
+	color: var(--text-dim);
+	font-size: 16px;
+	cursor: pointer;
+}
+.work-cluster-cache-close:active {
+	background: color-mix(in srgb, var(--text) 10%, transparent);
+	color: var(--text);
+}
+/* 桌面端与手机端共用两行 grid 布局：避免横向截断工具名与出现横向滚动条 */
+.work-cluster-cache-panel .work-cluster-cache-list {
+	flex: 1 1 auto;
+	min-height: 0;
+	max-height: min(480px, 68dvh);
+	gap: 2px;
+	padding-bottom: 2px;
+	overflow-x: hidden;
+	overflow-y: auto;
+	-webkit-overflow-scrolling: touch;
+}
+.work-cluster-cache-panel .work-cluster-cache-footer {
+	flex: 0 0 auto;
+	display: grid;
+	gap: 2px;
+	margin-top: 6px;
+	padding-top: 6px;
+	border-top: 1px solid var(--border);
+}
+.work-cluster-cache-panel .work-cluster-cache-row {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto;
+	align-items: baseline;
+	column-gap: 10px;
+	row-gap: 1px;
+	min-width: 0;
+	padding: 4px 0;
+	line-height: 1.35;
+	border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+}
+.work-cluster-cache-panel .work-cluster-cache-list .work-cluster-cache-row:last-child,
+.work-cluster-cache-panel .work-cluster-cache-row.is-summary {
+	border-bottom: none;
+}
+.work-cluster-cache-panel .work-cluster-cache-row.is-summary {
+	padding: 2px 0;
+	margin-top: 0;
+	border-top: none;
+}
+.work-cluster-cache-panel .work-cluster-cache-step {
+	grid-column: 1;
+	grid-row: 1;
+	display: inline-flex;
+	align-items: baseline;
+	gap: 5px;
+	min-width: 0;
+	overflow: visible;
+	color: var(--text);
+}
+.work-cluster-cache-panel .work-cluster-cache-idx {
+	flex: 0 0 auto;
+	color: var(--text-dim);
+	font-variant-numeric: tabular-nums;
+}
+.work-cluster-cache-panel .work-cluster-cache-name {
+	flex: 1 1 0;
+	min-width: 0;
+	white-space: normal;
+	overflow: visible;
+	text-overflow: clip;
+	overflow-wrap: anywhere;
+	font-weight: 500;
+}
+.work-cluster-cache-badge {
+	flex: 0 0 auto;
+	padding: 0 4px;
+	border-radius: 4px;
+	font-size: calc(10px * var(--ui-font-scale, 1));
+	line-height: 1.45;
+	font-weight: 500;
+	color: var(--accent, #2563eb);
+	background: color-mix(in srgb, var(--accent, #2563eb) 12%, transparent);
+}
+.work-cluster-cache-row.is-bili .work-cluster-cache-name {
+	color: var(--text-dim);
+}
+.work-cluster-cache-panel .work-cluster-cache-val {
+	display: contents;
+}
+.work-cluster-cache-panel .work-cluster-cache-pct {
+	grid-column: 2;
+	grid-row: 1;
+	justify-self: end;
+	font-weight: 600;
+	font-variant-numeric: tabular-nums;
+	color: var(--text);
+}
+.work-cluster-cache-panel .work-cluster-cache-tok {
+	grid-column: 1 / -1;
+	grid-row: 2;
+	white-space: normal;
+	font-size: calc(11px * var(--ui-font-scale, 1));
+	color: var(--text-dim);
+	font-variant-numeric: tabular-nums;
+}
+/* 手机端底部抽屉形态（行内两行 grid 布局已上提至 .work-cluster-cache-panel 共用） */
+.work-cluster-cache-backdrop {
+	position: fixed;
+	inset: 0;
+	z-index: 2050;
+	background: rgb(0 0 0 / 38%);
+	display: flex;
+	align-items: flex-end;
+	justify-content: center;
+}
+.work-cluster-cache-panel.is-sheet {
+	position: relative;
+	width: 100%;
+	min-width: 0;
+	max-width: 100%;
+	max-height: 75dvh;
+	padding: 0 16px calc(14px + env(safe-area-inset-bottom, 0px));
+	border-radius: 16px 16px 0 0;
+	border-left: none;
+	border-right: none;
+	border-bottom: none;
+	box-shadow: 0 -8px 32px rgb(0 0 0 / 22%);
+}
+.work-cluster-cache-drag-zone {
+	flex: 0 0 auto;
+}
+.work-cluster-cache-panel.is-sheet .work-cluster-cache-drag-zone {
+	padding-top: 10px;
+	touch-action: none;
+	user-select: none;
+}
+.work-cluster-cache-handle {
+	width: 36px;
+	height: 4px;
+	margin: 0 auto 8px;
+	border-radius: 999px;
+	background: color-mix(in srgb, var(--text-dim) 32%, transparent);
+}
+.work-cluster-cache-panel.is-sheet .work-cluster-cache-list {
+	max-height: none;
+	margin-top: 8px;
+}
+.work-cluster-cache-panel.is-sheet .work-cluster-cache-tok {
+	font-size: calc(11.5px * var(--ui-font-scale, 1));
+}
+
+.messages-top-indicator {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	padding: 6px 12px 10px;
+	font-size: calc(12px * var(--ui-font-scale, 1));
+	color: var(--text-dim);
+	user-select: none;
+}
+.messages-top-pill {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	padding: 3px 10px;
+	border-radius: 999px;
+	background: color-mix(in srgb, var(--text) 6%, transparent);
+	color: var(--text-dim);
+}
+.messages-top-spinner {
+	width: 12px;
+	height: 12px;
+	border-radius: 50%;
+	border: 1.5px solid color-mix(in srgb, var(--text-dim) 28%, transparent);
+	border-top-color: var(--text-dim);
+	animation: messages-top-spin 0.75s linear infinite;
+}
+@keyframes messages-top-spin {
+	to {
+		transform: rotate(360deg);
+	}
+}
+.messages-top-btn {
+	appearance: none;
+	border: 1px solid var(--border);
+	background: var(--bg-surface);
+	color: var(--text-dim);
+	font: inherit;
+	padding: 3px 12px;
+	border-radius: 999px;
+	cursor: pointer;
+	touch-action: manipulation;
+}
+.messages-top-btn:active {
+	background: color-mix(in srgb, var(--text) 8%, transparent);
+	color: var(--text);
+}
+.messages-top-reached {
+	display: inline-flex;
+	align-items: center;
+	gap: 10px;
+	width: 100%;
+	max-width: 240px;
+	justify-content: center;
+	color: color-mix(in srgb, var(--text-dim) 78%, transparent);
+}
+.messages-top-reached::before,
+.messages-top-reached::after {
+	content: "";
+	flex: 1 1 0;
+	height: 1px;
+	background: color-mix(in srgb, var(--border) 80%, transparent);
+}
+.work-cluster-pulse {
+	width: 7px;
+	height: 7px;
+	border-radius: 50%;
+	background: var(--accent);
+	flex: none;
+	animation: 1.2s ease-in-out infinite quick-ask-pulse;
+}
+.work-cluster-chevron {
+	display: inline-flex;
+	align-items: center;
+	color: var(--text-faint);
+}
+.work-cluster-chevron svg {
+	width: 14px;
+	height: 14px;
+}
+.work-cluster-scroll {
+	--work-cluster-max-h: min(320px, 42dvh);
+	max-height: var(--work-cluster-max-h);
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	scrollbar-width: thin;
+	border: 1px solid var(--border-soft);
+	background: var(--bg-elev);
+	border-radius: 10px;
+	padding: 6px 8px;
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	min-width: 0;
+	/* 流式自动展开必须瞬时呈现，避免小窗首次出现或撑高时叠加 0.18s 高度动画；
+		   仅用户主动点开（.is-manual-open）走展开过渡；收起必须瞬时，见 .is-collapsed。 */
+	transition: none;
+}
+.work-cluster-scroll.is-manual-open {
+	transition:
+		max-height 0.18s ease,
+		opacity 0.18s ease,
+		padding-block 0.18s ease,
+		border-block-width 0.18s ease,
+		visibility 0s linear;
+}
+/* 折叠态：保留 DOM（内层滚动位置不丢），高度一次收成 0。
+	   收起绝不能加高度/内边距/边框过渡：这些属性逐帧改变滚动容器内容高度，而外层滚动补偿
+	   （pinToBottom 由 ResizeObserver 在布局后触发）天然滞后一帧。手机帧率低、单帧塌陷可达
+	   80~120px，滞后一帧就表现为流式收尾时画面跳一下（回复顶部停靠态实测抖动 66~84px）。
+	   瞬时收起让布局只变一次，外层 pin / 浏览器锚定可在同一帧一次补偿到位（实测 0.0px）。 */
+.work-cluster-scroll.is-collapsed {
+	max-height: 0;
+	opacity: 0;
+	padding-block: 0;
+	border-block-width: 0;
+	overflow: hidden;
+	visibility: hidden;
+	pointer-events: none;
+	transition: none;
+}
+.work-cluster-scroll-inner {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	min-width: 0;
+}
+
+.work-cluster-final {
+	min-width: 0;
+	width: 100%;
+}
+
+/* 最终回复与用户消息只保留底部消息操作栏复制入口，隐藏正文内复制按钮；工作小窗内继续显示 */
+.work-cluster-final .msg-text-copy,
+.msg-user .msg-text-copy {
+	display: none;
+}
+
+/* 底栏输出速率悬浮弹窗（fixed 定位避免被 statusbar overflow 裁剪） */
+.bar-item-working {
+	position: relative;
+	cursor: pointer;
+}
+.turn-speed-pop {
+	position: fixed;
+	bottom: 42px;
+	right: 12px;
+	z-index: 300;
+	background: var(--bg-elev2, #1c1f28);
+	border: 1px solid var(--border);
+	border-radius: 8px;
+	padding: 8px 12px;
+	font-size: calc(12px * var(--ui-font-scale, 1));
+	color: var(--text);
+	box-shadow: 0 8px 24px #00000059;
+	min-width: 170px;
+	line-height: 1.6;
+	text-align: left;
+	white-space: nowrap;
+}
+
+/* 思考块翻译按钮 */
+.thinking-tr-btn {
+	flex: none;
+	height: 22px;
+	padding: 0 7px;
+	border: 1px solid var(--border);
+	border-radius: 999px;
+	background: var(--bg-elev2);
+	color: var(--text-dim);
+	font-size: calc(11px * var(--ui-font-scale, 1));
+	line-height: 20px;
+	cursor: pointer;
+	opacity: 0.75;
+	transition:
+		opacity 0.12s,
+		border-color 0.12s,
+		color 0.12s;
+}
+.thinking-head:hover .thinking-tr-btn,
+.thinking-tr-btn:hover,
+.thinking-tr-btn.is-active {
+	opacity: 1;
+}
+.thinking-tr-btn:hover:not(:disabled),
+.thinking-tr-btn.is-active {
+	color: var(--accent);
+	border-color: var(--accent);
+}
+.thinking-tr-btn:disabled {
+	opacity: 0.5;
+	cursor: default;
+}
+@media (hover: none) {
+	.thinking-tr-btn {
+		opacity: 1;
+	}
+}
+.thinking-tr-err {
+	margin-top: 6px;
+	font-size: calc(11.5px * var(--ui-font-scale, 1));
+	color: var(--red-text);
+}
+
+/* 移动端划词引用停靠工具栏 */
+.quote-selection-toolbar.is-mobile-docked {
+	z-index: 1200;
+	gap: 2px;
+	padding: 3px;
+	border-radius: 999px;
+	white-space: nowrap;
+	box-shadow: 0 6px 20px #0005;
+}
+.quote-selection-toolbar.is-mobile-docked .quote-selection-button {
+	min-width: 56px;
+	min-height: 32px;
+	padding: 4px 10px;
+	font-size: calc(13px * var(--ui-font-scale, 1));
+	border-radius: 999px;
+}
+
+/* 文件预览窄屏目录布局 */
+
+@media (max-width: 900px) {
+	.fp-toc-layout {
+		flex-direction: column;
+		gap: 10px;
+	}
+	.fp-toc {
+		display: block;
+		width: 100%;
+		max-height: 36dvh;
+		border-right: none;
+		border-bottom: 1px solid var(--border-soft);
+		padding: 0 0 8px;
+		position: static;
+	}
+}
