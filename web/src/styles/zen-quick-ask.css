@@ -287,6 +287,8 @@
 	overflow-wrap: anywhere;
 	word-break: break-word;
 }
+/* 权重需高于 .settings-modal input[type="checkbox"] (0,2,1)，避免被设置弹窗通用复选框样式压成 15×15 圆点 */
+.quick-ask-settings-panel .quick-ask-settings-toggle input[type="checkbox"],
 .quick-ask-settings-toggle input {
 	position: relative;
 	appearance: none;
@@ -295,6 +297,7 @@
 	height: 17px;
 	margin: 0;
 	padding: 0;
+	box-sizing: border-box;
 	border: 1px solid var(--border);
 	border-radius: 10px;
 	background: var(--bg-elev);

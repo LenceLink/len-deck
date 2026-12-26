@@ -2194,7 +2194,8 @@
 		color: var(--text);
 	}
 
-	.settings-modal input[type="checkbox"] {
+	/* 仅作用于普通原生复选框，排除 role="switch" 自定义胶囊开关 */
+	.settings-modal input[type="checkbox"]:not([role="switch"]) {
 		accent-color: var(--accent);
 		width: 15px;
 		height: 15px;
