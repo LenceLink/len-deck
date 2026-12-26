@@ -98,7 +98,6 @@ const ROOT_ALLOWLIST = new Set([
 	"CHANGELOG.md",
 	"Dockerfile",
 	"LICENSE",
-	"NOTICE",
 	"README.md",
 	"README.zh-CN.md",
 	"README.zh-TW.md",

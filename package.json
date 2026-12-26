@@ -43,8 +43,7 @@
 		"docs/architecture-plugins.md",
 		"CHANGELOG.md",
 		"README.md",
-		"LICENSE",
-		"NOTICE"
+		"LICENSE"
 	],
 	"keywords": [
 		"pi",
