@@ -588,7 +588,7 @@
 	}
 
 	.plugin-mgr-chip.active {
-		background: var(--accent-soft);
+		background: var(--selected-bg);
 		border-color: var(--accent);
 		color: var(--accent);
 		font-weight: 600;
@@ -1691,7 +1691,7 @@
 
 	.mcp-tab-btn.active {
 		color: var(--accent);
-		background: var(--accent-soft);
+		background: var(--selected-bg);
 		border-color: var(--accent);
 	}
 

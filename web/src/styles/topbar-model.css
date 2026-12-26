@@ -979,7 +979,7 @@ body.is-desktop-mac:not(.is-desktop-fullscreen) .topbar {
 .topbar .dropdown.open > button,
 .topbar button[aria-expanded="true"],
 .topbar .topbar-flow button[aria-expanded="true"] {
-	background: var(--accent-soft);
+	background: var(--selected-bg);
 	border-color: transparent;
 	color: var(--accent);
 	outline: none;
@@ -996,7 +996,7 @@ body.is-desktop-mac:not(.is-desktop-fullscreen) .topbar {
 .topbar .dropdown.open > button:hover,
 .topbar button[aria-expanded="true"]:hover,
 .topbar .topbar-flow button[aria-expanded="true"]:hover {
-	background: var(--accent-soft);
+	background: var(--selected-bg);
 	border-color: transparent;
 	color: var(--accent);
 	outline: none;

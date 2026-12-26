@@ -459,7 +459,7 @@
 	}
 
 	.settings-tab.active {
-		background: var(--accent-soft);
+		background: var(--selected-bg);
 		color: var(--accent);
 		font-weight: 600;
 	}
@@ -581,7 +581,7 @@
 	}
 
 	.set-subtab.active {
-		background: var(--accent-soft);
+		background: var(--selected-bg);
 		border-color: var(--accent);
 		color: var(--accent);
 		font-weight: 600;
@@ -2030,7 +2030,7 @@
 	}
 
 	.set-catalog-tab-btn.active {
-		background: color-mix(in srgb, var(--accent) 15%, transparent);
+		background: var(--selected-bg);
 		color: var(--accent);
 		border-color: color-mix(in srgb, var(--accent) 50%, transparent);
 		font-weight: 600;

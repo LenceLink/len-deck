@@ -45,8 +45,10 @@ html {
 	--accent-soft: rgba(139, 92, 246, 0.14);
 	/* 全站统一按压 / 悬停浅底令牌（8% 强调色），所有按压反馈与会话悬停共用单源 */
 	--press-bg: color-mix(in srgb, var(--accent) 8%, transparent);
-	/* 当前查看会话行的选中背景：用强调色混合出足够明显的深色/着色底，替代旧「当前」徽标 */
-	--session-active-bg: color-mix(in srgb, var(--accent) 16%, transparent);
+	/* 全站统一选中态底色令牌（16% 强调色，正好为 --press-bg 的 2 倍浓度，保证全站导航/标签/列表层级一致） */
+	--selected-bg: color-mix(in srgb, var(--accent) 16%, transparent);
+	/* 当前查看会话行的选中背景：指向全站 --selected-bg 单源 */
+	--session-active-bg: var(--selected-bg);
 	/* 会话行鼠标悬浮背景：沿用 --press-bg（8%），与选中态（16%）保持同色系层级 */
 	--session-hover-bg: var(--press-bg);
 	--green: #34d399;

@@ -72,7 +72,7 @@
 	}
 
 	.term-tab.active {
-		background: var(--accent-soft);
+		background: var(--selected-bg);
 		border: 1px solid rgba(139, 92, 246, 0.3);
 		padding: 3px 5px;
 	}
