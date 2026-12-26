@@ -185,7 +185,7 @@ describe("useChatScroll — 视口变矮（软键盘弹起）滚动同步", () =
 		expect(fsmRef.current.mode).toBe("stick-bottom");
 	});
 
-	it("触屏移动端软键盘弹起（可视视口骤降 >= 120px）：保持 scrollTop 不顶起正文，且保留吸底态", () => {
+	it("触屏移动端软键盘弹起（吸底态）：同步贴底不遮挡最新消息，且保留吸底态", () => {
 		const origMatchMedia = window.matchMedia;
 		const origInnerHeight = Object.getOwnPropertyDescriptor(window, "innerHeight");
 		const origUA = Object.getOwnPropertyDescriptor(navigator, "userAgent");
@@ -211,10 +211,10 @@ describe("useChatScroll — 视口变矮（软键盘弹起）滚动同步", () =
 			expect(fsmRef.current.mode).toBe("stick-bottom");
 			// 弹起前贴底（scrollHeight 2000 - clientHeight 600 = 1400）
 			h.setScrollTop(1400);
-			// 模拟软键盘弹起：视口高度骤降 320px 且列表变矮
+			// 模拟软键盘弹起：视口高度骤降 320px 且列表变矮，同步贴底保最新消息可见
 			viewportH = 524;
 			h.shrinkTo(280);
-			expect(h.getScrollTop()).toBe(1400);
+			expect(h.getScrollTop()).toBe(2000);
 			expect(fsmRef.current.mode).toBe("stick-bottom");
 		} finally {
 			(window as unknown as { matchMedia: unknown }).matchMedia = origMatchMedia;

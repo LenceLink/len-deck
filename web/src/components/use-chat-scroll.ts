@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import type React from "react";
 import { isEchoMessageId } from "../optimistic-queue";
-import { detectTouchFirstDevice } from "../touch-device";
 import {
 	classifyQuestionAddedScroll,
 	shouldPinOnDomMutation,
@@ -573,23 +572,17 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 	useEffect(() => {
 		const el = scrollRef.current;
 		if (!el || typeof ResizeObserver === "undefined") return;
-		const isTouch = detectTouchFirstDevice();
-		const readViewportHeight = () => Math.round(window.visualViewport?.height ?? window.innerHeight);
 		let prevH = el.clientHeight;
 		let prevScrollH = el.scrollHeight;
-		let prevViewportH = readViewportHeight();
 		const ro = new ResizeObserver(() => {
 			const h = el.clientHeight;
 			const sh = el.scrollHeight;
-			const nextViewportH = readViewportHeight();
 			const grew = h - prevH;
 			const scrollGrew = sh - prevScrollH;
-			const viewportDelta = nextViewportH - prevViewportH;
 			// 视口变矮前距底距离：用变化前的视口高度与 scrollHeight 计算
 			const distBefore = prevScrollH - prevH - el.scrollTop;
 			prevH = h;
 			prevScrollH = sh;
-			prevViewportH = nextViewportH;
 			if (grew > 0) {
 				// 视口变高（如移动端软键盘收起/输入框变矮）时，状态机显式 no-op，
 				// 并无条件续期 programmatic 保护窗且同步 prevStRef，避免 onScroll 把浏览器钳位负 dSt 误判为需要 pinToBottom。
@@ -601,17 +594,10 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 				}
 				prevStRef.current = el.scrollTop;
 			} else if (grew < 0) {
-				// 移动端软键盘弹起（触屏且可视视口骤缩 >= 120px）：保持 scrollTop 与当前吸底状态不变，
-				// 顶部正文纹丝不动（对齐 Google 网页体感），收起键盘后由 VIEWPORT_GROW 自然恢复贴底。
-				if (isTouch && viewportDelta <= -120) {
-					progUntilRef.current = Math.max(progUntilRef.current, Date.now() + PROGRAMMATIC_SCROLL_GRACE_MS);
-					prevStRef.current = el.scrollTop;
-				} else if (shouldPinOnViewportShrink(readFsm(), distBefore)) {
-					// 桌面端或非软键盘导致的变矮（如待回答问卷卡片出现/输入框换行撑高）：仅吸底或变化前距底 <=60px 时才同步贴底，
-					// 非底部阅读（含 pinned-reply-top）保持 scrollTop 不动，避免上方消息区被顶走；
-					// 贴底时不得重新启用最终回复顶部停靠，否则已完成回复会被跳到开头截断尾部。
-					pinToBottom(false, false);
-				}
+				// 视口变矮（如移动端软键盘弹起/待回答问卷卡片出现）：仅吸底或变化前距底 <=60px 时才同步贴底，
+				// 非底部阅读（含 pinned-reply-top）保持 scrollTop 不动，避免上方消息区被顶走；
+				// 贴底时不得重新启用最终回复顶部停靠，否则已完成回复会被跳到开头截断尾部。
+				if (shouldPinOnViewportShrink(readFsm(), distBefore)) pinToBottom(false, false);
 			} else if (scrollGrew > 0 && shouldPinOnLayoutGrowth(readFsm())) {
 				// padding-block-end 增大（如目标按钮出现）撑大 scrollHeight 时，粘底态立即同步贴底
 				pinToBottom(false, false);
