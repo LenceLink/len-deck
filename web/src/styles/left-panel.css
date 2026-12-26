@@ -1213,7 +1213,7 @@ button.lp-collapsed-history-tip {
 }
 
 .lp-project-head-row:hover .lp-project-actions,
-.lp-project-head-row:focus-within .lp-project-actions {
+.lp-project-head-row:has(:focus-visible) .lp-project-actions {
 	display: inline-flex;
 }
 .lp-project-head-row.switching .lp-project-actions,
