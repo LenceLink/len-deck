@@ -55,9 +55,14 @@ describe("useChatScroll — 视口变矮（软键盘弹起）滚动同步", () =
 		msgHeight?: number;
 	}) {
 		const scrollEl = document.createElement("div");
+		const contentEl = document.createElement("div");
 		let st = 0;
 		let clientHeight = 600;
-		Object.defineProperty(scrollEl, "scrollHeight", { value: 2000, configurable: true });
+		let scrollHeight = 2000;
+		Object.defineProperty(scrollEl, "scrollHeight", {
+			get: () => scrollHeight,
+			configurable: true,
+		});
 		Object.defineProperty(scrollEl, "clientHeight", {
 			get: () => clientHeight,
 			configurable: true,
@@ -97,8 +102,10 @@ describe("useChatScroll — 视口变矮（软键盘弹起）滚动同步", () =
 		let latest: UseChatScrollReturn | null = null;
 		function Harness() {
 			const scrollRef = useRef<HTMLDivElement | null>(scrollEl);
+			const contentRef = useRef<HTMLDivElement | null>(contentEl);
 			latest = useChatScroll({
 				scrollRef,
+				contentRef,
 				fsmRef: opts.fsmRef,
 				messages: opts.messages,
 				isStreaming: opts.isStreaming,
@@ -129,6 +136,14 @@ describe("useChatScroll — 视口变矮（软键盘弹起）滚动同步", () =
 			shrinkTo: (h: number) => {
 				clientHeight = h;
 				const cb = roCallbacks.get(scrollEl);
+				expect(cb).toBeTypeOf("function");
+				act(() => {
+					cb?.([], {} as ResizeObserver);
+				});
+			},
+			growContentTo: (sh: number) => {
+				scrollHeight = sh;
+				const cb = roCallbacks.get(contentEl);
 				expect(cb).toBeTypeOf("function");
 				act(() => {
 					cb?.([], {} as ResizeObserver);
@@ -221,5 +236,26 @@ describe("useChatScroll — 视口变矮（软键盘弹起）滚动同步", () =
 			if (origInnerHeight) Object.defineProperty(window, "innerHeight", origInnerHeight);
 			if (origUA) Object.defineProperty(navigator, "userAgent", origUA);
 		}
+	});
+
+	it("流式结束后底部 diff 卡片撑高内容时，吸底态同步贴底而不误触发回复顶部停靠", () => {
+		const fsmRef = { current: createChatScrollFsmState() };
+		// 初始视口 600、scrollHeight 2000：回复占 1430..1980（550 高），整条可见 → 吸底态
+		const h = mountHarness({
+			messages,
+			isStreaming: false,
+			fsmRef,
+			withFinalReplyEl: true,
+			msgDocTop: 1430,
+			msgHeight: 550,
+		});
+		expect(fsmRef.current.mode).toBe("stick-bottom");
+		expect(h.getScrollTop()).toBe(2000);
+
+		// 模拟流式结束后底部 TurnDiffSummaryCard 异步出现，内容增高 60px（2000 -> 2060）：
+		// 应直接同步贴底露出 diff 卡片，绝不误切入 pinned-reply-top 跳回回复开头(1427)。
+		h.growContentTo(2060);
+		expect(fsmRef.current.mode).toBe("stick-bottom");
+		expect(h.getScrollTop()).toBe(2060);
 	});
 });

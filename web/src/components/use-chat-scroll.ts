@@ -625,7 +625,10 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 					escaped: isFsmEscaped(fsm),
 				})
 			) {
-				pinToBottom();
+				// 流式已结束后的非流式布局增高（如底部 diff 摘要卡异步出现、图片后加载）：
+				// 已在 pinned-reply-top 时继续维持停靠；已在 stick-bottom 时仅同步贴底，不再新启用回复顶部停靠，
+				// 避免原本未超一屏的回复被 diff 卡片撑超后误跳回回复开头并裁掉底部卡片。
+				pinToBottom(false, isStreamingRef.current);
 			}
 		};
 		const schedulePin = () => {
