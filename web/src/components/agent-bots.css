@@ -4,8 +4,6 @@
 @layer base {
 	.lp-bots-section {
 		border-bottom: 1px solid var(--border-soft, var(--border));
-		padding-bottom: 6px;
-		margin-bottom: 4px;
 	}
 
 	/* 与项目树同层：高度跟着内容走，超过上限时自身滚动。 */
@@ -115,7 +113,7 @@
 		display: flex;
 		flex-direction: column;
 		gap: 1px;
-		padding: 0 6px;
+		padding: 0 6px 6px;
 	}
 
 	.lp-bots-empty,
