@@ -155,4 +155,55 @@ describe("操作按钮焦点可见性回归", () => {
 		await waitTransition();
 		expect(getComputedStyle(actions).opacity).toBe("1");
 	});
+
+	it("项目树会话行：elsewhere 与历史会话行悬停时内层按钮均保持透明，不与外层 .lp-row 叠色", async () => {
+		await page.viewport(1280, 800);
+		mount(
+			<div className="panel left" style={{ width: 320 }}>
+				<div className="lp-project-tree-children is-expanded">
+					<div className="lp-row" data-testid="elsewhere-row">
+						<button
+							type="button"
+							className="session-item lp-tree-session-item elsewhere-item"
+							data-testid="elsewhere-btn"
+						>
+							<span className="conv-title-text">别处会话</span>
+						</button>
+						<button type="button" className="lp-del">
+							×
+						</button>
+					</div>
+					<div className="lp-row" data-testid="history-row">
+						<button type="button" className="session-item lp-tree-session-item" data-testid="history-btn">
+							<span className="conv-title-text">历史会话</span>
+						</button>
+						<button type="button" className="lp-del">
+							×
+						</button>
+					</div>
+				</div>
+			</div>,
+		);
+		await flushLayout();
+
+		const elsewhereRow = document.querySelector<HTMLElement>("[data-testid='elsewhere-row']")!;
+		const elsewhereBtn = document.querySelector<HTMLButtonElement>("[data-testid='elsewhere-btn']")!;
+		const historyRow = document.querySelector<HTMLElement>("[data-testid='history-row']")!;
+		const historyBtn = document.querySelector<HTMLButtonElement>("[data-testid='history-btn']")!;
+
+		await userEvent.hover(elsewhereBtn);
+		await waitTransition();
+		const elsewhereRowBg = getComputedStyle(elsewhereRow).backgroundColor;
+		const elsewhereBtnBg = getComputedStyle(elsewhereBtn).backgroundColor;
+
+		await userEvent.hover(historyBtn);
+		await waitTransition();
+		const historyRowBg = getComputedStyle(historyRow).backgroundColor;
+		const historyBtnBg = getComputedStyle(historyBtn).backgroundColor;
+
+		expect(elsewhereRowBg).not.toBe("rgba(0, 0, 0, 0)");
+		expect(elsewhereRowBg).toBe(historyRowBg);
+		expect(elsewhereBtnBg).toBe("rgba(0, 0, 0, 0)");
+		expect(historyBtnBg).toBe("rgba(0, 0, 0, 0)");
+	});
 });

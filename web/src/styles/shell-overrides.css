@@ -72,7 +72,10 @@
 	.lp-project-tree-children .lp-row:has(> .lp-tree-session-item.is-running:hover:not(.active)) {
 		background: var(--session-hover-bg);
 	}
+	.lp-project-tree-children .session-item:hover,
 	.lp-project-tree-children .session-item.is-running:hover,
+	.lp-project-tree-children button.session-item.elsewhere-item:hover:not(.confirm),
+	.lp-tree-session-item:hover,
 	.lp-tree-session-item.is-running:hover {
 		background: transparent;
 	}

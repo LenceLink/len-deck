@@ -1291,7 +1291,8 @@ button.lp-collapsed-history-tip {
 	.lp-project-tree-children .lp-row:has(> .session-item:hover:not(.active):not(.elsewhere-static)) {
 		background: var(--session-hover-bg);
 	}
-	.lp-project-tree-children .session-item:hover {
+	.lp-project-tree-children .session-item:hover,
+	.lp-project-tree-children button.session-item.elsewhere-item:hover:not(.confirm) {
 		background: transparent;
 	}
 }
