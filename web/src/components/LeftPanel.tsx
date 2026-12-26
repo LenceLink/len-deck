@@ -8,7 +8,7 @@ import { DeviceGroupSection } from "./DeviceGroupSection";
 import { AgentBotsSection } from "./AgentBotsSection";
 
 import { NativeCliCreateEntry } from "./NativeCliCreateEntry";
-import { FiCheck, FiChevronLeft, FiPlus, FiTrash2 } from "react-icons/fi";
+import { FiCheck, FiChevronLeft, FiMoreHorizontal, FiPlus, FiTrash2 } from "react-icons/fi";
 import { LuFolder, LuFolderOpen } from "react-icons/lu";
 import { LuFlaskConical } from "./extra-icons";
 import type {
@@ -1202,7 +1202,7 @@ export const LeftPanel = memo(function LeftPanel({
 												openProjectMenuAt(r.left, r.bottom + 4, p);
 											}}
 										>
-											…
+											<FiMoreHorizontal size={15} />
 										</button>
 									</div>
 

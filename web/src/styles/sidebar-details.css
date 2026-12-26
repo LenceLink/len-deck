@@ -95,23 +95,28 @@
 	justify-content: center;
 	width: 28px;
 	height: 28px;
-	margin-left: 2px;
 	padding: 0;
 	border: none;
 	border-radius: 6px;
 	background: transparent;
 	color: var(--text-muted);
-	font-size: 16px;
+	font-size: 15px;
 	line-height: 1;
-	letter-spacing: 1px;
 	cursor: pointer;
 	opacity: 0.72;
 }
-.lp-row-more-btn:hover,
+@media (hover: hover) and (pointer: fine) {
+	.lp-row-more-btn:hover {
+		opacity: 1;
+		color: var(--text);
+		background: var(--bg-hover, rgba(127, 127, 127, 0.14));
+	}
+}
 .lp-row-more-btn:active {
 	opacity: 1;
 	color: var(--text);
-	background: var(--bg-hover, rgba(127, 127, 127, 0.14));
+	background: var(--press-bg);
+	box-shadow: none;
 }
 
 /* 触屏热区：左栏行尾「…」菜单按钮至少 32px */
@@ -121,6 +126,9 @@
 		height: 32px;
 		min-width: 32px;
 		min-height: 32px;
+	}
+	.lp-row-more-spacer {
+		width: 32px;
 	}
 }
 

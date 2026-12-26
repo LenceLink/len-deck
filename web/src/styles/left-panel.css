@@ -1013,7 +1013,7 @@ button.lp-collapsed-history-tip {
 	flex: 1;
 	min-width: 0;
 	margin-bottom: 0;
-	padding: 0 8px 0 4px;
+	padding: 0 4px;
 	border: none;
 	border-radius: 6px;
 	background: transparent;
@@ -1056,14 +1056,14 @@ button.lp-collapsed-history-tip {
 	box-shadow: none;
 	outline: none;
 
-	padding: 0 8px 0 4px;
+	padding: 0 4px;
 }
 
-/* 触屏没有真实 hover：点按项目头改用 :active 与短暂 .is-pressed 提供浅底反馈，松手/定时后消失不残留 */
+/* 触屏没有真实 hover：点按项目头改用 :active 与短暂 .is-pressed 提供全站统一按压底色，松手/定时后消失不残留 */
 @media (hover: none), (pointer: coarse) {
 	.lp-project-head-row.is-pressed,
 	.lp-project-head-row .lp-project-header-item:active {
-		background: var(--bg-elev2, rgba(255, 255, 255, 0.05));
+		background: var(--press-bg);
 	}
 }
 .lp-project-header-item .lp-project-chevron {
@@ -1109,15 +1109,15 @@ button.lp-collapsed-history-tip {
 .lp-project-name {
 	flex: 1;
 	min-width: 0;
+	display: block;
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
+	text-align: left;
 	font-size: calc(13px * var(--ui-font-scale, 1));
-	font-weight: 700;
+	font-weight: 600;
 	color: var(--text);
-	line-height: 1;
-	display: inline-flex;
-	align-items: center;
+	line-height: 1.3;
 }
 .lp-project-running-badge {
 	display: inline-flex;
@@ -1309,12 +1309,12 @@ button.lp-collapsed-history-tip {
 	gap: 6px;
 	flex-shrink: 0;
 	margin-left: auto;
+	padding-left: 8px;
 }
 /* 历史子代理行无「…」按钮，用等宽占位保持时间列与父行右对齐 */
 .lp-row-more-spacer {
 	flex: 0 0 auto;
 	width: 28px;
-	margin-left: 2px;
 }
 .conv-indicator-slot {
 	display: inline-flex;

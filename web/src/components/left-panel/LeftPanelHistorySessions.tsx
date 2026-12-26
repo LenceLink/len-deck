@@ -1,5 +1,5 @@
 import type { CSSProperties, Dispatch, ReactNode, SetStateAction } from "react";
-import { FiCheck, FiChevronDown, FiChevronRight, FiEdit2, FiTerminal } from "react-icons/fi";
+import { FiCheck, FiChevronDown, FiChevronRight, FiEdit2, FiMoreHorizontal, FiTerminal } from "react-icons/fi";
 import { clearCachedSession, normalizeSessionPathKey } from "../../chat/chat-storage";
 import { EngineGlyph } from "../EngineGlyph";
 import { HalfRingSpinner } from "../HalfRingSpinner";
@@ -376,7 +376,7 @@ export function LeftPanelHistoryRow(props: LeftPanelHistoryRowProps) {
 						});
 					}}
 				>
-					…
+					<FiMoreHorizontal size={15} />
 				</button>
 			</div>
 			{hasSubagents &&

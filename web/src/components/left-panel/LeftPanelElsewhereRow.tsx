@@ -1,5 +1,5 @@
 import type { Dispatch, ReactNode, SetStateAction } from "react";
-import { FiCheck, FiChevronDown, FiChevronRight, FiX } from "react-icons/fi";
+import { FiCheck, FiChevronDown, FiChevronRight, FiMoreHorizontal, FiX } from "react-icons/fi";
 import { EngineGlyph } from "../EngineGlyph";
 import { HalfRingSpinner } from "../HalfRingSpinner";
 import type { WorkspaceTransitionState } from "../../chat/chat-state-types";
@@ -340,7 +340,7 @@ export function LeftPanelElsewhereRow(props: LeftPanelElsewhereRowProps) {
 						});
 					}}
 				>
-					…
+					<FiMoreHorizontal size={15} />
 				</button>
 			)}
 		</div>

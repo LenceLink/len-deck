@@ -1,7 +1,7 @@
 import type { Dispatch, ReactNode, SetStateAction } from "react";
 import type { WorkspaceTransitionState } from "../../chat/chat-state-types";
 import { normalizeSessionPathKey } from "../../chat/chat-storage";
-import { FiCheck, FiChevronDown, FiChevronRight, FiEdit2, FiTerminal, FiX } from "react-icons/fi";
+import { FiCheck, FiChevronDown, FiChevronRight, FiEdit2, FiMoreHorizontal, FiTerminal, FiX } from "react-icons/fi";
 import type { ConvRowItem } from "../../conv-groups";
 import type { Translate } from "../../i18n";
 import { nativeCliRowState } from "../../native-cli";
@@ -498,7 +498,7 @@ export function LeftPanelRunningRow(props: LeftPanelRunningRowProps) {
 					openSessionMenuAt(r.left, r.bottom + 4, { id: c.id, kind: "running", label: c.title });
 				}}
 			>
-				…
+				<FiMoreHorizontal size={15} />
 			</button>
 		</div>
 	);
