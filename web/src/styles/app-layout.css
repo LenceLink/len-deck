@@ -537,7 +537,7 @@ body.panel-resizing {
 	display: inline-flex;
 }
 
-/* 触屏无 hover：右栏文件树操作按钮常驻显示（覆盖 1024px 触屏平板），并扩大热区 */
+/* 触屏无 hover：右栏文件树操作按钮常驻显示（覆盖 1024px 触屏平板），尺寸保持紧凑 22px 避免挤压文件名 */
 @media (hover: none), (pointer: coarse) {
 	.file-item .file-attach {
 		display: inline-flex;
@@ -545,12 +545,6 @@ body.panel-resizing {
 	.file-attach::after,
 	.file-attach::before {
 		display: none;
-	}
-}
-@media (pointer: coarse) {
-	.file-attach {
-		width: 32px;
-		height: 32px;
 	}
 }
 

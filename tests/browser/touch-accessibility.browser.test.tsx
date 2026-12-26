@@ -122,12 +122,12 @@ describe("移动端触屏可达性真浏览器回归", () => {
 		expect(stashActions.getBoundingClientRect().width).toBeGreaterThan(0);
 
 		const tick = document.querySelector<HTMLElement>("[data-testid='file-tick']")!;
-		expect(rectSize(tick).width).toBeGreaterThanOrEqual(32);
-		expect(rectSize(tick).height).toBeGreaterThanOrEqual(32);
+		expect(rectSize(tick).width).toBe(18);
+		expect(rectSize(tick).height).toBe(22);
 
-		for (const btn of document.querySelectorAll<HTMLElement>(".scm-file-actions .scm-act")) {
-			expect(rectSize(btn).width, `按钮 ${btn.textContent} 宽度不足`).toBeGreaterThanOrEqual(32);
-			expect(rectSize(btn).height, `按钮 ${btn.textContent} 高度不足`).toBeGreaterThanOrEqual(32);
+		for (const btn of document.querySelectorAll<HTMLElement>("[data-testid='change-actions'] .scm-act")) {
+			expect(rectSize(btn).width, `按钮 ${btn.textContent} 宽度应保持紧凑`).toBe(18);
+			expect(rectSize(btn).height, `按钮 ${btn.textContent} 高度应保持紧凑`).toBe(18);
 		}
 
 		expectNoHorizontalOverflow(document.querySelector<HTMLElement>("[data-testid='change-row']")!);
@@ -135,7 +135,7 @@ describe("移动端触屏可达性真浏览器回归", () => {
 		expectNoHorizontalOverflow(document.querySelector<HTMLElement>(".scm-files")!);
 	});
 
-	it("1024px 触屏平板右栏文件树 .file-attach 常驻可见且热区 ≥32px（桌面细指针仍隐藏）", async () => {
+	it("1024px 触屏平板右栏文件树 .file-attach 常驻可见且保持紧凑 22px（桌面细指针仍隐藏）", async () => {
 		await page.viewport(1024, 768);
 		await emulateTouch(true);
 
@@ -155,8 +155,8 @@ describe("移动端触屏可达性真浏览器回归", () => {
 
 		const attach = document.querySelector<HTMLElement>("[data-testid='file-attach']")!;
 		expect(getComputedStyle(attach).display).not.toBe("none");
-		expect(rectSize(attach).width).toBeGreaterThanOrEqual(32);
-		expect(rectSize(attach).height).toBeGreaterThanOrEqual(32);
+		expect(rectSize(attach).width).toBe(22);
+		expect(rectSize(attach).height).toBe(22);
 		expectNoHorizontalOverflow(document.querySelector<HTMLElement>("[data-testid='file-item']")!);
 		expectNoHorizontalOverflow(document.querySelector<HTMLElement>(".file-tree")!);
 

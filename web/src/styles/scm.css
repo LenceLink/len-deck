@@ -321,14 +321,6 @@
 		}
 	}
 
-	/* 触屏热区：操作按钮至少 32px（min-* 压过同层 width/height；.scm-file-tick 在无层区另行收口） */
-	@media (pointer: coarse) {
-		.scm-act {
-			min-width: 32px;
-			min-height: 32px;
-		}
-	}
-
 	.scm-act {
 		width: 18px;
 		height: 18px;
@@ -1071,13 +1063,5 @@
 	.scm-file {
 		padding-top: 7px;
 		padding-bottom: 7px;
-	}
-}
-
-/* 触屏热区：行首勾选框至少 32px（写在无层区，压过上方无层基础规则；路径列 min-width:0 吸收增量） */
-@media (pointer: coarse) {
-	.scm-file-tick {
-		width: 32px;
-		height: 32px;
 	}
 }
