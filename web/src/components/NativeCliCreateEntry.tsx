@@ -1,5 +1,5 @@
 import { cloneElement, isValidElement, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { FiCommand } from "react-icons/fi";
+import { LuSquareTerminal } from "./extra-icons";
 import { useT } from "../i18n";
 import { useAppField } from "../app-globals";
 
@@ -84,7 +84,7 @@ export function NativeCliCreateEntry({
 						onCreateCli(cwd);
 					}}
 				>
-					<FiCommand size={12} />
+					<LuSquareTerminal size={12} />
 				</button>
 			</span>
 		</span>

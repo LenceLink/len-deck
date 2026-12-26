@@ -12,7 +12,6 @@ import { isEchoMessageId } from "../optimistic-queue";
 import {
 	FiActivity,
 	FiBox,
-	FiCommand,
 	FiDatabase,
 	FiDownload,
 	FiFeather,
@@ -37,6 +36,7 @@ import {
 	LuMessageSquareDashed,
 	LuMessagesSquare,
 	LuMonitorSmartphone,
+	LuSquareTerminal,
 	LuWorkflow,
 } from "./extra-icons";
 import { REQUIRED_TOPBAR_ITEM_IDS, restoreUiItem, type UiSlotEntry, type UiSlotId } from "../ui-slots";
@@ -999,7 +999,7 @@ export function BarItem({
 		case "host:new-cli-chat":
 			// 没有 onCreateCli（如只读共享页）时直接不渲染，避免出现死按钮
 			if (!onCreateCli) return null;
-			iconNode = <FiCommand className="bar-item-icon" />;
+			iconNode = <LuSquareTerminal className="bar-item-icon" />;
 			labelText = named(t("nativeCli"));
 			extraClasses = "chip new-cli-chat";
 			onClick = () => onCreateCli();
