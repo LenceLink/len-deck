@@ -47,12 +47,13 @@
 }
 @media (hover: hover) and (pointer: fine) {
 	.turn-diff-btn:hover:not(:disabled) {
-		background: var(--bg-hover, rgba(255, 255, 255, 0.06));
+		background: var(--hover-bg);
 	}
 }
 .turn-diff-btn:active:not(:disabled) {
 	background: var(--press-bg);
 	border-color: color-mix(in srgb, var(--accent) 55%, var(--border-soft));
+	box-shadow: none;
 }
 .turn-diff-btn:disabled {
 	opacity: 0.45;
@@ -90,7 +91,7 @@
 }
 @media (hover: hover) and (pointer: fine) {
 	.turn-diff-file-row:hover {
-		background: var(--bg-hover, rgba(255, 255, 255, 0.04));
+		background: var(--hover-bg);
 	}
 }
 .turn-diff-file-row.reverted {
@@ -228,7 +229,7 @@
 }
 .turn-review-close:hover {
 	color: var(--text);
-	background: var(--bg-hover, rgba(255, 255, 255, 0.06));
+	background: var(--hover-bg);
 }
 .turn-review-filter-bar {
 	padding: 8px 14px;
@@ -279,7 +280,7 @@
 }
 @media (hover: hover) and (pointer: fine) {
 	.turn-review-file-head:hover {
-		background: var(--bg-hover, rgba(255, 255, 255, 0.05));
+		background: var(--hover-bg);
 	}
 }
 .turn-review-file-head:active:not(:has(button:active)) {

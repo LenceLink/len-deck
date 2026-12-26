@@ -283,7 +283,7 @@
 		border-color 0.18s;
 }
 .inputbox .composer-tools .btn.group-plan-toggle:hover {
-	background: var(--bg-elev2);
+	background: var(--hover-bg);
 	color: var(--text);
 	border-color: color-mix(in srgb, var(--text) 25%, var(--border));
 }
@@ -321,7 +321,7 @@
 }
 @media (hover: hover) and (pointer: fine) {
 	.btn:hover:not(:disabled) {
-		background: var(--button-hover-bg);
+		background: var(--hover-bg);
 		color: var(--button-hover-fg);
 		border-color: var(--button-hover-border);
 	}
@@ -639,7 +639,7 @@
 	border-radius: 8px;
 }
 .slash-help-row:hover {
-	background: var(--bg-elev);
+	background: var(--hover-bg);
 }
 .slash-help-cmd {
 	font-family: var(--mono);

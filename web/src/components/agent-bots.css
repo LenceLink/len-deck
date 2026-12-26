@@ -26,7 +26,7 @@
 
 	@media (hover: hover) and (pointer: fine) {
 		.lp-panel .lp-bots-header:hover {
-			background: var(--glow-05, rgba(255, 255, 255, 0.05));
+			background: var(--hover-bg);
 		}
 	}
 
@@ -76,8 +76,8 @@
 	}
 
 	@media (hover: hover) and (pointer: fine) {
+		/* 外层 .lp-bots-header:hover 已铺整行底色，内层只提亮文字避免双层叠色 */
 		.lp-bots-toggle:hover {
-			background: var(--glow-05, rgba(255, 255, 255, 0.05));
 			color: var(--text);
 		}
 	}
@@ -161,7 +161,7 @@
 
 	@media (hover: hover) and (pointer: fine) {
 		.lp-bot-row:hover:not(:disabled) {
-			background: var(--glow-05, rgba(255, 255, 255, 0.05));
+			background: var(--hover-bg);
 		}
 	}
 
@@ -414,7 +414,7 @@
 	@media (hover: hover) and (pointer: fine) {
 		.lp-bot-memory:hover {
 			opacity: 1;
-			background: var(--glow-05, rgba(255, 255, 255, 0.05));
+			background: var(--hover-bg);
 		}
 	}
 

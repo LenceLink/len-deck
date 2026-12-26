@@ -154,7 +154,7 @@
 
 .goalbar-icon-btn:hover {
 	color: var(--text);
-	background: var(--bg-elev2);
+	background: var(--hover-bg);
 }
 
 .goalbar-icon-btn.on {
@@ -368,7 +368,7 @@
 
 .goalbar-x:hover:not(:disabled) {
 	color: var(--red);
-	background: var(--bg-elev2);
+	background: var(--hover-bg);
 }
 
 .goalbar-slot {

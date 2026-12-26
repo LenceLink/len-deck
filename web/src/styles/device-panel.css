@@ -91,7 +91,7 @@
 	opacity: 1;
 }
 .dp-icon:hover {
-	background: var(--bg-elev3);
+	background: var(--hover-bg);
 	color: var(--text);
 }
 .dp-icon:focus-visible {
@@ -171,8 +171,8 @@
 	padding: 2px 4px 2px 6px;
 	border-radius: 7px;
 }
-.dp-row:hover {
-	background: var(--bg-elev2);
+.dp-row:hover:not(:has(.dp-icon:hover)) {
+	background: var(--hover-bg);
 }
 .dp-row.is-editing {
 	background: var(--bg-elev2);
@@ -312,7 +312,7 @@
 	cursor: pointer;
 }
 .dp-menu button:hover {
-	background: var(--bg-elev3);
+	background: var(--hover-bg);
 }
 .dp-menu svg {
 	flex: none;
@@ -457,19 +457,26 @@
 	.dp-row:active,
 	.dp-icon:active,
 	.dp-chev:active {
-		background: var(--bg-elev2);
+		background: var(--press-bg);
 		color: var(--text);
 	}
+	/* 外层整行已铺 --press-bg，内层链接/图标清掉背景与全局内阴影，避免双层叠色 */
+	.dp-row:active .dp-hit,
 	.dp-row:active .dp-icon,
 	.dp-icon:active {
-		background: var(--bg-elev3);
+		background: transparent;
+		box-shadow: none;
 	}
 	.dp-head .dp-icon {
 		width: 40px;
 		height: 40px;
 	}
+	.dp-menu button:hover {
+		background: transparent;
+	}
 	.dp-menu button:active {
-		background: var(--bg-elev3);
+		background: var(--press-bg);
+		box-shadow: none;
 	}
 	.dp-input {
 		height: 40px;

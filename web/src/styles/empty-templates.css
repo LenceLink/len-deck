@@ -199,7 +199,7 @@
 }
 .empty-templates-reset:hover {
 	color: var(--text-dim);
-	background: var(--card-bg, var(--bg-elev));
+	background: var(--hover-bg);
 }
 
 .modal.template-modal {
@@ -383,7 +383,7 @@
 }
 .template-head-title-input:hover {
 	border-color: var(--border);
-	background: var(--bg-elev);
+	background: var(--hover-bg);
 }
 .template-head-title-input:focus {
 	border-color: var(--accent);

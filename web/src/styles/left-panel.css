@@ -105,8 +105,8 @@ body.rp-resizing .rp-sash.dragging::after {
 	transition: background 0.15s;
 }
 @media (hover: hover) and (pointer: fine) {
-	.lp-section-header:hover {
-		background: var(--glow-05);
+	.lp-section-header:hover:not(:has(.lp-section-action:hover)) {
+		background: var(--hover-bg);
 	}
 	.lp-section-header:hover .lp-section-title {
 		color: var(--text);
@@ -169,7 +169,7 @@ body.rp-resizing .rp-sash.dragging::after {
 @media (hover: hover) and (pointer: fine) {
 	.lp-section-action:hover {
 		color: var(--text);
-		background: var(--bg-elev2);
+		background: var(--hover-bg);
 		border-color: var(--border-soft);
 	}
 }
@@ -352,7 +352,7 @@ body.rp-resizing .rp-sash.dragging::after {
 @media (hover: hover) and (pointer: fine) {
 	.lp-conv-tabs [role="button"]:hover:not(.active),
 	.lp-conv-tab:hover:not(.active) {
-		background: var(--glow-05, rgba(255, 255, 255, 0.05));
+		background: var(--hover-bg);
 		color: var(--text);
 	}
 }
@@ -459,7 +459,7 @@ body.rp-resizing .rp-sash.dragging::after {
 @media (hover: hover) and (pointer: fine) {
 	.widget-title-btn:hover {
 		color: var(--text);
-		background: var(--glow-05);
+		background: var(--hover-bg);
 	}
 }
 .widget-title-btn svg {
@@ -566,7 +566,7 @@ body.rp-resizing .rp-sash.dragging::after {
 		box-shadow: none;
 	}
 	.session-item:active:not(.active):not(.elsewhere-static) {
-		background: var(--session-hover-bg);
+		background: var(--press-bg);
 		color: var(--text);
 	}
 }
@@ -873,7 +873,7 @@ button.session-item.elsewhere-item.confirm {
 	-webkit-touch-callout: none;
 }
 .project-item:hover {
-	background: var(--bg-elev2);
+	background: var(--hover-bg);
 	color: var(--text);
 }
 .project-item.active {
@@ -1022,8 +1022,8 @@ button.lp-collapsed-history-tip {
 }
 /* 仅真实悬停指针设备启用行悬停底色：触屏点按文件夹收起后 :hover 会粘滞，残留浅背景 */
 @media (hover: hover) and (pointer: fine) {
-	.lp-project-head-row:hover {
-		background: var(--bg-elev2, rgba(255, 255, 255, 0.05));
+	.lp-project-head-row:hover:not(:has(.lp-row-more-btn:hover)) {
+		background: var(--hover-bg);
 	}
 }
 .lp-project-header-item,
@@ -1090,7 +1090,7 @@ button.lp-collapsed-history-tip {
 	.lp-project-head-row {
 		min-height: 38px;
 	}
-	.lp-project-head-row.is-pressed,
+	.lp-project-head-row.is-pressed:not(:has(button:active)),
 	.lp-project-head-row:has(.lp-project-header-item:active) {
 		background: var(--press-bg);
 	}
@@ -1302,7 +1302,7 @@ button.lp-collapsed-history-tip {
 		background: transparent;
 	}
 	.lp-project-tree-children .lp-row:has(> .session-item:active:not(.active):not(.elsewhere-static)) {
-		background: var(--session-hover-bg);
+		background: var(--press-bg);
 	}
 }
 
@@ -1796,7 +1796,7 @@ svg.status-spinner-right {
 }
 .lp-tree-caret:hover,
 .lp-tree-caret:focus-visible {
-	background: var(--bg-elev2);
+	background: var(--hover-bg);
 	color: var(--text);
 }
 .lp-tree-caret:focus-visible {
@@ -1833,7 +1833,7 @@ svg.status-spinner-right {
 }
 @media (hover: hover) and (pointer: fine) {
 	.subagents-collapsed-badge:hover {
-		background: var(--bg-elev3);
+		background: var(--hover-bg);
 		color: var(--text);
 		border-color: var(--border);
 	}

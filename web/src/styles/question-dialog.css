@@ -276,7 +276,7 @@
 }
 .dialog-dismiss:hover {
 	color: var(--text);
-	background: var(--bg-elev2);
+	background: var(--hover-bg);
 }
 
 .dialog-head-actions {
@@ -307,7 +307,7 @@
 }
 .dialog-toggle-collapse:hover {
 	color: var(--text);
-	background: var(--bg-elev);
+	background: var(--hover-bg);
 }
 
 .question-collapsed-preview {
@@ -403,7 +403,7 @@
 }
 .dialog-reject-toggle:hover {
 	color: var(--text);
-	background: var(--bg-elev2);
+	background: var(--hover-bg);
 }
 .dialog-reject-input-row {
 	display: flex;
@@ -483,7 +483,7 @@
 .cmd-btn-text:hover {
 	color: var(--text);
 	border-color: var(--border);
-	background: var(--bg);
+	background: var(--hover-bg);
 }
 .dialog-cmd-code {
 	font-family: var(--mono);
@@ -515,7 +515,7 @@
 	padding: 1px 10px;
 }
 .dialog-cmd-line:hover {
-	background: var(--bg-elev);
+	background: var(--hover-bg);
 }
 .cmd-line-num {
 	flex-shrink: 0;
@@ -654,7 +654,7 @@
 }
 .dialog-dismiss-inline:hover {
 	color: var(--text);
-	background: var(--bg-elev);
+	background: var(--hover-bg);
 }
 .question-auto-submit {
 	display: flex;
@@ -696,7 +696,7 @@
 	font-size: calc(13px * var(--ui-font-scale, 1));
 }
 .dialog-prev:hover:not(:disabled) {
-	background: var(--bg-elev);
+	background: var(--hover-bg);
 }
 .dialog-prev:disabled {
 	opacity: 0.45;

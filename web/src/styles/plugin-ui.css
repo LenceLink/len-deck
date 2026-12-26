@@ -41,7 +41,7 @@
 	cursor: pointer;
 }
 .plugin-view-fallback-retry:hover:not(:disabled) {
-	background: var(--bg-elev2);
+	background: var(--hover-bg);
 }
 .plugin-view-fallback-retry:disabled {
 	opacity: 0.55;
@@ -185,7 +185,7 @@
 /* 复用全站单源令牌：悬停走 --press-bg（8% 浅蓝），触屏按压直接由 tokens-reset.css 全局规则接管（已选中态自动排除不叠色），选中态走 --selected-bg（16% 淡蓝 + 黑字） */
 @media (hover: hover) and (pointer: fine) {
 	.slot-tabs-bar [role="tab"]:not([aria-selected="true"]):hover {
-		background: var(--press-bg);
+		background: var(--hover-bg);
 		color: var(--text);
 	}
 }
@@ -327,7 +327,7 @@ select.status-select {
 }
 @media (hover: hover) and (pointer: fine) {
 	.plugin-topbar-item:hover {
-		background: var(--bg-elev2);
+		background: var(--hover-bg);
 	}
 }
 
@@ -406,7 +406,7 @@ select.plugin-topbar-item.plugin-topbar-select {
 @media (hover: hover) and (pointer: fine) {
 	.plugin-topbar-menu > button:hover,
 	.plugin-topbar-menu > a.plugin-topbar-menu-link:hover {
-		background: var(--bg-elev2);
+		background: var(--hover-bg);
 	}
 }
 

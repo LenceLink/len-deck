@@ -143,7 +143,7 @@ body.panel-resizing {
 }
 .panel-collapse-btn:hover,
 .panel-rail:hover {
-	background: var(--bg-elev3, var(--glow-12));
+	background: var(--hover-bg);
 	color: var(--text);
 }
 .panel-collapse-btn:active,
@@ -275,7 +275,7 @@ body.panel-resizing {
 }
 .crumb:hover {
 	color: var(--text);
-	background: var(--bg-elev2);
+	background: var(--hover-bg);
 }
 .crumb.active {
 	color: var(--accent);
@@ -372,7 +372,7 @@ body.panel-resizing {
 	cursor: pointer;
 }
 .root-picker-item:hover {
-	background: var(--bg-elev2);
+	background: var(--hover-bg);
 	color: var(--text);
 }
 .root-picker-item.active {
@@ -397,7 +397,7 @@ body.panel-resizing {
 }
 .root-picker-remove:hover {
 	color: var(--red);
-	background: var(--bg-elev2);
+	background: var(--hover-bg);
 }
 .root-picker-hint {
 	margin-top: 4px;
@@ -412,6 +412,8 @@ body.panel-resizing {
 	align-items: center;
 	gap: 7px;
 	width: 100%;
+	/* 固定最小高度与悬浮后出现的 22px 操作按钮 + 上下 5px 内边距齐平，消除悬浮撑高跳动 */
+	min-height: 32px;
 	padding: 5px 8px;
 	border: none;
 	border-radius: 6px;
@@ -426,8 +428,11 @@ body.panel-resizing {
 }
 @media (hover: hover) and (pointer: fine) {
 	.file-item:hover {
-		background: var(--bg-elev2);
 		color: var(--text);
+	}
+	/* 悬停行内操作按钮时只亮按钮自身，外层整行不再叠一层底色 */
+	.file-item:hover:not(:has(.file-attach:hover)) {
+		background: var(--hover-bg);
 	}
 }
 
@@ -478,8 +483,11 @@ body.panel-resizing {
 }
 @media (hover: hover) and (pointer: fine) {
 	.file-item:hover {
-		background: var(--bg-elev2);
 		color: var(--text);
+	}
+	/* 悬停行内操作按钮时只亮按钮自身，外层整行不再叠一层底色 */
+	.file-item:hover:not(:has(.file-attach:hover)) {
+		background: var(--hover-bg);
 	}
 }
 
@@ -543,6 +551,11 @@ body.panel-resizing {
 
 /* 触屏无 hover：右栏文件树操作按钮常驻显示（覆盖 1024px 触屏平板），尺寸保持紧凑 22px 避免挤压文件名 */
 @media (hover: none), (pointer: coarse) {
+	/* 触屏按压：整行铺 --press-bg，行内按钮被按下时让位给按钮自身的全局按压反馈，避免双层叠色 */
+	.file-item:active:not(:has(button:active)) {
+		background: var(--press-bg);
+		box-shadow: none;
+	}
 	.file-item .file-attach {
 		display: inline-flex;
 	}
@@ -702,8 +715,8 @@ body.panel-resizing {
 	color: var(--text-dim);
 }
 .file-attach.copy:hover {
-	background: var(--text-dim);
-	color: var(--bg);
+	background: var(--hover-bg);
+	color: var(--text);
 }
 .file-attach.copy.copied {
 	background: var(--green);

@@ -473,7 +473,7 @@
 	user-select: none;
 }
 .engine-picker-btn:hover {
-	background: var(--bg-elev2);
+	background: var(--hover-bg);
 	border-color: var(--accent);
 }
 .engine-picker-icon {
@@ -569,7 +569,7 @@
 @media (hover: hover) and (pointer: fine) {
 	.statusbar .engine-picker-btn:hover,
 	.footer .engine-picker-btn:hover {
-		background: var(--glow-12);
+		background: var(--hover-bg);
 		border-color: transparent;
 		color: var(--text);
 	}
@@ -688,7 +688,7 @@
 	transition: all 0.15s ease;
 }
 .engine-picker-item:hover {
-	background: var(--bg-elev3);
+	background: var(--hover-bg);
 	border-color: var(--border);
 }
 .engine-picker-item.active {
@@ -924,7 +924,7 @@
 .engine-picker-hide-btn:hover {
 	opacity: 1;
 	color: var(--text);
-	background: var(--bg-hover, rgba(255, 255, 255, 0.08));
+	background: var(--hover-bg);
 	border-color: var(--border);
 }
 .engine-picker-install-btn ~ .engine-picker-hide-btn,
@@ -1019,7 +1019,7 @@
 }
 .status-cwd:hover {
 	color: var(--text);
-	background: var(--bg-elev2);
+	background: var(--hover-bg);
 	border-color: var(--accent);
 }
 
@@ -1304,7 +1304,7 @@
 	border-radius: 5px;
 }
 .cwd-item:hover {
-	background: var(--bg-elev);
+	background: var(--hover-bg);
 }
 
 .cwd-enter {
@@ -1398,7 +1398,7 @@
 
 .cwd-mode-tab:hover {
 	color: var(--text);
-	background: var(--bg-elev2);
+	background: var(--hover-bg);
 }
 
 .cwd-mode-tab.active {
@@ -1492,7 +1492,7 @@
 }
 
 .cwd-ssh-profile-card:hover {
-	background: var(--bg-elev2);
+	background: var(--hover-bg);
 	border-color: var(--accent);
 }
 

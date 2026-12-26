@@ -708,7 +708,7 @@
 	}
 
 	.group-drawer-close-btn:hover {
-		background: var(--bg-elev2);
+		background: var(--hover-bg);
 		color: var(--text);
 	}
 
@@ -1127,7 +1127,7 @@
 	}
 
 	.group-webhook-actions .btn-icon-subtle:hover {
-		background: var(--bg-elev2);
+		background: var(--hover-bg);
 		color: var(--text);
 	}
 
@@ -1300,7 +1300,7 @@
 	}
 
 	.gwm-close-btn:hover {
-		background: var(--bg-elev2);
+		background: var(--hover-bg);
 		color: var(--text);
 	}
 
@@ -1463,9 +1463,17 @@
 		gap: 12px;
 	}
 
-	.gwm-switch-row:hover {
-		border-color: var(--accent);
-		background: rgba(255, 255, 255, 0.035);
+	@media (hover: hover) and (pointer: fine) {
+		.gwm-switch-row:hover {
+			border-color: var(--accent);
+			background: var(--hover-bg);
+		}
+	}
+	@media (hover: none), (pointer: coarse) {
+		/* 触屏按压整行开关时铺底色，内层开关按钮被按下时让位给按钮自身反馈 */
+		.gwm-switch-row:active:not(:has(button:active)) {
+			background: var(--press-bg);
+		}
 	}
 
 	.gwm-switch-text {
@@ -1572,7 +1580,7 @@
 	}
 
 	.gwm-footer .btn.secondary:hover:not(:disabled) {
-		background: var(--button-hover-bg);
+		background: var(--hover-bg);
 		border-color: var(--button-hover-border);
 	}
 }

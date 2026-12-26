@@ -110,7 +110,7 @@
 }
 .sandbox-banner-btn:hover {
 	border-color: var(--accent);
-	background: var(--bg-elev2);
+	background: var(--hover-bg);
 }
 .sandbox-banner-btn.primary {
 	border-color: rgba(16, 185, 129, 0.45);

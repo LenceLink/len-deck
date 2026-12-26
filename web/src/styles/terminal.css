@@ -68,7 +68,7 @@
 	}
 
 	.term-tab:hover {
-		background: var(--bg-elev2);
+		background: var(--hover-bg);
 	}
 
 	.term-tab.active {
@@ -195,7 +195,7 @@
 	}
 
 	.term-folder-header:hover {
-		background: var(--bg-elev2);
+		background: var(--hover-bg);
 		color: var(--text);
 	}
 
@@ -240,7 +240,7 @@
 	.codeblock-actions .term-run-btn:focus-visible {
 		opacity: 1;
 		color: var(--text);
-		background: var(--bg-elev3);
+		background: var(--hover-bg);
 	}
 
 	.copy-btn,

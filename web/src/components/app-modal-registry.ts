@@ -55,12 +55,14 @@ export const APP_MODAL_REGISTRY: readonly AppModalRegistryItem[] = [
 	{
 		id: "model-config",
 		suspense: true,
-		isOpen: (ctx) => ctx.modals.manageModelsOpen && !ctx.sharedReadOnly,
+		// 全局模型配置属宿主级设置，不受单会话只读观战拦截
+		isOpen: (ctx) => ctx.modals.manageModelsOpen,
 	},
 	{
 		id: "settings",
 		suspense: true,
-		isOpen: (ctx) => ctx.modals.settingsOpen && !ctx.sharedReadOnly,
+		// 全局设置属宿主级设置，只读观战其他会话时仍应允许正常打开
+		isOpen: (ctx) => ctx.modals.settingsOpen,
 	},
 	{
 		id: "bg-tasks",

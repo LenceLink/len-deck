@@ -172,7 +172,7 @@
 	}
 	.quick-ask-header .btn-icon:hover,
 	.quick-ask-header .btn-icon:focus-visible {
-		background: var(--bg-elev);
+		background: var(--hover-bg);
 		color: var(--text);
 	}
 	.quick-ask-selection {
@@ -311,7 +311,7 @@
 	}
 	.quick-ask-chip:hover {
 		border-color: var(--accent);
-		background: var(--bg-elev);
+		background: var(--hover-bg);
 		color: var(--accent);
 	}
 	.quick-ask-actions {
@@ -645,7 +645,7 @@
 		flex-shrink: 0;
 	}
 	.quick-ask-attachment-menu > button:hover {
-		background: var(--bg-elev);
+		background: var(--hover-bg);
 	}
 	.quick-ask-attachment-menu > button:disabled {
 		opacity: 0.4;

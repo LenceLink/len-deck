@@ -90,7 +90,7 @@
 	.lp-project-tree-children .lp-row:has(> .session-item.is-running:active:not(.active)),
 	.lp-project-tree-children .lp-row:has(> .lp-tree-session-item:active:not(.active):not(.elsewhere-static)),
 	.lp-project-tree-children .lp-row:has(> .lp-tree-session-item.is-running:active:not(.active)) {
-		background: var(--session-hover-bg);
+		background: var(--press-bg);
 	}
 }
 

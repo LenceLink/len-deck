@@ -195,7 +195,7 @@
 		padding: 0;
 	}
 	.scheduler-modal-close:hover {
-		background: var(--bg-elev2);
+		background: var(--hover-bg);
 		color: var(--text);
 	}
 	.scheduler-modal .modal-body {

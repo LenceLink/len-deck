@@ -81,7 +81,7 @@
 	}
 
 	.canvas-toolbar-btn:hover {
-		background: var(--bg-elev2, var(--bg-elev));
+		background: var(--hover-bg);
 		border-color: var(--accent);
 	}
 
@@ -570,7 +570,7 @@
 	}
 
 	.canvas-btn:hover {
-		background: var(--bg-elev2, var(--bg-elev));
+		background: var(--hover-bg);
 		border-color: var(--accent);
 	}
 
@@ -721,7 +721,7 @@
 	}
 
 	.canvas-drawer-action-btn:hover {
-		background: color-mix(in srgb, var(--text) 8%, transparent);
+		background: var(--hover-bg);
 		color: var(--text);
 		border-color: var(--border);
 	}
@@ -782,7 +782,7 @@
 
 	.canvas-drawer-tab:hover {
 		color: var(--text);
-		background: rgba(255, 255, 255, 0.03);
+		background: var(--hover-bg);
 	}
 
 	.canvas-drawer-tab.active {

@@ -39,7 +39,7 @@ describe("app-modal-registry & app-command-registry (4.7)", () => {
 		expect(new Set(ids).size).toBe(ids.length);
 	});
 
-	it("sharedReadOnly=true 时必须屏蔽 settings 与 model-config", () => {
+	it("sharedReadOnly=true 时仍允许打开全局 settings 与 model-config", () => {
 		const visible = resolveVisibleModalItems(
 			makeModalCtx({
 				sharedReadOnly: true,
@@ -51,8 +51,8 @@ describe("app-modal-registry & app-command-registry (4.7)", () => {
 			}),
 		).map((item) => item.id);
 
-		expect(visible).not.toContain("settings");
-		expect(visible).not.toContain("model-config");
+		expect(visible).toContain("settings");
+		expect(visible).toContain("model-config");
 	});
 
 	it("piConfigured=false 且非桌面壳/非原生 CLI/未关闭引导时展示 pi-setup", () => {

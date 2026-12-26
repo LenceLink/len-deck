@@ -287,7 +287,7 @@
 
 	.settings-cmd-clear:hover {
 		color: var(--text);
-		background: rgba(255, 255, 255, 0.15);
+		background: var(--hover-bg);
 	}
 
 	.settings-kbd-chip {
@@ -377,9 +377,11 @@
 		padding: 0;
 	}
 
-	.settings-modal-close:hover {
-		background: var(--bg-elev2);
-		color: var(--text);
+	@media (hover: hover) and (pointer: fine) {
+		.settings-modal-close:hover {
+			background: var(--hover-bg);
+			color: var(--text);
+		}
 	}
 
 	.settings-modal .modal-body {
@@ -453,9 +455,11 @@
 			color 0.15s;
 	}
 
-	.settings-tab:hover {
-		background: var(--bg-elev);
-		color: var(--text);
+	@media (hover: hover) and (pointer: fine) {
+		.settings-tab:hover {
+			background: var(--hover-bg);
+			color: var(--text);
+		}
 	}
 
 	.settings-tab.active {
@@ -886,11 +890,13 @@
 		overflow: hidden;
 	}
 
-	.settings-modal .set-mode-btn:hover {
-		border-color: var(--border);
-		background: var(--bg-elev2);
-		transform: translateY(-1.5px);
-		box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);
+	@media (hover: hover) and (pointer: fine) {
+		.settings-modal .set-mode-btn:hover {
+			border-color: var(--border);
+			background: var(--hover-bg);
+			transform: translateY(-1.5px);
+			box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);
+		}
 	}
 
 	.settings-modal .set-mode-btn.active {
@@ -1657,8 +1663,10 @@
 		white-space: nowrap;
 	}
 
-	.set-save-btn:hover:not(:disabled) {
-		background: var(--bg-elev2);
+	@media (hover: hover) and (pointer: fine) {
+		.set-save-btn:hover:not(:disabled) {
+			background: var(--hover-bg);
+		}
 	}
 
 	.set-save-btn:disabled {
@@ -1692,8 +1700,10 @@
 		white-space: nowrap;
 	}
 
-	.set-preset-share-btn:hover {
-		background: var(--bg-elev);
+	@media (hover: hover) and (pointer: fine) {
+		.set-preset-share-btn:hover {
+			background: var(--hover-bg);
+		}
 	}
 
 	.set-preset-share-btn.primary {
@@ -1703,7 +1713,7 @@
 	}
 
 	.set-preset-share-btn.primary:hover {
-		background: var(--bg-elev2);
+		background: var(--hover-bg);
 	}
 
 	.set-preset-config {
@@ -1820,9 +1830,11 @@
 		white-space: nowrap;
 	}
 
-	.set-job-cancel:hover {
-		background: var(--bg-elev2);
-		color: var(--text);
+	@media (hover: hover) and (pointer: fine) {
+		.set-job-cancel:hover {
+			background: var(--hover-bg);
+			color: var(--text);
+		}
 	}
 
 	.set-ui-diag {
@@ -1979,9 +1991,11 @@
 		text-overflow: ellipsis;
 	}
 
-	.set-catalog-recent-item:hover {
-		background: var(--bg-elev2);
-		color: var(--text);
+	@media (hover: hover) and (pointer: fine) {
+		.set-catalog-recent-item:hover {
+			background: var(--hover-bg);
+			color: var(--text);
+		}
 	}
 
 	.set-catalog-main {
@@ -2271,9 +2285,11 @@
 		cursor: pointer;
 	}
 
-	.set-icon-btn:hover {
-		color: var(--text);
-		background: var(--bg-elev);
+	@media (hover: hover) and (pointer: fine) {
+		.set-icon-btn:hover {
+			color: var(--text);
+			background: var(--hover-bg);
+		}
 	}
 
 	.set-icon-btn.danger:hover {
@@ -2317,9 +2333,11 @@
 		cursor: pointer;
 	}
 
-	.set-ui-align select:hover {
-		color: var(--accent);
-		background: var(--bg-elev2);
+	@media (hover: hover) and (pointer: fine) {
+		.set-ui-align select:hover {
+			color: var(--accent);
+			background: var(--hover-bg);
+		}
 	}
 
 	.set-ui-slot .set-toggle > span {

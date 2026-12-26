@@ -178,7 +178,7 @@ body.is-desktop-mac:not(.is-desktop-fullscreen) .topbar {
 
 .win-ctrl-btn:hover {
 	border-color: transparent;
-	background: var(--bg-elev2);
+	background: var(--hover-bg);
 	color: var(--text);
 }
 
@@ -271,7 +271,7 @@ body.is-desktop-mac:not(.is-desktop-fullscreen) .topbar {
 @media (hover: hover) and (pointer: fine) {
 	.tb-tab:hover {
 		color: var(--text);
-		background: var(--bg-elev2);
+		background: var(--hover-bg);
 	}
 }
 .tb-tab.active {
@@ -287,7 +287,7 @@ body.is-desktop-mac:not(.is-desktop-fullscreen) .topbar {
 }
 @media (hover: hover) and (pointer: fine) {
 	.topbar .tb-tab:hover {
-		background: var(--bg-elev2);
+		background: var(--hover-bg);
 		border-color: transparent;
 		color: var(--text);
 		outline: none;
@@ -409,7 +409,7 @@ body.is-desktop-mac:not(.is-desktop-fullscreen) .topbar {
 	font: inherit;
 }
 .bg-task-icon-btn:hover {
-	background: var(--bgt-soft);
+	background: var(--hover-bg);
 	color: var(--text);
 }
 .bg-task-icon-btn.active {
@@ -534,7 +534,7 @@ body.is-desktop-mac:not(.is-desktop-fullscreen) .topbar {
 }
 .bg-task-mini-btn:hover {
 	color: var(--text);
-	background: color-mix(in srgb, var(--text) 8%, transparent);
+	background: var(--hover-bg);
 }
 .bg-task-chip-btn {
 	display: inline-flex;
@@ -661,7 +661,7 @@ body.is-desktop-mac:not(.is-desktop-fullscreen) .topbar {
 	border-radius: 10px;
 }
 .bg-task-script-row:hover {
-	background: var(--bgt-soft);
+	background: var(--hover-bg);
 }
 .bg-task-script-cmd {
 	flex: 1;
@@ -760,7 +760,7 @@ body.is-desktop-mac:not(.is-desktop-fullscreen) .topbar {
 }
 .gs-close:hover {
 	color: var(--text);
-	background: var(--bg-elev3);
+	background: var(--hover-bg);
 }
 .gs-results {
 	flex: 1;
@@ -807,7 +807,9 @@ body.is-desktop-mac:not(.is-desktop-fullscreen) .topbar {
 	text-align: left;
 	cursor: pointer;
 }
-.gs-item:hover:not(:disabled),
+.gs-item:hover:not(:disabled) {
+	background: var(--hover-bg);
+}
 .gs-item.active:not(:disabled) {
 	background: var(--bg-elev3);
 }
@@ -949,7 +951,7 @@ body.is-desktop-mac:not(.is-desktop-fullscreen) .topbar {
 	.topbar .plugin-topbar-item:not(.active):not([aria-selected="true"]):not([aria-expanded="true"]):hover,
 	.topbar .panel-toggle:not([aria-expanded="true"]):hover,
 	.topbar .panel-toggle.has-label:not([aria-expanded="true"]):hover {
-		background: var(--press-bg);
+		background: var(--hover-bg);
 		border-color: transparent;
 		color: var(--text);
 		outline: none;
@@ -1111,7 +1113,7 @@ body.is-desktop-mac:not(.is-desktop-fullscreen) .topbar {
 	.topbar .chip.sandbox-chip:hover,
 	.topbar .bar-item.sandbox-chip:hover,
 	.topbar .chip.github:hover {
-		background: color-mix(in srgb, var(--text) 10%, transparent);
+		background: var(--hover-bg);
 		border-color: transparent;
 		color: var(--text);
 	}
@@ -1273,7 +1275,7 @@ body.is-desktop-mac:not(.is-desktop-fullscreen) .topbar {
 
 .dd-header-btn:hover {
 	color: var(--text);
-	background: var(--bg-elev3);
+	background: var(--hover-bg);
 	border-color: var(--accent);
 }
 
@@ -1386,7 +1388,7 @@ body.is-desktop-mac:not(.is-desktop-fullscreen) .topbar {
 	white-space: nowrap;
 }
 .dd-provider-item:hover {
-	background: var(--bg-elev);
+	background: var(--hover-bg);
 	color: var(--text);
 }
 .dd-provider-item.active {
@@ -1612,7 +1614,7 @@ body.is-desktop-mac:not(.is-desktop-fullscreen) .topbar {
 }
 @media (hover: hover) and (pointer: fine) {
 	.dd-item:hover {
-		background: var(--bg-elev);
+		background: var(--hover-bg);
 		color: var(--text);
 	}
 }

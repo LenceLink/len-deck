@@ -76,8 +76,10 @@
 	border-radius: 4px;
 	user-select: none;
 }
-.source-default-toggle:hover {
-	background: var(--bg-elev2);
+@media (hover: hover) and (pointer: fine) {
+	.source-default-toggle:hover {
+		background: var(--hover-bg);
+	}
 }
 .source-default.readonly {
 	cursor: default;
@@ -122,9 +124,11 @@ button.source-default-toggle {
 	padding: 2px 8px;
 	cursor: pointer;
 }
-.override-seed-btn:hover {
-	border-color: var(--accent);
-	background: var(--bg-elev2);
+@media (hover: hover) and (pointer: fine) {
+	.override-seed-btn:hover {
+		border-color: var(--accent);
+		background: var(--hover-bg);
+	}
 }
 /* A单列流：系统提示词紧凑版面（引擎切换只在「模型」页） */
 .prompt-a-engine-note {
@@ -204,8 +208,10 @@ button.source-default-toggle {
 	padding: 6px 10px;
 	min-width: 0;
 }
-.prompt-src-row:hover {
-	background: rgba(255, 255, 255, 0.02);
+@media (hover: hover) and (pointer: fine) {
+	.prompt-src-row:hover {
+		background: var(--hover-bg);
+	}
 }
 .prompt-src.off .prompt-src-name,
 .prompt-src.off .prompt-src-desc {
@@ -1178,9 +1184,11 @@ button.source-default-toggle {
 	color: var(--text-dim);
 	cursor: pointer;
 }
-.modal-close:hover {
-	color: var(--text);
-	background: var(--bg-elev);
+@media (hover: hover) and (pointer: fine) {
+	.modal-close:hover {
+		color: var(--text);
+		background: var(--hover-bg);
+	}
 }
 
 .modal-head {
@@ -1585,9 +1593,11 @@ button.source-default-toggle {
 	color: var(--text-dim);
 	cursor: pointer;
 }
-.iconbtn:hover {
-	color: var(--text);
-	background: var(--bg-elev);
+@media (hover: hover) and (pointer: fine) {
+	.iconbtn:hover {
+		color: var(--text);
+		background: var(--hover-bg);
+	}
 }
 
 .btn.danger {
@@ -1664,8 +1674,16 @@ button.source-default-toggle {
 	cursor: pointer;
 	transition: background 0.12s;
 }
-.sound-row:hover {
-	background: var(--bg-elev2);
+@media (hover: hover) and (pointer: fine) {
+	.sound-row:hover {
+		background: var(--hover-bg);
+	}
+}
+@media (hover: none), (pointer: coarse) {
+	/* 设置页开关行（label）无全局 :active 规则，补按压底色 */
+	.sound-row:active {
+		background: var(--press-bg);
+	}
 }
 .sound-row.disabled {
 	opacity: 0.45;

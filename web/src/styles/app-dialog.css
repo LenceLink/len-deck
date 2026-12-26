@@ -26,7 +26,7 @@
 	font-size: calc(14px * var(--ui-font-scale, 1));
 }
 .app-dialog-modal > .modal-close:hover {
-	background: var(--bg-elev);
+	background: var(--hover-bg);
 	color: var(--text);
 }
 .app-dialog-modal .modal-head {
@@ -118,7 +118,7 @@
 	color: var(--text-dim);
 }
 .app-dialog-actions .btn:not(.primary):not(.danger):hover:not(:disabled) {
-	background: var(--bg-elev);
+	background: var(--hover-bg);
 	color: var(--text);
 }
 .app-dialog-modal.is-danger .app-dialog-actions .btn.danger {

@@ -63,7 +63,7 @@
 }
 .modal.has-fullscreen-toggle > .modal-fullscreen-btn:hover {
 	color: var(--text);
-	background: var(--bg-elev);
+	background: var(--hover-bg);
 }
 .modal.has-fullscreen-toggle > .modal-fullscreen-btn:focus-visible {
 	outline: 2px solid var(--accent);
@@ -196,9 +196,17 @@
 	color: var(--text);
 	animation: dialog-slide-up 0.18s ease-out;
 }
-.active-plugin-jobs-bar:hover {
-	background: var(--bg-elev);
-	border-color: var(--link);
+@media (hover: hover) and (pointer: fine) {
+	.active-plugin-jobs-bar:hover {
+		background: var(--hover-bg);
+		border-color: var(--link);
+	}
+}
+@media (hover: none), (pointer: coarse) {
+	.active-plugin-jobs-bar:active {
+		background: var(--press-bg);
+		box-shadow: none;
+	}
 }
 .active-plugin-jobs-title {
 	font-weight: 500;
@@ -668,7 +676,7 @@
 }
 .tool-sub-config-btn:hover {
 	color: var(--text);
-	background: var(--bg-elev2);
+	background: var(--hover-bg);
 }
 .tool-sub-config-btn.active {
 	color: var(--accent);

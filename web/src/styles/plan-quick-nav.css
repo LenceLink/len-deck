@@ -199,7 +199,7 @@
 		color 0.12s;
 }
 .qn-list-item:hover {
-	background: var(--bg-elev);
+	background: var(--hover-bg);
 	color: var(--text);
 }
 .qn-list-item.active {
@@ -264,7 +264,7 @@
 	transition: background 0.12s;
 }
 .qn-tag:hover {
-	background: var(--bg-elev2);
+	background: var(--hover-bg);
 	border-color: var(--accent);
 	color: var(--text);
 }
@@ -454,7 +454,7 @@
 }
 .plan-board-iconbtn:hover {
 	color: var(--text);
-	background: var(--bg-elev2);
+	background: var(--hover-bg);
 }
 
 .plan-board-implement,

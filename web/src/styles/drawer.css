@@ -140,7 +140,7 @@
 	.term-drawer .td-head .panel-new:hover,
 	.term-drawer .td-head .panel-refresh:hover,
 	.term-drawer .td-head .slot-btn:hover {
-		background: var(--bg-elev2);
+		background: var(--hover-bg);
 		border-color: transparent;
 		color: var(--text);
 	}
@@ -187,7 +187,7 @@
 	}
 
 	.td-tab:hover {
-		background: var(--bg-elev2);
+		background: var(--hover-bg);
 		color: var(--text-dim);
 	}
 
@@ -263,7 +263,7 @@
 	}
 
 	.td-tab .td-tab-act:hover {
-		background: var(--bg-elev3);
+		background: var(--hover-bg);
 		color: var(--text);
 	}
 
@@ -306,7 +306,7 @@
 	}
 
 	.td-group:hover {
-		background: var(--bg-elev2);
+		background: var(--hover-bg);
 		color: var(--text-dim);
 	}
 
@@ -366,7 +366,7 @@
 	}
 
 	.td-actions .icon-btn:hover {
-		background: var(--bg-elev2);
+		background: var(--hover-bg);
 		color: var(--text);
 	}
 
@@ -431,7 +431,7 @@
 	}
 
 	.term-drawer .td-tabs .term-tab:hover {
-		background: var(--bg-elev2);
+		background: var(--hover-bg);
 		color: var(--text-dim);
 	}
 
@@ -520,7 +520,7 @@
 	}
 
 	.term-drawer .td-tabs .term-tab-close:hover {
-		background: var(--bg-elev3);
+		background: var(--hover-bg);
 		color: var(--text);
 	}
 
@@ -658,7 +658,7 @@
 	}
 
 	.bottom-dock .bd-tab:hover {
-		background: var(--bg-elev2);
+		background: var(--hover-bg);
 		color: var(--text-dim);
 	}
 
@@ -689,7 +689,7 @@
 	}
 
 	.bottom-dock .bd-acts .icon-btn:hover {
-		background: var(--bg-elev2);
+		background: var(--hover-bg);
 		color: var(--text);
 	}
 
@@ -849,7 +849,7 @@
 	}
 
 	.gd-branch-row:hover {
-		background: var(--bg-elev2);
+		background: var(--hover-bg);
 	}
 
 	.gd-branch-pick {
@@ -926,7 +926,7 @@
 	}
 
 	.gd-branch-del:hover {
-		background: var(--bg-elev);
+		background: var(--hover-bg);
 		color: var(--text);
 	}
 
@@ -965,7 +965,7 @@
 	}
 
 	.gd-titlebar .gd-actions .icon-btn:hover {
-		background: var(--bg-elev2);
+		background: var(--hover-bg);
 		color: var(--text);
 	}
 
@@ -1112,7 +1112,7 @@
 	}
 
 	.scm-view .scm-back:hover {
-		background: var(--bg-elev2);
+		background: var(--hover-bg);
 		color: var(--text);
 	}
 

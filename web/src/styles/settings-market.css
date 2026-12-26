@@ -518,9 +518,11 @@
 		font-size: calc(12px * var(--ui-font-scale, 1));
 		cursor: pointer;
 	}
-	.preset-share-tab:hover {
-		color: var(--text);
-		background: var(--bg-elev);
+	@media (hover: hover) and (pointer: fine) {
+		.preset-share-tab:hover {
+			color: var(--text);
+			background: var(--hover-bg);
+		}
 	}
 	.preset-share-tab.active {
 		color: var(--accent);
@@ -1027,13 +1029,21 @@
 			border-color 0.15s,
 			box-shadow 0.15s;
 	}
-	.smart-plugin-row:hover {
-		background: rgba(255, 255, 255, 0.02);
-		border-color: rgba(255, 255, 255, 0.14);
+	@media (hover: hover) and (pointer: fine) {
+		.smart-plugin-row:hover:not(:has(.smart-icon-btn:hover)) {
+			background: var(--hover-bg);
+			border-color: rgba(255, 255, 255, 0.14);
+		}
 	}
 	.smart-plugin-row.expanded {
 		border-color: rgba(255, 255, 255, 0.18);
 		background: var(--bg-elev);
+	}
+	@media (hover: none), (pointer: coarse) {
+		/* 触屏按压卡片主体（不含行内图标/操作按钮）统一走 --press-bg */
+		.smart-plugin-row:active:not(:has(button:active, a:active)) {
+			background: var(--press-bg);
+		}
 	}
 	.smart-row-wrapper {
 		display: flex;
@@ -1206,10 +1216,12 @@
 		text-decoration: none;
 		font-size: calc(13px * var(--ui-font-scale, 1));
 	}
-	.smart-icon-btn:hover {
-		color: var(--text);
-		background: rgba(255, 255, 255, 0.06);
-		border-color: var(--border-soft);
+	@media (hover: hover) and (pointer: fine) {
+		.smart-icon-btn:hover {
+			color: var(--text);
+			background: var(--hover-bg);
+			border-color: var(--border-soft);
+		}
 	}
 	.smart-icon-btn.danger:hover {
 		color: var(--red);

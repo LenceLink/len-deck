@@ -221,7 +221,7 @@
 	.fp-attach.toc:not(.on):hover,
 	.fp-attach.edit:not(.on):hover,
 	.fp-attach.full:not(.on):hover {
-		background: var(--bg-elev2, rgba(128, 128, 128, 0.14));
+		background: var(--hover-bg);
 		border-color: var(--accent);
 		color: var(--accent);
 	}
@@ -426,7 +426,7 @@
 	text-overflow: ellipsis;
 }
 .fp-toc a:hover {
-	background: var(--bg-elev);
+	background: var(--hover-bg);
 	color: var(--text);
 }
 .fp-toc a.on {

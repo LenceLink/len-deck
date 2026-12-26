@@ -83,7 +83,8 @@
 		-webkit-tap-highlight-color: transparent;
 	}
 	.settings-mobile-back:active {
-		background: var(--fill-press, rgba(127, 127, 127, 0.16));
+		background: var(--press-bg);
+		box-shadow: none;
 	}
 	.settings-mobile-back:focus-visible {
 		outline: 2px solid var(--accent);
@@ -167,7 +168,8 @@
 		-webkit-tap-highlight-color: transparent;
 	}
 	.sm-close:active {
-		background: var(--fill-press, rgba(127, 127, 127, 0.16));
+		background: var(--press-bg);
+		box-shadow: none;
 	}
 	.sm-close:focus-visible {
 		outline: 2px solid var(--accent);
@@ -289,7 +291,7 @@
 	}
 	.sm-row:active,
 	.sm-row.is-pressed {
-		background: color-mix(in srgb, var(--accent) 8%, transparent);
+		background: var(--press-bg);
 		box-shadow: none;
 	}
 	.sm-row:focus-visible {

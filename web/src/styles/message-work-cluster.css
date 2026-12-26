@@ -104,15 +104,19 @@
 	text-decoration: underline dotted color-mix(in srgb, currentColor 45%, transparent);
 	text-underline-offset: 2px;
 }
-.work-cluster-cache-btn[aria-expanded="true"],
-.work-cluster-cache-btn:active {
+.work-cluster-cache-btn[aria-expanded="true"] {
 	color: var(--text);
 	background: color-mix(in srgb, var(--text) 8%, transparent);
+}
+.work-cluster-cache-btn:active {
+	color: var(--text);
+	background: var(--press-bg);
+	box-shadow: none;
 }
 @media (hover: hover) and (pointer: fine) {
 	.work-cluster-cache-btn:hover {
 		color: var(--text);
-		background: color-mix(in srgb, var(--text) 8%, transparent);
+		background: var(--hover-bg);
 	}
 }
 .work-cluster-cache-panel {
@@ -146,8 +150,9 @@
 	cursor: pointer;
 }
 .work-cluster-cache-close:active {
-	background: color-mix(in srgb, var(--text) 10%, transparent);
+	background: var(--press-bg);
 	color: var(--text);
+	box-shadow: none;
 }
 /* 桌面端与手机端共用两行 grid 布局：避免横向截断工具名与出现横向滚动条 */
 .work-cluster-cache-panel .work-cluster-cache-list {
@@ -333,8 +338,9 @@
 	touch-action: manipulation;
 }
 .messages-top-btn:active {
-	background: color-mix(in srgb, var(--text) 8%, transparent);
+	background: var(--press-bg);
 	color: var(--text);
+	box-shadow: none;
 }
 .messages-top-reached {
 	display: inline-flex;

@@ -63,7 +63,9 @@
 	text-align: left;
 	cursor: pointer;
 }
-.desktop-device-option:hover:not(:disabled),
+.desktop-device-option:hover:not(:disabled):not([aria-pressed="true"]) {
+	background: var(--hover-bg);
+}
 .desktop-device-option[aria-pressed="true"] {
 	background: var(--bg-elev2);
 }
@@ -296,7 +298,7 @@
 	color: var(--text);
 }
 .remote-desktop-titlebar .btn:hover {
-	background: var(--bg-elev2);
+	background: var(--hover-bg);
 	border-color: var(--border);
 }
 .remote-desktop-window iframe {
@@ -370,7 +372,7 @@
 .file-transfer-close:hover:not(:disabled) {
 	color: var(--text);
 	border-color: var(--border);
-	background: var(--bg-elev3);
+	background: var(--hover-bg);
 }
 .file-transfer-dialog::backdrop {
 	background: #0008;

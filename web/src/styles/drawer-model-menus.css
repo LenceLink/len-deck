@@ -71,7 +71,7 @@
 	margin-bottom: 2px;
 }
 .cmd-item:hover {
-	background: var(--bg-elev2);
+	background: var(--hover-bg);
 }
 
 .cmd-run {
@@ -150,7 +150,7 @@
 }
 .cmd-act:hover {
 	color: var(--text);
-	background: var(--bg-elev);
+	background: var(--hover-bg);
 }
 .cmd-act.del:hover {
 	color: var(--red);
@@ -236,7 +236,7 @@
 	-webkit-touch-callout: none;
 }
 .ctx-item:hover {
-	background: var(--bg-elev);
+	background: var(--hover-bg);
 	color: var(--text);
 }
 .ctx-item:disabled {

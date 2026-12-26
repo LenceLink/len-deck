@@ -77,7 +77,7 @@
 	font-size: calc(13px * var(--ui-font-scale, 1));
 }
 .notice-close:hover {
-	background: var(--glow-12);
+	background: var(--hover-bg);
 	color: var(--text);
 }
 .notice-error {
@@ -159,10 +159,19 @@
 	cursor: pointer;
 }
 
-.banner-card.banner-clickable:hover {
-	background: var(--bg-elev2);
-	border-color: var(--accent);
-	transform: translateY(-1px);
+@media (hover: none), (pointer: coarse) {
+	/* 触屏点按可点击横幅时铺底色，关闭按钮按下时让位给按钮自身 */
+	.banner-card.banner-clickable:active:not(:has(button:active)) {
+		background: var(--press-bg);
+		box-shadow: none;
+	}
+}
+@media (hover: hover) and (pointer: fine) {
+	.banner-card.banner-clickable:hover:not(:has(.banner-close:hover)) {
+		background: var(--hover-bg);
+		border-color: var(--accent);
+		transform: translateY(-1px);
+	}
 }
 
 .banner-icon-col {
@@ -262,7 +271,7 @@
 
 .banner-close:hover {
 	color: var(--text);
-	background: var(--bg-elev2);
+	background: var(--hover-bg);
 }
 
 .messages-wrap {
@@ -360,7 +369,7 @@ body.has-wallpaper .panel-rail {
 }
 body.has-wallpaper .panel-collapse-btn:hover,
 body.has-wallpaper .panel-rail:hover {
-	background: var(--glow-18);
+	background: var(--hover-bg);
 	color: #ffffff;
 }
 .messages {
@@ -781,7 +790,7 @@ body.has-wallpaper .panel-rail:hover {
 
 .msg-action:hover {
 	color: var(--text);
-	background: var(--bg-elev2);
+	background: var(--hover-bg);
 }
 
 .msg-action:active {
@@ -835,10 +844,13 @@ body.has-wallpaper .panel-rail:hover {
 	margin-left: -1px;
 }
 
-.msg-copy-caret-btn.active,
-.msg-copy-caret-btn:hover {
+.msg-copy-caret-btn.active {
 	color: var(--text);
 	background: var(--bg-elev2);
+}
+.msg-copy-caret-btn:hover {
+	color: var(--text);
+	background: var(--hover-bg);
 }
 
 .msg-copy-caret-icon {
@@ -891,7 +903,7 @@ body.has-wallpaper .panel-rail:hover {
 }
 
 .msg-copy-menu-item:hover {
-	background: var(--bg-elev);
+	background: var(--hover-bg);
 	color: var(--accent);
 }
 
@@ -934,7 +946,7 @@ body.has-wallpaper .panel-rail:hover {
 .lp-slot-btn:hover,
 .notice-actions .btn-slot:hover {
 	color: var(--accent);
-	background: var(--bg-elev2);
+	background: var(--hover-bg);
 }
 .slot-btn.on,
 .lp-slot-btn.on {
@@ -958,7 +970,7 @@ select.slot-select:hover,
 select.lp-slot-select:hover,
 select.notice-select:hover {
 	color: var(--accent);
-	background: var(--bg-elev2);
+	background: var(--hover-bg);
 }
 .slot-badge,
 .lp-slot-badge {
@@ -1198,7 +1210,7 @@ span.msg-editor-hint svg {
 @media (hover: hover) and (pointer: fine) {
 	.msg-collapsed:hover {
 		border-color: var(--border);
-		background: var(--chip-bg, var(--bg-elev2));
+		background: var(--hover-bg);
 		color: var(--text);
 	}
 }
@@ -1338,7 +1350,7 @@ span.msg-editor-hint svg {
 @media (hover: hover) and (pointer: fine) {
 	.msg-collapse-btn:hover {
 		color: var(--accent);
-		background: var(--bg-elev2);
+		background: var(--hover-bg);
 	}
 }
 
@@ -2357,8 +2369,8 @@ div.chead[role="button"] {
 	-webkit-touch-callout: none;
 }
 @media (hover: hover) and (pointer: fine) {
-	div.chead[role="button"]:hover {
-		background: var(--bg-elev2);
+	div.chead[role="button"]:hover:not(:has(.chead-toggle:hover)) {
+		background: var(--hover-bg);
 	}
 }
 div.chead[role="button"]:focus-visible,
@@ -2389,7 +2401,7 @@ div.chead[role="button"]:focus-visible,
 @media (hover: hover) and (pointer: fine) {
 	.chead-toggle:hover {
 		color: var(--text);
-		background: var(--bg-elev2);
+		background: var(--hover-bg);
 	}
 }
 
@@ -2654,7 +2666,7 @@ div.chead[role="button"]:focus-visible,
 	border-right: none;
 }
 .btn-tag:hover {
-	background: var(--bg-elev3);
+	background: var(--hover-bg);
 	color: var(--text);
 }
 .btn-tag.active {
@@ -2760,7 +2772,7 @@ div.chead[role="button"]:focus-visible,
 }
 .diff-line-row:hover,
 .diff-code-row:hover {
-	background: rgba(255, 255, 255, 0.02);
+	background: var(--hover-bg);
 }
 .diff-line-row.add {
 	background: var(--green-soft);
@@ -2863,7 +2875,7 @@ div.chead[role="button"]:focus-visible,
 	font-family: inherit;
 }
 .diff-fold-banner:hover {
-	background: var(--bg-elev3);
+	background: var(--hover-bg);
 }
 
 .diff-empty-tip {
@@ -4169,7 +4181,7 @@ div.chead[role="button"]:focus-visible,
 		scale 0.14s ease;
 }
 .img-lightbox-btn:hover:not(:disabled) {
-	background: color-mix(in srgb, var(--text) 12%, transparent);
+	background: var(--hover-bg);
 	color: var(--text);
 }
 .img-lightbox-btn:active:not(:disabled) {
@@ -4516,7 +4528,7 @@ div.chead[role="button"]:focus-visible,
 		color 0.15s;
 }
 .toolcall-footer-item:hover {
-	background: var(--bg-elev3, var(--bg));
+	background: var(--hover-bg);
 	color: var(--text);
 	border-color: var(--accent);
 }

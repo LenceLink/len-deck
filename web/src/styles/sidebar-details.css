@@ -19,8 +19,9 @@
 	touch-action: manipulation;
 }
 .lp-mobile-more:active {
-	background: var(--bg-elev2);
+	background: var(--press-bg);
 	color: var(--text);
+	box-shadow: none;
 }
 @media (hover: none), (pointer: coarse) {
 	.lp-mobile-more {
@@ -72,7 +73,7 @@
 @media (hover: hover) and (pointer: fine) {
 	.lp-archived-toggle:hover {
 		color: var(--text-dim);
-		background: var(--bg-elev2);
+		background: var(--hover-bg);
 	}
 }
 .lp-archived-caret {
@@ -119,7 +120,7 @@
 	.lp-row-more-btn:hover {
 		opacity: 1;
 		color: var(--text);
-		background: var(--bg-hover, rgba(127, 127, 127, 0.14));
+		background: var(--hover-bg);
 	}
 }
 .lp-row-more-btn:active {
@@ -265,7 +266,7 @@
 .panel-crumbs > .set-tip:hover,
 .panel-crumbs > .set-tip:focus-visible {
 	color: var(--text);
-	background: var(--bg-elev2);
+	background: var(--hover-bg);
 }
 
 .set-tip {

@@ -521,10 +521,16 @@
 		box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
 		flex-shrink: 0;
 	}
-	.modal-close:hover,
+	@media (hover: hover) and (pointer: fine) {
+		.modal-close:hover {
+			background: var(--hover-bg);
+			color: var(--text);
+		}
+	}
 	.modal-close:active {
-		background: var(--bg-elev2);
+		background: var(--press-bg);
 		color: var(--text);
+		box-shadow: none;
 	}
 	.cwd-close {
 		width: 30px;
