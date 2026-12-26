@@ -28,7 +28,7 @@ export interface BuildProjectTreeModelParams {
 	loadingProjects: ReadonlySet<string>;
 	ready: boolean;
 	showSubagents: boolean;
-	collapsedSubagents: Set<string>;
+	expandedSubagents: ReadonlySet<string>;
 	checkUnread: (keys: UnreadCheckKeys) => boolean;
 	projectVisibleCounts: Record<string, number>;
 	projectSessionsHasMore?: Record<string, boolean>;
@@ -59,7 +59,7 @@ export function buildProjectTreeModel({
 	loadingProjects,
 	ready,
 	showSubagents,
-	collapsedSubagents,
+	expandedSubagents,
 	checkUnread,
 	projectVisibleCounts,
 	projectSessionsHasMore,
@@ -152,7 +152,7 @@ export function buildProjectTreeModel({
 		// 否则跨目录/跨端来的子代理会退化成根行平铺在项目顶部。
 		const openRowConvs = selectRowConvs(orderedConvs, ownsRow, showSubagents);
 
-		const pRunningRows = buildConversationRows(openRowConvs, collapsedSubagents);
+		const pRunningRows = buildConversationRows(openRowConvs, expandedSubagents);
 
 		for (const c of openRowConvs) claimed.add(c, true);
 		for (const c of orderedConvs) {

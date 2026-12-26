@@ -27,7 +27,7 @@ afterEach(() => {
 	conversationOrder.clear();
 });
 
-function stubStorage() {
+function stubStorage(expandedSubagents: string[] = []) {
 	const store = new Map<string, string>();
 	Object.defineProperty(window, "localStorage", {
 		value: {
@@ -41,10 +41,11 @@ function stubStorage() {
 	localStorage.setItem("pi-web-ui:lang", "zh");
 	localStorage.setItem("pi-web-ui:lp-expanded-projects", JSON.stringify([CWD]));
 	localStorage.setItem("pi-web-ui:show-subagents", "true");
+	localStorage.setItem("pi-web-ui:lp-expanded-subagents", JSON.stringify(expandedSubagents));
 }
 
-function mountHistoryWithSubagent() {
-	stubStorage();
+function mountHistoryWithSubagent(opts?: { expanded?: string[]; activeConversationId?: string }) {
+	stubStorage(opts?.expanded ?? []);
 	setAppGlobals({ cwd: CWD, ready: true, status: "open", workspaceRoots: [] });
 	const container = document.createElement("div");
 	document.body.appendChild(container);
@@ -76,7 +77,7 @@ function mountHistoryWithSubagent() {
 						},
 					],
 					projects: [{ path: CWD, lastUsed: now }],
-					activeConversationId: null,
+					activeConversationId: opts?.activeConversationId ?? null,
 					panelSend: () => true,
 				}),
 			),
@@ -86,8 +87,35 @@ function mountHistoryWithSubagent() {
 }
 
 describe("历史子代理行时间列对齐", () => {
-	it("子代理历史行末尾带与「…」按钮等宽的占位元素", () => {
+	it("未点开过的子代理默认收起，父行显示折叠箭头", () => {
 		const container = mountHistoryWithSubagent();
+		expect(container.querySelector(".lp-row.lp-sub")).toBeNull();
+		const caret = container.querySelector<HTMLButtonElement>(".lp-row.lp-has-kids .lp-tree-caret");
+		expect(caret).not.toBeNull();
+		expect(caret!.getAttribute("aria-expanded")).toBe("false");
+	});
+
+	it("点开父行后展开子代理并持久化，刷新后保持展开", () => {
+		const container = mountHistoryWithSubagent();
+		const caret = container.querySelector<HTMLButtonElement>(".lp-row.lp-has-kids .lp-tree-caret")!;
+		act(() => caret.click());
+		expect(container.querySelector(".lp-row.lp-sub")).not.toBeNull();
+		expect(JSON.parse(localStorage.getItem("pi-web-ui:lp-expanded-subagents") ?? "[]")).toEqual(["uconv-parent"]);
+		const saved = localStorage.getItem("pi-web-ui:lp-expanded-subagents") ?? "[]";
+		act(() => root!.unmount());
+		document.body.innerHTML = "";
+		const reopened = mountHistoryWithSubagent({ expanded: JSON.parse(saved) });
+		expect(reopened.querySelector(".lp-row.lp-sub")).not.toBeNull();
+	});
+
+	it("当前活跃的是子代理时，父行自动展开", () => {
+		const container = mountHistoryWithSubagent({ activeConversationId: "agy-sub-1" });
+		expect(container.querySelector(".lp-row.lp-sub")).not.toBeNull();
+		expect(JSON.parse(localStorage.getItem("pi-web-ui:lp-expanded-subagents") ?? "[]")).toEqual(["uconv-parent"]);
+	});
+
+	it("子代理历史行末尾带与「…」按钮等宽的占位元素", () => {
+		const container = mountHistoryWithSubagent({ expanded: ["uconv-parent"] });
 		const subRow = container.querySelector(".lp-row.lp-sub");
 		expect(subRow).not.toBeNull();
 		const spacer = subRow!.querySelector(".lp-row-more-spacer");

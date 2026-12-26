@@ -60,16 +60,22 @@ describe("groupConversations", () => {
 		const groups = groupConversations([leaf, grandchild, child, root], B, "leaf");
 		expect(groups).toHaveLength(1);
 		expect(groups[0]).toMatchObject({ cwd: A, isCurrent: true });
-		const expanded = buildConversationRows(groups[0].convs);
+		const expanded = buildConversationRows(groups[0].convs, new Set(["root", "child", "grandchild"]));
 		expect(expanded.map((row) => [row.c.id, row.depth])).toEqual([
 			["root", 0],
 			["child", 1],
 			["grandchild", 2],
 			["leaf", 3],
 		]);
-		const collapsed = buildConversationRows(groups[0].convs, new Set(["root"]));
+		// 默认收起：未点开过的父行不展开后代
+		const collapsed = buildConversationRows(groups[0].convs);
 		expect(collapsed).toHaveLength(1);
-		expect(collapsed[0]).toMatchObject({ descendantCount: 3, hasStreaming: true, hasQuestion: true });
+		expect(collapsed[0]).toMatchObject({
+			descendantCount: 3,
+			hasStreaming: true,
+			hasQuestion: true,
+			isCollapsed: true,
+		});
 	});
 
 	it("祖先缺失时跟随可找到的最高父节点，其他任务保持独立", () => {
@@ -98,7 +104,7 @@ describe("groupConversations", () => {
 			const groups = groupConversations(list, B, "b");
 			expect(groups).toHaveLength(1);
 			expect(groups[0]).toMatchObject({ cwd: A, isCurrent: true });
-			expect(buildConversationRows(groups[0].convs)).toHaveLength(2);
+			expect(buildConversationRows(groups[0].convs, new Set(["a", "b"]))).toHaveLength(2);
 		}
 	});
 
@@ -113,7 +119,7 @@ describe("buildConversationRows (issue #564 子代理树展开与折叠)", () =>
 		const pinned = conv("pinned", A, { pinned: true });
 		const child = conv("child", A, { isSubagent: true, parentId: "pinned" });
 		const idle = conv("idle", A);
-		const rows = buildConversationRows([running, idle, pinned, child]);
+		const rows = buildConversationRows([running, idle, pinned, child], new Set(["pinned"]));
 
 		expect(rows.map((row) => [row.c.id, row.depth])).toEqual([
 			["running", 0],
@@ -123,12 +129,21 @@ describe("buildConversationRows (issue #564 子代理树展开与折叠)", () =>
 		]);
 	});
 
-	it("默认未折叠时展开全部子代理行，深度与父子关系正确", () => {
+	it("默认收起子代理行；点开过的父行才展开全部子代理行，深度与父子关系正确", () => {
 		const parent = conv("p1", A);
 		const kid1 = conv("k1", A, { isSubagent: true, parentId: "p1" });
 		const kid2 = conv("k2", A, { isSubagent: true, parentId: "p1" });
-		const rows = buildConversationRows([parent, kid1, kid2]);
 
+		// 未点开过：只显示父行，子代理默认收起
+		const collapsed = buildConversationRows([parent, kid1, kid2]);
+		expect(collapsed).toHaveLength(1);
+		expect(collapsed[0].c.id).toBe("p1");
+		expect(collapsed[0].hasKids).toBe(true);
+		expect(collapsed[0].isCollapsed).toBe(true);
+		expect(collapsed[0].descendantCount).toBe(2);
+
+		// 点开过：传入已展开父 id 后展开子代理
+		const rows = buildConversationRows([parent, kid1, kid2], new Set(["p1"]));
 		expect(rows).toHaveLength(3);
 		expect(rows[0].c.id).toBe("p1");
 		expect(rows[0].depth).toBe(0);
@@ -152,8 +167,7 @@ describe("buildConversationRows (issue #564 子代理树展开与折叠)", () =>
 		const kid3 = conv("k3", A, { isSubagent: true, parentId: "p1", error: "failed" });
 		const standalone = conv("c2", A);
 
-		const collapsed = new Set(["p1"]);
-		const rows = buildConversationRows([parent, kid1, kid2, kid3, standalone], collapsed);
+		const rows = buildConversationRows([parent, kid1, kid2, kid3, standalone]);
 
 		expect(rows).toHaveLength(2);
 		expect(rows[0].c.id).toBe("p1");
@@ -173,12 +187,13 @@ describe("buildConversationRows (issue #564 子代理树展开与折叠)", () =>
 		const child = conv("c1", A, { isSubagent: true, parentId: "p1" });
 		const grandChild = conv("g1", A, { isSubagent: true, parentId: "c1", isStreaming: true });
 
-		const rowsRootCollapsed = buildConversationRows([parent, child, grandChild], new Set(["p1"]));
+		const rowsRootCollapsed = buildConversationRows([parent, child, grandChild]);
 		expect(rowsRootCollapsed).toHaveLength(1);
 		expect(rowsRootCollapsed[0].descendantCount).toBe(2);
 		expect(rowsRootCollapsed[0].hasStreaming).toBe(true);
 
-		const rowsChildCollapsed = buildConversationRows([parent, child, grandChild], new Set(["c1"]));
+		// 父行点开过，但子代理 c1 自身没点开过：c1 下的孙代理仍默认收起
+		const rowsChildCollapsed = buildConversationRows([parent, child, grandChild], new Set(["p1"]));
 		expect(rowsChildCollapsed).toHaveLength(2);
 		expect(rowsChildCollapsed[0].c.id).toBe("p1");
 		expect(rowsChildCollapsed[0].isCollapsed).toBe(false);
@@ -209,7 +224,7 @@ describe("selectRowConvs (子代理行必须挂在父行下)", () => {
 		const rows = selectRowConvs([parent, child], (c) => c.id !== "p", true);
 		expect(rows.map((c) => c.id)).toEqual(["p", "s"]);
 
-		const tree = buildConversationRows(rows);
+		const tree = buildConversationRows(rows, new Set(["p"]));
 		expect(tree.map((r) => [r.c.id, r.depth])).toEqual([
 			["p", 0],
 			["s", 1],

@@ -86,9 +86,9 @@ export interface LeftPanelHistoryRowProps {
 	currentCwd: string;
 	/** 全局「显示子代理会话」开关 */
 	showSubagents?: boolean;
-	/** 已折叠子代理树的父会话 id 集合 */
-	collapsedSubagents?: Set<string>;
-	/** 切换子代理树折叠状态 */
+	/** 用户点开过的子代理树父会话 id 集合（未包含的默认收起） */
+	expandedSubagents?: ReadonlySet<string>;
+	/** 切换子代理树展开状态 */
 	toggleSubagents?: (id: string) => void;
 	t: Translate;
 }
@@ -127,7 +127,7 @@ export function LeftPanelHistoryRow(props: LeftPanelHistoryRowProps) {
 		onUiAction,
 		currentCwd,
 		showSubagents,
-		collapsedSubagents,
+		expandedSubagents,
 		toggleSubagents,
 		t,
 	} = props;
@@ -184,7 +184,8 @@ export function LeftPanelHistoryRow(props: LeftPanelHistoryRowProps) {
 	const subagents = showSubagents && s.subagents && s.subagents.length > 0 ? s.subagents : [];
 	const hasSubagents = subagents.length > 0;
 	const subagentParentKey = s.sessionId || s.path;
-	const isSubagentsCollapsed = collapsedSubagents ? collapsedSubagents.has(subagentParentKey) : false;
+	// 没点开过的子代理默认收起，只有用户展开过的父会话才展示子代理行
+	const isSubagentsCollapsed = !expandedSubagents?.has(subagentParentKey);
 
 	return (
 		<>

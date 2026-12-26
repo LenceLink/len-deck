@@ -141,7 +141,8 @@ import {
 	LS_COLLAPSE_PROJECTS,
 	LS_COLLAPSE_CONVS,
 	LS_COLLAPSE_SESSIONS,
-	useCollapsedSubagents,
+	useExpandedSubagents,
+	collectActiveSubagentParentKeys,
 	usePluginSectionCollapse,
 	LS_LP_SIZES,
 	type LpWeights,
@@ -363,7 +364,7 @@ export const LeftPanel = memo(function LeftPanel({
 	const [collapseSessions] = useCollapsed(LS_COLLAPSE_SESSIONS, false);
 	const [pluginCollapsed, togglePluginCollapsed] = usePluginSectionCollapse();
 	const [collapseGroups, setCollapseGroups] = useState(false);
-	const [collapsedSubagents, toggleSubagents] = useCollapsedSubagents();
+	const [expandedSubagents, toggleSubagents, expandSubagents] = useExpandedSubagents();
 	const showSubagents = useShowSubagents();
 	const [convTab, setConvTab] = useState<ConvTabMode>(() => loadConvTab());
 	useEffect(() => {
@@ -567,6 +568,23 @@ export const LeftPanel = memo(function LeftPanel({
 	// 当前快照的归一化 sessionFile key（不限于共享态，供各对话行做文件高亮兑底）
 	const activeSessionFileKey = useMemo(() => normalizeSessionPathKey(currentFile) || null, [currentFile]);
 
+	// 当前活跃会话若是子代理，自动展开其父行（算作用户点开过），避免当前子代理被默认折叠藏住
+	const activeSubagentParentsKey = useMemo(
+		() =>
+			collectActiveSubagentParentKeys({
+				runningAll,
+				sessions,
+				projectSessions,
+				activeConversationId,
+				activeSessionFileKey,
+			}).join("\u0000"),
+		[runningAll, sessions, projectSessions, activeConversationId, activeSessionFileKey],
+	);
+	useEffect(() => {
+		if (!activeSubagentParentsKey) return;
+		expandSubagents(activeSubagentParentsKey.split("\u0000"));
+	}, [activeSubagentParentsKey, expandSubagents]);
+
 	// HistoryRunningInfo 定义见 ./left-panel/left-panel-types
 
 	const runningInfoBySession = useMemo(() => {
@@ -651,7 +669,7 @@ export const LeftPanel = memo(function LeftPanel({
 				loadingProjects,
 				ready,
 				showSubagents,
-				collapsedSubagents,
+				expandedSubagents,
 				checkUnread,
 				projectVisibleCounts,
 				projectSessionsHasMore,
@@ -671,7 +689,7 @@ export const LeftPanel = memo(function LeftPanel({
 			engine,
 			loadingProjects,
 			activeConversationId,
-			collapsedSubagents,
+			expandedSubagents,
 			showSubagents,
 			checkUnread,
 			projectVisibleCounts,
@@ -844,7 +862,7 @@ export const LeftPanel = memo(function LeftPanel({
 			onUiAction={onUiAction}
 			currentCwd={currentCwd}
 			showSubagents={showSubagents}
-			collapsedSubagents={collapsedSubagents}
+			expandedSubagents={expandedSubagents}
 			toggleSubagents={toggleSubagents}
 			t={t}
 		/>

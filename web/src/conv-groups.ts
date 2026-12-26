@@ -105,7 +105,7 @@ export interface ConvRowItem {
 
 export function buildConversationRows(
 	convs: ConversationSummary[],
-	collapsedParentIds: Set<string> = new Set(),
+	expandedParentIds: ReadonlySet<string> = new Set(),
 ): ConvRowItem[] {
 	const byId = new Map(convs.map((x) => [x.id, x]));
 	const kids = new Map<string, ConversationSummary[]>();
@@ -146,7 +146,8 @@ export function buildConversationRows(
 
 		const myKids = kids.get(c.id) ?? [];
 		const hasKids = myKids.length > 0;
-		const isCollapsed = hasKids && collapsedParentIds.has(c.id);
+		// 默认收起：只有点开过（在 expandedParentIds 中）的父行才展开子代理
+		const isCollapsed = hasKids && !expandedParentIds.has(c.id);
 
 		let descendantCount = 0;
 		let hasStreaming = false;

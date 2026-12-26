@@ -1340,6 +1340,10 @@ describe("左栏会话位置与纯背景高亮守卫", () => {
 				Array.from(container.querySelectorAll(".lp-project-tree-children .conv-title-text"), (node) =>
 					node.textContent?.trim(),
 				);
+			// 子代理默认收起，点开父行后再校验子代理排序
+			const caret = container.querySelector<HTMLButtonElement>(".lp-row.lp-has-kids .lp-tree-caret");
+			expect(caret).not.toBeNull();
+			act(() => caret!.click());
 			expect(titles()).toEqual(["父对话", "旧子代理"]);
 			const childNew = {
 				id: "child-new",

@@ -96,28 +96,116 @@ export function isEditableTarget(el: EventTarget | null): boolean {
 export const LS_COLLAPSE_PROJECTS = "pi-web-ui:lp-collapse-projects";
 export const LS_COLLAPSE_CONVS = "pi-web-ui:lp-collapse-convs";
 export const LS_COLLAPSE_SESSIONS = "pi-web-ui:lp-collapse-sessions";
-const LS_COLLAPSE_SUBAGENTS = "pi-web-ui:lp-collapse-subagents";
+/** 用户点开过（展开过）的子代理树父会话 id 集合；旧版存的是「已折叠集合」，语义相反，改用新键避免误读 */
+export const LS_EXPANDED_SUBAGENTS = "pi-web-ui:lp-expanded-subagents";
 
-export function useCollapsedSubagents(): [Set<string>, (id: string) => void] {
-	const [collapsed, setCollapsed] = useState<Set<string>>(() => {
+/** 持久化已展开的子代理父会话 id 集合 */
+function persistExpandedSubagents(next: Set<string>): void {
+	try {
+		localStorage.setItem(LS_EXPANDED_SUBAGENTS, JSON.stringify([...next]));
+	} catch {}
+}
+
+/**
+ * 子代理树展开状态：默认全部收起，只有用户点开过的父会话才保持展开。
+ * 返回 `[expanded, toggle, expand]`，状态持久化在 localStorage。
+ */
+export function useExpandedSubagents(): [Set<string>, (id: string) => void, (ids: readonly string[]) => void] {
+	const [expanded, setExpanded] = useState<Set<string>>(() => {
 		try {
-			const raw = localStorage.getItem(LS_COLLAPSE_SUBAGENTS);
-			if (raw) return new Set(JSON.parse(raw));
+			const raw = localStorage.getItem(LS_EXPANDED_SUBAGENTS);
+			if (raw) {
+				const arr: unknown = JSON.parse(raw);
+				if (Array.isArray(arr)) {
+					return new Set(arr.filter((x): x is string => typeof x === "string"));
+				}
+			}
 		} catch {}
 		return new Set();
 	});
 	const toggle = useCallback((id: string) => {
-		setCollapsed((prev) => {
+		setExpanded((prev) => {
 			const next = new Set(prev);
 			if (next.has(id)) next.delete(id);
 			else next.add(id);
-			try {
-				localStorage.setItem(LS_COLLAPSE_SUBAGENTS, JSON.stringify([...next]));
-			} catch {}
+			persistExpandedSubagents(next);
 			return next;
 		});
 	}, []);
-	return [collapsed, toggle];
+	const expand = useCallback((ids: readonly string[]) => {
+		if (ids.length === 0) return;
+		setExpanded((prev) => {
+			if (ids.every((id) => prev.has(id))) return prev;
+			const next = new Set(prev);
+			for (const id of ids) next.add(id);
+			persistExpandedSubagents(next);
+			return next;
+		});
+	}, []);
+	return [expanded, toggle, expand];
+}
+
+/**
+ * 收集当前活跃会话（若是子代理）需要自动展开的父行 key：
+ * - 运行中对话树用父对话的 conv id；
+ * - 历史会话行用父会话的 sessionId || path（与 LeftPanelHistoryRow 的 subagentParentKey 一致）。
+ * 这样通过通知/深链打开子代理时，左栏能展开父行并高亮当前子代理。
+ */
+export function collectActiveSubagentParentKeys(params: {
+	runningAll: readonly ConversationSummary[];
+	sessions: readonly SessionSummary[];
+	projectSessions?: Record<string, SessionSummary[]>;
+	activeConversationId: string;
+	activeSessionFileKey: string | null;
+}): string[] {
+	const { runningAll, sessions, projectSessions, activeConversationId, activeSessionFileKey } = params;
+	const activeId = (activeConversationId ?? "").trim();
+	const normActiveFile = activeSessionFileKey ? normalizeSessionPathKey(activeSessionFileKey) : "";
+	if (!activeId && !normActiveFile) return [];
+	const matches = (id?: string, sessionId?: string, sessionFile?: string): boolean => {
+		if (activeId && (id === activeId || sessionId === activeId)) return true;
+		if (!normActiveFile) return false;
+		return Boolean(
+			(sessionFile && normalizeSessionPathKey(sessionFile) === normActiveFile) ||
+			(id && normalizeSessionPathKey(id) === normActiveFile) ||
+			(sessionId && normalizeSessionPathKey(sessionId) === normActiveFile),
+		);
+	};
+	const parents = new Set<string>();
+
+	// 运行中对话树：沿 parentId 向上收集所有祖先父行 id
+	const byId = new Map(runningAll.map((c) => [c.id, c]));
+	for (const c of runningAll) {
+		if (!matches(c.id, c.sessionId, c.sessionFile ?? undefined)) continue;
+		let cur: ConversationSummary | undefined = c;
+		const seen = new Set<string>();
+		while (cur?.parentId && !seen.has(cur.id)) {
+			seen.add(cur.id);
+			const parent = byId.get(cur.parentId);
+			if (!parent) break;
+			parents.add(parent.id);
+			cur = parent;
+		}
+	}
+
+	// 历史会话行：命中父行 s.subagents 里的子代理 id 时展开该父行
+	const seenSessions = new Set<SessionSummary>();
+	const visitSessions = (list: readonly SessionSummary[] | undefined) => {
+		if (!list) return;
+		for (const s of list) {
+			if (seenSessions.has(s)) continue;
+			seenSessions.add(s);
+			if (!s.subagents || s.subagents.length === 0) continue;
+			const hit = s.subagents.some((sub) => matches(sub.id, undefined, sub.id));
+			if (hit) parents.add(s.sessionId || s.path);
+		}
+	};
+	visitSessions(sessions);
+	if (projectSessions) {
+		for (const list of Object.values(projectSessions)) visitSessions(list);
+	}
+
+	return [...parents];
 }
 
 const LS_COLLAPSE_PLUGIN_SECTIONS = "pi-web-ui:lp-collapse-plugin-sections";
