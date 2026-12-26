@@ -244,4 +244,44 @@ describe("universal engine session list identity", () => {
 			session.dispose();
 		}
 	});
+
+	it("同目录观测到对端流式会话时：下发给本端前端标运行态，但 onLocalConversations 不回灌对端运行态", async () => {
+		const cwd = join(dir, "shared-cwd");
+		mkdirSync(cwd);
+		const store = new UniversalSessionStore(join(dir, "data"), "agy");
+		await store.saveConversation(cwd, {
+			id: "uconv-peer-running",
+			title: "Peer Running Chat",
+			createdAt: 1,
+			updatedAt: 2,
+			messages: [],
+		});
+		const sent: ServerMessage[] = [];
+		const reportedLocal: Array<Array<{ id: string; isStreaming?: boolean }>> = [];
+		const fakePeer = {} as UniversalSession;
+		const session = new UniversalSession({
+			clientId: "observer-client",
+			cwd,
+			dataDir: join(dir, "data"),
+			agentDir: join(dir, "agent"),
+			engine: "agy",
+			send: (m) => sent.push(m),
+			store,
+			driver: new MockAgentDriver(cwd),
+			findStreamingPeer: (_cwd, convId) => (convId === "uconv-peer-running" ? fakePeer : undefined),
+			onLocalConversations: (convs) => {
+				reportedLocal.push(convs.map((c) => ({ id: c.id, isStreaming: c.isStreaming })));
+			},
+		});
+		try {
+			await session.refreshSessions();
+			const push = sent.find((m): m is Extract<ServerMessage, { type: "conversations" }> => m.type === "conversations");
+			expect(push?.conversations.find((c) => c.id === "uconv-peer-running")?.isStreaming).toBe(true);
+			// 上报给 GlobalRunningRegistry 的纯本地列表必须标 isStreaming=false，防止观测端断线后残留鬼影
+			const latestReported = reportedLocal.at(-1);
+			expect(latestReported?.find((c) => c.id === "uconv-peer-running")?.isStreaming).toBe(false);
+		} finally {
+			session.dispose();
+		}
+	});
 });

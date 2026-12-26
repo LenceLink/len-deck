@@ -304,6 +304,9 @@ export async function refreshSessions(host: UniversalSessionListHost, _opts?: { 
 			openParentIds.add(c.id);
 		}
 	}
+	// 记录本端真实流式运行的会话 ID（不含 findStreamingPeer 探测到的对端运行态），
+	// 供 onLocalConversations 上报 GlobalRunningRegistry 时过滤，避免观测端把对端运行态回灌成幽灵记录。
+	const localStreamingIds = new Set<string>();
 	const convs: ConversationSummary[] = allList
 		.filter((c) => {
 			if (!c.isSubagent) return true;
@@ -315,11 +318,13 @@ export async function refreshSessions(host: UniversalSessionListHost, _opts?: { 
 		})
 		.map((c) => {
 			const resolvedParentId = resolveParentId(c.subagentParentId);
-			const streaming = Boolean(
-				host.isConvStreaming(c.id) ||
+			const localStreaming = Boolean(
+				host.isConvStreamingLocal(c.id) ||
 				c.subagentStreaming ||
 				(c.isSubagent && c.id.startsWith("agy-") && c.externalWorking),
 			);
+			if (localStreaming) localStreamingIds.add(c.id);
+			const streaming = Boolean(localStreaming || host.isConvStreaming(c.id));
 			// 排队续跑（followUp）还没开跑时也必须算「未完成」：否则客户端会把上一轮结束当成
 			// 真正完成（提前响铃 / 标未读），而续跑轮结束时又没有任何状态边沿。
 			const completionPending = host.getFollowUpQueue(c.id).length > 0;
@@ -483,10 +488,20 @@ export async function refreshSessions(host: UniversalSessionListHost, _opts?: { 
 			});
 		}
 	};
+	for (const item of localExternalRunning) {
+		if (item?.conv?.id) localStreamingIds.add(item.conv.id);
+	}
 	await pushExternalRunning(localExternalRunning);
 	if (listState.refreshSeq !== mySeq) return;
-	// 直报纯本地会话列表（含本会话跨工作区 bgTurn，不含对端聚合），供服务端全局运行态注册表使用
-	host.onLocalConversations?.(convs.slice());
+	// 直报纯本地会话列表（含本会话跨工作区 bgTurn，不含同目录/跨目录对端运行态），供服务端全局运行态注册表使用。
+	// 若本端仅通过 findStreamingPeer 观测到他端正在跑某会话，绝不能把它以 isStreaming=true 回灌给注册表，
+	// 否则观测端断线后会在 GlobalRunningRegistry 留下永久鬼影运行态。
+	if (host.onLocalConversations) {
+		const localOnlyConvs = convs.map((c) =>
+			c.isStreaming && !localStreamingIds.has(c.id) ? { ...c, isStreaming: false } : c,
+		);
+		host.onLocalConversations(localOnlyConvs);
+	}
 	await pushExternalRunning(peerExternalRunning);
 	if (listState.refreshSeq !== mySeq) return;
 

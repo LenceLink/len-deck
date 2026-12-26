@@ -182,12 +182,15 @@ describe("mergeConversationsList", () => {
 		const resultByFile = result.conversations.find((c) => c.id === "local-by-file");
 		const resultRunning = result.conversations.find((c) => c.id === "local-running");
 
-		// 三个本地空闲条目被就地翻为运行态，但保留本地标题与身份
+		// 三个本地空闲条目被就地翻为运行态并同步 rowKind="open"，保留本地标题与身份
 		expect(resultById?.isStreaming).toBe(true);
+		expect(resultById?.rowKind).toBe("open");
 		expect(resultById?.title).toBe("local-by-id");
 		expect(resultBySession?.isStreaming).toBe(true);
+		expect(resultBySession?.rowKind).toBe("open");
 		expect(resultBySession?.title).toBe("local-by-sid");
 		expect(resultByFile?.isStreaming).toBe(true);
+		expect(resultByFile?.rowKind).toBe("open");
 		expect(resultByFile?.title).toBe("local-by-file");
 		// 已处于流式态的本地条目不被对端对象替换
 		expect(resultRunning?.title).toBe("local-running");

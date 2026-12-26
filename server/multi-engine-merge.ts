@@ -132,9 +132,12 @@ export function mergeConversationsList(input: MergeConversationsInput): MergeCon
 				(peer.sessionId ? localIndexById.get(`id:${peer.sessionId}`) : undefined) ??
 				(fileKey ? localIndexByFile.get(`file:${fileKey}`) : undefined);
 			if (localIdx !== undefined) {
-				// 本端已打开但空闲的同一条会话：生成新对象就地翻为运行态，避免重复追加且不污染入参
+				// 本端已打开但空闲的同一条会话：生成新对象就地翻为运行态并同步 rowKind="open"，
+				// 避免 rowKind 残留 "history" 导致左栏项目头运行计数为 0 而历史行仍显示转圈。
 				const local = merged[localIdx]!;
-				if (local.isStreaming !== true) merged[localIdx] = { ...local, isStreaming: true };
+				if (local.isStreaming !== true || local.rowKind !== "open") {
+					merged[localIdx] = { ...local, isStreaming: true, rowKind: "open" };
+				}
 				continue;
 			}
 			if (covered.has(`id:${peer.id}`)) continue;
