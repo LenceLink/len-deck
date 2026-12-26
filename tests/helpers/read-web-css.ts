@@ -8,7 +8,7 @@ const STYLES_DIR = resolve(WEB_SRC_DIR, "styles");
 
 /**
  * 判断目标路径是否位于 web/src/styles/ 目录内。
- * 只展开拆分到 styles/ 下的样式文件；入口文件顶部的 model-management.css / drawer.css 保持原样。
+ * 展开所有位于 web/src/styles/ 下的样式文件。
  */
 function isInsideStylesDir(target: string): boolean {
 	const rel = relative(STYLES_DIR, target);

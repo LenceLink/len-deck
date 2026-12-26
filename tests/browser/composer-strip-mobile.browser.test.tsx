@@ -2,7 +2,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it } from "vitest";
 import { page } from "vitest/browser";
 import "../../web/src/styles.css";
-import "../../web/src/drawer.css";
+import "../../web/src/styles/drawer.css";
 import { ChatInput } from "../../web/src/components/ChatInput";
 import { LanguageProvider } from "../../web/src/i18n";
 import { TemplateProvider } from "../../web/src/components/PromptTemplates";

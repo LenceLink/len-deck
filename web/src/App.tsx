@@ -62,7 +62,7 @@ const BottomDock = lazy(() => import("./components/BottomDock").then((m) => ({ d
 const TerminalPanel = lazy(() => import("./components/TerminalPanel").then((m) => ({ default: m.TerminalPanel })));
 import type { BottomDockTab } from "./components/BottomDock";
 const NativeCliPanel = lazy(() => import("./components/NativeCliPanel").then((m) => ({ default: m.NativeCliPanel })));
-import "./native-cli.css";
+import "./styles/native-cli.css";
 import { requestNativeCliChat } from "./new-chat-request";
 const DeviceCenter = lazy(() => import("./components/DeviceCenter").then((m) => ({ default: m.DeviceCenter })));
 const CanvasStudio = lazy(() => import("./components/canvas/CanvasStudio").then((m) => ({ default: m.CanvasStudio })));

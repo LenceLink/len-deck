@@ -19,7 +19,8 @@ const COMPONENT_CSS_FILES = [
 	join(WEB_SRC, "components", "group-share.css"),
 	join(WEB_SRC, "components", "settings", "rules-panel.css"),
 	join(WEB_SRC, "components", "settings-mobile", "settings-mobile.css"),
-	join(WEB_SRC, "native-cli.css"),
+	join(STYLES_DIR, "native-cli.css"),
+	join(STYLES_DIR, "drawer.css"),
 ];
 
 const MAX_BASE_IMPORTANT = 1;
@@ -28,6 +29,7 @@ const MAX_BASE_IMPORTANT = 1;
 const ALLOWED_STYLES_DIR_IMPORTANT: Record<string, number> = {
 	"file-preview-panel.css": 1, // .fp-code-text.hljs 压过 highlight.js / 主题 .hljs 实心背景（历史遗留）
 	"file-preview.css": 2, // 高亮层字重/字形锁定，避免与 textarea 折行错位
+	"native-cli.css": 1, // .native-cli-main.hidden 隐藏兜底（迁入自 web/src 根目录的存量）
 	"terminal.css": 1, // xterm 视口底色盖 xterm.css 的 #000（第三方样式）
 };
 
@@ -163,8 +165,8 @@ describe("CSS 分层契约（@layer guard, base, theme）", () => {
 		for (const m of imports) {
 			const file = m[1]!;
 			const qualifier = (m[2] ?? "").trim();
-			// domains.css 是域样式汇总裸入口，其内部各导入自行显式归层。
-			if (file === "domains.css") {
+			// domains.css 是域样式汇总裸入口，drawer.css 内部已显式包在 @layer drawer 中，均保持裸导入避免子层嵌套。
+			if (file === "domains.css" || file === "drawer.css") {
 				if (qualifier) offenders.push(`${file}（应保持裸导入）`);
 				continue;
 			}

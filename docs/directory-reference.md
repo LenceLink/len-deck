@@ -238,7 +238,7 @@ server/
 
 ## web/src/
 
-带注释的是常用/有机制的模块；其余按文件名自解释，读源码（`use-*.ts` 均为 React Hook，`*.css` 只有 model-management.css 一个例外）：
+带注释的是常用/有机制的模块；其余按文件名自解释，读源码（`use-*.ts` 均为 React Hook；根目录仅留唯一样式入口 `styles.css`，其余域样式统一在 `styles/` 下）：
 
 ```
 web/src/
@@ -251,8 +251,7 @@ web/src/
 ├── i18n.tsx            # ★ 多语文案（核心 zh/en；新 key 两处都加；value 只许字符串字面量，见 docs/agent-rules.md「三、UI 布局与样式规范」）
 ├── pick-locale.ts      # 语言选择辅助
 ├── styles.css          # ★ 样式入口：层序声明 + @import 归层清单（原主体按原行序拆在 styles/ 下 22 个域文件，同层后写胜出禁止重排）
-├── styles/             # 域样式目录：22 个由 styles.css 以 layer(base) 导入的域文件 + domains.css 汇总入口 + tokens-reset.css 等公共样式
-├── model-management.css # 模型管理页专用样式（唯一的第二个 css）
+├── styles/             # 域样式目录：22 个由 styles.css 以 layer(base) 导入的域文件 + domains.css / tokens-reset.css / drawer.css / model-management.css / native-cli.css 等样式
 ├── theme.ts            # 主题切换（/api/themes 列表 + localStorage 持久化 + applyTheme）
 ├── wallpaper.ts        # 壁纸（主题伴随资源）
 ├── sounds.ts           # WebAudio 提示音
