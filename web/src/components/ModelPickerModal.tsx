@@ -59,8 +59,10 @@ export const ModelPickerModal = memo(function ModelPickerModal({
 					transform: "none",
 					width: "min(92vw, 680px)",
 					maxWidth: "680px",
-					height: "min(84vh, 640px)",
-					maxHeight: "86vh",
+					// 移动端软键盘弹起时 visualViewport 缩小，弹窗高度跟随 --vv-height 收敛，避免底部被遮住
+					height: "min(84dvh, 640px, calc(var(--vv-height, 100dvh) - 16px))",
+					maxHeight: "min(84dvh, calc(var(--vv-height, 100dvh) - 16px))",
+					boxSizing: "border-box",
 					padding: 0,
 					gap: 0,
 					display: "flex",

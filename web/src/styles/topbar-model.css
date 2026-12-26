@@ -720,7 +720,8 @@ body.is-desktop-mac:not(.is-desktop-fullscreen) .topbar {
 	display: flex;
 	flex-direction: column;
 	width: min(640px, 92vw);
-	max-height: 70vh;
+	/* 软键盘弹起时跟随可视视口高度收敛，结果列表可在剩余高度内正常滚动 */
+	max-height: min(70dvh, calc(var(--vv-height, 100dvh) - 16px));
 	border: 1px solid var(--border);
 	border-radius: 12px;
 	background: var(--bg-elev2, var(--bg-elev));
@@ -1450,6 +1451,24 @@ body.is-desktop-mac:not(.is-desktop-fullscreen) .topbar {
 
 	min-width: 440px;
 	max-width: min(620px, calc(100vw - 16px));
+}
+
+/* 390px 窄屏：取消 440px 最小宽度撑破视口，标题可收缩、关闭键留在弹窗内可点 */
+@media (max-width: 768px) {
+	.dd-menu.dd-menu-model,
+	.modal.dd-menu-model {
+		min-width: 0;
+		max-width: calc(100vw - 16px);
+	}
+	.modal.dd-menu-model .dd-header-flex {
+		min-width: 0;
+	}
+	.modal.dd-menu-model .dd-header-title {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
 }
 
 @media (min-width: 769px) {

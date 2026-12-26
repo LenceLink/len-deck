@@ -1393,7 +1393,8 @@ span.msg-editor-hint svg {
 	border: 1px solid var(--border);
 	padding: 3px 8px;
 	line-height: 1.4;
-	overflow-wrap: break-word;
+	/* anywhere 会把长无空格 token 的 min-content 压到单字符，避免表格被 440 字符路径撑到数千像素 */
+	overflow-wrap: anywhere;
 	word-break: normal;
 	vertical-align: top;
 	/* 短表头/短状态列保底，避免自动布局把中文压成一字一行 */
@@ -1973,7 +1974,8 @@ span.msg-editor-hint svg {
 .tool-info-modal {
 	width: 100%;
 	max-width: 720px;
-	max-height: 82vh;
+	/* 软键盘弹起时跟随可视视口高度，操作栏可在弹窗内滚动触达 */
+	max-height: min(82dvh, calc(var(--vv-height, 100dvh) - 16px));
 	display: flex;
 	flex-direction: column;
 	overflow: hidden;
@@ -1986,7 +1988,9 @@ span.msg-editor-hint svg {
 .tool-info-head {
 	display: flex;
 	align-items: center;
+	flex-wrap: wrap;
 	gap: 8px;
+	row-gap: 6px;
 	flex-shrink: 0;
 	padding: 12px 14px;
 	border-bottom: 1px solid var(--border);
@@ -1996,6 +2000,7 @@ span.msg-editor-hint svg {
 	display: inline-flex;
 	align-items: center;
 	gap: 6px;
+	flex: 0 0 auto;
 	font-weight: 600;
 	color: var(--text);
 	white-space: nowrap;
@@ -2009,11 +2014,20 @@ span.msg-editor-hint svg {
 	border-radius: 6px;
 	background: var(--code-bg);
 	color: var(--code-text);
+	/* 工具名过长时占满整行省略，不被压成不可读窄条 */
+	flex: 0 1 auto;
+	min-width: 0;
+	max-width: 100%;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
 }
 
 .tool-info-label {
 	font-size: calc(12px * var(--ui-font-scale, 1));
 	color: var(--text-dim);
+	flex: 0 1 auto;
+	min-width: 0;
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;

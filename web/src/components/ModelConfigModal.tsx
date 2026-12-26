@@ -675,6 +675,7 @@ export function ModelConfigModal({
 					<div className="studio-header-actions">
 						{defaultModel !== undefined && defaultModel && (
 							<div
+								className="studio-header-default-badge"
 								style={{
 									display: "inline-flex",
 									alignItems: "center",

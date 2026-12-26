@@ -135,7 +135,12 @@
 .turn-diff-file-name {
 	font-family: var(--font-mono);
 	font-weight: 500;
-	flex-shrink: 0;
+	/* 超长文件名可收缩并单行省略，避免把统计推到卡片外 */
+	flex: 0 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
 }
 .turn-diff-file-dir {
 	color: var(--text-muted);
@@ -180,7 +185,9 @@
 }
 .turn-review-drawer {
 	width: min(700px, 100vw);
-	height: 100%;
+	/* 高度跟随可视视口（软键盘弹起时 --vv-height 缩小） */
+	height: min(100dvh, var(--vv-height, 100dvh));
+	max-height: min(100dvh, var(--vv-height, 100dvh));
 	background: var(--bg);
 	border-left: 1px solid var(--border);
 	display: flex;
@@ -211,6 +218,9 @@
 	gap: 8px;
 }
 .turn-review-close {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
 	border: none;
 	background: transparent;
 	color: var(--text-muted);
@@ -218,6 +228,15 @@
 	cursor: pointer;
 	padding: 4px 6px;
 	border-radius: 4px;
+	box-sizing: border-box;
+}
+
+@media (max-width: 768px) {
+	/* 移动端触控热区至少 32×32px */
+	.turn-review-close {
+		min-width: 32px;
+		min-height: 32px;
+	}
 }
 .turn-review-close:hover {
 	color: var(--text);

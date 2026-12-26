@@ -55,10 +55,10 @@ export function BotEditDialog({ botId, onClose }: { botId: string; onClose: () =
 			aria-label={t("agentBotsMenuEdit")}
 			style={{ zIndex }}
 		>
-			<div className="lp-memory-dialog">
+			<div className="lp-memory-dialog lp-memory-dialog-state">
 				<header className="lp-memory-head">
 					<strong>{t("agentBotsMenuEdit")}</strong>
-					<button type="button" onClick={onClose}>
+					<button type="button" className="lp-memory-close" onClick={onClose}>
 						{t("agentBotsMemoryClose")}
 					</button>
 				</header>

@@ -373,7 +373,8 @@
 		transform: translate(-50%, -50%);
 		width: min(860px, calc(100vw - 32px));
 		max-width: none;
-		max-height: min(82vh, 760px, calc(100vh - 64px));
+		/* 高度跟随移动端可视视口（软键盘弹起时 --vv-height 缩小） */
+		max-height: min(82dvh, 760px, calc(var(--vv-height, 100dvh) - 16px));
 		display: flex;
 		flex-direction: column;
 		overflow: hidden;
@@ -990,6 +991,21 @@
 		.plugin-mgr-head {
 			padding: 10px 10px 8px 12px;
 		}
+		.plugin-mgr-title-row {
+			flex-wrap: wrap;
+			row-gap: 8px;
+		}
+		/* 标题至少保住 140px，空间不足时让操作区换行而不是把标题压成窄条 */
+		.plugin-mgr-title-left {
+			flex: 1 0 140px;
+			min-width: 0;
+		}
+		.plugin-mgr-title-actions {
+			flex-wrap: wrap;
+			justify-content: flex-end;
+			max-width: 100%;
+			min-width: 0;
+		}
 		.plugin-mgr-body {
 			padding: 12px 14px 16px;
 		}
@@ -999,6 +1015,28 @@
 		}
 		.plugin-mgr-search-wrap {
 			width: 100%;
+		}
+		/* 筛选条窄屏允许换行，不撑破弹窗宽度 */
+		.plugin-mgr-filters {
+			flex-wrap: wrap;
+			max-width: 100%;
+		}
+		.plugin-mgr-expand-action {
+			align-self: flex-start;
+		}
+		/* 插件卡片窄屏改上下两行：上行身份信息，下行操作区，避免名称被挤成竖排 */
+		.plugin-mgr-card-head {
+			flex-direction: column;
+			align-items: stretch;
+			gap: 8px;
+		}
+		.plugin-mgr-card-identity {
+			width: 100%;
+		}
+		.plugin-mgr-card-controls {
+			width: 100%;
+			justify-content: flex-end;
+			flex-wrap: wrap;
 		}
 		.plugin-mgr-card-desc,
 		.plugin-mgr-card-error,

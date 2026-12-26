@@ -817,8 +817,9 @@
 .modal.model-studio-modal {
 	max-width: 980px;
 	width: min(980px, 94vw);
-	height: min(86vh, 820px);
-	max-height: 90vh;
+	/* 高度跟随移动端可视视口（软键盘弹起时 --vv-height 缩小） */
+	height: min(86dvh, 820px, calc(var(--vv-height, 100dvh) - 16px));
+	max-height: min(90dvh, calc(var(--vv-height, 100dvh) - 16px));
 	display: flex;
 	flex-direction: column;
 	overflow: hidden;
@@ -888,6 +889,15 @@
 	display: flex;
 	align-items: center;
 	gap: 6px;
+	min-width: 0;
+}
+
+/* 默认模型徽标：窄屏允许在操作区内收缩，不把关闭键挤出弹窗 */
+.studio-header-default-badge {
+	max-width: 100%;
+	min-width: 0;
+	box-sizing: border-box;
+	overflow: hidden;
 }
 
 .studio-header-btn {
@@ -1151,6 +1161,27 @@
 	.studio-header {
 		padding: 10px 12px;
 		gap: 8px;
+		flex-wrap: wrap;
+		row-gap: 8px;
+	}
+	.studio-header-left {
+		flex: 1 1 auto;
+		min-width: 0;
+	}
+	.studio-header-title-wrap {
+		min-width: 0;
+	}
+	.studio-header-title {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.studio-header-actions {
+		flex: 0 1 auto;
+		flex-wrap: wrap;
+		justify-content: flex-end;
+		max-width: 100%;
 	}
 	.studio-header-title-wrap .studio-header-badge {
 		display: none;

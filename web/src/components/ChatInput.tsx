@@ -66,9 +66,44 @@ const COMPOSER_MAX_H = 320;
 const COMPOSER_H_KEY = "pi-web-ui:composer-height";
 /** @ 提及文件搜索的防抖窗口：输入每变一次都打一轮服务端全库搜索太浪费。 */
 
-function getComposerSafeMaxH(): number {
+/** 读取可视视口高度：软键盘弹起时 visualViewport.height 才代表真实可用高度 */
+function readViewportHeight(): number {
+	const vvH = window.visualViewport?.height;
+	return Math.max(1, Math.floor(vvH && Number.isFinite(vvH) ? vvH : window.innerHeight));
+}
+
+/** 按剩余可视高度收敛 textarea 上限：矮视口下不再硬保底 160px，避免输入栏底部顶出视口 */
+function getComposerSafeMaxHForReserve(reserve: number): number {
 	if (typeof window === "undefined") return COMPOSER_MAX_H;
-	return Math.max(160, Math.min(COMPOSER_MAX_H, Math.floor(window.innerHeight * 0.42)));
+	const vh = readViewportHeight();
+	// 正常屏 320px 封顶；460px 软键盘态约 112px，随可视高度线性收敛
+	const adaptiveCap = Math.floor(vh * 0.45 - 95);
+	const spaceCap = reserve > 0 ? Math.floor(vh - reserve) : COMPOSER_MAX_H;
+	return Math.max(COMPOSER_MIN_H, Math.min(COMPOSER_MAX_H, adaptiveCap, spaceCap));
+}
+
+function getComposerSafeMaxH(): number {
+	return getComposerSafeMaxHForReserve(0);
+}
+
+/** 估算输入栏之外仍需为叠层带/工具栏/消息区预留的高度 */
+function measureComposerReserve(box: HTMLElement, ta: HTMLTextAreaElement): number {
+	const boxRect = box.getBoundingClientRect();
+	const taRect = ta.getBoundingClientRect();
+	// 输入栏内除 textarea 外的固定占用（工具栏、附件条、快捷短语、内边距等）
+	const overhead = Math.max(0, Math.round(boxRect.height - taRect.height));
+	const mainEl = box.closest("main");
+	let stripsH = 0;
+	if (mainEl) {
+		for (const child of Array.from(mainEl.children)) {
+			if (child === box || child.contains(box)) break;
+			if (!(child instanceof HTMLElement)) continue;
+			if (child.classList.contains("messages-wrap")) continue;
+			stripsH += Math.round(child.getBoundingClientRect().height);
+		}
+	}
+	// 额外给消息区留 32px 可读空间
+	return overhead + stripsH + 32;
 }
 
 export const ChatInput = memo(function ChatInput({
@@ -579,7 +614,7 @@ export const ChatInput = memo(function ChatInput({
 		const hBefore = box.getBoundingClientRect().height;
 		const stBefore = list?.scrollTop ?? 0;
 
-		const maxCap = getComposerSafeMaxH();
+		const maxCap = getComposerSafeMaxHForReserve(measureComposerReserve(box, ta));
 		ta.style.maxHeight = `${maxCap}px`;
 		const isManualFixed = composerH != null && composerH > COMPOSER_MIN_H + 4;
 		// 测量 naturalH 期间临时锁定容器 minHeight，防止 textarea 塌缩导致 .messages 变高钳位 scrollTop
@@ -624,6 +659,58 @@ export const ChatInput = memo(function ChatInput({
 		ro.observe(ta);
 		return () => ro.disconnect();
 	}, [syncTextareaHeight]);
+
+	// 视口或上方叠层带高度变化时（如软键盘弹起、任务看板/提问队列展开）重新收敛输入框高度
+	useEffect(() => {
+		const box = composerRef.current;
+		if (!box) return;
+		let raf = 0;
+		const schedule = () => {
+			if (raf) return;
+			raf = requestAnimationFrame(() => {
+				raf = 0;
+				syncTextareaHeight();
+			});
+		};
+		const mainEl = box.closest("main");
+		const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(schedule) : null;
+		if (mainEl && ro) {
+			for (const child of Array.from(mainEl.children)) {
+				if (child !== box) ro.observe(child);
+			}
+		}
+		window.addEventListener("resize", schedule);
+		window.visualViewport?.addEventListener("resize", schedule);
+		return () => {
+			if (raf) cancelAnimationFrame(raf);
+			ro?.disconnect();
+			window.removeEventListener("resize", schedule);
+			window.visualViewport?.removeEventListener("resize", schedule);
+		};
+	}, [syncTextareaHeight]);
+
+	// 补全浮层按输入栏距可视视口顶部的实际剩余空间收敛高度，避免矮视口下顶出屏幕
+	useLayoutEffect(() => {
+		if (!menu || menu.items.length === 0) return;
+		const box = composerRef.current;
+		const menuEl = menuRef.current;
+		if (!box || !menuEl) return;
+		const apply = () => {
+			const vv = window.visualViewport;
+			const vvTop = vv ? Math.max(0, Math.round(vv.offsetTop)) : 0;
+			// .slash-menu 底缘在 .inputbar 顶缘上方 4px（bottom: calc(100% - 4px)），顶部再留 4px 安全距
+			const available = Math.floor(box.getBoundingClientRect().top - vvTop);
+			menuEl.style.maxHeight = `${Math.max(0, Math.min(320, available))}px`;
+		};
+		apply();
+		window.addEventListener("resize", apply);
+		window.visualViewport?.addEventListener("resize", apply);
+		return () => {
+			window.removeEventListener("resize", apply);
+			window.visualViewport?.removeEventListener("resize", apply);
+			menuEl.style.maxHeight = "";
+		};
+	}, [menu]);
 
 	const attachRowRef = useRef<HTMLDivElement>(null);
 	const quickRowRef = useRef<HTMLDivElement>(null);
@@ -1128,7 +1215,9 @@ export const ChatInput = memo(function ChatInput({
 					onPointerMove={(e) => {
 						const d = dragResizeRef.current;
 						if (!d) return;
-						const maxCap = getComposerSafeMaxH();
+						const box = composerRef.current;
+						const ta = taRef.current;
+						const maxCap = getComposerSafeMaxHForReserve(box && ta ? measureComposerReserve(box, ta) : 0);
 						const next = Math.min(maxCap, Math.max(COMPOSER_MIN_H, d.startH + (d.startY - e.clientY)));
 						d.next = next;
 						if (next <= COMPOSER_MIN_H + 4) {

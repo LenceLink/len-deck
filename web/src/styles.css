@@ -1172,6 +1172,23 @@
 		display: inline-flex;
 	}
 
+	/* 触屏无 hover：右栏文件树操作按钮常驻显示（覆盖 1024px 触屏平板），并扩大热区 */
+	@media (hover: none), (pointer: coarse) {
+		.file-item .file-attach {
+			display: inline-flex;
+		}
+		.file-attach::after,
+		.file-attach::before {
+			display: none;
+		}
+	}
+	@media (pointer: coarse) {
+		.file-attach {
+			width: 32px;
+			height: 32px;
+		}
+	}
+
 	.file-attach::after {
 		content: attr(data-tip);
 		position: absolute;
@@ -5069,6 +5086,12 @@
 		max-width: 100%;
 
 		min-height: 0;
+		/* 自身成为纵向 flex 容器，让 .plan-board-steps 收缩并在内部滚动，不溢出盖住输入栏 */
+		display: flex;
+		flex-direction: column;
+		overflow: hidden;
+		/* 矮视口（软键盘态）下按可视高度线性收敛，正常屏仍保留原有上限 */
+		max-height: max(96px, min(60vh, 520px, calc(var(--vv-height, 100dvh) * 0.5 - 110px)));
 		padding: 10px 14px;
 		border-radius: 8px;
 		background-color: var(--bg-elev);
@@ -5258,7 +5281,7 @@
 	.plan-board-steps {
 		flex: 1 1 auto;
 		min-height: 0;
-		max-height: min(60vh, 520px);
+		max-height: min(60vh, 520px, max(56px, calc(var(--vv-height, 100dvh) * 0.5 - 150px)));
 		overflow-y: auto;
 
 		overscroll-behavior: contain;
@@ -5973,6 +5996,11 @@
 		position: relative;
 	}
 
+	/* 矮视口（软键盘态）下按可视高度收敛 textarea 上限，避免输入栏把底边顶出视口 */
+	.inputbar .inputbox textarea {
+		max-height: max(40px, min(320px, calc(var(--vv-height, 100dvh) * 0.45 - 95px)));
+	}
+
 	.queue-hint {
 		margin: 0 0 8px;
 		display: flex;
@@ -6464,7 +6492,8 @@
 
 		left: var(--chat-inset);
 		right: var(--chat-inset);
-		max-height: min(320px, 50vh);
+		/* JS 会按输入栏距可视视口顶部的实际剩余空间写 inline max-height；这里提供纯 CSS 兜底 */
+		max-height: min(320px, 50vh, max(72px, calc(var(--vv-height, 100dvh) * 0.38)));
 		overflow-y: auto;
 		background: var(--bg-elev2);
 		border: 1px solid var(--border);
@@ -6655,11 +6684,22 @@
 		min-width: 0;
 		max-width: 100%;
 		min-height: 0;
+		/* 防止队列子内容溢出父容器盖到 .attach-row / .quick-row / .inputbox 上 */
+		display: flex;
+		flex-direction: column;
+		overflow: hidden;
+		max-height: max(80px, min(40vh, 320px, calc(var(--vv-height, 100dvh) * 0.4 - 90px)));
+	}
+	.question-queue:has(.question-queue-dialog) {
+		/* 选中问卷本身是主交互区，允许略高但仍受可视视口约束 */
+		max-height: max(120px, min(55vh, 420px, calc(var(--vv-height, 100dvh) * 0.55 - 110px)));
 	}
 	.question-queue-list {
+		flex: 0 1 auto;
+		min-height: 0;
 		margin: 0 var(--chat-inset) 8px;
 		padding: 8px 10px;
-		max-height: min(180px, 22vh);
+		max-height: min(180px, 22vh, max(48px, calc(var(--vv-height, 100dvh) * 0.4 - 120px)));
 		overflow-y: auto;
 		overscroll-behavior: contain;
 		background: var(--bg-elev);
@@ -6737,6 +6777,8 @@
 	.question-queue-dialog {
 		min-width: 0;
 		max-width: 100%;
+		min-height: 0;
+		overflow-y: auto;
 	}
 	@media (max-width: 600px) {
 		/* 无标题行的条目（审批）：窄屏改为纵向排列，动作行置顶右对齐。 */
@@ -9605,6 +9647,16 @@
 		.chead > .chead-copy {
 			order: 1;
 			flex: none;
+		}
+	}
+
+	/* 触屏热区：消息操作按钮至少 32px（须排在 hover:none 的 26px 之后才能生效） */
+	@media (pointer: coarse) {
+		.msg-action {
+			width: 32px;
+			height: 32px;
+			min-width: 32px;
+			min-height: 32px;
 		}
 	}
 
@@ -13407,6 +13459,16 @@ td .path-pill {
 	opacity: 1;
 	color: var(--text);
 	background: var(--bg-hover, rgba(127, 127, 127, 0.14));
+}
+
+/* 触屏热区：左栏行尾「…」菜单按钮至少 32px */
+@media (pointer: coarse) {
+	.lp-row-more-btn {
+		width: 32px;
+		height: 32px;
+		min-width: 32px;
+		min-height: 32px;
+	}
 }
 
 /* 底栏金额点击触发器与 Token 明细面板配色 */

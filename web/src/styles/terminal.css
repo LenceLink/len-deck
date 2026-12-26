@@ -359,3 +359,16 @@
 	width: 24px;
 	height: 24px;
 }
+
+/* 触屏热区：代码块复制 / 运行按钮至少 32px（选择器权重与上面的 24px 规则对齐，靠后生效） */
+@media (pointer: coarse) {
+	.copy-btn,
+	.term-run-btn,
+	.codeblock-actions .copy-btn,
+	.codeblock-actions .term-run-btn {
+		width: 32px;
+		height: 32px;
+		min-width: 32px;
+		min-height: 32px;
+	}
+}
