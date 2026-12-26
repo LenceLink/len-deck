@@ -211,7 +211,7 @@ export function PromptTab({
 											{t("settingsViewPromptTokens", { n: promptTokenEstimate.toLocaleString() })}
 										</span>
 									)}
-									<span>{showFullPrompt ? <FiChevronUp /> : <FiChevronDown />}</span>
+									<span className="set-view-prompt-chev">{showFullPrompt ? <FiChevronUp /> : <FiChevronDown />}</span>
 								</button>
 								<button
 									type="button"
@@ -225,7 +225,7 @@ export function PromptTab({
 											{t("settingsViewPromptTokens", { n: toolsSchemaTokenEstimate.toLocaleString() })}
 										</span>
 									)}
-									<span>{showToolsSchema ? <FiChevronUp /> : <FiChevronDown />}</span>
+									<span className="set-view-prompt-chev">{showToolsSchema ? <FiChevronUp /> : <FiChevronDown />}</span>
 								</button>
 							</div>
 						</div>
@@ -244,7 +244,7 @@ export function PromptTab({
 									{t("settingsViewPromptTokens", { n: promptTokenEstimate.toLocaleString() })}
 								</span>
 							)}
-							<span>{showFullPrompt ? <FiChevronUp /> : <FiChevronDown />}</span>
+							<span className="set-view-prompt-chev">{showFullPrompt ? <FiChevronUp /> : <FiChevronDown />}</span>
 						</button>
 						<button
 							type="button"
@@ -258,7 +258,7 @@ export function PromptTab({
 									{t("settingsViewPromptTokens", { n: toolsSchemaTokenEstimate.toLocaleString() })}
 								</span>
 							)}
-							<span>{showToolsSchema ? <FiChevronUp /> : <FiChevronDown />}</span>
+							<span className="set-view-prompt-chev">{showToolsSchema ? <FiChevronUp /> : <FiChevronDown />}</span>
 						</button>
 					</div>
 				)}

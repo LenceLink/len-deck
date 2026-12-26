@@ -1237,6 +1237,16 @@
 		cursor: pointer;
 	}
 
+	.set-view-prompt-btn .set-view-prompt-chev {
+		display: inline-flex;
+		align-items: center;
+	}
+
+	.set-view-prompt-btn .set-view-prompt-chev > svg {
+		display: block;
+		flex: none;
+	}
+
 	.set-view-prompt-btn:hover > span:first-child {
 		text-decoration: underline;
 	}
