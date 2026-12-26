@@ -13,6 +13,7 @@ import {
 import { useT } from "../i18n";
 import { useOverlayZIndex } from "../overlay-stack";
 import { useEscapeKey } from "../shortcut-stack";
+import { isImeComposingKey } from "../ime-guard";
 import { useFloatingPanel } from "../use-floating-panel";
 import type { Device } from "./DeviceDirectory";
 
@@ -98,6 +99,7 @@ export function DevicePanel({
 	const scrollRef = useRef<HTMLDivElement>(null);
 	const inputRef = useRef<HTMLInputElement>(null);
 	const pressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+	const refreshTimer = useRef<number | null>(null);
 	const pressStart = useRef<{ x: number; y: number } | null>(null);
 	const suppressClickUntil = useRef(0);
 	const refreshRef = useRef(onRefresh);
@@ -107,10 +109,28 @@ export function DevicePanel({
 		refreshRef.current = onRefresh;
 	}, [onRefresh]);
 
+	// 卸载时清理长按定时器与刷新旋转定时器，避免卸载后仍触发状态更新
+	useEffect(() => {
+		return () => {
+			if (pressTimer.current !== null) {
+				clearTimeout(pressTimer.current);
+				pressTimer.current = null;
+			}
+			if (refreshTimer.current !== null) {
+				window.clearTimeout(refreshTimer.current);
+				refreshTimer.current = null;
+			}
+		};
+	}, []);
+
 	function handleRefresh() {
 		setSpinning(true);
 		refreshRef.current();
-		window.setTimeout(() => setSpinning(false), 900);
+		if (refreshTimer.current !== null) window.clearTimeout(refreshTimer.current);
+		refreshTimer.current = window.setTimeout(() => {
+			refreshTimer.current = null;
+			setSpinning(false);
+		}, 900);
 	}
 
 	// 菜单必须 portal 到 body + fixed：否则会被 .dp-scroll / 浮层的 overflow 截断
@@ -332,6 +352,7 @@ export function DevicePanel({
 											placeholder={t("devicePanel.remarkPlaceholder")}
 											onChange={(event) => setDraft(event.target.value)}
 											onKeyDown={(event) => {
+												if (isImeComposingKey(event.nativeEvent)) return;
 												if (event.key === "Enter") {
 													event.preventDefault();
 													void commitEdit(device, draft);
@@ -485,6 +506,7 @@ export function DevicePanel({
 						})}
 						onChange={(event) => setDraft(event.target.value)}
 						onKeyDown={(event) => {
+							if (isImeComposingKey(event.nativeEvent)) return;
 							if (event.key === "Escape") {
 								event.preventDefault();
 								setEditingId(null);

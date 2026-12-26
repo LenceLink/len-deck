@@ -1101,9 +1101,12 @@ export const ChatInput = memo(function ChatInput({
 			ref={composerRef}
 			className="inputbar"
 			onDragOver={(e) => {
+				// 非文件拖拽（如选中文本拖入输入框）交给原生处理，避免误报「不支持文件夹」
+				if (!Array.from(e.dataTransfer?.types ?? []).includes("Files")) return;
 				e.preventDefault();
 			}}
 			onDrop={(e) => {
+				if (!Array.from(e.dataTransfer?.types ?? []).includes("Files")) return;
 				e.preventDefault();
 				e.stopPropagation();
 				handleFiles(e.dataTransfer?.files ?? null);

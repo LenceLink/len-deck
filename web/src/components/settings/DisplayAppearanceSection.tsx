@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { FiUpload } from "react-icons/fi";
 import { useT } from "../../i18n";
+import { isImeComposingKey } from "../../ime-guard";
 import {
 	useWideChat,
 	saveChatWidthSettings,
@@ -213,6 +214,7 @@ export function DisplayAppearanceSection() {
 								if (url !== wallpaper.url) saveWallpaperSettings({ ...wallpaper, url });
 							}}
 							onKeyDown={(e) => {
+								if (isImeComposingKey(e.nativeEvent)) return;
 								if (e.key === "Enter") (e.target as HTMLInputElement).blur();
 								else if (e.key === "Escape") {
 									setWallpaperDraft(wallpaper.url.startsWith("data:") ? "" : wallpaper.url);

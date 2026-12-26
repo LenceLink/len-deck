@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo, useRef } from "react";
+import { isImeComposingKey } from "../../ime-guard";
 import { useCopyFeedback } from "../../use-copy-feedback";
 import type { CanvasNode, CanvasEdge, CanvasNodeLogEntry, ModelInfo, ProjectSummary, UiMessage } from "../../types";
 import type { ThinkingValue } from "../../thinking-levels";
@@ -131,6 +132,8 @@ export function CanvasNodeDrawer({
 	useEffect(() => {
 		if (!node) return;
 		const handleKeyDown = (e: KeyboardEvent) => {
+			// 输入法组合中的 Esc 用于取消候选，不关闭抽屉
+			if (isImeComposingKey(e)) return;
 			if (e.key === "Escape") {
 				if (isMaximized) {
 					setIsMaximized(false);
@@ -521,7 +524,7 @@ export function CanvasNodeDrawer({
 										value={steerInput}
 										onChange={(e) => setSteerInput(e.target.value)}
 										onKeyDown={(e) => {
-											if (e.key === "Enter") handleSendSteer();
+											if (e.key === "Enter" && !isImeComposingKey(e.nativeEvent)) handleSendSteer();
 										}}
 									/>
 									<button

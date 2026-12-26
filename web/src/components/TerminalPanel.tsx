@@ -166,6 +166,8 @@ export function TerminalPanel({
 		y: 0,
 		fired: false,
 	});
+	// 命令栏拖拽清理回调：卸载或新拖拽开始时兜底移除监听与 body 状态
+	const railDragCleanupRef = useRef<(() => void) | null>(null);
 	const termHandlesRef = useRef<
 		Record<string, { focus?: () => void; getSelection?: () => string; getText?: () => string }>
 	>({});
@@ -405,39 +407,62 @@ export function TerminalPanel({
 
 	/** 拖右侧分隔条改命令栏宽度；双击复位。 */
 	const onRailGripDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+		// 鼠标只响应左键；触摸 / 笔不限制 button
+		if (e.pointerType === "mouse" && e.button !== 0) return;
 		e.preventDefault();
+		railDragCleanupRef.current?.();
 		const el = e.currentTarget;
 		const startX = e.clientX;
 		const startW = railWidth;
 		const ceil = railMaxWidth();
 		let last = startW;
-		el.setPointerCapture(e.pointerId);
+		let ended = false;
+		try {
+			el.setPointerCapture(e.pointerId);
+		} catch {}
 		setRailDragging(true);
 		document.body.classList.add("panel-resizing");
 		const move = (ev: PointerEvent) => {
 			last = Math.min(ceil, Math.max(RAIL_MIN_W, Math.round(startW + (ev.clientX - startX))));
 			setRailWidth(last);
 		};
-		const up = () => {
+		function cleanup() {
 			el.removeEventListener("pointermove", move);
 			el.removeEventListener("pointerup", up);
 			el.removeEventListener("pointercancel", up);
+			el.removeEventListener("lostpointercapture", up);
 			document.body.classList.remove("panel-resizing");
 			setRailDragging(false);
+			if (railDragCleanupRef.current === cleanup) railDragCleanupRef.current = null;
+		}
+		function up() {
+			if (ended) return;
+			ended = true;
+			cleanup();
+			try {
+				if (el.hasPointerCapture(e.pointerId)) el.releasePointerCapture(e.pointerId);
+			} catch {}
 			try {
 				localStorage.setItem(RAIL_WIDTH_KEY, String(last));
 			} catch {
 				/* 忽略持久化失败 */
 			}
-		};
+		}
 		el.addEventListener("pointermove", move);
 		el.addEventListener("pointerup", up);
 		el.addEventListener("pointercancel", up);
+		el.addEventListener("lostpointercapture", up);
+		railDragCleanupRef.current = cleanup;
 	};
 
 	useEffect(() => {
 		return () => {
 			if (confirmTimer.current) clearTimeout(confirmTimer.current);
+			if (tabLongPressRef.current.timer !== null) {
+				window.clearTimeout(tabLongPressRef.current.timer);
+				tabLongPressRef.current.timer = null;
+			}
+			railDragCleanupRef.current?.();
 		};
 	}, []);
 
@@ -561,77 +586,15 @@ export function TerminalPanel({
 		} else if (id === "close") closeTab(tabKey(target.tab));
 	};
 
-	const renderTab = (tab: TerminalMeta) => (
-		<div
-			key={tabKey(tab)}
-			className={`term-tab ${tabKey(tab) === activeId ? "active" : ""}`}
-			onContextMenu={(e) => {
-				// 重命名输入框里右键还是走系统菜单（复制 / 粘贴文本）
-				if (e.target instanceof Element && e.target.closest("input, textarea")) return;
-				e.preventDefault();
-				e.stopPropagation();
-				setTermMenu({ kind: "tab", x: e.clientX, y: e.clientY, tab });
-			}}
-			onTouchStart={(e) => {
-				if (e.touches.length !== 1) return;
-				if (e.target instanceof Element && e.target.closest("input, textarea")) return;
-				const lp = tabLongPressRef.current;
-				if (lp.timer !== null) window.clearTimeout(lp.timer);
-				const t = e.touches[0];
-				lp.x = t.clientX;
-				lp.y = t.clientY;
-				lp.fired = false;
-				lp.timer = window.setTimeout(() => {
-					lp.timer = null;
-					lp.fired = true;
-					try {
-						navigator.vibrate?.(15);
-					} catch {}
-					setTermMenu({ kind: "tab", x: lp.x, y: lp.y, tab });
-				}, 480);
-			}}
-			onTouchMove={(e) => {
-				const lp = tabLongPressRef.current;
-				if (lp.timer === null || e.touches.length !== 1) return;
-				const t = e.touches[0];
-				if (Math.hypot(t.clientX - lp.x, t.clientY - lp.y) > 10) {
-					window.clearTimeout(lp.timer);
-					lp.timer = null;
-				}
-			}}
-			onTouchEnd={() => {
-				const lp = tabLongPressRef.current;
-				if (lp.timer !== null) {
-					window.clearTimeout(lp.timer);
-					lp.timer = null;
-				}
-			}}
-			onTouchCancel={() => {
-				const lp = tabLongPressRef.current;
-				if (lp.timer !== null) {
-					window.clearTimeout(lp.timer);
-					lp.timer = null;
-				}
-				lp.fired = false;
-			}}
-		>
-			<button
-				type="button"
-				className="term-tab-main"
-				title={`${tab.cwd}${tab.command ? `\n> ${tab.command.command}` : ""}`}
-				onClick={() => {
-					if (tabLongPressRef.current.fired) {
-						tabLongPressRef.current.fired = false;
-						return;
-					}
-					if (renamingTab) return;
-					setActiveId(tabKey(tab));
-					dismissRailOnNarrow();
-				}}
-			>
+	const renderTab = (tab: TerminalMeta) => {
+		const key = tabKey(tab);
+		const isRenaming = renamingTab === key;
+		const titleText = `${tab.cwd}${tab.command ? `\n> ${tab.command.command}` : ""}`;
+		const mainInner = (
+			<>
 				<span className={`term-tab-dot ${tab.running ? "run" : "exit"}`} />
 				<span className="term-tab-title">
-					{renamingTab === tabKey(tab) ? (
+					{isRenaming ? (
 						<input
 							autoFocus
 							className="term-tab-rename-input"
@@ -669,24 +632,103 @@ export function TerminalPanel({
 						</span>
 					)}
 				</span>
-			</button>
-			<button
-				type="button"
-				className="term-tab-close term-tab-rename"
-				title={t("renameTerminal")}
-				onClick={(e) => {
+			</>
+		);
+		return (
+			<div
+				key={key}
+				className={`term-tab ${key === activeId ? "active" : ""}`}
+				onContextMenu={(e) => {
+					// 重命名输入框里右键还是走系统菜单（复制 / 粘贴文本）
+					if (e.target instanceof Element && e.target.closest("input, textarea")) return;
+					e.preventDefault();
 					e.stopPropagation();
-					setRenameDraft(tab.title);
-					setRenamingTab(tabKey(tab));
+					setTermMenu({ kind: "tab", x: e.clientX, y: e.clientY, tab });
+				}}
+				onTouchStart={(e) => {
+					if (e.touches.length !== 1) return;
+					if (e.target instanceof Element && e.target.closest("input, textarea")) return;
+					const lp = tabLongPressRef.current;
+					if (lp.timer !== null) window.clearTimeout(lp.timer);
+					const t = e.touches[0];
+					lp.x = t.clientX;
+					lp.y = t.clientY;
+					lp.fired = false;
+					lp.timer = window.setTimeout(() => {
+						lp.timer = null;
+						lp.fired = true;
+						try {
+							navigator.vibrate?.(15);
+						} catch {}
+						setTermMenu({ kind: "tab", x: lp.x, y: lp.y, tab });
+					}, 480);
+				}}
+				onTouchMove={(e) => {
+					const lp = tabLongPressRef.current;
+					if (lp.timer === null || e.touches.length !== 1) return;
+					const t = e.touches[0];
+					if (Math.hypot(t.clientX - lp.x, t.clientY - lp.y) > 10) {
+						window.clearTimeout(lp.timer);
+						lp.timer = null;
+					}
+				}}
+				onTouchEnd={() => {
+					const lp = tabLongPressRef.current;
+					if (lp.timer !== null) {
+						window.clearTimeout(lp.timer);
+						lp.timer = null;
+					}
+				}}
+				onTouchCancel={() => {
+					const lp = tabLongPressRef.current;
+					if (lp.timer !== null) {
+						window.clearTimeout(lp.timer);
+						lp.timer = null;
+					}
+					lp.fired = false;
 				}}
 			>
-				<FiEdit2 />
-			</button>
-			<button type="button" className="term-tab-close" title={t("closeTerminal")} onClick={() => closeTab(tabKey(tab))}>
-				<FiX />
-			</button>
-		</div>
-	);
+				{isRenaming ? (
+					// 重命名态用 div 包裹输入框，避免 <input> 嵌套在 <button> 内
+					<div className="term-tab-main" title={titleText}>
+						{mainInner}
+					</div>
+				) : (
+					<button
+						type="button"
+						className="term-tab-main"
+						title={titleText}
+						onClick={() => {
+							if (tabLongPressRef.current.fired) {
+								tabLongPressRef.current.fired = false;
+								return;
+							}
+							if (renamingTab) return;
+							setActiveId(key);
+							dismissRailOnNarrow();
+						}}
+					>
+						{mainInner}
+					</button>
+				)}
+				<button
+					type="button"
+					className="term-tab-close term-tab-rename"
+					title={t("renameTerminal")}
+					onClick={(e) => {
+						e.stopPropagation();
+						setRenameDraft(tab.title);
+						setRenamingTab(key);
+					}}
+				>
+					<FiEdit2 />
+				</button>
+				<button type="button" className="term-tab-close" title={t("closeTerminal")} onClick={() => closeTab(key)}>
+					<FiX />
+				</button>
+			</div>
+		);
+	};
 
 	const startNew = () => {
 		setIsNew(true);

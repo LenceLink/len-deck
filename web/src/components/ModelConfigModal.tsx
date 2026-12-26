@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { syncModelDraft } from "../model-config-sync";
 import { appConfirm } from "./AppDialog";
+import { isImeComposingKey } from "../ime-guard";
 import {
 	FiActivity,
 	FiCheck,
@@ -1303,6 +1304,7 @@ export function ModelConfigModal({
 																			value={presetNameInput}
 																			onChange={(e) => setPresetNameInput(e.target.value)}
 																			onKeyDown={(e) => {
+																				if (isImeComposingKey(e.nativeEvent)) return;
 																				if (e.key === "Enter") handleSaveAsUserPreset(idx);
 																			}}
 																		/>

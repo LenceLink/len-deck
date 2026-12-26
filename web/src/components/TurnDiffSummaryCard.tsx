@@ -21,7 +21,15 @@ export function dispatchCloseTurnReview() {
  * 单轮文件变更摘要卡片（消息列表内嵌）；审查抽屉本身由 TurnReviewDrawer.tsx 懒加载。
  * 这里只通过 window 事件触发打开，避免把抽屉 chunk 静态拉进消息列表。
  */
-export function TurnDiffSummaryCard({ diff, isStreaming }: { diff: UiTurnDiff; isStreaming?: boolean }) {
+export function TurnDiffSummaryCard({
+	diff,
+	isStreaming,
+	readOnly,
+}: {
+	diff: UiTurnDiff;
+	isStreaming?: boolean;
+	readOnly?: boolean;
+}) {
 	const { locale, t } = useI18n();
 	const zh = locale.startsWith("zh");
 	const [collapsed, setCollapsed] = useState(true);
@@ -39,7 +47,7 @@ export function TurnDiffSummaryCard({ diff, isStreaming }: { diff: UiTurnDiff; i
 	}, [diff.files]);
 
 	const handleRevertTurn = async () => {
-		if (isStreaming || totals.activeCount === 0) return;
+		if (readOnly || isStreaming || totals.activeCount === 0) return;
 		const ok = await appConfirm(
 			zh
 				? t("turnDiffRevertConfirm", { n: totals.activeCount })
@@ -79,15 +87,17 @@ export function TurnDiffSummaryCard({ diff, isStreaming }: { diff: UiTurnDiff; i
 							onKeyDown={(e) => e.stopPropagation()}
 						>
 							{totals.activeCount > 0 ? (
-								<button
-									type="button"
-									className="turn-diff-btn subtle"
-									disabled={isStreaming}
-									onClick={() => void handleRevertTurn()}
-									title={t("turnDiffRevertAllTip")}
-								>
-									{t("turnDiffUndo")}
-								</button>
+								!readOnly && (
+									<button
+										type="button"
+										className="turn-diff-btn subtle"
+										disabled={isStreaming}
+										onClick={() => void handleRevertTurn()}
+										title={t("turnDiffRevertAllTip")}
+									>
+										{t("turnDiffUndo")}
+									</button>
+								)
 							) : (
 								<span className="turn-diff-reverted-pill">{t("turnDiffRevertedAll")}</span>
 							)}

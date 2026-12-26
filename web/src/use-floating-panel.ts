@@ -245,7 +245,7 @@ export function useFloatingPanel(options: UseFloatingPanelOptions): UseFloatingP
 			return false;
 		};
 
-		const onDown = (e: MouseEvent) => {
+		const onDown = (e: MouseEvent | TouchEvent) => {
 			if (!checkInside(e.target)) {
 				onCloseRef.current();
 			}
@@ -264,6 +264,7 @@ export function useFloatingPanel(options: UseFloatingPanelOptions): UseFloatingP
 		}
 
 		document.addEventListener("mousedown", onDown, true);
+		document.addEventListener("touchstart", onDown, true);
 		window.addEventListener("resize", sched, true);
 		window.addEventListener("scroll", sched, true);
 		vv?.addEventListener("resize", sched);
@@ -273,6 +274,7 @@ export function useFloatingPanel(options: UseFloatingPanelOptions): UseFloatingP
 
 		return () => {
 			document.removeEventListener("mousedown", onDown, true);
+			document.removeEventListener("touchstart", onDown, true);
 			window.removeEventListener("resize", sched, true);
 			window.removeEventListener("scroll", sched, true);
 			vv?.removeEventListener("resize", sched);

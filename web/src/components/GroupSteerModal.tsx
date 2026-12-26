@@ -5,6 +5,7 @@ import { useT } from "../i18n";
 import type { MessageKey } from "../i18n/catalog";
 import { formatGroupDisplayText, type GroupTask } from "../device-group-messages";
 import { shouldAutoFocus } from "../touch-device";
+import { isImeComposingKey } from "../ime-guard";
 
 export interface GroupSteerModalProps {
 	task: GroupTask;
@@ -88,6 +89,7 @@ export function GroupSteerModal({ task, botName, deviceName, onClose, onSubmit }
 
 	const handleKeyDown = useCallback(
 		(e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+			if (isImeComposingKey(e.nativeEvent)) return;
 			if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
 				e.preventDefault();
 				handleSubmit();

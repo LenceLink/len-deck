@@ -3,6 +3,8 @@ import { appConfirm } from "./AppDialog";
 import { createPortal } from "react-dom";
 import { useEscapeKey } from "../shortcut-stack";
 import { shouldAutoFocus } from "../touch-device";
+import { useOverlayZIndex } from "../overlay-stack";
+import { isImeComposingKey } from "../ime-guard";
 import {
 	FiArrowRight,
 	FiArrowUp,
@@ -121,6 +123,7 @@ export function DirectoryBrowser({
 	portalContainer,
 }: DirectoryBrowserProps) {
 	const t = useT();
+	const overlayZIndex = useOverlayZIndex();
 	const capabilities = useEngineCapabilities();
 	const supportsRemoteSsh = capabilities.remoteSsh && !localOnly;
 	const homeDir = useAppField("homeDir");
@@ -294,6 +297,7 @@ export function DirectoryBrowser({
 
 	const onLocalKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
 		if (e.key === "Escape") {
+			if (isImeComposingKey(e.nativeEvent)) return;
 			e.stopPropagation();
 			if (showNew) {
 				setShowNew(false);
@@ -302,7 +306,7 @@ export function DirectoryBrowser({
 			} else {
 				onClose();
 			}
-		} else if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+		} else if (e.key === "Enter" && !isImeComposingKey(e.nativeEvent)) {
 			commitLocal(draft);
 		} else if (e.key === "Tab") {
 			if (dirs.length === 0) return;
@@ -524,12 +528,14 @@ export function DirectoryBrowser({
 		<>
 			<div
 				className={`status-cwd-backdrop ${backdropClassName ?? ""}`.trim()}
+				style={{ zIndex: overlayZIndex }}
 				onClick={onClose}
 				onPointerDown={(e) => e.stopPropagation()}
 				onMouseDown={(e) => e.stopPropagation()}
 			/>
 			<div
 				className={`cwd-picker ${className ?? ""}`.trim()}
+				style={{ zIndex: overlayZIndex + 1 }}
 				role={role}
 				aria-label={ariaLabel}
 				onPointerDown={(e) => e.stopPropagation()}

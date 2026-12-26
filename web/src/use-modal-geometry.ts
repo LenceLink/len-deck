@@ -97,6 +97,16 @@ export function useModalGeometry(options: { storageKey?: string; open: boolean; 
 	const [desktop, setDesktop] = useState<boolean>(() => isDesktopViewport());
 	const geometryRef = useRef<ModalGeometry | null>(geometry);
 	geometryRef.current = geometry;
+	// 当前进行中的拖拽/缩放清理函数：组件卸载时兜底摘除 window 监听并恢复选区
+	const activeDragCleanupRef = useRef<(() => void) | null>(null);
+
+	useEffect(
+		() => () => {
+			activeDragCleanupRef.current?.();
+			activeDragCleanupRef.current = null;
+		},
+		[],
+	);
 
 	useEffect(() => {
 		if (!enabled || !storageKey) return;
@@ -158,15 +168,20 @@ export function useModalGeometry(options: { storageKey?: string; open: boolean; 
 				setGeometry(latest);
 			};
 
-			const onEnd = () => {
+			const cleanup = () => {
 				window.removeEventListener("pointermove", onMove);
 				window.removeEventListener("pointerup", onEnd);
 				window.removeEventListener("pointercancel", onEnd);
 				document.body.style.userSelect = prevUserSelect;
+				if (activeDragCleanupRef.current === cleanup) activeDragCleanupRef.current = null;
+			};
+			const onEnd = () => {
+				cleanup();
 				if (moved) {
 					saveStoredGeometry(storageKey, latest);
 				}
 			};
+			activeDragCleanupRef.current = cleanup;
 
 			window.addEventListener("pointermove", onMove);
 			window.addEventListener("pointerup", onEnd);
@@ -232,13 +247,18 @@ export function useModalGeometry(options: { storageKey?: string; open: boolean; 
 				setGeometry(latest);
 			};
 
-			const onEnd = () => {
+			const cleanup = () => {
 				window.removeEventListener("pointermove", onMove);
 				window.removeEventListener("pointerup", onEnd);
 				window.removeEventListener("pointercancel", onEnd);
 				document.body.style.userSelect = prevUserSelect;
+				if (activeDragCleanupRef.current === cleanup) activeDragCleanupRef.current = null;
+			};
+			const onEnd = () => {
+				cleanup();
 				saveStoredGeometry(storageKey, latest);
 			};
+			activeDragCleanupRef.current = cleanup;
 
 			window.addEventListener("pointermove", onMove);
 			window.addEventListener("pointerup", onEnd);

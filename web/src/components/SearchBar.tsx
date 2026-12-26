@@ -3,6 +3,7 @@ import { FiChevronDown, FiChevronUp, FiX } from "react-icons/fi";
 import type { UiMessage } from "../types";
 import { useT } from "../i18n";
 import { useEscapeKey } from "../shortcut-stack";
+import { shouldAutoFocus } from "../touch-device";
 import { collectFoldedHits, type FoldedResultMessage } from "../search-folded";
 
 type SearchHit = { kind: "dom"; range: Range; msgId: string; k: number } | { kind: "folded"; msgId: string; k: number };
@@ -182,7 +183,9 @@ export function SearchBar({
 	useEffect(() => {
 		if (!open) return;
 		setActiveKey(null);
-		requestAnimationFrame(() => inputRef.current?.select());
+		if (shouldAutoFocus()) {
+			requestAnimationFrame(() => inputRef.current?.select());
+		}
 	}, [open]);
 
 	useEscapeKey(onClose, open);

@@ -18,6 +18,7 @@ import {
 import { useT } from "../../i18n";
 import type { UiSettingsState } from "../../types";
 import { CopyButton } from "../copy-button";
+import { isImeComposingKey } from "../../ime-guard";
 import { HintTip } from "../HintTip";
 import type { PresetShareTab } from "../PresetShareModal";
 import { PromptAssemblySection } from "./PromptAssemblySection";
@@ -363,6 +364,7 @@ export function PromptTab({
 										value={promptTemplateName}
 										onChange={(e) => setPromptTemplateName(e.target.value)}
 										onKeyDown={(e) => {
+											if (isImeComposingKey(e.nativeEvent)) return;
 											if (e.key === "Enter") savePromptTemplate();
 										}}
 									/>

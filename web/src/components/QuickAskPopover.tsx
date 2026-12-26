@@ -445,7 +445,7 @@ export function QuickAskPopover({
 		}
 	}, [open]);
 	useLayoutEffect(() => {
-		if (open && inputExpanded) inputRef.current?.focus({ preventScroll: true });
+		if (open && inputExpanded && shouldAutoFocus()) inputRef.current?.focus({ preventScroll: true });
 	}, [open, inputExpanded]);
 	useLayoutEffect(() => {
 		if (menuOpen) menu.panelRef.current?.querySelector<HTMLButtonElement>("button")?.focus({ preventScroll: true });

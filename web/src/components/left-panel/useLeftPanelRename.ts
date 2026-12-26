@@ -52,7 +52,8 @@ export function useLeftPanelRename({ sessions, projectSessions, conversations, p
 		setRenaming(null);
 		const name = renameDraft.trim();
 		if (!name || name === currentTitle) return;
-		panelSend({ ...msg, name });
+		// 发送失败（断线 / 未就绪）时不乐观写入标题，避免 10s 内展示未落库的假名称
+		if (!panelSend({ ...msg, name })) return;
 		setRenameOverrides((prev) => ({ ...prev, [overrideKey]: name }));
 		const timer = setTimeout(() => {
 			renameTimersRef.current.delete(timer);

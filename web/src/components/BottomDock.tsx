@@ -58,6 +58,8 @@ export function BottomDock({
 }) {
 	const t = useT();
 	const ref = useRef<HTMLElement | null>(null);
+	// 拖拽清理回调：卸载或新拖拽开始时兜底移除监听与 body 状态
+	const dragCleanupRef = useRef<(() => void) | null>(null);
 	const [height, setHeight] = useState<number | null>(readHeight);
 	const [dragging, setDragging] = useState(false);
 	const multi = tabs.length > 1;
@@ -80,9 +82,14 @@ export function BottomDock({
 		return Math.max(MIN_H + 40, isNarrow ? Math.round(host - 100) : Math.round(host * 0.7));
 	}, []);
 
+	useEffect(() => () => dragCleanupRef.current?.(), []);
+
 	const onGripDown = useCallback(
 		(e: ReactPointerEvent<HTMLDivElement>) => {
+			// 鼠标只响应左键；触摸 / 笔不限制 button
+			if (e.pointerType === "mouse" && e.button !== 0) return;
 			e.preventDefault();
+			dragCleanupRef.current?.();
 			const el = e.currentTarget;
 			const startY = e.clientY;
 			// 从当前真实渲染高度起步，避免移动端初始 64dvh 拖动瞬间跳变
@@ -90,28 +97,43 @@ export function BottomDock({
 			const startH = renderedH >= MIN_H ? renderedH : (height ?? DEFAULT_H);
 			const ceil = maxHeight();
 			let last = startH;
-			el.setPointerCapture(e.pointerId);
+			let ended = false;
+			try {
+				el.setPointerCapture(e.pointerId);
+			} catch {}
 			setDragging(true);
 			document.body.classList.add("td-resizing");
 			const move = (ev: PointerEvent) => {
 				last = Math.min(ceil, Math.max(MIN_H, Math.round(startH + (startY - ev.clientY))));
 				setHeight(last);
 			};
-			const up = () => {
+			function cleanup() {
 				el.removeEventListener("pointermove", move);
 				el.removeEventListener("pointerup", up);
 				el.removeEventListener("pointercancel", up);
+				el.removeEventListener("lostpointercapture", up);
 				document.body.classList.remove("td-resizing");
 				setDragging(false);
+				if (dragCleanupRef.current === cleanup) dragCleanupRef.current = null;
+			}
+			function up() {
+				if (ended) return;
+				ended = true;
+				cleanup();
+				try {
+					if (el.hasPointerCapture(e.pointerId)) el.releasePointerCapture(e.pointerId);
+				} catch {}
 				try {
 					localStorage.setItem(HEIGHT_KEY, String(last));
 				} catch {
 					/* 忽略持久化失败 */
 				}
-			};
+			}
 			el.addEventListener("pointermove", move);
 			el.addEventListener("pointerup", up);
 			el.addEventListener("pointercancel", up);
+			el.addEventListener("lostpointercapture", up);
+			dragCleanupRef.current = cleanup;
 		},
 		[height, maxHeight],
 	);

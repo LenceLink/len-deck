@@ -88,8 +88,8 @@ function blurEditableOutside(drawerEl: HTMLElement | null): void {
 	}
 }
 
-/** 滑动结束后短窗口内抑制抽屉外输入框被松手合成事件误聚焦（避免亮出光标/蓝色水滴） */
-function suppressEditableFocus(drawerEl: HTMLElement | null): void {
+/** 滑动结束后短窗口内抑制抽屉外输入框被松手合成事件误聚焦（避免亮出光标/蓝色水滴），返回清理函数 */
+function suppressEditableFocus(drawerEl: HTMLElement | null): () => void {
 	blurEditableOutside(drawerEl);
 	const onFocusIn = (ev: FocusEvent) => {
 		const target = ev.target;
@@ -100,13 +100,38 @@ function suppressEditableFocus(drawerEl: HTMLElement | null): void {
 		target.blur();
 	};
 	window.addEventListener("focusin", onFocusIn, { capture: true });
-	setTimeout(() => window.removeEventListener("focusin", onFocusIn, { capture: true }), 350);
+	let timer: ReturnType<typeof setTimeout> | null = setTimeout(() => {
+		timer = null;
+		window.removeEventListener("focusin", onFocusIn, { capture: true });
+	}, 350);
+	const cleanup = () => {
+		window.removeEventListener("focusin", onFocusIn, { capture: true });
+		if (timer !== null) {
+			clearTimeout(timer);
+			timer = null;
+		}
+	};
+	return cleanup;
 }
 
 export function useSwipeDrawer(options: SwipeDrawerOptions): void {
 	const { enabled, open, onOpenChange, container } = options;
 	const { panelSelector, backdropSelector } = options;
 	const pendingClearRef = useRef<{ panel: HTMLElement | null; backdrop: HTMLElement | null } | null>(null);
+	// 滑动结束后 focusin 抑制的清理函数：卸载时兜底移除监听并清掉 350ms 定时器
+	const suppressFocusCleanupRef = useRef<(() => void) | null>(null);
+	const setSuppressFocusCleanup = (cleanup: () => void) => {
+		suppressFocusCleanupRef.current?.();
+		suppressFocusCleanupRef.current = cleanup;
+	};
+
+	useEffect(
+		() => () => {
+			suppressFocusCleanupRef.current?.();
+			suppressFocusCleanupRef.current = null;
+		},
+		[],
+	);
 
 	useLayoutEffect(() => {
 		const pending = pendingClearRef.current;
@@ -238,13 +263,13 @@ export function useSwipeDrawer(options: SwipeDrawerOptions): void {
 				pull = 0;
 				wasOpen = false;
 				suppressNextClick();
-				suppressEditableFocus(shouldOpen ? curPanel : null);
+				setSuppressFocusCleanup(suppressEditableFocus(shouldOpen ? curPanel : null));
 				onOpenChange(shouldOpen ? active : null);
 				return;
 			}
 			if (dragging) {
 				suppressNextClick();
-				suppressEditableFocus(open ? curPanel : null);
+				setSuppressFocusCleanup(suppressEditableFocus(open ? curPanel : null));
 			}
 			release();
 		};

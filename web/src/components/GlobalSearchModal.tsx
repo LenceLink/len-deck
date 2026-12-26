@@ -18,6 +18,9 @@ import { nextSearchReqId } from "../search-req-id";
 import { closeContextMenu, contextMenuItems, getContextMenu, openContextMenu } from "../context-menu-state";
 import { openQuickAsk, type QuickAskReferenceSource } from "../quick-ask";
 import { copyTextToClipboard } from "../use-copy-feedback";
+import { useOverlayZIndex } from "../overlay-stack";
+import { shouldAutoFocus } from "../touch-device";
+import { isImeComposingKey } from "../ime-guard";
 import type { UiSlotEntry } from "../ui-slots";
 
 /** 搜索请求的兜底等待上限：超时就把「正在搜索…」收掉（服务端不回包不许变成永驻 loading）。 */
@@ -156,6 +159,7 @@ export function GlobalSearchModal({
 		? "该页面未在此实例启用（PI_WEB_TABS）"
 		: "This tab is not enabled on this instance (PI_WEB_TABS)";
 	const inputRef = useRef<HTMLInputElement>(null);
+	const overlayZIndex = useOverlayZIndex(open);
 	const [query, setQuery] = useState("");
 	const deferredQuery = useDeferredValue(query);
 	const [active, setActive] = useState(0);
@@ -225,7 +229,9 @@ export function GlobalSearchModal({
 			appSend({ type: "search_files", reqId, query: qq });
 			appSend({ type: "search_sessions", reqId, query: qq });
 		}
-		requestAnimationFrame(() => inputRef.current?.select());
+		if (shouldAutoFocus()) {
+			requestAnimationFrame(() => inputRef.current?.select());
+		}
 		// eslint-disable-next-line react-hooks/exhaustive-deps -- open 触发即可，query 变更走 debounce effect
 	}, [open]);
 
@@ -569,7 +575,7 @@ export function GlobalSearchModal({
 	useEffect(() => {
 		if (!open) return;
 		const onKey = (e: KeyboardEvent) => {
-			if (e.isComposing || e.keyCode === 229) return;
+			if (e.defaultPrevented || isImeComposingKey(e)) return;
 			// 菜单打开时键盘归菜单（上下键/回车/Esc 都不该再驱动结果列表）
 			if (getContextMenu()) return;
 			if (e.key === "Escape") {
@@ -606,7 +612,7 @@ export function GlobalSearchModal({
 	if (!open) return null;
 
 	return (
-		<div className="modal-backdrop gs-backdrop" onClick={onClose}>
+		<div className="modal-backdrop gs-backdrop" style={{ zIndex: overlayZIndex }} onClick={onClose}>
 			<div className="gs-modal" onClick={(e) => e.stopPropagation()}>
 				<div className="gs-input-row">
 					<FiSearch />

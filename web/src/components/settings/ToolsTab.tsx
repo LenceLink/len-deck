@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { FiShield, FiSliders, FiTool } from "react-icons/fi";
 import { DSH_PERMISSION_ORDER, permLabelKey } from "../DshPermissionBar";
 import { isZhLocale, useI18n, useT } from "../../i18n";
+import { isImeComposingKey } from "../../ime-guard";
 import type { UiPluginInfo, UiSettingsState } from "../../types";
 import { HintTip } from "../HintTip";
 import { FieldRow, type SettingsPatch, ToggleRow } from "./SettingsShared";
@@ -207,6 +208,7 @@ export function ToolsTab({
 						}
 					}}
 					onKeyDown={(e) => {
+						if (isImeComposingKey(e.nativeEvent)) return;
 						if (e.key === "Enter") (e.target as HTMLInputElement).blur();
 					}}
 				/>

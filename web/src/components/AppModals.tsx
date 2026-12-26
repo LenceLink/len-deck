@@ -548,7 +548,11 @@ export function AppModals({
 			<BannerContainer />
 			<AppDialogHost />
 			<Suspense fallback={null}>
-				<TurnReviewDrawer turnDiffs={chat.state?.turnDiffs} isStreaming={Boolean(chat.state?.isStreaming)} />
+				<TurnReviewDrawer
+					turnDiffs={chat.state?.turnDiffs}
+					isStreaming={Boolean(chat.state?.isStreaming)}
+					readOnly={sharedReadOnly}
+				/>
 				<ToolDiffDrawer />
 			</Suspense>
 		</>

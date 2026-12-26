@@ -296,14 +296,18 @@ export function ImageLightbox({ src, alt, onClose, onSaveAnnotation, actions, co
 		}
 	};
 
-	const changeZoom = (factor: number) => {
-		const current =
-			zoom ??
-			Math.min(
+	// 当前适配视图下的实际缩放比例；超长图 fitRatio 可能远小于 0.1，最小缩放下限不能写死 0.1
+	const fitRatio = size.width
+		? Math.min(
 				(image.current?.clientWidth || size.width) / size.width,
 				(image.current?.clientHeight || size.height) / size.height,
-			);
-		setZoom(Math.max(0.1, Math.min(4, current * factor)));
+			)
+		: 1;
+	const minZoom = Math.min(0.1, fitRatio);
+	const currentZoom = zoom ?? fitRatio;
+
+	const changeZoom = (factor: number) => {
+		setZoom(Math.max(minZoom, Math.min(4, currentZoom * factor)));
 	};
 	const actionsDisabled = !!actionBusy || annotating || imageFailed;
 
@@ -488,7 +492,7 @@ export function ImageLightbox({ src, alt, onClose, onSaveAnnotation, actions, co
 								)}
 								<LightboxButton
 									tip={t("imageZoomOut")}
-									disabled={!size.width || (zoom !== null && zoom <= 0.1)}
+									disabled={!size.width || currentZoom <= minZoom}
 									onClick={() => changeZoom(1 / 1.25)}
 								>
 									<FiZoomOut />

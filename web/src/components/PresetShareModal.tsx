@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { appConfirm } from "./AppDialog";
+import { isImeComposingKey } from "../ime-guard";
 import {
 	FiChevronDown,
 	FiChevronUp,
@@ -593,6 +594,7 @@ export function PresetShareModal({
 									invalidateImport();
 								}}
 								onKeyDown={(e) => {
+									if (isImeComposingKey(e.nativeEvent)) return;
 									if (e.key === "Enter") previewUrl(url);
 								}}
 							/>

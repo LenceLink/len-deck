@@ -12,6 +12,7 @@ import {
 	pluginOfficialUrl,
 	rememberCatalogSyncUrl,
 } from "./SettingsShared";
+import { isImeComposingKey } from "../../ime-guard";
 
 export interface PluginsMarketSectionProps {
 	pluginSub: "official" | "community" | "installed";
@@ -245,6 +246,7 @@ export function PluginsMarketSection({
 						value={catSyncSource}
 						onChange={(ev) => setCatSyncSource(ev.target.value)}
 						onKeyDown={(ev) => {
+							if (isImeComposingKey(ev.nativeEvent)) return;
 							if (ev.key === "Enter") runCatalogSync(catSyncSource);
 						}}
 					/>

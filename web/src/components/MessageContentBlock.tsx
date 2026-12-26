@@ -15,6 +15,7 @@ import type {
 	UiToolCallBlock,
 } from "../types";
 import { renderHighlightedCommand } from "../bash-danger.js";
+import { isImeComposingKey } from "../ime-guard";
 import { Markdown } from "./Markdown";
 import { StreamMarkdown, hasSmoothHandoff } from "./StreamMarkdown";
 import { CollapsibleHead } from "./CollapsibleHead";
@@ -260,6 +261,7 @@ function MetaPopoverText({
 			setOpen(false);
 		};
 		const onKey = (e: KeyboardEvent) => {
+			if (isImeComposingKey(e)) return;
 			if (e.key === "Escape") setOpen(false);
 		};
 		document.addEventListener("pointerdown", onDown, true);

@@ -4,6 +4,7 @@ import { appSend } from "../../app-globals";
 import { useT } from "../../i18n";
 import type { UiSettingsState } from "../../types";
 import type { PresetShareTab } from "../PresetShareModal";
+import { isImeComposingKey } from "../../ime-guard";
 
 export interface PresetsTabProps {
 	settings: UiSettingsState;
@@ -64,6 +65,7 @@ export function PresetsTab({ settings, onOpenPresetShare }: PresetsTabProps) {
 					value={presetName}
 					onChange={(e) => setPresetName(e.target.value)}
 					onKeyDown={(e) => {
+						if (isImeComposingKey(e.nativeEvent)) return;
 						if (e.key === "Enter" && presetName.trim()) {
 							appSend({ type: "save_preset", name: presetName.trim() });
 							setPresetName("");

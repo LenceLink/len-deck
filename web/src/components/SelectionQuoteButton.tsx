@@ -8,6 +8,7 @@ import { copyTextToClipboard } from "../use-copy-feedback";
 import { composeToComposer, focusComposer } from "../composer-bridge";
 import { randomUuid } from "../uuid";
 import { openQuickAsk } from "../quick-ask";
+import { isImeComposingKey } from "../ime-guard";
 
 export function SelectionQuoteButton({
 	rootRef,
@@ -106,6 +107,7 @@ export function SelectionQuoteButton({
 			if (!selecting) update();
 		};
 		const key = (event: KeyboardEvent) => {
+			if (isImeComposingKey(event)) return;
 			if (event.key === "Escape") clear();
 		};
 		const vv = window.visualViewport;

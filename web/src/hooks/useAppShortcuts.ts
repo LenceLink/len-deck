@@ -1,6 +1,17 @@
 import { useCallback, useEffect, useState } from "react";
+import { isImeComposingKey } from "../ime-guard";
 import { useEscapeKey } from "../shortcut-stack";
 import { matchAndRunAppCommand } from "./app-command-registry";
+
+/** 输入控件 / 终端隐藏 textarea 内不触发全局快捷键（Ctrl+K 除外，由调用处决定）。 */
+function isEditableShortcutTarget(target: EventTarget | null): boolean {
+	const el = target as HTMLElement | null;
+	if (!el) return false;
+	if (el.isContentEditable) return true;
+	if (el.classList?.contains("xterm-helper-textarea")) return true;
+	const tag = el.tagName;
+	return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
+}
 
 export interface UseAppShortcutsOptions {
 	view: string;
@@ -73,6 +84,15 @@ export function useAppShortcuts({
 
 	useEffect(() => {
 		const onKey = (e: KeyboardEvent) => {
+			// 输入法组合期间不拦截按键，避免中文候选确认键误触全局命令
+			if (isImeComposingKey(e)) return;
+			const target = e.target as HTMLElement | null;
+			if (isEditableShortcutTarget(target)) {
+				// 输入框 / 终端里打字不误触全局快捷键；仅普通输入框保留 Ctrl+K 搜索入口，xterm 内交还终端
+				const inTerminal = Boolean(target?.closest?.(".xterm"));
+				const isSearchKey = (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k";
+				if (inTerminal || !isSearchKey) return;
+			}
 			const matched = matchAndRunAppCommand(e, {
 				termDrawerOpen,
 				gitDrawerOpen,

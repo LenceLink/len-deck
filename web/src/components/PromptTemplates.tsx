@@ -11,6 +11,7 @@ import {
 } from "../template-commands";
 import { appSend, useAppField } from "../app-globals";
 import { recordModelUsage } from "../model-usage";
+import { isImeComposingKey } from "../ime-guard";
 
 interface Template {
 	id: string;
@@ -529,6 +530,7 @@ function PickerModal({
 
 	useEffect(() => {
 		const onKey = (e: KeyboardEvent) => {
+			if (isImeComposingKey(e)) return;
 			if (e.key === "Escape") onClose();
 		};
 		window.addEventListener("keydown", onKey);
@@ -662,6 +664,7 @@ function EditModal({
 
 	useEffect(() => {
 		const onKey = (e: KeyboardEvent) => {
+			if (isImeComposingKey(e)) return;
 			if (e.key === "Escape") {
 				if (showIconPicker) {
 					setShowIconPicker(false);

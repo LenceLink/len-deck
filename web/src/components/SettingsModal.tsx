@@ -751,20 +751,25 @@ function LoadedSettingsModal({
 		const handleKeyDown = (e: KeyboardEvent) => {
 			if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
 				e.preventDefault();
+				// 阻止冒泡到 window 的全局快捷键，避免同时打开 GlobalSearchModal
+				e.stopPropagation();
 				searchInputRef.current?.focus();
 				searchInputRef.current?.select();
-			} else if (
-				e.key === "/" &&
-				document.activeElement?.tagName !== "INPUT" &&
-				document.activeElement?.tagName !== "TEXTAREA"
-			) {
+			} else if (e.key === "/") {
+				const active = document.activeElement as HTMLElement | null;
+				const tag = active?.tagName;
+				const editable = Boolean(
+					active && (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || active.isContentEditable),
+				);
+				if (editable) return;
 				e.preventDefault();
 				searchInputRef.current?.focus();
 				searchInputRef.current?.select();
 			}
 		};
-		window.addEventListener("keydown", handleKeyDown);
-		return () => window.removeEventListener("keydown", handleKeyDown);
+		// 用捕获阶段监听，Ctrl+K 的 stopPropagation 才能在冒泡到 window 全局快捷键前拦下
+		window.addEventListener("keydown", handleKeyDown, true);
+		return () => window.removeEventListener("keydown", handleKeyDown, true);
 	}, []);
 
 	const TAB_GROUPS: Record<string, "core" | "tools" | "ui" | "advanced"> = {
@@ -1126,6 +1131,10 @@ function LoadedSettingsModal({
 	};
 
 	const handleTabChange = (nextTab: SettingsTab) => {
+		// 切页前先让当前活跃输入失焦，避免旧页签输入框残留焦点吞掉新页签按键
+		if (document.activeElement instanceof HTMLElement) {
+			document.activeElement.blur();
+		}
 		flushAllDrafts();
 		const hitItem = tabSearchQuery.trim() ? matchedItemByTab[nextTab] : undefined;
 		pendingScrollTitleRef.current = hitItem ?? null;
@@ -1138,9 +1147,12 @@ function LoadedSettingsModal({
 	useEscapeKey(handleClose, !tplDraft && !editingToolPrompt && !presetShareFor && !inspectingSkill && !tabSearchQuery);
 	useEscapeKey(() => setInspectingSkill(null), Boolean(inspectingSkill));
 
+	// 卸载清理用 ref 持有最新 flushAllDrafts，避免 [] 依赖捕获过期闭包
+	const flushAllDraftsRef = useRef(flushAllDrafts);
+	flushAllDraftsRef.current = flushAllDrafts;
 	useEffect(() => {
 		return () => {
-			flushAllDrafts();
+			flushAllDraftsRef.current();
 		};
 	}, []);
 

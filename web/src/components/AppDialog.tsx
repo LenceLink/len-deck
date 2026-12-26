@@ -3,6 +3,7 @@ import { FiAlertTriangle, FiEdit3, FiHelpCircle, FiInfo } from "react-icons/fi";
 import { Modal } from "./Modal";
 import { useT } from "../i18n";
 import { shouldAutoFocus } from "../touch-device";
+import { isImeComposingKey } from "../ime-guard";
 
 export interface AppConfirmOptions {
 	title?: string;
@@ -201,8 +202,10 @@ export function AppDialogHost() {
 						placeholder={current.options?.placeholder}
 						onChange={(e) => setDraft(e.target.value)}
 						onKeyDown={(e) => {
-							if (e.key === "Enter" && e.nativeEvent.isComposing) {
-								e.preventDefault();
+							if (isImeComposingKey(e.nativeEvent)) {
+								// 组合态回车仍要拦下原生表单提交，避免未上屏拼音被当成确认
+								if (e.key === "Enter") e.preventDefault();
+								return;
 							}
 						}}
 					/>

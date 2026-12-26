@@ -358,23 +358,26 @@ export function useAppAttachments({
 	);
 	const removeAttachment = useCallback(
 		(pathOrKey: string) => {
-			let removedName = "";
-			setAttachments((prev) =>
-				prev.filter((a) => {
-					const compositeKey = `${a.path}|${a.mode}|${a.lines ? `${a.lines.start}-${a.lines.end}` : ""}`;
-					const isHit = a.key
-						? a.key === pathOrKey
-						: a.mode === "conversation"
-							? `conv|${a.conversationId ?? ""}|${a.sessionPath ?? ""}` === pathOrKey
-							: compositeKey === pathOrKey || (!a.key && a.path === pathOrKey && !removedName);
-					if (isHit && !removedName)
-						removedName = a.mode === "page" || a.mode === "conversation" || a.mode === "canvas" ? a.name : a.path;
-					return !isHit;
-				}),
-			);
+			const matches = (a: PendingAttachment) => {
+				const compositeKey = `${a.path}|${a.mode}|${a.lines ? `${a.lines.start}-${a.lines.end}` : ""}`;
+				return a.key
+					? a.key === pathOrKey
+					: a.mode === "conversation"
+						? `conv|${a.conversationId ?? ""}|${a.sessionPath ?? ""}` === pathOrKey
+						: compositeKey === pathOrKey || (!a.key && a.path === pathOrKey);
+			};
+			// 先从实时引用同步定位待删项并计算要撤回的 @ 提及，避免在 state updater 内写外部变量
+			const removed = attachmentsRef.current.find(matches);
+			const removedName = removed
+				? removed.mode === "page" || removed.mode === "conversation" || removed.mode === "canvas"
+					? removed.name
+					: removed.path
+				: "";
 			if (removedName) {
 				removeMentionFromComposer(`@${removedName}`);
 			}
+			if (!removed) return;
+			setAttachments((prev) => prev.filter((a) => !matches(a)));
 		},
 		[setAttachments],
 	);

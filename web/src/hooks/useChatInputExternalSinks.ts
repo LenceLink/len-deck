@@ -11,6 +11,7 @@ import { shouldSkipInsertion } from "../composer-insert";
 import { insertGroupMember, type GroupMemberReference } from "../group-member-reference";
 import { subscribeBotReference } from "../bot-reference";
 import type { GroupDevice } from "../device-group-messages";
+import { isImeComposingKey } from "../ime-guard";
 
 const IS_TOUCH = detectTouchFirstDevice();
 
@@ -244,6 +245,7 @@ export function useChatInputExternalSinks(params: ChatInputExternalSinksParams):
 	useEffect(() => {
 		if (!showHelp && pendingFill === null) return;
 		const onKey = (e: KeyboardEvent) => {
+			if (isImeComposingKey(e)) return;
 			if (e.key === "Escape") {
 				if (pendingFill !== null) {
 					setPendingFill(null);

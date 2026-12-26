@@ -15,6 +15,7 @@ import { isZhLocale, useI18n, useT } from "../../i18n";
 import type { DshMarketPlugin, DshPatchFileInfo } from "../../types";
 import { appConfirm } from "../AppDialog";
 import { HintTip } from "../HintTip";
+import { isImeComposingKey } from "../../ime-guard";
 
 interface DshExtensionsPanelProps {
 	dshPatches: { patchDir: string; files: DshPatchFileInfo[] } | null;
@@ -349,6 +350,7 @@ export function DshExtensionsPanel({ dshPatches, dshMarket, appSend }: DshExtens
 							value={dshPatchInput}
 							onChange={(e) => setDshPatchInput(e.target.value)}
 							onKeyDown={(e) => {
+								if (isImeComposingKey(e.nativeEvent)) return;
 								if (e.key === "Enter" && dshPatchInput.trim()) {
 									appSend({ type: "dsh_patch_install", spec: dshPatchInput.trim() });
 									setDshPatchInput("");

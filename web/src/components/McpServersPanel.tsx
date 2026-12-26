@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { randomUuid } from "../uuid";
+import { isImeComposingKey } from "../ime-guard";
 import {
 	FiAlertTriangle,
 	FiCheck,
@@ -578,6 +579,7 @@ export function McpServersPanel({ settings, chat }: McpServersPanelProps) {
 						aria-labelledby="mcp-oauth-title"
 						onClick={(e) => e.stopPropagation()}
 						onKeyDown={(e) => {
+							if (isImeComposingKey(e.nativeEvent)) return;
 							if (e.key === "Escape") {
 								e.stopPropagation();
 								closeLogin();

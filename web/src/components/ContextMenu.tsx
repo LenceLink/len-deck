@@ -135,7 +135,7 @@ export function ContextMenu({ onAction }: ContextMenuProps): JSX.Element | null 
 		if (!menu) return;
 		const inside = (target: EventTarget | null) =>
 			rootRef.current && target instanceof Node && rootRef.current.contains(target);
-		const onDown = (e: MouseEvent) => {
+		const onDown = (e: MouseEvent | TouchEvent) => {
 			if (inside(e.target)) return;
 			closeContextMenu();
 		};
@@ -143,15 +143,24 @@ export function ContextMenu({ onAction }: ContextMenuProps): JSX.Element | null 
 			if (inside(e.target)) return;
 			closeContextMenu();
 		};
+		const onScroll = (e: Event) => {
+			if (inside(e.target)) return;
+			closeContextMenu();
+		};
 		const onResize = () => closeContextMenu();
 		const vv = window.visualViewport;
 		document.addEventListener("mousedown", onDown, true);
+		document.addEventListener("touchstart", onDown, true);
 		window.addEventListener("wheel", onWheel, true);
+		// 捕获阶段监听滚动：滚动容器自身滚轮不冒泡，避免菜单挂在旧内容上
+		window.addEventListener("scroll", onScroll, true);
 		window.addEventListener("resize", onResize);
 		vv?.addEventListener("resize", onResize);
 		return () => {
 			document.removeEventListener("mousedown", onDown, true);
+			document.removeEventListener("touchstart", onDown, true);
 			window.removeEventListener("wheel", onWheel, true);
+			window.removeEventListener("scroll", onScroll, true);
 			window.removeEventListener("resize", onResize);
 			vv?.removeEventListener("resize", onResize);
 		};
@@ -168,6 +177,8 @@ export function ContextMenu({ onAction }: ContextMenuProps): JSX.Element | null 
 			switch (e.key) {
 				case "Escape":
 					e.preventDefault();
+					// 防止与底层 ToolInspectorModal 等监听层双层同关
+					e.stopPropagation();
 					closeContextMenu();
 					return;
 				case "Tab":

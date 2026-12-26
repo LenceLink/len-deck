@@ -5,6 +5,7 @@ import { useT } from "../i18n";
 import { FiFolder, FiFolderPlus, FiChevronDown, FiClock } from "react-icons/fi";
 import { ProjectPicker } from "./ProjectPicker";
 import { TipButton } from "./HintTip";
+import { isImeComposingKey } from "../ime-guard";
 
 export interface UniversalPathPickerProps {
 	cwd: string;
@@ -103,6 +104,7 @@ export function UniversalPathPicker({
 						if (commitOnBlur && typedCwd !== cwd) onSelectCwd(typedCwd);
 					}}
 					onKeyDown={(event) => {
+						if (isImeComposingKey(event.nativeEvent)) return;
 						if (commitOnBlur && event.key === "Enter") {
 							event.preventDefault();
 							if (typedCwd !== cwd) onSelectCwd(typedCwd);

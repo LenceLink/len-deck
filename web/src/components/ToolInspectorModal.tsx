@@ -51,6 +51,7 @@ function ToolInspectorRouter({ state }: { state: ToolInspectorState }) {
 
 	useEffect(() => {
 		const onKeyDown = (e: KeyboardEvent) => {
+			if (e.defaultPrevented) return;
 			if (e.key === "Escape") {
 				e.stopPropagation();
 				closeToolInspector();

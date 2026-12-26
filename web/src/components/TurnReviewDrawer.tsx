@@ -34,7 +34,15 @@ export {
 	TurnDiffSummaryCard,
 };
 
-export function TurnReviewDrawer({ turnDiffs, isStreaming }: { turnDiffs?: UiTurnDiff[]; isStreaming?: boolean }) {
+export function TurnReviewDrawer({
+	turnDiffs,
+	isStreaming,
+	readOnly,
+}: {
+	turnDiffs?: UiTurnDiff[];
+	isStreaming?: boolean;
+	readOnly?: boolean;
+}) {
 	const { locale, t } = useI18n();
 	const zh = locale.startsWith("zh");
 	const [open, setOpen] = useState(false);
@@ -256,7 +264,7 @@ export function TurnReviewDrawer({ turnDiffs, isStreaming }: { turnDiffs?: UiTur
 	};
 
 	const handleRevertSingle = async (turnId: string, file: UiTurnDiffFile) => {
-		if (isStreaming || file.reverted) return;
+		if (readOnly || isStreaming || file.reverted) return;
 		const ok = await appConfirm(
 			zh
 				? t("turnReviewRevertFileConfirm", { path: file.displayPath })
@@ -275,7 +283,7 @@ export function TurnReviewDrawer({ turnDiffs, isStreaming }: { turnDiffs?: UiTur
 	const canRevertActiveTurn = Boolean(activeTurn && activeTurn.files.some((f) => !f.reverted));
 
 	const handleRevertSelectedTurn = async () => {
-		if (!activeTurn || isStreaming || !canRevertActiveTurn) return;
+		if (readOnly || !activeTurn || isStreaming || !canRevertActiveTurn) return;
 		const count = activeTurn.files.filter((f) => !f.reverted).length;
 		const ok = await appConfirm(
 			zh ? t("turnReviewRevertTurnConfirm", { n: count }) : `Revert ${count} file(s) from this turn?`,
@@ -303,7 +311,7 @@ export function TurnReviewDrawer({ turnDiffs, isStreaming }: { turnDiffs?: UiTur
 						<span className="turn-diff-stat-del">-{totals.deletions}</span>
 					</div>
 					<div className="turn-review-header-actions">
-						{canRevertActiveTurn && (
+						{!readOnly && canRevertActiveTurn && (
 							<button
 								type="button"
 								className="turn-diff-btn subtle"
@@ -381,19 +389,21 @@ export function TurnReviewDrawer({ turnDiffs, isStreaming }: { turnDiffs?: UiTur
 										<span className="turn-diff-stat-add">+{file.additions}</span>
 										<span className="turn-diff-stat-del">-{file.deletions}</span>
 										{!file.reverted ? (
-											<button
-												type="button"
-												className="turn-diff-btn mini"
-												style={{ flexShrink: 0, whiteSpace: "nowrap" }}
-												disabled={isStreaming}
-												onClick={(e) => {
-													e.stopPropagation();
-													void handleRevertSingle(turnId, file);
-												}}
-												title={t("turnReviewRevertFileTip")}
-											>
-												{t("turnReviewUndo")}
-											</button>
+											!readOnly && (
+												<button
+													type="button"
+													className="turn-diff-btn mini"
+													style={{ flexShrink: 0, whiteSpace: "nowrap" }}
+													disabled={isStreaming}
+													onClick={(e) => {
+														e.stopPropagation();
+														void handleRevertSingle(turnId, file);
+													}}
+													title={t("turnReviewRevertFileTip")}
+												>
+													{t("turnReviewUndo")}
+												</button>
+											)
 										) : (
 											<span className="turn-diff-reverted-tag">{t("turnDiffRevertedTag")}</span>
 										)}

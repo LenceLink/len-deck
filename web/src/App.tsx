@@ -1223,6 +1223,7 @@ export function App() {
 														</div>
 													)}
 													<MessageList
+														readOnly={sharedReadOnly}
 														quickAskTranslateEnabled={chat.settings?.quickAskTranslateEnabled !== false}
 														thinkingTranslatePrompt={chat.settings?.quickAskTranslatePrompt}
 														thinkingTranslateTarget={chat.settings?.quickAskTranslateTarget}
@@ -1462,29 +1463,33 @@ export function App() {
 													)}
 												</div>
 											)}
-											<QuestionQueue
-												questions={resolveQuestionQueue(
-													chat.questionQueue,
-													chat.question,
-													chat.remoteQuestion,
-													chat.globalQuestions,
-													chat.state?.sharedConversation?.owner,
-												)}
-												activeConversationId={activeConvId}
-												currentCwd={chat.state?.cwd}
-												mode={chat.settings?.questionPresentation ?? "queue"}
-											/>
-											<Suspense fallback={null}>
-												<ToolApprovalDialog
-													approvals={mergeOwnedPending(
-														chat.approvals,
-														chat.globalApprovals,
-														chat.state?.sharedConversation?.owner,
-													)}
-													activeConversationId={activeConvId}
-													mode={chat.settings?.toolApprovalPresentation ?? "all"}
-												/>
-											</Suspense>
+											{!sharedReadOnly && (
+												<>
+													<QuestionQueue
+														questions={resolveQuestionQueue(
+															chat.questionQueue,
+															chat.question,
+															chat.remoteQuestion,
+															chat.globalQuestions,
+															chat.state?.sharedConversation?.owner,
+														)}
+														activeConversationId={activeConvId}
+														currentCwd={chat.state?.cwd}
+														mode={chat.settings?.questionPresentation ?? "queue"}
+													/>
+													<Suspense fallback={null}>
+														<ToolApprovalDialog
+															approvals={mergeOwnedPending(
+																chat.approvals,
+																chat.globalApprovals,
+																chat.state?.sharedConversation?.owner,
+															)}
+															activeConversationId={activeConvId}
+															mode={chat.settings?.toolApprovalPresentation ?? "all"}
+														/>
+													</Suspense>
+												</>
+											)}
 											<Suspense fallback={null}>
 												<PlanBoard
 													plan={

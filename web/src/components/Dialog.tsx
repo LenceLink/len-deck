@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { isImeComposingKey } from "../ime-guard";
 import { shouldAutoFocus } from "../touch-device";
 import {
 	FiAlertTriangle,
@@ -257,8 +258,11 @@ export function Dialog({ dialog }: DialogProps) {
 
 	useEffect(() => {
 		const onKeyDown = (e: KeyboardEvent) => {
-			const tag = (e.target as HTMLElement)?.tagName;
+			if (isImeComposingKey(e)) return;
+			const target = e.target as HTMLElement | null;
+			const tag = target?.tagName;
 			if (tag === "INPUT" || tag === "TEXTAREA" || tag === "BUTTON" || tag === "A" || tag === "SELECT") return;
+			if (target?.isContentEditable) return;
 
 			if (dialog.kind === "select") {
 				if (options.length === 0) return;
@@ -268,7 +272,7 @@ export function Dialog({ dialog }: DialogProps) {
 				} else if (e.key === "ArrowUp") {
 					e.preventDefault();
 					setSel((s) => (s - 1 + options.length) % options.length);
-				} else if (e.key === "Enter" && !e.isComposing) {
+				} else if (e.key === "Enter" && !isImeComposingKey(e)) {
 					e.preventDefault();
 					if (options[sel] !== undefined) respond(options[sel]);
 				} else if ((e.key === "y" || e.key === "Y") && !e.ctrlKey && !e.metaKey && !e.altKey) {
@@ -339,7 +343,7 @@ export function Dialog({ dialog }: DialogProps) {
 							autoFocus={shouldAutoFocus()}
 							onChange={(e) => setInputValue(e.target.value)}
 							onKeyDown={(e) => {
-								if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+								if (e.key === "Enter" && !isImeComposingKey(e.nativeEvent)) {
 									respond(inputValue);
 								}
 							}}
@@ -390,7 +394,7 @@ export function Dialog({ dialog }: DialogProps) {
 											autoFocus
 											onChange={(e) => setRejectNote(e.target.value)}
 											onKeyDown={(e) => {
-												if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+												if (e.key === "Enter" && !isImeComposingKey(e.nativeEvent)) {
 													handleRejectWithNote();
 												}
 											}}

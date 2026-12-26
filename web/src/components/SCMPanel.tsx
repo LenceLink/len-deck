@@ -71,6 +71,8 @@ interface ScmPanelProps {
 	uiScmToolbar?: UiSlotEntry[];
 	onUiAction?: (item: UiSlotEntry) => void;
 	onClose?: () => void;
+	/** 只读观战态：禁用 commit/push/pull/fetch/stage/unstage/discard 等写操作 */
+	readOnly?: boolean;
 }
 
 export function ScmPanel({
@@ -81,12 +83,16 @@ export function ScmPanel({
 	uiScmToolbar,
 	onUiAction,
 	onClose,
+	readOnly: readOnlyProp,
 }: ScmPanelProps) {
 	const t = useT();
 	const tRef = useRef(t);
 	tRef.current = t;
 	const { locale } = useI18n();
 	const tabs = useAppField("tabs");
+	// 只读观战态：优先取显式 prop，否则从共享会话状态推导（ScmPanel 由 useAppScmTab 注入）
+	const readOnly =
+		readOnlyProp === true || chat.state?.readOnly === true || chat.state?.sharedConversation?.readOnly === true;
 	// `git` tab 未启用的实例（PI_WEB_TABS）上，服务端会拒 `scm_data` 系列请求；
 	// 客户端不再“发出去等一辈子”，而是直接说清楚（issue #980）。
 	const gitTabEnabled = !tabs || tabs.includes("git");
@@ -119,6 +125,8 @@ export function ScmPanel({
 	} | null>(null);
 	const [diffLoading, setDiffLoading] = useState(false);
 	const [busy, setBusy] = useState(false);
+	// 写命令（git commit/push/stage...）在途标记：防止双击重复触发 terminal.restart 打断在途进程
+	const [opBusy, setOpBusy] = useState(false);
 	const [historyLoading, setHistoryLoading] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const [notRepo, setNotRepo] = useState(false);
@@ -159,6 +167,27 @@ export function ScmPanel({
 	const dividerDragCleanupRef = useRef<(() => void) | null>(null);
 
 	const busyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+	const opBusyRef = useRef(false);
+	const opBusyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+	const clearOpBusy = useCallback(() => {
+		if (opBusyTimerRef.current !== null) {
+			clearTimeout(opBusyTimerRef.current);
+			opBusyTimerRef.current = null;
+		}
+		opBusyRef.current = false;
+		setOpBusy(false);
+	}, []);
+	/** 标记写命令在途并设超时兜底（终态由 finishedGitWrite 效果提前清除） */
+	const beginOpBusy = useCallback(() => {
+		if (opBusyTimerRef.current !== null) clearTimeout(opBusyTimerRef.current);
+		opBusyRef.current = true;
+		setOpBusy(true);
+		opBusyTimerRef.current = setTimeout(() => {
+			opBusyTimerRef.current = null;
+			opBusyRef.current = false;
+			setOpBusy(false);
+		}, 60_000);
+	}, []);
 	const clearBusyWatchdog = useCallback(() => clearBusyTimer(busyTimerRef), []);
 	const settleBusy = useCallback(() => {
 		clearBusyWatchdog();
@@ -424,7 +453,8 @@ export function ScmPanel({
 
 	const runGitCommand = useCallback(
 		(title: string, command: string) => {
-			if (!chat.ready) return;
+			if (!chat.ready || readOnly || opBusyRef.current) return;
+			beginOpBusy();
 			// 终端 cwd 必须位于当前工作区内；当会话位于 git 子目录时，通过 git -C <repoRoot> 让所有 git 子命令在仓库根目录执行
 			const finalCommand =
 				repoRoot && title !== "rm"
@@ -461,7 +491,7 @@ export function ScmPanel({
 			terminal.select(targetId);
 			onSwitchToTerminal();
 		},
-		[chat.ready, chat.state?.cwd, chat.terminals, onSwitchToTerminal, repoRoot, terminal],
+		[chat.ready, chat.state?.cwd, chat.terminals, onSwitchToTerminal, repoRoot, terminal, readOnly, beginOpBusy],
 	);
 
 	const changeLists = useMemo(() => splitScmFiles(status?.files ?? []), [status]);
@@ -469,53 +499,53 @@ export function ScmPanel({
 
 	const handleCommit = useCallback(() => {
 		const msg = commitMsg.trim();
-		if (!msg || notRepo || stagedSummary.count === 0) return;
+		if (!msg || notRepo || readOnly || opBusyRef.current || stagedSummary.count === 0) return;
 		const escaped = msg.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/`/g, "\\`").replace(/\$/g, "\\$");
 		runGitCommand("git commit", `git commit -m "${escaped}"`);
 		setCommitHistory(rememberCommitMessage(msg));
 		setCommitMsg("");
 		recallRef.current = COMMIT_RECALL_INITIAL;
-	}, [commitMsg, notRepo, runGitCommand, stagedSummary.count]);
+	}, [commitMsg, notRepo, readOnly, runGitCommand, stagedSummary.count]);
 
 	const handleCommitAll = useCallback(() => {
 		const msg = commitMsg.trim();
-		if (!msg || notRepo) return;
+		if (!msg || notRepo || readOnly || opBusyRef.current) return;
 		const escaped = msg.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/`/g, "\\`").replace(/\$/g, "\\$");
 		runGitCommand("git commit", `git add -A && git commit -m "${escaped}"`);
 		setCommitHistory(rememberCommitMessage(msg));
 		setCommitMsg("");
 		recallRef.current = COMMIT_RECALL_INITIAL;
-	}, [commitMsg, notRepo, runGitCommand]);
+	}, [commitMsg, notRepo, readOnly, runGitCommand]);
 
 	const handleStage = useCallback(
 		(f: ScmFile) => {
-			if (notRepo) return;
+			if (notRepo || readOnly || opBusyRef.current) return;
 			runGitCommand("git add", `git add -- ${quotePath(f.path)}`);
 		},
-		[notRepo, runGitCommand],
+		[notRepo, readOnly, runGitCommand],
 	);
 
 	const handleUnstage = useCallback(
 		(f: ScmFile) => {
-			if (notRepo) return;
+			if (notRepo || readOnly || opBusyRef.current) return;
 			runGitCommand("git reset", `git reset HEAD -- ${quotePath(f.path)}`);
 		},
-		[notRepo, runGitCommand],
+		[notRepo, readOnly, runGitCommand],
 	);
 
 	const handleStageAll = useCallback(() => {
-		if (notRepo) return;
+		if (notRepo || readOnly || opBusyRef.current) return;
 		runGitCommand("git add", "git add -A");
-	}, [notRepo, runGitCommand]);
+	}, [notRepo, readOnly, runGitCommand]);
 
 	const handleUnstageAll = useCallback(() => {
-		if (notRepo) return;
+		if (notRepo || readOnly || opBusyRef.current) return;
 		runGitCommand("git reset", "git reset HEAD");
-	}, [notRepo, runGitCommand]);
+	}, [notRepo, readOnly, runGitCommand]);
 
 	const handleDiscard = useCallback(
 		async (f: ScmFile) => {
-			if (notRepo) return;
+			if (notRepo || readOnly || opBusyRef.current) return;
 			const untracked = scmFileKind(f) === "untracked";
 			const ok = await appConfirm(t(untracked ? "scmDiscardUntrackedConfirm" : "scmDiscardConfirm", { path: f.path }), {
 				danger: true,
@@ -528,13 +558,13 @@ export function ScmPanel({
 				runGitCommand("git restore", `git restore --source=HEAD -- ${quotePath(f.path)}`);
 			}
 		},
-		[notRepo, repoRoot, runGitCommand, t],
+		[notRepo, readOnly, repoRoot, runGitCommand, t],
 	);
 
 	// 选分支就是切分支：菜单里点一下直接 checkout，不再有“先选中、再点切换”的两步。
 	const switchBranch = useCallback(
 		(name: string) => {
-			if (!name || notRepo) return;
+			if (!name || notRepo || readOnly || opBusyRef.current) return;
 			setBranchMenuOpen(false);
 			if (status && !status.detached && name === status.branch) return;
 			const entry = branches.find((x) => x.name === name);
@@ -548,12 +578,12 @@ export function ScmPanel({
 				runGitCommand("git checkout", `git checkout ${quotePath(name)}`);
 			}
 		},
-		[branches, notRepo, runGitCommand, status],
+		[branches, notRepo, readOnly, runGitCommand, status],
 	);
 
 	const deleteBranch = useCallback(
 		async (name: string, force: boolean) => {
-			if (!name || notRepo) return;
+			if (!name || notRepo || readOnly || opBusyRef.current) return;
 			if (status && !status.detached && name === status.branch) {
 				await appAlert(t("scmBranchDeleteCurrent"));
 				return;
@@ -571,7 +601,7 @@ export function ScmPanel({
 			setBranchMenuOpen(false);
 			runGitCommand("git branch", `git branch ${force ? "-D" : "-d"} ${quotePath(name)}`);
 		},
-		[notRepo, status, runGitCommand, t],
+		[notRepo, readOnly, status, runGitCommand, t],
 	);
 
 	const handlePush = useCallback(() => runGitCommand("git push", "git push"), [runGitCommand]);
@@ -689,7 +719,7 @@ export function ScmPanel({
 
 	const handleStashSave = useCallback(
 		async (includeUntracked = false) => {
-			if (notRepo) return;
+			if (notRepo || readOnly || opBusyRef.current) return;
 			const msg = await appPrompt(t("scmStashMsgPrompt"), "");
 			if (msg === null) return;
 			const scope = includeUntracked ? t("scmStashScopeUntracked") : "";
@@ -702,34 +732,34 @@ export function ScmPanel({
 			runGitCommand("git stash", parts.join(" "));
 			handleStashList();
 		},
-		[notRepo, runGitCommand, handleStashList, t],
+		[notRepo, readOnly, runGitCommand, handleStashList, t],
 	);
 
 	const handleStashPopWithRef = useCallback(
 		async (ref: string) => {
-			if (notRepo) return;
+			if (notRepo || readOnly || opBusyRef.current) return;
 			if (!(await appConfirm(t("scmStashPopConfirm", { ref })))) return;
 			runGitCommand("git stash", `git stash pop '${ref}'`);
 		},
-		[notRepo, runGitCommand, t],
+		[notRepo, readOnly, runGitCommand, t],
 	);
 
 	const handleStashApplyWithRef = useCallback(
 		async (ref: string) => {
-			if (notRepo) return;
+			if (notRepo || readOnly || opBusyRef.current) return;
 			if (!(await appConfirm(t("scmStashApplyConfirm", { ref })))) return;
 			runGitCommand("git stash", `git stash apply '${ref}'`);
 		},
-		[notRepo, runGitCommand, t],
+		[notRepo, readOnly, runGitCommand, t],
 	);
 
 	const handleStashDropWithRef = useCallback(
 		async (ref: string) => {
-			if (notRepo) return;
+			if (notRepo || readOnly || opBusyRef.current) return;
 			if (!(await appConfirm(t("scmStashDropConfirm", { ref }), { danger: true }))) return;
 			runGitCommand("git stash", `git stash drop '${ref}'`);
 		},
-		[notRepo, runGitCommand, t],
+		[notRepo, readOnly, runGitCommand, t],
 	);
 
 	const handleStashOpen = useCallback(() => {
@@ -739,12 +769,12 @@ export function ScmPanel({
 	}, [handleStashList]);
 
 	const handleDiscardSelected = useCallback(() => {
-		if (!selected) return;
+		if (!selected || readOnly || opBusyRef.current) return;
 		void handleDiscard(selected);
-	}, [selected, handleDiscard]);
+	}, [selected, handleDiscard, readOnly]);
 
 	const handleCreateTag = useCallback(async () => {
-		if (notRepo) return;
+		if (notRepo || readOnly || opBusyRef.current) return;
 		const name = ((await appPrompt(t("scmTagCreatePrompt"), "")) ?? "").trim();
 		if (!name) return;
 		if (!isValidBranchName(name)) {
@@ -753,16 +783,16 @@ export function ScmPanel({
 		}
 		if (!(await appConfirm(t("scmTagCreateConfirm", { name })))) return;
 		runGitCommand("git tag", `git tag ${name}`);
-	}, [notRepo, runGitCommand, t]);
+	}, [notRepo, readOnly, runGitCommand, t]);
 
 	const handlePushTags = useCallback(async () => {
-		if (notRepo) return;
+		if (notRepo || readOnly || opBusyRef.current) return;
 		if (!(await appConfirm(t("scmTagPushConfirm")))) return;
 		runGitCommand("git push", "git push --tags");
-	}, [notRepo, runGitCommand, t]);
+	}, [notRepo, readOnly, runGitCommand, t]);
 
 	const handleAmend = useCallback(async () => {
-		if (notRepo) return;
+		if (notRepo || readOnly || opBusyRef.current) return;
 		const msg = commitMsg.trim();
 		if (msg) {
 			if (!(await appConfirm(t("scmAmendConfirmWithMsg")))) return;
@@ -775,10 +805,10 @@ export function ScmPanel({
 			if (!(await appConfirm(t("scmAmendConfirmNoMsg")))) return;
 			runGitCommand("git commit", "git add -A && git commit --amend --no-edit");
 		}
-	}, [notRepo, commitMsg, runGitCommand, t]);
+	}, [notRepo, readOnly, commitMsg, runGitCommand, t]);
 
 	const handleBranchCreate = useCallback(async () => {
-		if (notRepo) return;
+		if (notRepo || readOnly || opBusyRef.current) return;
 		const name = ((await appPrompt(t("scmBranchNewPrompt"), "")) ?? "").trim();
 		if (!name) return;
 		if (!isValidBranchName(name)) {
@@ -787,10 +817,10 @@ export function ScmPanel({
 		}
 		if (!(await appConfirm(t("scmBranchCreateConfirm", { name })))) return;
 		runGitCommand("git checkout", `git checkout -b ${name}`);
-	}, [notRepo, runGitCommand, t]);
+	}, [notRepo, readOnly, runGitCommand, t]);
 
 	const handleBranchRename = useCallback(async () => {
-		if (notRepo || !status || status.detached) return;
+		if (notRepo || readOnly || opBusyRef.current || !status || status.detached) return;
 		const cur = status.branch;
 		if (!cur) return;
 		const next = ((await appPrompt(t("scmBranchRenamePrompt", { name: cur }), cur)) ?? "").trim();
@@ -801,7 +831,7 @@ export function ScmPanel({
 		}
 		if (!(await appConfirm(t("scmBranchRenameConfirm", { old: cur, new: next })))) return;
 		runGitCommand("git branch", `git branch -m ${next}`);
-	}, [notRepo, status, runGitCommand, t]);
+	}, [notRepo, readOnly, status, runGitCommand, t]);
 
 	const fetchBlame = useCallback(
 		(path: string) => {
@@ -878,6 +908,10 @@ export function ScmPanel({
 				window.clearTimeout(historyTimerRef.current);
 				historyTimerRef.current = null;
 			}
+			if (opBusyTimerRef.current !== null) {
+				clearTimeout(opBusyTimerRef.current);
+				opBusyTimerRef.current = null;
+			}
 			dividerDragCleanupRef.current?.();
 		};
 	}, []);
@@ -942,11 +976,12 @@ export function ScmPanel({
 			const wasRunning = prev.find((p) => p.id === tm.id)?.running === true;
 			return wasRunning && (tm.title.startsWith("git ") || tm.title === "rm");
 		});
+		if (finishedGitWrite) clearOpBusy();
 		if (finishedGitWrite && chat.ready && chat.status === "open") {
 			refresh(false, true);
 			if (viewMode === "history" && status) loadHistory();
 		}
-	}, [chat.terminals, active, chat.ready, chat.status, refresh, viewMode, status, loadHistory]);
+	}, [chat.terminals, active, chat.ready, chat.status, refresh, viewMode, status, loadHistory, clearOpBusy]);
 
 	const fetchBlameRef = useRef(fetchBlame);
 	useEffect(() => {
@@ -1013,9 +1048,16 @@ export function ScmPanel({
 				pushTags: handlePushTags,
 			},
 		});
+		// 只读观战态 / 写命令在途时，仅保留只读类动作（查看、刷新、生成提交信息等）
+		if (readOnly || opBusy) {
+			const allowed = new Set(["view.blame", "view.terminal", "view.refresh", "change.stash-open", "commit.generate"]);
+			return actions.map((a) => (allowed.has(a.id) ? a : { ...a, disabled: true }));
+		}
 		return actions;
 	}, [
 		t,
+		readOnly,
+		opBusy,
 		notRepo,
 		status,
 		branches,
@@ -1052,6 +1094,16 @@ export function ScmPanel({
 		const onKey = (e: KeyboardEvent) => {
 			if (!(e.metaKey || e.ctrlKey) || !e.shiftKey) return;
 			if (e.key.toLowerCase() !== "p") return;
+			const target = e.target as HTMLElement | null;
+			if (
+				target &&
+				(target.tagName === "INPUT" ||
+					target.tagName === "TEXTAREA" ||
+					target.tagName === "SELECT" ||
+					target.isContentEditable)
+			) {
+				return;
+			}
 			e.preventDefault();
 			setPaletteOpen((v) => !v);
 		};
@@ -1180,6 +1232,7 @@ export function ScmPanel({
 							type="button"
 							className="gd-branch-pick"
 							title={b.current ? t("scmCurrentBranch") : t("scmSwitchBranchTip", { branch: b.name })}
+							disabled={readOnly || opBusy}
 							onClick={() => switchBranch(b.name)}
 						>
 							<span className="gd-branch-tick">{b.current ? <FiCheck /> : null}</span>
@@ -1190,7 +1243,7 @@ export function ScmPanel({
 							className="gd-branch-del"
 							title={b.current ? t("scmBranchDeleteCurrent") : t("scmBranchDeleteTip")}
 							aria-label={t("scmBranchDelete")}
-							disabled={b.current}
+							disabled={b.current || readOnly || opBusy}
 							onClick={() => deleteBranch(b.name, false)}
 						>
 							<FiTrash2 />
@@ -1200,7 +1253,7 @@ export function ScmPanel({
 							className="gd-branch-del force"
 							title={b.current ? t("scmBranchDeleteCurrent") : t("scmBranchForceDeleteTip")}
 							aria-label={t("scmBranchForceDelete")}
-							disabled={b.current}
+							disabled={b.current || readOnly || opBusy}
 							onClick={() => deleteBranch(b.name, true)}
 						>
 							<FiZap />
@@ -1216,6 +1269,7 @@ export function ScmPanel({
 									type="button"
 									className="gd-branch-pick"
 									title={t("scmSwitchBranchTip", { branch: b.name })}
+									disabled={readOnly || opBusy}
 									onClick={() => switchBranch(b.name)}
 								>
 									<span className="gd-branch-tick" />
@@ -1231,7 +1285,9 @@ export function ScmPanel({
 			<button
 				type="button"
 				className={`btn${status && status.ahead > 0 ? " primary" : ""}`}
-				disabled={!status || status.detached || status.upstreamGone || notRepo || status.ahead === 0}
+				disabled={
+					readOnly || opBusy || !status || status.detached || status.upstreamGone || notRepo || status.ahead === 0
+				}
 				title={t("scmPushTip")}
 				onClick={handlePush}
 			>
@@ -1244,7 +1300,9 @@ export function ScmPanel({
 			<button
 				type="button"
 				className={`btn${status && status.behind > 0 ? " primary" : ""}`}
-				disabled={!status || status.detached || status.upstreamGone || notRepo || status.behind === 0}
+				disabled={
+					readOnly || opBusy || !status || status.detached || status.upstreamGone || notRepo || status.behind === 0
+				}
 				title={t("scmPullTip")}
 				onClick={handlePull}
 			>
@@ -1258,7 +1316,7 @@ export function ScmPanel({
 				className="scm-commit-input"
 				value={commitMsg}
 				placeholder={t("scmCommitPlaceholder")}
-				disabled={notRepo}
+				disabled={notRepo || readOnly}
 				title={commitHistory.length > 0 ? t("scmCommitHistoryTip") : undefined}
 				onChange={(e) => {
 					setCommitMsg(e.target.value);
@@ -1302,7 +1360,7 @@ export function ScmPanel({
 			<button
 				type="button"
 				className="btn primary"
-				disabled={!commitMsg.trim() || notRepo || stagedSummary.count === 0}
+				disabled={readOnly || opBusy || !commitMsg.trim() || notRepo || stagedSummary.count === 0}
 				title={t("scmCommitTip")}
 				onClick={handleCommit}
 			>
@@ -1314,7 +1372,7 @@ export function ScmPanel({
 			<button
 				type="button"
 				className="btn"
-				disabled={!commitMsg.trim() || notRepo}
+				disabled={readOnly || opBusy || !commitMsg.trim() || notRepo}
 				title={t("scmCommitAllTip")}
 				onClick={handleCommitAll}
 			>
@@ -1349,7 +1407,13 @@ export function ScmPanel({
 				</div>
 
 				<div className="scm-sync">
-					<button type="button" className="btn" disabled={notRepo} title={t("scmSyncFetchTip")} onClick={handleFetch}>
+					<button
+						type="button"
+						className="btn"
+						disabled={notRepo || readOnly || opBusy}
+						title={t("scmSyncFetchTip")}
+						onClick={handleFetch}
+					>
 						<FiRefreshCw />
 						{t("scmSyncFetch")}
 					</button>
@@ -1424,6 +1488,7 @@ export function ScmPanel({
 												className="scm-act"
 												style={{ width: "auto", padding: "0 5px", fontSize: 10.5 }}
 												title={t("scmStashPopTip")}
+												disabled={readOnly || opBusy}
 												onClick={() => handleStashPopWithRef(entry.ref)}
 											>
 												{t("scmStashPop")}
@@ -1433,6 +1498,7 @@ export function ScmPanel({
 												className="scm-act"
 												style={{ width: "auto", padding: "0 5px", fontSize: 10.5 }}
 												title={t("scmStashApplyTip")}
+												disabled={readOnly || opBusy}
 												onClick={() => handleStashApplyWithRef(entry.ref)}
 											>
 												{t("scmStashApply")}
@@ -1442,6 +1508,7 @@ export function ScmPanel({
 												className="scm-act"
 												style={{ width: "auto", padding: "0 5px", fontSize: 10.5 }}
 												title={t("scmStashDropTip")}
+												disabled={readOnly || opBusy}
 												onClick={() => handleStashDropWithRef(entry.ref)}
 											>
 												{t("scmStashDrop")}

@@ -16,6 +16,7 @@ import { openContextMenu } from "../context-menu-state";
 import type { UiSlotEntry } from "../ui-slots";
 import { hostEntryIcon } from "../host-icon";
 import { useCollapsed } from "../use-collapsed";
+import { isImeComposingKey } from "../ime-guard";
 
 const ACTION_LABELS = {
 	rename: "deviceGroupManagerRename",
@@ -266,6 +267,7 @@ export function DeviceGroupSection({
 							title={room.name}
 							onClick={() => openGroup({ roomId: room.id })}
 							onKeyDown={(event) => {
+								if (isImeComposingKey(event.nativeEvent)) return;
 								if (event.key === "Enter" || event.key === " ") {
 									event.preventDefault();
 									openGroup({ roomId: room.id });
@@ -309,6 +311,7 @@ export function DeviceGroupSection({
 								disabled={busy}
 								onChange={(event) => setName(event.target.value)}
 								onKeyDown={(event) => {
+									if (isImeComposingKey(event.nativeEvent)) return;
 									if (event.key === "Escape") setRenaming(null);
 								}}
 							/>
