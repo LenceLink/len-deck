@@ -56,11 +56,35 @@ export function fetchTurnDiff(turnId: string, conversationId?: string, force = f
 	pruneCache();
 	notify();
 
-	appSend({
+	const sent = appSend({
 		type: "get_turn_diff",
 		turnId: id,
 		conversationId,
 	});
+	if (!sent) {
+		// 连接不可用时直接置 error，保留已有 turnDiff 避免重拉失败丢失已加载内容
+		cache.set(id, {
+			status: "error",
+			turnDiff: existing?.turnDiff,
+			error: "WebSocket connection unavailable",
+		});
+		notify();
+	}
+}
+
+/** 断线/重连时把所有仍在 loading 的条目转为 error（保留已有 turnDiff），便于抽屉展示重试按钮而非永久 loading。 */
+export function resetLoadingTurnDiffs(): void {
+	let changed = false;
+	for (const [id, entry] of cache) {
+		if (entry.status !== "loading") continue;
+		cache.set(id, {
+			status: "error",
+			turnDiff: entry.turnDiff,
+			error: "WebSocket connection unavailable",
+		});
+		changed = true;
+	}
+	if (changed) notify();
 }
 
 /** 接收服务端返回的 `turn_diff_result` 并更新缓存。 */

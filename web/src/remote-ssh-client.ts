@@ -58,6 +58,23 @@ export function parseRemoteWorkspaceUri(uri: string): {
 
 let nextReqId = 1;
 
+type PendingRemoteSshAbort = () => void;
+/** 当前所有等待服务端应答的远端 SSH 请求的取消回调，断线时统一收口。 */
+const pendingRequests = new Set<PendingRemoteSshAbort>();
+
+/** 断线时立刻结束所有悬挂的远端 SSH 请求并移除监听，避免调用方永久等待。 */
+export function abortPendingRemoteSsh(): void {
+	const pending = Array.from(pendingRequests);
+	pendingRequests.clear();
+	for (const abort of pending) {
+		try {
+			abort();
+		} catch (err) {
+			console.error("[remote-ssh-client] abort pending error:", err);
+		}
+	}
+}
+
 export function requestRemoteProbe(
 	params: RemoteSshProbeParams,
 	t: Translate,
@@ -76,6 +93,8 @@ export function requestRemoteProbe(
 	const reqId = `probe_${Date.now()}_${nextReqId++}`;
 	return new Promise((resolve) => {
 		let settled = false;
+		let timer: ReturnType<typeof setTimeout> | null = null;
+		let unsubscribe: (() => void) | null = null;
 		const finish = (result: {
 			ok: boolean;
 			connectionId?: string;
@@ -89,11 +108,13 @@ export function requestRemoteProbe(
 		}) => {
 			if (settled) return;
 			settled = true;
-			clearTimeout(timer);
-			cleanup();
+			if (timer) clearTimeout(timer);
+			unsubscribe?.();
+			pendingRequests.delete(abort);
 			resolve(result);
 		};
-		const cleanup = subscribeRemoteSsh((msg) => {
+		const abort = () => finish({ ok: false, error: t("remoteSshSocketDown") });
+		unsubscribe = subscribeRemoteSsh((msg) => {
 			if (msg.type === "remote_ssh_probe_result" && msg.reqId === reqId) {
 				finish({
 					ok: msg.ok,
@@ -108,7 +129,8 @@ export function requestRemoteProbe(
 				});
 			}
 		});
-		const timer = setTimeout(() => {
+		pendingRequests.add(abort);
+		timer = setTimeout(() => {
 			finish({ ok: false, error: t("remoteSshSocketDownRetry") });
 		}, 30_000);
 
@@ -118,9 +140,7 @@ export function requestRemoteProbe(
 			params,
 		});
 
-		if (!sent) {
-			finish({ ok: false, error: t("remoteSshSocketDownRetry") });
-		}
+		if (!sent) abort();
 	});
 }
 
@@ -138,10 +158,29 @@ export function requestRemoteListDir(
 }> {
 	const reqId = `listdir_${Date.now()}_${nextReqId++}`;
 	return new Promise((resolve) => {
-		const cleanup = subscribeRemoteSsh((msg) => {
+		let settled = false;
+		let timer: ReturnType<typeof setTimeout> | null = null;
+		let unsubscribe: (() => void) | null = null;
+		const finish = (result: {
+			ok: boolean;
+			connectionId: string;
+			path: string;
+			parentPath?: string | null;
+			items: RemoteSshDirItem[];
+			error?: string;
+		}) => {
+			if (settled) return;
+			settled = true;
+			if (timer) clearTimeout(timer);
+			unsubscribe?.();
+			pendingRequests.delete(abort);
+			resolve(result);
+		};
+		const fail = (error: string) => finish({ ok: false, connectionId, path: dirPath || "/", items: [], error });
+		const abort = () => fail(t("remoteSshSocketDown"));
+		unsubscribe = subscribeRemoteSsh((msg) => {
 			if (msg.type === "remote_ssh_list_dir_result" && msg.reqId === reqId) {
-				cleanup();
-				resolve({
+				finish({
 					ok: msg.ok,
 					connectionId: msg.connectionId,
 					path: msg.path,
@@ -151,6 +190,8 @@ export function requestRemoteListDir(
 				});
 			}
 		});
+		pendingRequests.add(abort);
+		timer = setTimeout(() => fail(t("remoteSshSocketDownRetry")), 30_000);
 
 		const sent = appSend({
 			type: "remote_ssh_list_dir",
@@ -159,16 +200,7 @@ export function requestRemoteListDir(
 			path: dirPath,
 		});
 
-		if (!sent) {
-			cleanup();
-			resolve({
-				ok: false,
-				connectionId,
-				path: dirPath || "/",
-				items: [],
-				error: t("remoteSshSocketDown"),
-			});
-		}
+		if (!sent) abort();
 	});
 }
 
@@ -185,10 +217,22 @@ export function requestRemoteInstallTools(
 }> {
 	const reqId = `install_${Date.now()}_${nextReqId++}`;
 	return new Promise((resolve) => {
-		const cleanup = subscribeRemoteSsh((msg) => {
+		let settled = false;
+		let timer: ReturnType<typeof setTimeout> | null = null;
+		let unsubscribe: (() => void) | null = null;
+		const finish = (result: { ok: boolean; connectionId: string; tool: string; output?: string; error?: string }) => {
+			if (settled) return;
+			settled = true;
+			if (timer) clearTimeout(timer);
+			unsubscribe?.();
+			pendingRequests.delete(abort);
+			resolve(result);
+		};
+		const fail = (error: string) => finish({ ok: false, connectionId, tool: tools[0] || "", error });
+		const abort = () => fail(t("remoteSshSocketDown"));
+		unsubscribe = subscribeRemoteSsh((msg) => {
 			if (msg.type === "remote_ssh_install_result" && msg.reqId === reqId) {
-				cleanup();
-				resolve({
+				finish({
 					ok: msg.ok,
 					connectionId: msg.connectionId,
 					tool: msg.tool,
@@ -197,6 +241,9 @@ export function requestRemoteInstallTools(
 				});
 			}
 		});
+		pendingRequests.add(abort);
+		// 安装工具可能耗时较长，单独放宽到 180s
+		timer = setTimeout(() => fail(t("remoteSshSocketDownRetry")), 180_000);
 
 		const sent = appSend({
 			type: "remote_ssh_install_tools",
@@ -205,37 +252,39 @@ export function requestRemoteInstallTools(
 			tools,
 		});
 
-		if (!sent) {
-			cleanup();
-			resolve({
-				ok: false,
-				connectionId,
-				tool: tools[0] || "",
-				error: t("remoteSshSocketDown"),
-			});
-		}
+		if (!sent) abort();
 	});
 }
 
 export function requestRemoteProfiles(): Promise<RemoteSshProfileSummary[]> {
 	const reqId = `profiles_${Date.now()}_${nextReqId++}`;
 	return new Promise((resolve) => {
-		const cleanup = subscribeRemoteSsh((msg) => {
+		let settled = false;
+		let timer: ReturnType<typeof setTimeout> | null = null;
+		let unsubscribe: (() => void) | null = null;
+		const finish = (profiles: RemoteSshProfileSummary[]) => {
+			if (settled) return;
+			settled = true;
+			if (timer) clearTimeout(timer);
+			unsubscribe?.();
+			pendingRequests.delete(abort);
+			resolve(profiles);
+		};
+		const abort = () => finish([]);
+		unsubscribe = subscribeRemoteSsh((msg) => {
 			if (msg.type === "remote_ssh_profiles_result" && msg.reqId === reqId) {
-				cleanup();
-				resolve(msg.profiles);
+				finish(msg.profiles);
 			}
 		});
+		pendingRequests.add(abort);
+		timer = setTimeout(() => finish([]), 30_000);
 
 		const sent = appSend({
 			type: "remote_ssh_list_profiles",
 			reqId,
 		});
 
-		if (!sent) {
-			cleanup();
-			resolve([]);
-		}
+		if (!sent) abort();
 	});
 }
 
@@ -257,16 +306,26 @@ export function requestRemoteTrustHost(
 ): Promise<{ ok: boolean; error?: string }> {
 	const reqId = `trust_${Date.now()}_${nextReqId++}`;
 	return new Promise((resolve) => {
-		const cleanup = subscribeRemoteSsh((msg) => {
+		let settled = false;
+		let timer: ReturnType<typeof setTimeout> | null = null;
+		let unsubscribe: (() => void) | null = null;
+		const finish = (result: { ok: boolean; error?: string }) => {
+			if (settled) return;
+			settled = true;
+			if (timer) clearTimeout(timer);
+			unsubscribe?.();
+			pendingRequests.delete(abort);
+			resolve(result);
+		};
+		const abort = () => finish({ ok: false, error: t("remoteSshSocketDown") });
+		unsubscribe = subscribeRemoteSsh((msg) => {
 			if (msg.type === "remote_ssh_trust_host_result" && msg.reqId === reqId) {
-				cleanup();
-				resolve({ ok: msg.ok, error: msg.error });
+				finish({ ok: msg.ok, error: msg.error });
 			}
 		});
+		pendingRequests.add(abort);
+		timer = setTimeout(() => finish({ ok: false, error: t("remoteSshSocketDownRetry") }), 30_000);
 		const sent = appSend({ type: "remote_ssh_trust_host", reqId, ...args });
-		if (!sent) {
-			cleanup();
-			resolve({ ok: false, error: t("remoteSshSocketDown") });
-		}
+		if (!sent) abort();
 	});
 }

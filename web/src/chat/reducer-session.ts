@@ -26,7 +26,27 @@ import {
 	resolveSnapshotTransition,
 } from "./reducer-session-helpers";
 import { resetStateForConversationSwitch, resetStateForEngineSwitch } from "./state-ownership";
-import type { Action, ChatState } from "./chat-types";
+import type { Action, ChatState, PluginJobState } from "./chat-types";
+
+/** 断线后把未完成的插件任务标为失败，避免安装/更新按钮因残留运行态永久禁用。 */
+function markUnfinishedPluginJobsFailed(jobs: ChatState["pluginJobs"]): ChatState["pluginJobs"] {
+	let changed = false;
+	const next: Record<string, PluginJobState> = {};
+	for (const [jobId, job] of Object.entries(jobs ?? {})) {
+		if (job.phase === "done") {
+			next[jobId] = job;
+			continue;
+		}
+		changed = true;
+		next[jobId] = {
+			...job,
+			phase: "done",
+			ok: false,
+			error: job.error || "WebSocket connection unavailable",
+		};
+	}
+	return changed ? next : jobs;
+}
 
 export function reduceSessionAction(state: ChatState, action: Action): ChatState | null {
 	switch (action.type) {
@@ -44,6 +64,7 @@ export function reduceSessionAction(state: ChatState, action: Action): ChatState
 				optimisticQueue: shouldMarkDisconnected
 					? markOptimisticQueueDisconnected(state.optimisticQueue)
 					: state.optimisticQueue,
+				pluginJobs: shouldMarkDisconnected ? markUnfinishedPluginJobsFailed(state.pluginJobs) : state.pluginJobs,
 			};
 		}
 		case "sync_cached_sessions": {
@@ -68,10 +89,15 @@ export function reduceSessionAction(state: ChatState, action: Action): ChatState
 				...(action.latencyMs !== undefined ? { latencyMs: action.latencyMs } : {}),
 			};
 		case "ready": {
+			// 新握手后清掉上一连接残留的 viewSeq：服务端重启或换客户端后序号可能回退，
+			// 否则新首帧会因小于旧序号被 snapshot 淘汰守卫误丢。
+			const nextUiState =
+				state.state && typeof state.state.viewSeq === "number" ? { ...state.state, viewSeq: undefined } : state.state;
 			return {
 				...state,
 				// 每次握手 +1：重连后侧栏识别为新连接并重新拉取展开项目的历史会话（#1041）。
 				connectionEpoch: (state.connectionEpoch ?? 0) + 1,
+				state: nextUiState,
 				serverVersion: action.serverVersion,
 				engine: action.engine,
 				appVersion: action.appVersion,

@@ -1,4 +1,14 @@
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+	Fragment,
+	memo,
+	useCallback,
+	useEffect,
+	useLayoutEffect,
+	useMemo,
+	useRef,
+	useState,
+	type ReactNode,
+} from "react";
 import { createPortal } from "react-dom";
 import { FiArchive, FiBookOpen, FiCheckCircle, FiChevronDown, FiChevronRight, FiCopy } from "react-icons/fi";
 import type {
@@ -438,7 +448,7 @@ export function SkillCard({ block, forceOpen = false }: { block: SkillBlock; for
 	);
 }
 
-export function Block({
+export const Block = memo(function Block({
 	block,
 	toolResults,
 	liveOutputs,
@@ -505,6 +515,15 @@ export function Block({
 }) {
 	const t = useT();
 	const { copied, copy } = useCopyFeedback({ duration: 1200 });
+	// 工具视图对象按实际字段稳定引用，避免流式每帧新建对象击穿 ToolCallBlock 的 memo
+	const toolCall = asToolCall(block);
+	const toolResult = toolCall ? toolResults.get(toolCall.id) : undefined;
+	const toolLiveText = toolCall ? liveOutputs.get(toolCall.id)?.text : undefined;
+	const toolStatus = toolCall ? toolStatuses.get(toolCall.id) : undefined;
+	const toolView = useMemo<ToolView>(
+		() => ({ result: toolResult, liveOutput: toolLiveText, streaming, status: toolStatus }),
+		[toolResult, toolLiveText, streaming, toolStatus],
+	);
 	const isTrailing = isTrailingBlock ?? true;
 	const rawText = asText(block);
 	const live = !!(rawText && streaming && isLast && isTrailing);
@@ -666,20 +685,11 @@ export function Block({
 		);
 	}
 
-	const toolCall = asToolCall(block);
 	if (toolCall) {
-		const result = toolResults.get(toolCall.id);
-		const live = liveOutputs.get(toolCall.id);
-		const view: ToolView = {
-			result,
-			liveOutput: live?.text,
-			streaming,
-			status: toolStatuses.get(toolCall.id),
-		};
 		return (
 			<ToolCallBlock
 				block={toolCall}
-				view={view}
+				view={toolView}
 				onKillBash={onKillBash}
 				wrap={streamFoldTools && !streaming ? false : toolsWrap}
 				showImages={toolImages ?? true}
@@ -731,4 +741,4 @@ export function Block({
 	}
 
 	return null;
-}
+});

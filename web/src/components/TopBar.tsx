@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { BrandDeviceMenu } from "./BrandDeviceMenu";
 import {
@@ -135,7 +135,7 @@ interface TopBarProps {
 	isProjectPickerOpen?: boolean;
 }
 
-export function TopBar({
+export const TopBar = memo(function TopBar({
 	chat,
 	terminal,
 	view,
@@ -1332,4 +1332,4 @@ export function TopBar({
 			)}
 		</header>
 	);
-}
+});

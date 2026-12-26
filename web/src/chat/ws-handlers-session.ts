@@ -1,4 +1,5 @@
 import { setAppGlobals } from "../app-globals";
+import { resetLoadingCompactedHistory } from "../compacted-history-state";
 import { recordUserPrompt } from "../conversation-order";
 import { earlierPageNeedsResync } from "../history-window";
 import { getHostTelemetrySnapshot, updateHostTelemetry } from "../host-telemetry-store";
@@ -9,6 +10,9 @@ import { settleIntent } from "../pending-workspace";
 import { resendUnconfirmedAnswers, resetUnconfirmedAnswers } from "../question-answer-relay";
 import { syncUnreadFromServer } from "../unread-conversations";
 import { syncServerClock } from "../server-clock";
+import { resetLoadingToolInfo } from "../tool-info-state";
+import { resetLoadingToolPrompts } from "../tool-prompt-state";
+import { resetLoadingTurnDiffs } from "../turn-diff-state";
 import { isMobileRuntime } from "../mobile-runtime";
 import type { ClientMessage, ServerMessage } from "../types";
 import { adoptClientId } from "./chat-storage";
@@ -20,6 +24,13 @@ export const sessionWsHandlers: Record<string, WsMessageHandler> = {
 	ready: (raw, ctx) => {
 		const msg = raw as MsgOf<"ready">;
 		const { dispatch, chatApi, retryRef, bridgeRef, helloSentAt, serverRunIdRef, answeredQuestionsRef, ws } = ctx;
+		// 重连/新握手：清理上一连接遗留的 loading 缓存，并重置当前连接已应用 viewSeq 水位
+		// （不在此处中止 remote-ssh 请求，避免误杀 onopen 后、ready 前刚发出的 requestRemoteProfiles；断线已在 setConnStatus 清理）
+		resetLoadingTurnDiffs();
+		resetLoadingCompactedHistory();
+		resetLoadingToolInfo();
+		resetLoadingToolPrompts();
+		if (ctx.appliedViewSeqRef) ctx.appliedViewSeqRef.current = undefined;
 		retryRef.current = 0;
 		adoptClientId((msg as { clientId?: string }).clientId);
 		const mine = typeof __BUILD_ID__ !== "undefined" ? __BUILD_ID__ : "";
@@ -92,6 +103,21 @@ export const sessionWsHandlers: Record<string, WsMessageHandler> = {
 	snapshot: (raw, ctx) => {
 		const msg = raw as MsgOf<"snapshot">;
 		const prevState = ctx.chatApi.current.chat.state;
+		// 全局会话模型：旧视图（较小 viewSeq）的全量快照直接丢弃，防止快切 A→B 时旧 A 快照晚到覆盖 B
+		// 优先读当前连接内同步维护的 appliedViewSeqRef，避免 ready 与首帧同 task 时误读上次 render 旧值
+		const curViewSeq =
+			ctx.appliedViewSeqRef !== undefined
+				? ctx.appliedViewSeqRef.current
+				: typeof prevState?.viewSeq === "number"
+					? prevState.viewSeq
+					: undefined;
+		const nextViewSeq = typeof msg.state?.viewSeq === "number" ? msg.state.viewSeq : undefined;
+		if (curViewSeq !== undefined && nextViewSeq !== undefined && nextViewSeq < curViewSeq) return;
+		if (nextViewSeq !== undefined) {
+			if (ctx.appliedViewSeqRef) ctx.appliedViewSeqRef.current = nextViewSeq;
+			// 同步客户端发包基准 viewSeqRef，避免刷新复用 clientId 后首次切换发出 1 < N 被误丢
+			if (ctx.viewSeqRef) ctx.viewSeqRef.current = Math.max(ctx.viewSeqRef.current, nextViewSeq);
+		}
 		const prevConvId = prevState?.conversationId;
 		const prevSharedOwner = prevState?.sharedConversation?.owner ?? "";
 		ctx.lastDeltaSeqRef.current = new Map();
@@ -113,9 +139,18 @@ export const sessionWsHandlers: Record<string, WsMessageHandler> = {
 		const msg = raw as MsgOf<"snapshot_delta">;
 		const cur = ctx.chatApi.current.chat.state;
 		// 全局会话模型：旧视图（较小 viewSeq）的增量帧直接丢弃，避免触发无谓 resync
-		const curViewSeq = typeof cur?.viewSeq === "number" ? cur.viewSeq : undefined;
+		const curViewSeq =
+			ctx.appliedViewSeqRef !== undefined
+				? ctx.appliedViewSeqRef.current
+				: typeof cur?.viewSeq === "number"
+					? cur.viewSeq
+					: undefined;
 		const nextViewSeq = typeof msg.state?.viewSeq === "number" ? msg.state.viewSeq : undefined;
 		if (curViewSeq !== undefined && nextViewSeq !== undefined && nextViewSeq < curViewSeq) return;
+		if (nextViewSeq !== undefined) {
+			if (ctx.appliedViewSeqRef) ctx.appliedViewSeqRef.current = nextViewSeq;
+			if (ctx.viewSeqRef) ctx.viewSeqRef.current = Math.max(ctx.viewSeqRef.current, nextViewSeq);
+		}
 		const curSharedOwner = cur?.sharedConversation?.owner ?? "";
 		const nextSharedOwner = msg.state.sharedConversation?.owner ?? "";
 		if (!cur) {

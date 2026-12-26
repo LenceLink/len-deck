@@ -482,15 +482,14 @@ export const Message = memo(function Message({
 		}
 	};
 
-	const ctxLabel = truncateText(messagePlainText(message.content), 40) || roleLabel(message.role, t);
-
 	const [_ttsSpeaking, setTtsSpeaking] = useState(isSpeaking());
 	useEffect(() => onSpeakingChange(setTtsSpeaking), []);
+	// 流式期间绝不计算 messagePlainText，避免每帧全量 stripMarkdown
 	const canSpeak =
-		message.role === "assistant" &&
-		messagePlainText(message.content).trim().length > 0 &&
 		!streaming &&
-		isTtsAvailable();
+		message.role === "assistant" &&
+		isTtsAvailable() &&
+		messagePlainText(message.content).trim().length > 0;
 	const speakActive = canSpeak && speakingSourceId() === message.id;
 	const toggleSpeak = () => {
 		if (speakActive) {
@@ -591,6 +590,8 @@ export const Message = memo(function Message({
 		if (contextMenuItems(entries).length === 0) return;
 
 		e.preventDefault();
+		// 右键时才惰性计算消息摘要，避免流式每帧全量 stripMarkdown
+		const ctxLabel = truncateText(messagePlainText(message.content), 40) || roleLabel(message.role, t);
 		openContextMenu({
 			x: e.clientX,
 			y: e.clientY,

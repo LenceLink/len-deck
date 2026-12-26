@@ -14,6 +14,11 @@ import { useT } from "./i18n";
 
 import { syncMessagesFromState } from "./messages-store";
 import { resetHostTelemetry } from "./host-telemetry-store";
+import { resetLoadingCompactedHistory } from "./compacted-history-state";
+import { abortPendingRemoteSsh } from "./remote-ssh-client";
+import { resetLoadingToolInfo } from "./tool-info-state";
+import { resetLoadingToolPrompts } from "./tool-prompt-state";
+import { resetLoadingTurnDiffs } from "./turn-diff-state";
 import type { ClientMessage, ServerMessage, UiPendingQuestion } from "./types";
 
 import { createOptimisticQueueTracker } from "./optimistic-queue";
@@ -82,6 +87,8 @@ export function useChat() {
 	const serverRunIdRef = useRef<string | null>(null);
 	// 视图附着序号（单调递增）：attach_conversation 附带，服务端在快照/增量中回传，前端据此淘汰旧视图在途帧
 	const viewSeqRef = useRef(0);
+	// 当前 WS 连接内最近已应用帧的 viewSeq（同步更新，避免 ready 与首帧同 task 时读到上次 render 的旧 state.viewSeq）
+	const appliedViewSeqRef = useRef<number | undefined>(undefined);
 
 	const scheduleResync = (): void => {
 		if (resyncTimerRef.current) return;
@@ -493,11 +500,20 @@ export function useChat() {
 
 	const connect = useCallback(() => {
 		if (!aliveRef.current) return;
-		// 统一处理连接状态变更：closed 清空宿主指标与延迟，非 open 只清延迟
+		// 统一处理连接状态变更：closed 清空宿主指标与延迟，非 open 只清延迟；断线/重连时在事件层清理外部 loading 缓存（保持 reducer 纯函数）
 		const setConnStatus = (status: "connecting" | "open" | "closed") => {
+			const prevStatus = chatApi.current.chat.status;
+			const shouldMarkDisconnected = status === "closed" || (status === "connecting" && prevStatus !== "closed");
 			dispatch({ type: "status", status });
 			if (status === "closed") resetHostTelemetry({ clearMetrics: true, clearLatency: true });
 			else if (status !== "open") resetHostTelemetry({ clearLatency: true });
+			if (shouldMarkDisconnected) {
+				resetLoadingTurnDiffs();
+				resetLoadingCompactedHistory();
+				resetLoadingToolInfo();
+				resetLoadingToolPrompts();
+				abortPendingRemoteSsh();
+			}
 		};
 		setConnStatus("connecting");
 		const targetUrl = wsUrl();
@@ -576,6 +592,8 @@ export function useChat() {
 				serverRunIdRef,
 				answeredQuestionsRef,
 				lastDeltaSeqRef,
+				viewSeqRef,
+				appliedViewSeqRef,
 				questionSourceRef,
 				noticeId,
 				syncPendingQuestion,

@@ -6,6 +6,7 @@ import {
 	recordPiTurnMetrics,
 } from "../../server/pi-turn-metrics.js";
 import type { UiMessage, UiState } from "../../server/protocol.js";
+import { isAppendOnlyMessages } from "../../server/domains/session-core/snapshot-emitter.js";
 
 describe("pi-turn-metrics", () => {
 	it("回合结束将 ttftMs 与 tokensPerSec 写入 custom entry，历史回放时回填到对应 assistant 消息", () => {
@@ -67,6 +68,67 @@ describe("pi-turn-metrics", () => {
 
 		expect(hydrated[0].ttftMs).toBe(999);
 		expect(hydrated[0].tokensPerSec).toBe(42.3);
+	});
+
+	it("连续两次回填历史 assistant 消息保持引用相等，满足 snapshot_delta 增量判定", () => {
+		const branch: unknown[] = [
+			{ type: "message", message: { role: "assistant", timestamp: 2000 } },
+			{
+				type: "custom",
+				customType: PI_TURN_METRICS_TYPE,
+				data: { assistantTimestamp: 2000, ttftMs: 850, tokensPerSec: 64.5 },
+			},
+		];
+		const manager = { getBranch: () => branch };
+		const base: UiMessage[] = [
+			{ id: "u1", role: "user", content: [{ type: "text", text: "hi" }], timestamp: 1000 },
+			{ id: "a1", role: "assistant", content: [{ type: "text", text: "ok" }], timestamp: 2000 },
+		];
+
+		const first = applyPiTurnMetrics(base, manager);
+		// 第二轮：追加新的 user/assistant 消息，历史消息仍为原对象
+		const second = applyPiTurnMetrics(
+			[
+				...base,
+				{ id: "u2", role: "user", content: [{ type: "text", text: "next" }], timestamp: 3000 },
+				{ id: "a2", role: "assistant", content: [{ type: "text", text: "done" }], timestamp: 4000 },
+			],
+			manager,
+		);
+
+		expect(first[1]).not.toBe(base[1]);
+		expect(first[1]).toMatchObject({ ttftMs: 850, tokensPerSec: 64.5 });
+		expect(second[0]).toBe(first[0]);
+		expect(second[1]).toBe(first[1]);
+		expect(isAppendOnlyMessages(first, second)).toBe(true);
+	});
+
+	it("同一时间戳指标更新时返回带新指标的新对象", () => {
+		const base: UiMessage[] = [{ id: "a1", role: "assistant", content: [], timestamp: 2000 }];
+		const first = applyPiTurnMetrics(base, {
+			getBranch: () => [
+				{ type: "message", message: { role: "assistant", timestamp: 2000 } },
+				{
+					type: "custom",
+					customType: PI_TURN_METRICS_TYPE,
+					data: { assistantTimestamp: 2000, ttftMs: 500, tokensPerSec: 10 },
+				},
+			],
+		});
+		const second = applyPiTurnMetrics(base, {
+			getBranch: () => [
+				{ type: "message", message: { role: "assistant", timestamp: 2000 } },
+				{
+					type: "custom",
+					customType: PI_TURN_METRICS_TYPE,
+					data: { assistantTimestamp: 2000, ttftMs: 900, tokensPerSec: 20 },
+				},
+			],
+		});
+
+		expect(first[0].ttftMs).toBe(500);
+		expect(second[0]).not.toBe(first[0]);
+		expect(second[0]).toMatchObject({ ttftMs: 900, tokensPerSec: 20 });
 	});
 
 	it("无指标条目时零分配原样返回", () => {

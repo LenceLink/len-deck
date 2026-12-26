@@ -20,6 +20,13 @@ type SessionManagerLike = {
 	getBranch?: () => unknown[];
 };
 
+/**
+ * 已回填指标的消息缓存：以源消息对象为弱引用键，
+ * 源对象相同且 5 个指标签名一致时复用同一个派生对象引用，
+ * 保证 `SnapshotEmitter` 的逐项引用相等增量判定成立；源消息被 GC 后缓存自动回收。
+ */
+const appliedMetricsCache = new WeakMap<UiMessage, { key: string; msg: UiMessage }>();
+
 function finitePositive(v: unknown): number | undefined {
 	return typeof v === "number" && Number.isFinite(v) && v > 0 ? v : undefined;
 }
@@ -153,7 +160,11 @@ export function applyPiTurnMetrics(
 			return msg;
 		}
 		changed = true;
-		return {
+		// 指标签名：字段取值或有无变化时生成新对象，否则复用缓存引用
+		const key = `${ttftMs ?? ""}|${tokensPerSec ?? ""}|${durationMs ?? ""}|${genDurationMs ?? ""}|${firstTokenAt ?? ""}`;
+		const cached = appliedMetricsCache.get(msg);
+		if (cached && cached.key === key) return cached.msg;
+		const merged: UiMessage = {
 			...msg,
 			...(ttftMs !== undefined ? { ttftMs } : {}),
 			...(tokensPerSec !== undefined ? { tokensPerSec } : {}),
@@ -161,6 +172,8 @@ export function applyPiTurnMetrics(
 			...(genDurationMs !== undefined ? { genDurationMs } : {}),
 			...(firstTokenAt !== undefined ? { firstTokenAt } : {}),
 		};
+		appliedMetricsCache.set(msg, { key, msg: merged });
+		return merged;
 	});
 	return changed ? next : messages;
 }

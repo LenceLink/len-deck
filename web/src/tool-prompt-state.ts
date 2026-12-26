@@ -41,7 +41,30 @@ export function requestToolPrompt(name: string): void {
 	if (cache[toolName] && cache[toolName].status !== "loading") return;
 	cache = { ...cache, [toolName]: { name: toolName, status: "loading" } };
 	notify();
-	appSend({ type: "get_tool_prompt", name: toolName });
+	const sent = appSend({ type: "get_tool_prompt", name: toolName });
+	if (!sent) {
+		// 连接不可用时移除 loading 条目，下次打开可重新请求
+		const next = { ...cache };
+		delete next[toolName];
+		cache = next;
+		notify();
+	}
+}
+
+/** 断线/重连时清理仍停在 loading 的工具提示词缓存，允许下次打开重新拉取。 */
+export function resetLoadingToolPrompts(): void {
+	let changed = false;
+	const next: Record<string, ToolPromptView> = {};
+	for (const [key, view] of Object.entries(cache)) {
+		if (view.status === "loading") {
+			changed = true;
+			continue;
+		}
+		next[key] = view;
+	}
+	if (!changed) return;
+	cache = next;
+	notify();
 }
 
 export function receiveToolPrompt(payload: ToolPromptPayload): void {

@@ -22,6 +22,8 @@ export interface WsDispatchContext {
 	serverRunIdRef: MutableRefObject<string | null>;
 	answeredQuestionsRef: MutableRefObject<Set<string>>;
 	lastDeltaSeqRef: MutableRefObject<Map<string, number>>;
+	viewSeqRef?: MutableRefObject<number>;
+	appliedViewSeqRef?: MutableRefObject<number | undefined>;
 	questionSourceRef: MutableRefObject<QuestionSource>;
 	noticeId: MutableRefObject<number>;
 	syncPendingQuestion: (p: UiPendingQuestion | null | undefined, activeConversationId: string) => void;

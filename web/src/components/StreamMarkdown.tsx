@@ -6,6 +6,32 @@ import { CodeBlockFoldContext, MarkdownBody, StreamingCodeBlock } from "./Markdo
 const SMOOTH_PACE_MS = 22;
 const FINISHING_PACE_MS = 14;
 
+/** 与 stream-markdown.ts 的尾行保护条件保持一致，仅用于判断是否需要走完整裁剪 */
+const ATX_TAIL_RE = /^ {0,3}#{1,6}[ \t]*\r?$/;
+const SETEXT_TAIL_RE = /^(\s*)([-=]+)([ \t]*\r?)$/;
+
+/**
+ * 快速路径：只用 lastIndexOf("\n") 检查最后一行是否可能触发半成品语法保护，
+ * 绝大多数帧直接原样返回，避免每 22ms 对整段 activeSeg 做 split("\n") + join("\n")。
+ * 命中潜在场景时仍委托 maskIncompleteMarkdownTail 保证语义完全一致。
+ */
+function maskIncompleteMarkdownTailFast(text: string): string {
+	if (!text) return text;
+	const hasTrailingNewline = text.endsWith("\n");
+	const contentEnd = hasTrailingNewline ? text.length - 1 : text.length;
+	if (contentEnd <= 0) return text;
+	const lastNl = text.lastIndexOf("\n", contentEnd - 1);
+	const lastLine = text.slice(lastNl + 1, contentEnd);
+	if (ATX_TAIL_RE.test(lastLine)) return maskIncompleteMarkdownTail(text);
+	if (hasTrailingNewline) return text.slice(0, -1);
+	if (SETEXT_TAIL_RE.test(lastLine) && lastNl >= 0) {
+		const prevStart = text.lastIndexOf("\n", lastNl - 1) + 1;
+		if (text.slice(prevStart, lastNl).trim() !== "") return maskIncompleteMarkdownTail(text);
+	}
+	if (lastLine.includes("](")) return maskIncompleteMarkdownTail(text);
+	return text;
+}
+
 const isDocumentHidden = () => typeof document !== "undefined" && document.hidden;
 
 /**
@@ -329,7 +355,7 @@ export const StreamMarkdown = memo(function StreamMarkdown({
 	// 活跃流式、收尾排空以及仅靠 handoff 续接（resolved 尚未追平全文）期间都要保护。
 	const animating = active || finishing || resolved.length < text.length;
 	const activeText = useMemo(
-		() => (inFence ? activeSeg : animating ? maskIncompleteMarkdownTail(activeSeg) : activeSeg),
+		() => (inFence ? activeSeg : animating ? maskIncompleteMarkdownTailFast(activeSeg) : activeSeg),
 		[activeSeg, inFence, animating],
 	);
 	const segments = activeText.length > 0 || activeSeg.length > 0 ? [...frozen, activeText] : frozen;

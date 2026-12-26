@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { memo, useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { FiCheck, FiCheckCircle, FiClock, FiCopy, FiCpu } from "react-icons/fi";
 import { useI18n, useT } from "../i18n";
 import { useFlowStreamMode } from "../flow-mode";
@@ -235,7 +235,7 @@ interface ThinkingBlockProps {
 	fallbackModel?: string | null;
 }
 
-export function ThinkingBlock({
+export const ThinkingBlock = memo(function ThinkingBlock({
 	thinking,
 	streaming,
 	wrap = true,
@@ -778,4 +778,4 @@ export function ThinkingBlock({
 			)}
 		</div>
 	);
-}
+});

@@ -53,10 +53,16 @@ const LEAF_BLOCK_SELECTOR = "p,pre,h1,h2,h3,h4,h5,h6,figcaption,td,th,li,dt,dd,s
  * 内层滚动容器判定：这类元素自身滚动只会移动内容，不会移动自身盒子。
  * 锚点必须停在容器盒子上，否则内层滚动（如工作小窗自动滚底）会被误判成外层内容位移，
  * 从而把内层滚动量错误补偿到外层 scrollTop（单测实测多写 20px）。
+ * 单次 pickReadingAnchor 传入临时 cache 避免同帧对共同祖先重复调用 getComputedStyle，
+ * 不跨帧永久缓存以防元素类名/样式动态切换后陈旧。
  */
-function isInnerScrollContainer(el: HTMLElement): boolean {
+function isInnerScrollContainer(el: HTMLElement, frameCache?: Map<HTMLElement, boolean>): boolean {
+	const cached = frameCache?.get(el);
+	if (cached !== undefined) return cached;
 	const overflowY = getComputedStyle(el).overflowY;
-	return overflowY !== "visible";
+	const result = overflowY !== "visible";
+	frameCache?.set(el, result);
+	return result;
 }
 
 /**
@@ -64,11 +70,15 @@ function isInnerScrollContainer(el: HTMLElement): boolean {
  * 当消息本身被包在内层滚动容器（如 .work-cluster-scroll）中时，锚点必须提升到该容器盒子上，
  * 避免内层自动吸底导致内部消息上移被误判为外层内容塌陷。
  */
-function findOutermostInnerScrollAncestor(node: HTMLElement, root: HTMLElement): HTMLElement | null {
+function findOutermostInnerScrollAncestor(
+	node: HTMLElement,
+	root: HTMLElement,
+	frameCache?: Map<HTMLElement, boolean>,
+): HTMLElement | null {
 	let outermost: HTMLElement | null = null;
 	let cur = node.parentElement;
 	while (cur && cur !== root) {
-		if (isInnerScrollContainer(cur)) outermost = cur;
+		if (isInnerScrollContainer(cur, frameCache)) outermost = cur;
 		cur = cur.parentElement;
 	}
 	return outermost;
@@ -94,10 +104,11 @@ function pickReadingAnchor(el: HTMLDivElement): { node: HTMLElement; msgId: stri
 	// 将位于内层滚动容器（如 .work-cluster-scroll）内的消息折叠归并到最外层内层滚动容器盒子上，
 	// 既避免锚进内层内容，又保证二分候选序列的垂直坐标单调递增。
 	const candidates: HTMLElement[] = [];
+	const innerScrollCache = new Map<HTMLElement, boolean>();
 	let lastCandidate: HTMLElement | null = null;
 	for (let i = 0; i < rawMsgNodes.length; i++) {
 		const msg = rawMsgNodes[i];
-		const host = findOutermostInnerScrollAncestor(msg, el) ?? msg;
+		const host = findOutermostInnerScrollAncestor(msg, el, innerScrollCache) ?? msg;
 		if (host !== lastCandidate) {
 			candidates.push(host);
 			lastCandidate = host;
@@ -187,56 +198,82 @@ export function useFreeScrollAnchor(opts: {
 	const snapRef = useRef<ReadingAnchorSnapshot | null>(null);
 	const resetKeyRef = useRef(opts.resetKey ?? "");
 
-	// 无依赖数组：每次 commit 都在绘制前跑一次
+	// 无依赖数组：每次 commit 都在绘制前跑一次（必须覆盖任意内容高度变化，不能收窄依赖）
 	useLayoutEffect(() => {
-		const el = opts.scrollRef.current;
-		if (!el) {
-			snapRef.current = null;
-			return;
-		}
 		const resetKey = opts.resetKey ?? "";
 		if (resetKey !== resetKeyRef.current) {
 			resetKeyRef.current = resetKey;
 			snapRef.current = null;
 		}
-		// 仅在用户自由浏览态采样与补偿；回到跟随后丢弃快照，避免把跟随期间的高度变化算进补偿
+		// 非自由浏览态（流式吸底 / 顶部钉住）无需采样与补偿，O(1) 早退，避免每帧读取几何与样式
 		if (!opts.escapedRef.current) {
+			snapRef.current = null;
+			return;
+		}
+		const el = opts.scrollRef.current;
+		if (!el) {
 			snapRef.current = null;
 			return;
 		}
 		const prev = snapRef.current;
 		const prependNonce = opts.prependNonceRef?.current ?? 0;
 		const userLayoutGen = userLayoutChangeGeneration();
-		const cTop = el.getBoundingClientRect().top;
 		const touching = opts.touchingRef?.current ?? false;
+		const cTop = el.getBoundingClientRect().top;
+		const stBefore = el.scrollTop;
+
+		// 先一次性完成所有几何读取与下一帧锚点采样，最后才写 scrollTop；
+		// 写完 scrollTop 后不再同帧做全量 querySelectorAll + 逐祖先 getComputedStyle。
+		let node: HTMLElement | null = null;
+		let msgId: string | null = null;
+		let signature = "";
+		let anchorTop = 0;
+		let appliedDelta = 0;
+
 		// 不能用 scrollHeight 是否变化当作「无需补偿」的快速路径：上下两块此消彼长时总高度不变，
 		// 但锚点的内容坐标已经移动，只有实测锚点位置才能判定。
 		if (prev && prev.prependNonce === prependNonce && prev.userLayoutGen === userLayoutGen && !touching) {
-			const node =
+			const prevNode =
 				prev.node && prev.node.isConnected ? prev.node : findAnchorBySignature(el, prev.msgId, prev.signature);
-			if (node) {
-				const r = node.getBoundingClientRect();
+			if (prevNode) {
+				const r = prevNode.getBoundingClientRect();
 				// scrollTop 已变：本帧位移来自用户自身滚动，或浏览器滚动锚定已先补偿过（anchor-live），
 				// 此时再按内容坐标差写一次就是双重补偿；跳过并重新采样，交给真正处理它的那一方。
-				if (r.height > 0 && Math.abs(el.scrollTop - prev.st) < 1) {
+				if (r.height > 0 && Math.abs(stBefore - prev.st) < 1) {
+					const topNow = r.top - cTop;
 					// 内容坐标变化量：用户自身滚动被 (st2 - st1) 抵消，只补偿内容塌陷/增长
-					const delta = r.top - cTop - prev.top + (el.scrollTop - prev.st);
-					if (Math.abs(delta) >= 1) writeProgrammaticScrollTop(el, opts.progUntilRef, { delta });
+					const delta = topNow - prev.top + (stBefore - prev.st);
+					if (Math.abs(delta) >= 1) {
+						appliedDelta = writeProgrammaticScrollTop(el, opts.progUntilRef, { delta }) - stBefore;
+					}
+					// 视觉位置已被补偿钉住，沿用原锚点节点并刷新文本签名，避免原地文本更新后回退定位失配
+					node = prevNode;
+					msgId = prev.msgId;
+					signature = signatureOf(prevNode);
+					anchorTop = topNow - appliedDelta;
 				}
 			}
 		}
-		const picked = pickReadingAnchor(el);
-		if (!picked) {
-			snapRef.current = null;
-			return;
+
+		if (!node) {
+			const picked = pickReadingAnchor(el);
+			if (!picked) {
+				snapRef.current = null;
+				return;
+			}
+			node = picked.node;
+			msgId = picked.msgId;
+			const r = node.getBoundingClientRect();
+			anchorTop = r.top - cTop;
+			signature = signatureOf(node);
 		}
-		const r = picked.node.getBoundingClientRect();
+
 		snapRef.current = {
-			node: picked.node,
-			msgId: picked.msgId,
-			signature: signatureOf(picked.node),
-			top: r.top - cTop,
-			st: el.scrollTop,
+			node,
+			msgId,
+			signature,
+			top: anchorTop,
+			st: stBefore + appliedDelta,
 			prependNonce,
 			userLayoutGen,
 		};

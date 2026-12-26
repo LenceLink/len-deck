@@ -52,11 +52,31 @@ export function fetchCompactedHistory(compactionMessageId: string, conversationI
 	pruneCache();
 	notify();
 
-	appSend({
+	const sent = appSend({
 		type: "get_compacted_messages",
 		compactionMessageId: id,
 		conversationId,
 	});
+	if (!sent) {
+		// 连接不可用时直接置 error，避免面板永久停在 loading
+		cache.set(id, {
+			status: "error",
+			messages: existing?.messages ?? [],
+			error: "WebSocket connection unavailable",
+		});
+		notify();
+	}
+}
+
+/** 断线/重连时把仍在 loading 的条目清回未加载态，下次展开可重新拉取。 */
+export function resetLoadingCompactedHistory(): void {
+	let changed = false;
+	for (const [id, entry] of cache) {
+		if (entry.status !== "loading") continue;
+		cache.set(id, { status: "idle", messages: entry.messages });
+		changed = true;
+	}
+	if (changed) notify();
 }
 
 export function receiveCompactedMessages(payload: CompactedMessagesPayload): void {

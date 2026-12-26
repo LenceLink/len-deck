@@ -53,7 +53,19 @@ export function openToolInfo(name: string): void {
 	if (!toolName) return;
 	cached = { name: toolName, status: "loading" };
 	notify();
-	appSend({ type: "get_tool_info", name: toolName });
+	const sent = appSend({ type: "get_tool_info", name: toolName });
+	if (!sent) {
+		// 连接不可用时直接清理 loading，避免弹窗永久转圈
+		cached = null;
+		notify();
+	}
+}
+
+/** 断线/重连时清理仍停在 loading 的工具信息，避免弹窗永久转圈。 */
+export function resetLoadingToolInfo(): void {
+	if (cached?.status !== "loading") return;
+	cached = null;
+	notify();
 }
 
 export function closeToolInfo(): void {
