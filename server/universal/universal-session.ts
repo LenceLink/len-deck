@@ -4090,6 +4090,18 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 		});
 	}
 
+	/** 按需返回单轮完整 UiTurnDiff（含各文件完整 patch），供审查抽屉展开时加载。 */
+	getTurnDiff(turnId: string, conversationId?: string): void {
+		const conv = conversationId ? this.conversations.get(conversationId) : this.activeConv;
+		const found = (conv?.turnDiffs ?? []).find((d) => d.turnId === turnId);
+		this.send({
+			type: "turn_diff_result",
+			turnId,
+			conversationId: conv?.id ?? this.activeConvId,
+			...(found ? { turnDiff: found } : { error: "Turn diff not found" }),
+		});
+	}
+
 	private get workspaceSandboxHost(): WorkspaceSandboxHost {
 		return {
 			cwd: this.cwd,

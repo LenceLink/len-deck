@@ -11,7 +11,11 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
-import { SnapshotEmitter, isAppendOnlyMessages } from "../../server/domains/session-core/index.js";
+import {
+	SnapshotEmitter,
+	isAppendOnlyMessages,
+	stripTurnDiffPatches,
+} from "../../server/domains/session-core/index.js";
 import { DshClientSession } from "../../server/dsh/dsh-agent-service.js";
 import type { EngineChromeSnapshot, ServerMessage, UiMessage, UiState } from "../../server/protocol.js";
 
@@ -476,6 +480,81 @@ describe("SnapshotEmitter · 帧构造与状态机", () => {
 		if (recovered.type !== "snapshot_delta") return;
 		expect(recovered.baseRev).toBe(2);
 		expect(recovered.appended).toEqual([b]);
+	});
+
+	it("turnDiffs 快照自动剥离 patch 并标 patchOmitted，且不修改原对象", () => {
+		const emitter = new SnapshotEmitter();
+		const a = msg("a");
+		const b = msg("b");
+		const td1 = {
+			turnId: "td-1",
+			createdAt: 1,
+			files: [
+				{
+					path: "src/a.ts",
+					displayPath: "src/a.ts",
+					status: "modified" as const,
+					additions: 2,
+					deletions: 1,
+					patch: "@@ -1 +1 @@\n-old\n+new\n",
+				},
+				{
+					path: "src/empty.bin",
+					displayPath: "src/empty.bin",
+					status: "added" as const,
+					additions: 0,
+					deletions: 0,
+					patch: "",
+				},
+			],
+		};
+		const diffs1 = [td1];
+
+		const full = emitter.buildFrame({
+			conversationId: "c1",
+			rev: 1,
+			messages: [a],
+			buildLightState: (incremental) => ({ ...makeLightState(1, incremental), turnDiffs: diffs1 }),
+		});
+		expect(full.type).toBe("snapshot");
+		if (full.type !== "snapshot") return;
+		expect(full.state.turnDiffs?.[0].files[0].patch).toBe("");
+		expect(full.state.turnDiffs?.[0].files[0].patchOmitted).toBe(true);
+		expect(full.state.turnDiffs?.[0].files[1].patchOmitted).toBeUndefined();
+		// 原始对象 patch 保持完整，供 get_turn_diff 返回
+		expect(td1.files[0].patch).toContain("+new");
+
+		// 增量帧 turnDiffs 未变时整字段省略
+		const deltaSame = emitter.buildFrame({
+			conversationId: "c1",
+			rev: 2,
+			messages: [a, b],
+			buildLightState: (incremental) => ({ ...makeLightState(2, incremental), turnDiffs: diffs1 }),
+		});
+		expect(deltaSame.type).toBe("snapshot_delta");
+		if (deltaSame.type !== "snapshot_delta") return;
+		expect("turnDiffs" in deltaSame.state).toBe(false);
+
+		// 增量帧 turnDiffs 新增轮次时下发摘要（同样剥离 patch）
+		const td2 = {
+			...td1,
+			turnId: "td-2",
+		};
+		const deltaNext = emitter.buildFrame({
+			conversationId: "c1",
+			rev: 3,
+			messages: [a, b],
+			buildLightState: (incremental) => ({ ...makeLightState(3, incremental), turnDiffs: [td1, td2] }),
+		});
+		expect(deltaNext.type).toBe("snapshot_delta");
+		if (deltaNext.type !== "snapshot_delta") return;
+		expect(deltaNext.state.turnDiffs?.length).toBe(2);
+		expect(deltaNext.state.turnDiffs?.[1].files[0].patch).toBe("");
+		expect(deltaNext.state.turnDiffs?.[1].files[0].patchOmitted).toBe(true);
+
+		// 直接调用 stripTurnDiffPatches 对空数组原样返回
+		const empty: typeof diffs1 = [];
+		expect(stripTurnDiffPatches(empty)).toBe(empty);
 	});
 
 	it("DSH 真实 emitSnapshotNow 集成：切换空会话强制全量，非连续 rev 下 baseRev 指向真实上一帧", () => {

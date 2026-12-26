@@ -7,6 +7,7 @@ import { desktopDirWire } from "../files-service.js";
 import { buildDshEngineChrome } from "../domains/engine-chrome.js";
 import { computeConversationCostBreakdown } from "../domains/model-pricing.js";
 import { DEFAULT_DSH_CAPABILITIES } from "../engine-capabilities.js";
+import { stripTurnDiffPatches } from "../domains/session-core/snapshot-emitter.js";
 import type { DshPermissionOption, ServerMessage, UiState, UiTurnDiff } from "../protocol.js";
 import type { DshAgentPreset } from "./dsh-client.js";
 import type { DshConversation } from "./dsh-conversation.js";
@@ -63,8 +64,10 @@ export function buildDshRoomSnapshot(
 	if (!conv) return null;
 	const { settings, agentPresetsAvailable, agentPresets, agentPresetDefault, permissionOptions } = host;
 	const pending = host.pendingQuestionForSnapshot();
+	const light = host.buildLightState(host.snapRev, conv);
 	const state: UiState = {
-		...host.buildLightState(host.snapRev, conv),
+		...light,
+		turnDiffs: stripTurnDiffPatches(light.turnDiffs),
 		messages: [...conv.messages],
 		cwd: conv.cwd || host.cwd,
 		sandbox: host.sandboxes.getByCwd(conv.cwd || host.cwd) ?? null,

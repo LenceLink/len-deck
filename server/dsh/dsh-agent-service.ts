@@ -2767,6 +2767,18 @@ export class DshClientSession implements DispatchSession {
 		});
 	}
 
+	/** 按需返回单轮完整 UiTurnDiff（含各文件完整 patch），供审查抽屉展开时加载。 */
+	getTurnDiff(turnId: string, conversationId?: string): void {
+		const conv = conversationId ? this.convs.get(conversationId) : this.conv;
+		const found = conv ? this.getTurnDiffs(conv).find((d) => d.turnId === turnId) : undefined;
+		this.emit({
+			type: "turn_diff_result",
+			turnId,
+			conversationId: conv?.id ?? this.activeId,
+			...(found ? { turnDiff: found } : { error: "Turn diff not found" }),
+		});
+	}
+
 	async renameConversation(id: string, name: string): Promise<void> {
 		const trimmed = (name ?? "").trim();
 		if (!trimmed) return;

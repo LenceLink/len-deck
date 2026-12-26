@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { FiChevronDown, FiChevronRight } from "react-icons/fi";
 import type { UiTurnDiff, UiTurnDiffFile } from "../../../server/protocol";
 import { appSend } from "../app-globals";
+import { fetchTurnDiff, getTurnDiffEntry, useTurnDiffStoreVersion } from "../turn-diff-state";
 import { withToken } from "../auth-token";
 import { appUrl } from "../base-url";
 import { isFilePreviewOpen, openFilePreview } from "../file-preview-bridge";
@@ -45,6 +46,7 @@ export function TurnReviewDrawer({ turnDiffs, isStreaming }: { turnDiffs?: UiTur
 	const [expandedGaps, setExpandedGaps] = useState<Record<string, boolean>>({});
 	const [loadingGaps, setLoadingGaps] = useState<Record<string, boolean>>({});
 	const [fileLinesCache, setFileLinesCache] = useState<Record<string, string[] | null>>({});
+	useTurnDiffStoreVersion();
 	const hljs = useCodeHighlighter("", open && (turnDiffs?.length ?? 0) > 0);
 
 	const handleToggleGap = async (gapKey: string, filePath: string) => {
@@ -211,6 +213,28 @@ export function TurnReviewDrawer({ turnDiffs, isStreaming }: { turnDiffs?: UiTur
 		setExpandedFiles(next);
 	}, [open, selectedTurnId, focusFilePath, visibleItems.length]);
 
+	// 按需拉取被快照省略的 patch：单轮视图预取当前轮，全部视图仅拉已展开文件所在轮次
+	useEffect(() => {
+		if (!open) return;
+		const toFetch = new Set<string>();
+		if (selectedTurnId !== "all") {
+			for (const item of visibleItems) {
+				if (item.file.patchOmitted && !item.file.patch) {
+					toFetch.add(item.turnId);
+				}
+			}
+		}
+		for (const item of visibleItems) {
+			if (!item.file.patchOmitted || item.file.patch) continue;
+			if (expandedFiles.has(`${item.turnId}:${item.file.path}`)) {
+				toFetch.add(item.turnId);
+			}
+		}
+		for (const turnId of toFetch) {
+			fetchTurnDiff(turnId);
+		}
+	}, [open, selectedTurnId, visibleItems, expandedFiles]);
+
 	if (!open) return null;
 
 	const totals = visibleItems.reduce(
@@ -325,7 +349,11 @@ export function TurnReviewDrawer({ turnDiffs, isStreaming }: { turnDiffs?: UiTur
 						visibleItems.map(({ turnId, turnIndex, file }) => {
 							const key = `${turnId}:${file.path}`;
 							const isOpen = expandedFiles.has(key);
-							const hunks = isOpen ? parseUnifiedPatch(file.patch) : [];
+							const cachedEntry = getTurnDiffEntry(turnId);
+							const cachedFile = cachedEntry.turnDiff?.files.find((f) => f.path === file.path);
+							const resolvedPatch = file.patch || cachedFile?.patch || "";
+							const waitingPatch = Boolean(file.patchOmitted && !resolvedPatch);
+							const hunks = isOpen && !waitingPatch ? parseUnifiedPatch(resolvedPatch) : [];
 							const fullPath = file.path || file.displayPath;
 							const { base, dir } = splitDirAndBase(fullPath);
 							return (
@@ -376,7 +404,7 @@ export function TurnReviewDrawer({ turnDiffs, isStreaming }: { turnDiffs?: UiTur
 												style={{ flexShrink: 0, whiteSpace: "nowrap" }}
 												onClick={(e) => {
 													e.stopPropagation();
-													const range = extractFirstChangedLineRange(file.patch);
+													const range = extractFirstChangedLineRange(resolvedPatch);
 													openFilePreview({
 														path: fullPath,
 														name: base || fullPath,
@@ -393,8 +421,27 @@ export function TurnReviewDrawer({ turnDiffs, isStreaming }: { turnDiffs?: UiTur
 
 									{isOpen && (
 										<div className="turn-review-diff-box">
-											{hunks.length === 0 ? (
-												<div className="turn-review-diff-raw">{file.patch || t("toolDiffNoTextDiff")}</div>
+											{waitingPatch ? (
+												<div className="turn-review-diff-raw">
+													{cachedEntry.status === "error" ? (
+														<>
+															<span>{cachedEntry.error || (zh ? "加载变更失败" : "Failed to load diff")}</span>{" "}
+															<button
+																type="button"
+																className="turn-diff-btn mini"
+																onClick={() => fetchTurnDiff(turnId, undefined, true)}
+															>
+																{zh ? "重试" : "Retry"}
+															</button>
+														</>
+													) : zh ? (
+														"正在加载变更内容…"
+													) : (
+														"Loading diff…"
+													)}
+												</div>
+											) : hunks.length === 0 ? (
+												<div className="turn-review-diff-raw">{resolvedPatch || t("toolDiffNoTextDiff")}</div>
 											) : (
 												<div className="turn-review-diff-inner">
 													{hunks.map((hunk, hi) => {

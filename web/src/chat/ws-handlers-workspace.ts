@@ -1,5 +1,6 @@
 import { CANVAS_LIST_EVENT } from "../canvas-mentions";
 import { receiveCompactedMessages } from "../compacted-history-state";
+import { receiveTurnDiff } from "../turn-diff-state";
 import { openFilePreview, openFolderInBrowser } from "../file-preview-bridge";
 import { handleNativeCliEvent, resolveNativeCliControlResult } from "../native-cli-events";
 import { dispatchRemoteSshMessage } from "../remote-ssh-client";
@@ -103,6 +104,10 @@ export const workspaceWsHandlers: Record<string, WsMessageHandler> = {
 
 	compacted_messages_result: (raw) => {
 		receiveCompactedMessages(raw as MsgOf<"compacted_messages_result">);
+	},
+
+	turn_diff_result: (raw) => {
+		receiveTurnDiff(raw as MsgOf<"turn_diff_result">);
 	},
 
 	native_cli_event: (raw) => {

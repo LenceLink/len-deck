@@ -361,6 +361,8 @@ export function dispatchSharedConversationMessage(
 			return run(() => owner.setConversationPinned(conv.id, message.pinned));
 		case "get_compacted_messages":
 			return run(() => owner.getCompactedMessages(message.compactionMessageId, conv.id, send));
+		case "get_turn_diff":
+			return run(() => owner.getTurnDiff(message.turnId, conv.id, send));
 		case "plan_update":
 			return run(() => owner.updatePlan(message.steps, message.activeStepId, conv.id));
 		case "plan_step_update":

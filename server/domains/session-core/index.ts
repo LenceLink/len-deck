@@ -14,6 +14,7 @@ export {
 export {
 	SnapshotEmitter,
 	isAppendOnlyMessages,
+	stripTurnDiffPatches,
 	type SnapshotFrame,
 	type SnapshotFrameOptions,
 } from "./snapshot-emitter.js";

@@ -38,6 +38,7 @@ export interface CoreSession {
 	getToolInfo?(name: string): void | Promise<void>;
 	getToolPrompt?(name: string): void | Promise<void>;
 	getCompactedMessages?(compactionMessageId: string, targetConvId?: string): void | Promise<void>;
+	getTurnDiff?(turnId: string, targetConvId?: string): void | Promise<void>;
 	setCwd(path: string, options?: { forNewChat?: boolean }): Promise<void>;
 	setWorkspaceRoots(roots?: string[]): Promise<void>;
 	pageCall?(

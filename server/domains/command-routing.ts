@@ -272,6 +272,7 @@ export const CLIENT_COMMAND_ROUTING: Record<ClientMessage["type"], CommandRoutin
 	pin_conversation: "engine",
 	dismiss_finished_subagents: "engine",
 	get_compacted_messages: "engine",
+	get_turn_diff: "engine",
 };
 
 /** 无需进入 MultiEngineBroker 串行切换队列、可直接并发执行的宿主只读查询命令 */
@@ -571,6 +572,7 @@ export const CLIENT_ROOM_ACCESS: Record<ClientMessage["type"], RoomAccessPolicy>
 	pin_conversation: "write",
 	dismiss_finished_subagents: "write",
 	get_compacted_messages: "read",
+	get_turn_diff: "read",
 };
 
 /** 按消息类型查询 Room 访问策略（单源查表，禁止在别处另写白名单）。 */

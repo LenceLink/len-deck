@@ -386,6 +386,11 @@ export type ClientExtendedMessage =
 			conversationId?: string;
 	  }
 	| {
+			type: "get_turn_diff";
+			turnId: string;
+			conversationId?: string;
+	  }
+	| {
 			type: "remote_ssh_probe";
 			reqId?: string;
 			params: RemoteSshProbeParams;

@@ -212,6 +212,8 @@ export interface UiTurnDiffFile {
 	additions: number;
 	deletions: number;
 	patch: string;
+	/** 快照中已省略 patch 正文，展开审查抽屉时通过 `get_turn_diff` 按需拉取。 */
+	patchOmitted?: boolean;
 	truncated?: boolean;
 	isGit?: boolean;
 	existedBefore?: boolean;

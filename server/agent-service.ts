@@ -15973,6 +15973,27 @@ export class ClientSession implements DispatchSession {
 		});
 	}
 
+	/** 按需返回单轮完整 UiTurnDiff（含各文件完整 patch），供审查抽屉展开时加载。 */
+	getTurnDiff(turnId: string, targetConvId?: string, send = this.emit.bind(this)): void {
+		const targetConv = targetConvId ? this.convs.get(targetConvId) : this.conv;
+		if (!targetConv) {
+			send({
+				type: "turn_diff_result",
+				turnId,
+				conversationId: targetConvId ?? "",
+				error: "Conversation no longer available",
+			});
+			return;
+		}
+		const found = this.getTurnDiffs(targetConv).find((d) => d.turnId === turnId);
+		send({
+			type: "turn_diff_result",
+			turnId,
+			conversationId: targetConv.id,
+			...(found ? { turnDiff: found } : { error: "Turn diff not found" }),
+		});
+	}
+
 	async forkSession(messageId: string, position: "before" | "at" = "before", targetConvId?: string): Promise<void> {
 		if (this.quiesceBlocked()) return;
 		const targetConv = (targetConvId ? this.convs.get(targetConvId) : this.conv) ?? this.conv;

@@ -18,6 +18,29 @@ function isSameTurnDiffs(prev: readonly UiTurnDiff[] | undefined, cur: readonly 
 	return prev.every((item, i) => item === cur[i]);
 }
 
+/**
+ * 剥离快照中 `turnDiffs[].files[].patch` 正文，仅保留摘要字段与 `patchOmitted: true` 标记。
+ * 完整 patch 通过 `get_turn_diff` 按需拉取，避免大对话全量快照被数百 KB~MB diff 拖慢。
+ * 不修改原始数组与对象，也不对本就无 patch 的条目设标记。
+ */
+export function stripTurnDiffPatches(turnDiffs: UiTurnDiff[] | undefined): UiTurnDiff[] | undefined {
+	if (!Array.isArray(turnDiffs) || turnDiffs.length === 0) return turnDiffs;
+	let changed = false;
+	const next = turnDiffs.map((td) => {
+		if (!Array.isArray(td.files) || td.files.length === 0) return td;
+		let filesChanged = false;
+		const files = td.files.map((f) => {
+			if (!f.patch) return f;
+			filesChanged = true;
+			return { ...f, patch: "", patchOmitted: true };
+		});
+		if (!filesChanged) return td;
+		changed = true;
+		return { ...td, files };
+	});
+	return changed ? next : turnDiffs;
+}
+
 /** 帧构造返回类型：仅可能是全量 `snapshot` 或增量 `snapshot_delta`。 */
 export type SnapshotFrame = Extract<ServerMessage, { type: "snapshot" | "snapshot_delta" }>;
 
@@ -79,10 +102,12 @@ export class SnapshotEmitter {
 			const lightState = opts.buildLightState(true);
 			nextTurnDiffs = lightState.turnDiffs;
 			let deltaState = lightState;
-			// turnDiffs 含完整 patch，可能高达数百 KB~MB；增量帧未变化时省略下发，由前端沿用上一帧（与 draft 同契约）
+			// turnDiffs 增量帧未变化时省略下发，由前端沿用上一帧（与 draft 同契约）；变化时仅下发摘要（剥离 patch）
 			if (nextTurnDiffs !== undefined && isSameTurnDiffs(this.emittedTurnDiffs, nextTurnDiffs)) {
 				const { turnDiffs: _omit, ...rest } = lightState;
 				deltaState = rest;
+			} else if (nextTurnDiffs !== undefined) {
+				deltaState = { ...lightState, turnDiffs: stripTurnDiffPatches(nextTurnDiffs) };
 			}
 			frame = {
 				type: "snapshot_delta",
@@ -95,10 +120,13 @@ export class SnapshotEmitter {
 		} else {
 			const lightState = opts.buildLightState(false);
 			nextTurnDiffs = lightState.turnDiffs;
+			const strippedTurnDiffs = stripTurnDiffPatches(nextTurnDiffs);
+			const fullState =
+				strippedTurnDiffs === nextTurnDiffs ? lightState : { ...lightState, turnDiffs: strippedTurnDiffs };
 			const engineChrome = opts.buildEngineChrome?.();
 			frame = {
 				type: "snapshot",
-				state: { ...lightState, messages: opts.messages },
+				state: { ...fullState, messages: opts.messages },
 				...(engineChrome ? { engineChrome } : {}),
 			};
 		}

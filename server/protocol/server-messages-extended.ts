@@ -1,5 +1,5 @@
 /** 服务端消息联合（二）：其余扩展回包。 */
-import type { UiMessage } from "./base.js";
+import type { UiMessage, UiTurnDiff } from "./base.js";
 import type {
 	RemoteSshDirItem,
 	RemoteSshHostTrustOffer,
@@ -323,6 +323,13 @@ export type ServerExtendedMessage =
 			compactionMessageId: string;
 			conversationId: string;
 			messages: UiMessage[];
+			error?: string;
+	  }
+	| {
+			type: "turn_diff_result";
+			turnId: string;
+			conversationId: string;
+			turnDiff?: UiTurnDiff;
 			error?: string;
 	  }
 	| {

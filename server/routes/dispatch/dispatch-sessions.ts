@@ -336,6 +336,9 @@ export function handleSessionLifecycleMessage(
 		case "get_compacted_messages":
 			void cs.getCompactedMessages?.(msg.compactionMessageId, msg.conversationId);
 			return true;
+		case "get_turn_diff":
+			void cs.getTurnDiff?.(msg.turnId, msg.conversationId);
+			return true;
 		default:
 			return false;
 	}
