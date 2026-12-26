@@ -32,10 +32,8 @@ interface TurnWorkClusterProps {
 	scrollBottomNonce?: number;
 	/** 小窗内部是否脱离底部：外层据此显示「回到底部」浮标 */
 	onWorkAwayChange?: (clusterId: string, away: boolean) => void;
-	/** 触摸可滚动工作小窗并锁定外层滚动时回调：通知外层脱离自动贴底，避免流式吐字与防穿透锁拉锯闪烁 */
+	/** 触摸可滚动工作小窗并确认纵向手势时回调：通知外层脱离自动贴底，避免流式正文撑高把小窗顶走 */
 	onWorkTouchLock?: () => void;
-	/** 与外层滚动控制器共享的程序化滚动宽限截止时间：放行外层合法程序化滚动补偿，避免互搏 */
-	outerProgUntilRef?: { current: number };
 	renderCard: (m: UiMessage, isDenseCluster?: boolean) => ReactNode;
 }
 
@@ -96,7 +94,6 @@ export const TurnWorkCluster = memo(function TurnWorkCluster({
 	scrollBottomNonce = 0,
 	onWorkAwayChange,
 	onWorkTouchLock,
-	outerProgUntilRef,
 	renderCard,
 }: TurnWorkClusterProps) {
 	const t = useT();
@@ -359,7 +356,6 @@ export const TurnWorkCluster = memo(function TurnWorkCluster({
 		mounted: workMounted,
 		scrollRef: workScrollRef,
 		onWorkTouchLock,
-		outerProgUntilRef,
 	});
 
 	const handleWorkWheel = (e: React.WheelEvent<HTMLDivElement>) => {

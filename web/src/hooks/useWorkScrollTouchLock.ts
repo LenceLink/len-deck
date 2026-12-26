@@ -4,23 +4,17 @@ export interface WorkScrollTouchLockParams {
 	mounted: boolean;
 	scrollRef: RefObject<HTMLDivElement | null>;
 	onWorkTouchLock?: () => void;
-	outerProgUntilRef?: { current: number };
 }
 
 /**
- * 工作小窗移动端触摸锁：非 passive touchmove + 外层 scrollTop 锁定双保险，
- * 原 MessageListStatusCards 内联 effect 原样抽离，保持事件绑定与清理顺序不变。
+ * 工作小窗移动端触摸防穿透（源头拦截）：
+ * - 依赖 CSS `overscroll-behavior: contain` + 非 passive touchmove 顶/底边界 `preventDefault`；
+ * - 确认纵向手势时通过 `onWorkTouchLock` 挂起外层自动贴底，避免流式正文吐字顶走小窗；
+ * - 严禁在 `passive` scroll 回调中强行回写外层 `scrollTop`（与移动端合成器线程滚动互搏会产生每帧回弹抖动）。
  */
-export function useWorkScrollTouchLock({
-	mounted,
-	scrollRef,
-	onWorkTouchLock,
-	outerProgUntilRef,
-}: WorkScrollTouchLockParams): void {
+export function useWorkScrollTouchLock({ mounted, scrollRef, onWorkTouchLock }: WorkScrollTouchLockParams): void {
 	const onWorkTouchLockRef = useRef(onWorkTouchLock);
 	onWorkTouchLockRef.current = onWorkTouchLock;
-	const outerProgUntilRefHolder = useRef(outerProgUntilRef);
-	outerProgUntilRefHolder.current = outerProgUntilRef;
 	useEffect(() => {
 		if (!mounted) return;
 		const el = scrollRef.current;
@@ -31,10 +25,6 @@ export function useWorkScrollTouchLock({
 		let lockedAxis: "x" | "y" | null = null;
 		let workLockNotified = false;
 		let hasHorizChild = false;
-		let outerEl: HTMLElement | null = null;
-		let outerLockedTop = 0;
-		let outerLockActive = false;
-		let outerUnlockTimer: number | null = null;
 
 		// 检查触摸目标到小窗之间是否存在可横向滚动的子容器（如长代码行）
 		const detectHorizontalChild = (target: EventTarget | null): boolean => {
@@ -68,63 +58,14 @@ export function useWorkScrollTouchLock({
 			return false;
 		};
 
-		const onOuterScroll = () => {
-			if (!outerLockActive || !outerEl || (hasHorizChild && lockedAxis === "x")) return;
-			// 放行外层合法的程序化滚动（阅读锚点补偿/前插补偿/显式回底等），同步推进锁定基线，杜绝双向覆盖闪烁
-			const progUntil = outerProgUntilRefHolder.current?.current ?? 0;
-			if (progUntil > 0 && Date.now() < progUntil) {
-				outerLockedTop = outerEl.scrollTop;
-				return;
-			}
-			if (Math.abs(outerEl.scrollTop - outerLockedTop) > 0.5) {
-				outerEl.scrollTop = outerLockedTop;
-			}
-		};
-
-		// 用户在小窗外（外层消息流）发起新触摸或滚轮时，立即解除小窗残留的惯性锁定
-		const onOuterNewGesture = (ev: Event) => {
-			if (ev.target instanceof Node && el.contains(ev.target)) return;
-			releaseOuterLock();
-		};
-
-		const releaseOuterLock = () => {
-			if (outerUnlockTimer !== null) {
-				window.clearTimeout(outerUnlockTimer);
-				outerUnlockTimer = null;
-			}
-			if (outerEl) {
-				outerEl.removeEventListener("scroll", onOuterScroll);
-				outerEl.removeEventListener("touchstart", onOuterNewGesture, true);
-				outerEl.removeEventListener("wheel", onOuterNewGesture, true);
-				outerEl = null;
-			}
-			outerLockActive = false;
-		};
-
 		const onTouchStart = (e: TouchEvent) => {
 			if (e.touches.length !== 1) return;
-			releaseOuterLock();
 			startX = e.touches[0].clientX;
 			startY = e.touches[0].clientY;
 			lastY = startY;
 			lockedAxis = null;
 			workLockNotified = false;
 			hasHorizChild = detectHorizontalChild(e.target);
-
-			const maxScroll = el.scrollHeight - el.clientHeight;
-			if (maxScroll > 1) {
-				const outer = el.closest<HTMLElement>(".messages");
-				if (outer) {
-					// 触摸可滚动工作小窗时先锁外层位置；确认纵向手势后再通知外层脱离自动贴底，
-					// 避免横向左/右滑开抽屉时起手就误脱离吸底
-					outerEl = outer;
-					outerLockedTop = outer.scrollTop;
-					outerLockActive = true;
-					outer.addEventListener("scroll", onOuterScroll, { passive: true });
-					outer.addEventListener("touchstart", onOuterNewGesture, { capture: true, passive: true });
-					outer.addEventListener("wheel", onOuterNewGesture, { capture: true, passive: true });
-				}
-			}
 		};
 
 		const onTouchMove = (e: TouchEvent) => {
@@ -139,7 +80,6 @@ export function useWorkScrollTouchLock({
 			if (lockedAxis === null) {
 				if (hasHorizChild && Math.abs(totalDx) >= 6 && Math.abs(totalDx) > Math.abs(totalDy) * 1.2) {
 					lockedAxis = "x";
-					outerLockActive = false;
 				} else if (!hasHorizChild && Math.abs(totalDx) >= 12 && Math.abs(totalDx) > Math.abs(totalDy) * 2.5) {
 					lockedAxis = "x";
 				} else if (Math.abs(totalDy) >= 6 && Math.abs(totalDy) >= Math.abs(totalDx)) {
@@ -151,7 +91,7 @@ export function useWorkScrollTouchLock({
 			}
 			if (lockedAxis === "x") return;
 
-			// 首次确认为纵向手势时通知外层脱离自动贴底（保持原有防穿透锁与流式撑高不拉锯语义）
+			// 首次确认为纵向手势时通知外层脱离自动贴底，避免流式正文撑高把小窗顶走
 			if (lockedAxis === "y" && !workLockNotified) {
 				const maxScroll = el.scrollHeight - el.clientHeight;
 				if (maxScroll > 1) {
@@ -175,22 +115,11 @@ export function useWorkScrollTouchLock({
 			}
 		};
 
-		const onTouchEnd = () => {
-			if (!outerLockActive) return;
-			// 覆盖松手后惯性滚动尾部穿透，若用户在此期间触摸小窗外部则由 onOuterNewGesture 立即释放
-			outerUnlockTimer = window.setTimeout(releaseOuterLock, 400);
-		};
-
 		el.addEventListener("touchstart", onTouchStart, { passive: true });
 		el.addEventListener("touchmove", onTouchMove, { passive: false });
-		el.addEventListener("touchend", onTouchEnd, { passive: true });
-		el.addEventListener("touchcancel", onTouchEnd, { passive: true });
 		return () => {
-			releaseOuterLock();
 			el.removeEventListener("touchstart", onTouchStart);
 			el.removeEventListener("touchmove", onTouchMove);
-			el.removeEventListener("touchend", onTouchEnd);
-			el.removeEventListener("touchcancel", onTouchEnd);
 		};
 	}, [mounted]);
 }

@@ -1103,7 +1103,6 @@ export function MessageList({
 												scrollBottomNonce={scrollBottomNonce}
 												onWorkAwayChange={handleWorkAwayChange}
 												onWorkTouchLock={suspendStickForWork}
-												outerProgUntilRef={progUntilRef}
 												renderCard={clusterRenderCard}
 											/>
 										) : (
