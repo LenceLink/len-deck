@@ -69,9 +69,11 @@
 	text-align: left;
 	border-radius: 5px;
 }
-.lp-archived-toggle:hover {
-	color: var(--text-dim);
-	background: var(--bg-elev2);
+@media (hover: hover) and (pointer: fine) {
+	.lp-archived-toggle:hover {
+		color: var(--text-dim);
+		background: var(--bg-elev2);
+	}
 }
 .lp-archived-caret {
 	font-size: calc(10px * var(--ui-font-scale, 1));

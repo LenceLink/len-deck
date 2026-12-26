@@ -1195,10 +1195,12 @@ span.msg-editor-hint svg {
 		background 0.15s ease,
 		color 0.15s ease;
 }
-.msg-collapsed:hover {
-	border-color: var(--border);
-	background: var(--chip-bg, var(--bg-elev2));
-	color: var(--text);
+@media (hover: hover) and (pointer: fine) {
+	.msg-collapsed:hover {
+		border-color: var(--border);
+		background: var(--chip-bg, var(--bg-elev2));
+		color: var(--text);
+	}
 }
 .msg-collapsed:focus-visible {
 	outline: 2px solid var(--accent);
@@ -1333,9 +1335,11 @@ span.msg-editor-hint svg {
 	padding: 1px 6px;
 	border-radius: 5px;
 }
-.msg-collapse-btn:hover {
-	color: var(--accent);
-	background: var(--bg-elev2);
+@media (hover: hover) and (pointer: fine) {
+	.msg-collapse-btn:hover {
+		color: var(--accent);
+		background: var(--bg-elev2);
+	}
 }
 
 .md {
@@ -5014,10 +5018,12 @@ div.chead[role="button"]:focus-visible,
 	min-width: 0;
 }
 
-.compacted-history-toggle-btn:hover {
-	color: var(--text);
-	border-color: rgba(96, 165, 250, 0.4);
-	background: color-mix(in srgb, var(--info-blue) 6%, transparent);
+@media (hover: hover) and (pointer: fine) {
+	.compacted-history-toggle-btn:hover {
+		color: var(--text);
+		border-color: rgba(96, 165, 250, 0.4);
+		background: color-mix(in srgb, var(--info-blue) 6%, transparent);
+	}
 }
 
 .compacted-history-chevron {

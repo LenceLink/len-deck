@@ -295,8 +295,10 @@
 		border-left: 2px solid transparent;
 	}
 
-	.scm-file:hover {
-		background: var(--accent-soft);
+	@media (hover: hover) and (pointer: fine) {
+		.scm-file:hover {
+			background: var(--accent-soft);
+		}
 	}
 
 	.scm-file.active {
@@ -337,10 +339,12 @@
 		cursor: pointer;
 	}
 
-	.scm-act:hover {
-		background: var(--accent-soft);
-		color: var(--text);
-		border-color: var(--accent);
+	@media (hover: hover) and (pointer: fine) {
+		.scm-act:hover {
+			background: var(--accent-soft);
+			color: var(--text);
+			border-color: var(--accent);
+		}
 	}
 
 	.scm-file-path {

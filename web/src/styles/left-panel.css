@@ -211,12 +211,14 @@ body.rp-resizing .rp-sash.dragging::after {
 		background 0.12s ease,
 		color 0.12s ease;
 }
-.lp-workspace-menu-item:hover {
-	background: var(--accent);
-	color: var(--accent-contrast, #fff);
-}
-.lp-workspace-menu-item:hover svg {
-	color: inherit;
+@media (hover: hover) and (pointer: fine) {
+	.lp-workspace-menu-item:hover {
+		background: var(--accent);
+		color: var(--accent-contrast, #fff);
+	}
+	.lp-workspace-menu-item:hover svg {
+		color: inherit;
+	}
 }
 .lp-workspace-menu-item svg {
 	color: var(--text-dim);
@@ -244,8 +246,10 @@ body.rp-resizing .rp-sash.dragging::after {
 	transition: color 0.15s;
 	line-height: 1;
 }
-.lp-section-title:hover {
-	color: var(--text);
+@media (hover: hover) and (pointer: fine) {
+	.lp-section-title:hover {
+		color: var(--text);
+	}
 }
 .lp-section .panel-section-title {
 	padding: 0 var(--lp-title-pad, 10px);
@@ -329,10 +333,12 @@ body.rp-resizing .rp-sash.dragging::after {
 		background 0.15s ease,
 		color 0.15s ease;
 }
-.lp-conv-tabs [role="button"]:hover:not(.active),
-.lp-conv-tab:hover:not(.active) {
-	background: var(--glow-05, rgba(255, 255, 255, 0.05));
-	color: var(--text);
+@media (hover: hover) and (pointer: fine) {
+	.lp-conv-tabs [role="button"]:hover:not(.active),
+	.lp-conv-tab:hover:not(.active) {
+		background: var(--glow-05, rgba(255, 255, 255, 0.05));
+		color: var(--text);
+	}
 }
 .lp-conv-tabs [role="button"].active,
 .lp-conv-tab.active {
@@ -434,9 +440,11 @@ body.rp-resizing .rp-sash.dragging::after {
 .widget-title-btn {
 	cursor: pointer;
 }
-.widget-title-btn:hover {
-	color: var(--text);
-	background: var(--glow-05);
+@media (hover: hover) and (pointer: fine) {
+	.widget-title-btn:hover {
+		color: var(--text);
+		background: var(--glow-05);
+	}
 }
 .widget-title-btn svg {
 	flex-shrink: 0;
@@ -1491,9 +1499,11 @@ svg.status-spinner-right {
 	margin-top: 2px;
 	transition: all 0.15s ease;
 }
-.lp-collapsed-history-tip:hover {
-	color: var(--accent);
-	background: var(--accent-soft);
+@media (hover: hover) and (pointer: fine) {
+	.lp-collapsed-history-tip:hover {
+		color: var(--accent);
+		background: var(--accent-soft);
+	}
 }
 .lp-show-more-row {
 	display: flex;
@@ -1511,9 +1521,11 @@ svg.status-spinner-right {
 		color 0.15s ease,
 		background 0.15s ease;
 }
-.lp-show-more-row:hover {
-	color: var(--accent);
-	background: var(--accent-soft);
+@media (hover: hover) and (pointer: fine) {
+	.lp-show-more-row:hover {
+		color: var(--accent);
+		background: var(--accent-soft);
+	}
 }
 .switching-pct {
 	color: var(--accent);
@@ -1803,10 +1815,12 @@ svg.status-spinner-right {
 		border-color 0.15s,
 		color 0.15s;
 }
-.subagents-collapsed-badge:hover {
-	background: var(--bg-elev3);
-	color: var(--text);
-	border-color: var(--border);
+@media (hover: hover) and (pointer: fine) {
+	.subagents-collapsed-badge:hover {
+		background: var(--bg-elev3);
+		color: var(--text);
+		border-color: var(--border);
+	}
 }
 .subagents-collapsed-badge.has-streaming {
 	background: color-mix(in srgb, var(--green) 12%, transparent);

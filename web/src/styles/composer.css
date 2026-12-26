@@ -319,10 +319,12 @@
 		border-color 0.15s,
 		box-shadow 0.15s;
 }
-.btn:hover:not(:disabled) {
-	background: var(--button-hover-bg);
-	color: var(--button-hover-fg);
-	border-color: var(--button-hover-border);
+@media (hover: hover) and (pointer: fine) {
+	.btn:hover:not(:disabled) {
+		background: var(--button-hover-bg);
+		color: var(--button-hover-fg);
+		border-color: var(--button-hover-border);
+	}
 }
 .btn:focus-visible {
 	outline: 2px solid var(--accent);

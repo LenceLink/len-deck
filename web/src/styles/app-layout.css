@@ -424,9 +424,11 @@ body.panel-resizing {
 	user-select: none;
 	-webkit-touch-callout: none;
 }
-.file-item:hover {
-	background: var(--bg-elev2);
-	color: var(--text);
+@media (hover: hover) and (pointer: fine) {
+	.file-item:hover {
+		background: var(--bg-elev2);
+		color: var(--text);
+	}
 }
 
 .file-item.drop-target {
@@ -474,9 +476,11 @@ body.panel-resizing {
 	cursor: pointer;
 	padding: 0;
 }
-.file-item:hover {
-	background: var(--bg-elev2);
-	color: var(--text);
+@media (hover: hover) and (pointer: fine) {
+	.file-item:hover {
+		background: var(--bg-elev2);
+		color: var(--text);
+	}
 }
 
 .file-icon {
