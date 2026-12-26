@@ -1,4 +1,5 @@
 import { Fragment } from "react";
+import { FiChevronDown, FiChevronRight } from "react-icons/fi";
 import type { Dispatch, ReactNode, SetStateAction } from "react";
 import type { ConvRowItem } from "../../conv-groups";
 import type { Translate } from "../../i18n";
@@ -263,7 +264,7 @@ export function LeftPanelProjectChildren({
 									settleProjectScrollSpacer();
 								}}
 							>
-								<span>{isArchExpanded ? "▾" : "▸"}</span>
+								<span className="lp-archived-caret">{isArchExpanded ? <FiChevronDown /> : <FiChevronRight />}</span>
 								<span>{t("lpArchivedGroupCount", { count: archivedBlocks.length })}</span>
 							</button>
 							{isArchExpanded && (

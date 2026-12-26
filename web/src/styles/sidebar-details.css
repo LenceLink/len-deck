@@ -76,9 +76,17 @@
 	}
 }
 .lp-archived-caret {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
 	font-size: calc(10px * var(--ui-font-scale, 1));
-	width: 10px;
-	text-align: center;
+	width: 12px;
+	flex: none;
+}
+.lp-archived-caret > svg {
+	width: 12px;
+	height: 12px;
+	flex: none;
 }
 .lp-archived-count {
 	margin-left: auto;

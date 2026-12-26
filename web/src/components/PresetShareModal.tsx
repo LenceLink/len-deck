@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { appConfirm } from "./AppDialog";
 import {
+	FiChevronDown,
+	FiChevronUp,
 	FiDownload,
 	FiExternalLink,
 	FiFilePlus,
@@ -696,6 +698,7 @@ export function PresetShareModal({
 																				onClick={() => toggleFieldExpand(f)}
 																			>
 																				{isExpanded ? t("presetShareCollapseDetails") : t("presetShareShowDetails")}
+																				{isExpanded ? <FiChevronUp /> : <FiChevronDown />}
 																			</button>
 																		)}
 																	</div>

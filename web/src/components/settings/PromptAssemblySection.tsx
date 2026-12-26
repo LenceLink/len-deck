@@ -1,4 +1,5 @@
 import { useMemo, useState, type MutableRefObject } from "react";
+import { FiChevronDown } from "react-icons/fi";
 import {
 	collectTemplateTokens,
 	DEFAULT_PROMPT_DISABLED,
@@ -284,7 +285,7 @@ export function PromptAssemblySection({
 									</button>
 								</span>
 								<span className={`prompt-src-chev${open ? " open" : ""}`} aria-hidden="true">
-									▾
+									<FiChevronDown />
 								</span>
 							</div>
 							{open && (

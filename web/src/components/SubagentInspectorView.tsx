@@ -1,5 +1,15 @@
 import { useMemo, useState } from "react";
-import { FiCheck, FiCopy, FiGitBranch, FiLayers, FiTerminal, FiUsers, FiZap } from "react-icons/fi";
+import {
+	FiCheck,
+	FiChevronDown,
+	FiChevronUp,
+	FiCopy,
+	FiGitBranch,
+	FiLayers,
+	FiTerminal,
+	FiUsers,
+	FiZap,
+} from "react-icons/fi";
 import { closeToolInspector } from "../tool-inspector-state";
 import { useCopyFeedback } from "../use-copy-feedback";
 import { useT, type Translate } from "../i18n";
@@ -598,8 +608,11 @@ export function SubagentInspectorView({
 								<FiLayers style={{ color: "var(--blue)" }} />
 								<span>{t("subagentInspector.envHeader")}</span>
 							</span>
-							<span style={{ fontSize: 11, color: "var(--text-dim)" }}>
+							<span
+								style={{ fontSize: 11, color: "var(--text-dim)", display: "inline-flex", alignItems: "center", gap: 3 }}
+							>
 								{isEnvExpanded ? t("subagentInspector.collapse") : t("subagentInspector.expand")}
+								{isEnvExpanded ? <FiChevronUp /> : <FiChevronDown />}
 							</span>
 						</div>
 						{isEnvExpanded && (
@@ -672,8 +685,17 @@ export function SubagentInspectorView({
 									<FiZap style={{ color: "var(--text-dim)" }} />
 									<span>{t("subagentInspector.associatedPromptHeader")}</span>
 								</span>
-								<span style={{ fontSize: 11, color: "var(--text-dim)" }}>
+								<span
+									style={{
+										fontSize: 11,
+										color: "var(--text-dim)",
+										display: "inline-flex",
+										alignItems: "center",
+										gap: 3,
+									}}
+								>
 									{isPromptExpanded ? t("subagentInspector.collapse") : t("subagentInspector.expand")}
+									{isPromptExpanded ? <FiChevronUp /> : <FiChevronDown />}
 								</span>
 							</div>
 							{isPromptExpanded && (

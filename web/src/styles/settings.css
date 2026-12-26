@@ -1137,10 +1137,18 @@
 	}
 
 	.prompt-templates .set-fold-chev {
+		display: inline-flex;
+		align-items: center;
 		margin-left: auto;
 		font-size: calc(11px * var(--ui-font-scale, 1));
 		color: var(--text-dim);
 		transition: transform 0.15s ease;
+	}
+
+	.prompt-templates .set-fold-chev > svg {
+		width: 14px;
+		height: 14px;
+		flex: none;
 	}
 
 	.prompt-templates.set-fold > summary:hover .set-fold-chev {
@@ -1218,6 +1226,8 @@
 	}
 
 	.set-view-prompt-btn {
+		display: inline-flex;
+		align-items: center;
 		align-self: flex-start;
 		background: none;
 		border: none;

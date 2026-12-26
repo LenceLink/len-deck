@@ -272,10 +272,17 @@ button.source-default-toggle {
 	gap: 2px;
 }
 .prompt-src-chev {
+	display: inline-flex;
+	align-items: center;
 	flex: none;
 	font-size: calc(10px * var(--ui-font-scale, 1));
 	color: var(--text-faint);
 	transition: transform 0.15s ease;
+}
+.prompt-src-chev > svg {
+	width: 14px;
+	height: 14px;
+	flex: none;
 }
 .prompt-src-chev.open {
 	transform: rotate(180deg);
@@ -488,9 +495,16 @@ button.source-default-toggle {
 	display: none;
 }
 .prompt-a-fold-head .prompt-a-fold-chev {
+	display: inline-flex;
+	align-items: center;
 	margin-left: auto;
 	color: var(--text-faint);
 	transition: transform 0.15s ease;
+}
+.prompt-a-fold-head .prompt-a-fold-chev > svg {
+	width: 15px;
+	height: 15px;
+	flex: none;
 }
 .prompt-a-fold[open] .prompt-a-fold-chev {
 	transform: rotate(90deg);

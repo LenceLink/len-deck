@@ -1,5 +1,14 @@
 import { useMemo, useState, type MutableRefObject } from "react";
-import { FiEdit3, FiGitBranch, FiPlus, FiShare2, FiTrash2 } from "react-icons/fi";
+import {
+	FiChevronDown,
+	FiChevronRight,
+	FiChevronUp,
+	FiEdit3,
+	FiGitBranch,
+	FiPlus,
+	FiShare2,
+	FiTrash2,
+} from "react-icons/fi";
 import {
 	collectTemplateTokens,
 	effectiveTemplate,
@@ -202,7 +211,7 @@ export function PromptTab({
 											{t("settingsViewPromptTokens", { n: promptTokenEstimate.toLocaleString() })}
 										</span>
 									)}
-									<span>{showFullPrompt ? "▴" : "▾"}</span>
+									<span>{showFullPrompt ? <FiChevronUp /> : <FiChevronDown />}</span>
 								</button>
 								<button
 									type="button"
@@ -216,7 +225,7 @@ export function PromptTab({
 											{t("settingsViewPromptTokens", { n: toolsSchemaTokenEstimate.toLocaleString() })}
 										</span>
 									)}
-									<span>{showToolsSchema ? "▴" : "▾"}</span>
+									<span>{showToolsSchema ? <FiChevronUp /> : <FiChevronDown />}</span>
 								</button>
 							</div>
 						</div>
@@ -235,7 +244,7 @@ export function PromptTab({
 									{t("settingsViewPromptTokens", { n: promptTokenEstimate.toLocaleString() })}
 								</span>
 							)}
-							<span>{showFullPrompt ? "▴" : "▾"}</span>
+							<span>{showFullPrompt ? <FiChevronUp /> : <FiChevronDown />}</span>
 						</button>
 						<button
 							type="button"
@@ -249,7 +258,7 @@ export function PromptTab({
 									{t("settingsViewPromptTokens", { n: toolsSchemaTokenEstimate.toLocaleString() })}
 								</span>
 							)}
-							<span>{showToolsSchema ? "▴" : "▾"}</span>
+							<span>{showToolsSchema ? <FiChevronUp /> : <FiChevronDown />}</span>
 						</button>
 					</div>
 				)}
@@ -291,7 +300,7 @@ export function PromptTab({
 								<HintTip text={t("promptTemplateLibHint")} />
 								<span className="set-count">{promptTemplates.length}</span>
 								<span className="set-fold-chev" aria-hidden="true">
-									▾
+									<FiChevronDown />
 								</span>
 							</summary>
 							<div className="prompt-templates-body">
@@ -408,7 +417,9 @@ export function PromptTab({
 						<FiGitBranch className="set-section-icon" />
 						{t("scmCommitMsgSettingsTitle")}
 						<HintTip text={t("scmCommitMsgSettingsDesc")} />
-						<span className="prompt-a-fold-chev">›</span>
+						<span className="prompt-a-fold-chev">
+							<FiChevronRight />
+						</span>
 					</summary>
 					<div className="prompt-a-fold-body">
 						<PromptOverrideEditor
@@ -438,7 +449,9 @@ export function PromptTab({
 						<FiEdit3 className="set-section-icon" />
 						{t("planModePromptSettingsTitle")}
 						<HintTip text={t("planModePromptSettingsDesc")} />
-						<span className="prompt-a-fold-chev">›</span>
+						<span className="prompt-a-fold-chev">
+							<FiChevronRight />
+						</span>
 					</summary>
 					<div className="prompt-a-fold-body">
 						<PromptOverrideEditor

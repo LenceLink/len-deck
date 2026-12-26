@@ -1,6 +1,15 @@
 import { Suspense, useEffect, useMemo, useState } from "react";
 import type { JSX } from "react";
-import { FiChevronDown, FiChevronRight, FiRefreshCw, FiSearch, FiPlus, FiTrash2, FiBox } from "react-icons/fi";
+import {
+	FiChevronDown,
+	FiChevronRight,
+	FiChevronUp,
+	FiRefreshCw,
+	FiSearch,
+	FiPlus,
+	FiTrash2,
+	FiBox,
+} from "react-icons/fi";
 import type { UiExtensionInfo, UiExtensionInventoryEntry, UiPluginInfo, UiPluginUpdateInfo } from "../types";
 import { inventoryHealth, type DetailTab, type KindFilter, type Row } from "./installed-plugins-rows";
 import type { PluginSelectModel } from "../plugin-setting-options";
@@ -596,7 +605,7 @@ export function InstalledPluginsPanel({
 												{t("pluginsStoreLabel")}: {r.kind === "ui" ? "disabledPlugins" : "disabledExtensions"}
 											</span>
 											<button type="button" className="ip-btn" onClick={() => setExpandedUid(null)}>
-												{t("pluginsCollapse")} ▲
+												{t("pluginsCollapse")} <FiChevronUp aria-hidden="true" />
 											</button>
 										</div>
 										<div className="ip-tabs">

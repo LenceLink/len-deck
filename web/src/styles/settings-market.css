@@ -766,6 +766,9 @@
 		word-break: break-all;
 	}
 	.preset-share-pick-toggle {
+		display: inline-flex;
+		align-items: center;
+		gap: 2px;
 		background: none;
 		border: none;
 		color: var(--text-dim);

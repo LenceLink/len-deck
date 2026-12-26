@@ -1,5 +1,6 @@
 import type { Dispatch, SetStateAction } from "react";
 import {
+	FiChevronDown,
 	FiChevronRight,
 	FiEye,
 	FiEyeOff,
@@ -127,7 +128,8 @@ export function FilesToolbar({
 						>
 							<FiFolder />
 							<span className="root-picker-label">{t("workspaceRoots")}</span>
-							<span className="set-count">{workspaceRoots.length + 1}</span>▾
+							<span className="set-count">{workspaceRoots.length + 1}</span>
+							<FiChevronDown aria-hidden="true" />
 						</button>
 						{rootsOpen && (
 							<div className="root-picker-menu" role="menu">

@@ -12,6 +12,7 @@ import type { CanvasCustomCard, CanvasGraph, CanvasGraphSummary, CanvasNodeRole 
 import { getSquadTemplates } from "./CanvasTemplates";
 import { getRoleGroups, getRoleMetas, isRoleImplemented } from "./CanvasTypes";
 import {
+	FiChevronDown,
 	FiPlus,
 	FiPlay,
 	FiSquare,
@@ -201,7 +202,7 @@ export function CanvasToolbar({
 						onClick={() => setShowGraphMenu(!showGraphMenu)}
 						title={t("canvas.toolbar.projectMenu")}
 					>
-						▾
+						<FiChevronDown aria-hidden="true" />
 					</button>
 					{showGraphMenu &&
 						createPortal(
@@ -321,7 +322,7 @@ export function CanvasToolbar({
 						onClick={() => setShowNodeMenu(!showNodeMenu)}
 						title={t("canvas.toolbar.availableNodesUnimplementedRolesAreHidden")}
 					>
-						{t("canvas.toolbar.nodeLibrary")} ▾
+						{t("canvas.toolbar.nodeLibrary")} <FiChevronDown aria-hidden="true" />
 					</button>
 
 					{showNodeMenu &&
@@ -409,7 +410,7 @@ export function CanvasToolbar({
 						onClick={() => setShowSquadMenu(!showSquadMenu)}
 						title={t("canvas.toolbar.loadASequentialWorkflowReviewTasksAndAcceptance")}
 					>
-						<FiUsers /> {t("canvas.toolbar.sequentialTemplates")} ▾
+						<FiUsers /> {t("canvas.toolbar.sequentialTemplates")} <FiChevronDown aria-hidden="true" />
 					</button>
 
 					{showSquadMenu &&

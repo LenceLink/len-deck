@@ -58,7 +58,7 @@ try {
 	await page.keyboard.press("Control+s");
 	await page.getByRole("status").filter({ hasText: "保存成功" }).waitFor();
 	assert.equal(await page.evaluate(() => localStorage.getItem("pi-web-ui.canvas.draft.default")), null);
-	await page.getByRole("button", { name: "串行模板 ▾", exact: true }).click();
+	await page.getByRole("button", { name: "串行模板", exact: true }).click();
 	const menu = page.locator(".canvas-dropdown-menu");
 	await menu.waitFor();
 	assert.equal(await menu.evaluate((el) => el.parentElement.tagName), "BODY");
@@ -137,7 +137,7 @@ try {
 	await page.setViewportSize({ width: 390, height: 844 });
 	await page.locator(".canvas-toolbar").waitFor();
 	assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
-	await page.getByRole("button", { name: "串行模板 ▾", exact: true }).click();
+	await page.getByRole("button", { name: "串行模板", exact: true }).click();
 	await menu.waitFor();
 	const box = await menu.boundingBox();
 	assert(box.x >= 0 && box.x + box.width <= 391);

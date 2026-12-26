@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { JSX } from "react";
 import { createPortal } from "react-dom";
+import { FiChevronRight } from "react-icons/fi";
 import {
 	buildWhenContext,
 	closeContextMenu,
@@ -262,7 +263,7 @@ export function ContextMenu({ onAction }: ContextMenuProps): JSX.Element | null 
 					{entry.badge ? <span className="ctx-menu-badge">{entry.badge}</span> : null}
 					{hasChildren ? (
 						<span className="ctx-menu-caret" aria-hidden="true">
-							▸
+							<FiChevronRight />
 						</span>
 					) : null}
 				</button>

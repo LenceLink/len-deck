@@ -911,7 +911,9 @@ export function TerminalPanel({
 										title={t("aiBashGroup")}
 										onClick={() => setAiBashOpen((v) => !v)}
 									>
-										<span className="td-caret">▾</span>
+										<span className="td-caret">
+											<FiChevronDown />
+										</span>
 										<span>{t("aiBashGroup")}</span>
 										<span className="td-count">{agentTabs.length}</span>
 									</button>

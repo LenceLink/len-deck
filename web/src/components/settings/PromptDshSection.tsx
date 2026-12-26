@@ -1,5 +1,5 @@
 import { useMemo, useState, type MutableRefObject } from "react";
-import { FiFileText } from "react-icons/fi";
+import { FiChevronDown, FiChevronUp, FiFileText } from "react-icons/fi";
 import { estimatePromptTokens } from "../../../../server/prompt-composer.js";
 import { useT } from "../../i18n";
 import type { UiSettingsState } from "../../types";
@@ -232,7 +232,11 @@ export function PromptDshSection({
 											}}
 										>
 											<CopyButton text={sec.text} />
-											{isLong && <span style={{ marginLeft: 4 }}>{isOpen ? "▴" : "▾"}</span>}
+											{isLong && (
+												<span style={{ marginLeft: 4, display: "inline-flex", alignItems: "center" }}>
+													{isOpen ? <FiChevronUp /> : <FiChevronDown />}
+												</span>
+											)}
 										</div>
 									</div>
 									<div className="source-default">
