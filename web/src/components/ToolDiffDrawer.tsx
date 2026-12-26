@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { FiChevronDown } from "react-icons/fi";
 import { withToken } from "../auth-token";
 import { appUrl } from "../base-url";
 import type { DiffWordToken, FileDiffData } from "../file-diff";
@@ -486,7 +487,9 @@ export function ToolDiffDrawer() {
 				<div className="turn-review-body">
 					<div className="turn-review-file-card">
 						<div className="turn-review-file-head" style={{ cursor: "default" }}>
-							<span className="turn-review-caret">▾</span>
+							<span className="turn-review-caret">
+								<FiChevronDown />
+							</span>
 							<span className={`turn-diff-status-dot status-${status}`}>{status === "added" ? "A" : "M"}</span>
 							<div className="turn-review-file-path-wrap" title={filePath}>
 								<span className="turn-review-file-base">{base}</span>
