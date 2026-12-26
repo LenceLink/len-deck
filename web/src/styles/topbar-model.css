@@ -946,10 +946,10 @@ body.is-desktop-mac:not(.is-desktop-fullscreen) .topbar {
 	.topbar .chip:not([aria-expanded="true"]):hover,
 	.topbar .tb-tab:not(.active):not([aria-selected="true"]):not([aria-expanded="true"]):hover,
 	.topbar .bar-item:not(.active):not([aria-selected="true"]):not([aria-expanded="true"]):hover,
-	.topbar .plugin-topbar-item:not(.active):not([aria-selected="true"]):hover,
+	.topbar .plugin-topbar-item:not(.active):not([aria-selected="true"]):not([aria-expanded="true"]):hover,
 	.topbar .panel-toggle:not([aria-expanded="true"]):hover,
 	.topbar .panel-toggle.has-label:not([aria-expanded="true"]):hover {
-		background: color-mix(in srgb, var(--text) 10%, transparent);
+		background: var(--press-bg);
 		border-color: transparent;
 		color: var(--text);
 		outline: none;

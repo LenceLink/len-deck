@@ -9,7 +9,9 @@ html.touch-ui
 html.touch-ui .topbar .chip:not(.active):not([aria-selected="true"]):not([aria-expanded="true"]):not(:active):hover,
 html.touch-ui .topbar .bar-item:not(.active):not([aria-selected="true"]):not([aria-expanded="true"]):not(:active):hover,
 html.touch-ui .topbar .tb-tab:not(.active):not([aria-selected="true"]):not([aria-expanded="true"]):not(:active):hover,
-html.touch-ui .topbar .plugin-topbar-item:not(.active):not([aria-selected="true"]):not(:active):hover,
+html.touch-ui
+	.topbar
+	.plugin-topbar-item:not(.active):not([aria-selected="true"]):not([aria-expanded="true"]):not(:active):hover,
 html.touch-ui .plugin-topbar-menu > button:not(.active):not(:active):hover,
 html.touch-ui .plugin-topbar-menu > a.plugin-topbar-menu-link:not(.active):not(:active):hover,
 html.touch-ui
@@ -35,7 +37,7 @@ html.touch-ui .footer .bar-item:not(:active):hover .bar-item-icon {
 	opacity: 0.75;
 }
 
-/* 触屏按住瞬间保留轻量灰底反馈，松手后立即消失不残留 */
+/* 触屏按住瞬间统一走全站 --press-bg（8% 浅蓝）反馈并清掉全局内阴影避免叠色，松手后立即消失不残留 */
 html.touch-ui
 	.topbar
 	button:not(.active):not([aria-selected="true"]):not([aria-expanded="true"]):not(.win-ctrl-close):active,
@@ -44,7 +46,7 @@ html.touch-ui .topbar [role="button"]:not(.active):not([aria-selected="true"]):n
 html.touch-ui .topbar .chip:not(.active):not([aria-selected="true"]):not([aria-expanded="true"]):active,
 html.touch-ui .topbar .bar-item:not(.active):not([aria-selected="true"]):not([aria-expanded="true"]):active,
 html.touch-ui .topbar .tb-tab:not(.active):not([aria-selected="true"]):not([aria-expanded="true"]):active,
-html.touch-ui .topbar .plugin-topbar-item:not(.active):not([aria-selected="true"]):active,
+html.touch-ui .topbar .plugin-topbar-item:not(.active):not([aria-selected="true"]):not([aria-expanded="true"]):active,
 html.touch-ui .plugin-topbar-menu > button:not(.active):active,
 html.touch-ui .plugin-topbar-menu > a.plugin-topbar-menu-link:not(.active):active,
 html.touch-ui .plugin-topbar-menu.portal > .plugin-topbar-menu-keep > .panel-toggle.has-label:not(.active):active,
@@ -53,8 +55,9 @@ html.touch-ui .statusbar .chip:not(.active):active,
 html.touch-ui .footer .bar-item:not(.active):active,
 html.touch-ui .footer .chip:not(.active):active,
 html.touch-ui .side-dock .bar-item:not(.active):active {
-	background: color-mix(in srgb, var(--text) 10%, transparent);
+	background: var(--press-bg);
 	border-color: transparent;
+	box-shadow: none;
 }
 html.touch-ui .scroll-bottom:active {
 	border-color: var(--accent);
