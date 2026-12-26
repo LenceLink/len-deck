@@ -1,11 +1,12 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushAttachmentWrites, initAttachmentStore } from "../../server/attachment-store.js";
 import type { UiMessage } from "../../server/protocol.js";
 import { externalizeMessageImages, externalizeUiMessageImages } from "../../server/universal/media-externalize.js";
+import { UniversalSessionStore } from "../../server/universal/session-store.js";
 
 function makeImageBytes(size: number): Buffer {
 	const buf = Buffer.alloc(size);
@@ -148,5 +149,56 @@ describe("universal 会话图片外置", () => {
 		const failOut = freshFailing.externalizeMessageImages(failMsg);
 		expect(failOut).toBe(failMsg);
 		expect((failOut.content[1] as { dataUrl?: string }).dataUrl).toBe(dataUrl);
+	});
+
+	it("UniversalSessionStore 落盘前自动外置大图，且加载旧内联文件时异步回写瘦身", async () => {
+		const bytes = makeImageBytes(48 * 1024);
+		const dataUrl = makeDataUrl(bytes);
+		const expectedHash = createHash("sha256").update(bytes).digest("hex");
+		const expectedUrl = `/api/attachment/${expectedHash}`;
+		const store = new UniversalSessionStore(join(tempDir, "universal-sessions"), "agy");
+		const cwd = join(tempDir, "proj");
+		mkdirSync(cwd, { recursive: true });
+
+		// 1. 新保存会话：落盘 JSON 内不再残留 base64 dataUrl
+		await store.saveConversation(cwd, {
+			id: "uconv-save-ext",
+			engine: "agy",
+			cwd,
+			title: "保存外置测试",
+			createdAt: 1000,
+			updatedAt: 2000,
+			messages: [makeUserImageMessage(dataUrl)],
+		});
+		await store.flush();
+		await flushAttachmentWrites();
+		const savedFile = (store as any).convPath(cwd, "uconv-save-ext") as string;
+		const savedRaw = readFileSync(savedFile, "utf-8");
+		expect(savedRaw).not.toContain("data:image/png;base64,");
+		expect(savedRaw).toContain(expectedUrl);
+
+		// 2. 旧版历史 JSON（仍含内联 base64）：loadConversationAsync 返回已外置数据并异步写回磁盘瘦身
+		const legacyFile = (store as any).convPath(cwd, "uconv-legacy-inline") as string;
+		writeFileSync(
+			legacyFile,
+			JSON.stringify({
+				id: "uconv-legacy-inline",
+				engine: "agy",
+				cwd,
+				title: "旧内联文件",
+				createdAt: 1000,
+				updatedAt: 2000,
+				messages: [makeUserImageMessage(dataUrl)],
+			}),
+			"utf-8",
+		);
+		const loaded = await store.loadConversationAsync(cwd, "uconv-legacy-inline");
+		expect(loaded).not.toBeNull();
+		expect((loaded!.messages[0].content[1] as { dataUrl?: string }).dataUrl).toBe(expectedUrl);
+		await store.flush();
+		await flushAttachmentWrites();
+		const rewrittenRaw = readFileSync(legacyFile, "utf-8");
+		expect(rewrittenRaw).not.toContain("data:image/png;base64,");
+		expect(rewrittenRaw).toContain(expectedUrl);
 	});
 });

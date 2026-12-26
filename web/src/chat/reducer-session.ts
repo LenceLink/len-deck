@@ -191,6 +191,8 @@ export function reduceSessionAction(state: ChatState, action: Action): ChatState
 				carried.historyGeneration = ui.historyGeneration;
 			}
 			if (d.state.draft === undefined && ui.draft !== undefined) carried.draft = ui.draft;
+			// turnDiffs：未变化时服务端在 snapshot_delta 中省略以节省带宽，仅当未下发（undefined）时沿用旧值
+			if (d.state.turnDiffs === undefined && ui.turnDiffs !== undefined) carried.turnDiffs = ui.turnDiffs;
 			const rawMerged: UiState = {
 				...d.state,
 				// 协议上 state.conversationId 必填；兼容精简夹具缺失时回落到帧信封上的会话 ID。

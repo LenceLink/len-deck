@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync 
 import { access, readdir, readFile, stat, unlink } from "node:fs/promises";
 import { basename, join, relative, sep } from "node:path";
 import { createHash } from "node:crypto";
+import { externalizeUiMessageImages, externalizeUiMessageImagesDetailed } from "./media-externalize.js";
 import { writeJsonAtomic } from "../atomic-file.js";
 import { createLogger } from "../logger.js";
 import { isInsideRoots } from "../path-boundary.js";
@@ -500,9 +501,15 @@ export class UniversalSessionStore {
 				this.cacheDelete(full);
 				return null;
 			}
-			const data = withoutExternalWorking(raw);
+			const rawData = withoutExternalWorking(raw);
+			// 加载历史大文件时若仍含内联 base64 图片，立即外置为附件 URL；非冷扫场景异步回写磁盘一次性瘦身
+			const { messages: extMessages, changed: externalized } = externalizeUiMessageImagesDetailed(rawData.messages);
+			const data = externalized ? { ...rawData, messages: extMessages } : rawData;
 			if (!opts?.skipCacheWrite) {
 				this.cachePut(full, { mtimeMs: st.mtimeMs, size: st.size, conv: data });
+				if (externalized) {
+					void this.enqueueWrite(full, data).catch(() => {});
+				}
 			}
 			if (!opts?.ignoreEngineFilter && !this.matchesEngine(data.engine, data.id)) {
 				return null;
@@ -546,9 +553,15 @@ export class UniversalSessionStore {
 				this.cacheDelete(full);
 				return null;
 			}
-			const data = withoutExternalWorking(raw);
+			const rawData = withoutExternalWorking(raw);
+			// 加载历史大文件时若仍含内联 base64 图片，立即外置为附件 URL；非冷扫场景异步回写磁盘一次性瘦身
+			const { messages: extMessages, changed: externalized } = externalizeUiMessageImagesDetailed(rawData.messages);
+			const data = externalized ? { ...rawData, messages: extMessages } : rawData;
 			if (!opts?.skipCacheWrite) {
 				this.cachePut(full, { mtimeMs: st.mtimeMs, size: st.size, conv: data });
+				if (externalized) {
+					void this.enqueueWrite(full, data).catch(() => {});
+				}
 			}
 			if (!opts?.ignoreEngineFilter && !this.matchesEngine(data.engine, data.id)) {
 				return null;
@@ -1089,9 +1102,9 @@ export class UniversalSessionStore {
 	}
 
 	private enqueueWrite(file: string, data: UniversalConversation): Promise<void> {
-		// 入队瞬间冻结 messages 浅拷贝，避免异步落盘期间外部原地 push 污染写后缓存；同时剥离仅内存态字段
+		// 入队瞬间冻结 messages 浅拷贝并外置大图，避免 base64 重复落盘撑爆会话 JSON；同时剥离仅内存态字段
 		const clean = withoutExternalWorking(data);
-		const snapshot: UniversalConversation = { ...clean, messages: clean.messages.slice() };
+		const snapshot: UniversalConversation = { ...clean, messages: externalizeUiMessageImages(clean.messages) };
 		this.cacheDelete(file);
 		this.invalidateGlobalDriverSessionIdsCache();
 		const previous = this.writeChains.get(file) ?? Promise.resolve();

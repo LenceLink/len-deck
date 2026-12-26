@@ -70,6 +70,19 @@ export function externalizeMessageImages(msg: UiMessage, minBytes = DEFAULT_MIN_
 	return out;
 }
 
+export function externalizeUiMessageImagesDetailed(
+	messages: readonly UiMessage[],
+	minBytes = DEFAULT_MIN_BYTES,
+): { messages: UiMessage[]; changed: boolean } {
+	let changed = false;
+	const out = messages.map((msg) => {
+		const next = externalizeMessageImages(msg, minBytes);
+		if (next !== msg) changed = true;
+		return next;
+	});
+	return { messages: out, changed };
+}
+
 export function externalizeUiMessageImages(messages: readonly UiMessage[], minBytes = DEFAULT_MIN_BYTES): UiMessage[] {
-	return messages.map((msg) => externalizeMessageImages(msg, minBytes));
+	return externalizeUiMessageImagesDetailed(messages, minBytes).messages;
 }

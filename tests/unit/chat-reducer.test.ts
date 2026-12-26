@@ -357,4 +357,43 @@ describe("sessionWsHandlers.snapshot_delta · 失配零副作用", () => {
 		expect(r2.dispatch).not.toHaveBeenCalled();
 		expect(r2.syncPendingQuestion).not.toHaveBeenCalled();
 	});
+
+	it("snapshot_delta 省略 turnDiffs 时沿用上一帧，显式下发空数组时清空", () => {
+		const diff = { turnId: "t1", files: [] } as any;
+		const s0 = reducer(makeChatState(makeUi({ conversationId: "conv-1", rev: 1, turnDiffs: [diff] })), {
+			type: "snapshot",
+			state: makeUi({ conversationId: "conv-1", rev: 1, turnDiffs: [diff] }),
+		});
+		expect(s0.state?.turnDiffs).toEqual([diff]);
+
+		// 服务端省略 turnDiffs（undefined）：前端必须沿用旧值
+		const omittedState = makeUi({ conversationId: "conv-1", rev: 2 });
+		delete (omittedState as any).turnDiffs;
+		const s1 = reducer(s0, {
+			type: "snapshot_delta",
+			msg: {
+				type: "snapshot_delta",
+				conversationId: "conv-1",
+				rev: 2,
+				baseRev: 1,
+				appended: [],
+				state: omittedState,
+			} as any,
+		});
+		expect(s1.state?.turnDiffs).toEqual([diff]);
+
+		// 服务端显式下发 []：前端必须清空
+		const s2 = reducer(s1, {
+			type: "snapshot_delta",
+			msg: {
+				type: "snapshot_delta",
+				conversationId: "conv-1",
+				rev: 3,
+				baseRev: 2,
+				appended: [],
+				state: makeUi({ conversationId: "conv-1", rev: 3, turnDiffs: [] }),
+			} as any,
+		});
+		expect(s2.state?.turnDiffs).toEqual([]);
+	});
 });

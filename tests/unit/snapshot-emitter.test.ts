@@ -159,6 +159,55 @@ describe("SnapshotEmitter · 帧构造与状态机", () => {
 		expect(buildEngineChrome, "engineChrome 仅随全量帧下发").toHaveBeenCalledTimes(1);
 	});
 
+	it("增量帧在 turnDiffs 未变化时省略下发，变化或全量帧时重新下发", () => {
+		const emitter = new SnapshotEmitter();
+		const a = msg("a");
+		const b = msg("b");
+		const c = msg("c");
+		const diff1 = { turnId: "t1", files: [] } as unknown as NonNullable<UiState["turnDiffs"]>[number];
+		const diff2 = { turnId: "t2", files: [] } as unknown as NonNullable<UiState["turnDiffs"]>[number];
+
+		// 1. 首帧全量：完整下发 turnDiffs
+		const f1 = emitter.buildFrame({
+			conversationId: "c1",
+			rev: 1,
+			messages: [a],
+			buildLightState: (inc) => ({ ...makeLightState(1, inc), turnDiffs: [diff1] }),
+		});
+		expect(f1.type).toBe("snapshot");
+		expect(f1.state.turnDiffs).toEqual([diff1]);
+
+		// 2. 增量帧：数组为新实例但逐项引用一致，必须省略 turnDiffs 省带宽
+		const f2 = emitter.buildFrame({
+			conversationId: "c1",
+			rev: 2,
+			messages: [a, b],
+			buildLightState: (inc) => ({ ...makeLightState(2, inc), turnDiffs: [diff1] }),
+		});
+		expect(f2.type).toBe("snapshot_delta");
+		expect("turnDiffs" in f2.state).toBe(false);
+
+		// 3. 增量帧：新增一条 diff，必须显式下发最新数组
+		const f3 = emitter.buildFrame({
+			conversationId: "c1",
+			rev: 3,
+			messages: [a, b, c],
+			buildLightState: (inc) => ({ ...makeLightState(3, inc), turnDiffs: [diff1, diff2] }),
+		});
+		expect(f3.type).toBe("snapshot_delta");
+		expect(f3.state.turnDiffs).toEqual([diff1, diff2]);
+
+		// 4. 增量帧：清空为 []，必须显式下发 []（不能省略导致前端粘滞）
+		const f4 = emitter.buildFrame({
+			conversationId: "c1",
+			rev: 4,
+			messages: [a, b, c],
+			buildLightState: (inc) => ({ ...makeLightState(4, inc), turnDiffs: [] }),
+		});
+		expect(f4.type).toBe("snapshot_delta");
+		expect(f4.state.turnDiffs).toEqual([]);
+	});
+
 	it("消息列表未变化（等长同引用）仍走增量且 appended 为空", () => {
 		const emitter = new SnapshotEmitter();
 		const a = msg("a");

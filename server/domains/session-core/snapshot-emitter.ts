@@ -9,7 +9,14 @@
  * - `isAppendOnlyMessages`：纯判定 helper，每 viewer 独立状态（如 `subscribeConversation`）也可复用；
  * - `SnapshotEmitter`：每个引擎会话持有一个实例，负责增量判定、状态推进与帧构造。
  */
-import type { EngineChromeSnapshot, ServerMessage, UiMessage, UiState } from "../../protocol.js";
+import type { EngineChromeSnapshot, ServerMessage, UiMessage, UiState, UiTurnDiff } from "../../protocol.js";
+
+/** 判定两份 turnDiffs 列表是否未发生变化（引用相等或逐项引用相等）。 */
+function isSameTurnDiffs(prev: readonly UiTurnDiff[] | undefined, cur: readonly UiTurnDiff[] | undefined): boolean {
+	if (prev === cur) return true;
+	if (!Array.isArray(prev) || !Array.isArray(cur) || prev.length !== cur.length) return false;
+	return prev.every((item, i) => item === cur[i]);
+}
 
 /** 帧构造返回类型：仅可能是全量 `snapshot` 或增量 `snapshot_delta`。 */
 export type SnapshotFrame = Extract<ServerMessage, { type: "snapshot" | "snapshot_delta" }>;
@@ -48,6 +55,7 @@ export class SnapshotEmitter {
 	private emittedConvId: string | null = null;
 	private emittedRev = 0;
 	private emittedMutationSeq = 0;
+	private emittedTurnDiffs: UiTurnDiff[] | undefined = undefined;
 
 	/**
 	 * 判定是否增量并推进内部状态，返回可直接发送的 `snapshot` / `snapshot_delta` 帧。
@@ -66,26 +74,38 @@ export class SnapshotEmitter {
 			this.emittedConvId === opts.conversationId &&
 			isAppendOnlyMessages(prev, opts.messages);
 		let frame: SnapshotFrame;
+		let nextTurnDiffs: UiTurnDiff[] | undefined;
 		if (incremental && prev !== null) {
+			const lightState = opts.buildLightState(true);
+			nextTurnDiffs = lightState.turnDiffs;
+			let deltaState = lightState;
+			// turnDiffs 含完整 patch，可能高达数百 KB~MB；增量帧未变化时省略下发，由前端沿用上一帧（与 draft 同契约）
+			if (nextTurnDiffs !== undefined && isSameTurnDiffs(this.emittedTurnDiffs, nextTurnDiffs)) {
+				const { turnDiffs: _omit, ...rest } = lightState;
+				deltaState = rest;
+			}
 			frame = {
 				type: "snapshot_delta",
 				conversationId: opts.conversationId,
 				rev: opts.rev,
 				baseRev,
 				appended: opts.messages.slice(prev.length),
-				state: opts.buildLightState(true),
+				state: deltaState,
 			};
 		} else {
+			const lightState = opts.buildLightState(false);
+			nextTurnDiffs = lightState.turnDiffs;
 			const engineChrome = opts.buildEngineChrome?.();
 			frame = {
 				type: "snapshot",
-				state: { ...opts.buildLightState(false), messages: opts.messages },
+				state: { ...lightState, messages: opts.messages },
 				...(engineChrome ? { engineChrome } : {}),
 			};
 		}
 		this.emittedMessages = opts.messages;
 		this.emittedConvId = opts.conversationId;
 		this.emittedRev = opts.rev;
+		this.emittedTurnDiffs = nextTurnDiffs;
 		if (opts.mutationSeq !== undefined) this.emittedMutationSeq = opts.mutationSeq;
 		return frame;
 	}
@@ -96,5 +116,6 @@ export class SnapshotEmitter {
 		this.emittedConvId = null;
 		this.emittedRev = 0;
 		this.emittedMutationSeq = 0;
+		this.emittedTurnDiffs = undefined;
 	}
 }
