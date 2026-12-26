@@ -259,4 +259,69 @@ describe("移动端触屏可达性真浏览器回归", () => {
 		expect(cell.getBoundingClientRect().height).toBeGreaterThan(40);
 		expect(cell.getBoundingClientRect().right).toBeLessThanOrEqual(390 + 1);
 	});
+
+	it("触屏按压普通历史会话行与运行中会话行颜色一致，均不叠加全局 :active 内阴影", async () => {
+		await page.viewport(390, 700);
+		await emulateTouch(true);
+		mount(
+			<div className="lp-panel" style={{ width: 320, background: "#fff" }}>
+				<div className="lp-project-tree-children">
+					<div className="lp-row">
+						<button type="button" className="session-item lp-tree-session-item is-running" data-testid="row-running">
+							<span className="conv-title-text">运行中会话</span>
+						</button>
+					</div>
+					<div className="lp-row">
+						<button type="button" className="session-item lp-tree-session-item" data-testid="row-history">
+							<span className="conv-title-text">普通历史会话</span>
+						</button>
+					</div>
+					<div className="lp-row">
+						<button type="button" className="session-item lp-tree-session-item active" data-testid="row-active">
+							<span className="conv-title-text">当前已激活会话</span>
+						</button>
+					</div>
+				</div>
+			</div>,
+		);
+		await flushLayout();
+
+		const runningBtn = document.querySelector<HTMLButtonElement>("[data-testid='row-running']")!;
+		const historyBtn = document.querySelector<HTMLButtonElement>("[data-testid='row-history']")!;
+		const activeBtn = document.querySelector<HTMLButtonElement>("[data-testid='row-active']")!;
+
+		const runner = (globalThis as unknown as { __vitest_browser_runner__?: { cdp?: CdpLike } })
+			.__vitest_browser_runner__;
+		const cdp = runner?.cdp;
+		if (!cdp) throw new Error("CDP 不可用");
+
+		const measurePressed = async (el: HTMLElement) => {
+			const rect = el.getBoundingClientRect();
+			const x = Math.round(rect.left + rect.width / 2);
+			const y = Math.round(rect.top + rect.height / 2);
+			await cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", clickCount: 1 });
+			// .session-item 有 transition: background 0.1s ease，等过渡到达稳态再读计算色
+			await new Promise((r) => setTimeout(r, 160));
+			await flushLayout();
+			const cs = getComputedStyle(el);
+			const res = { bg: cs.backgroundColor, shadow: cs.boxShadow, isActivePseudo: el.matches(":active") };
+			await cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", clickCount: 1 });
+			await new Promise((r) => setTimeout(r, 160));
+			await flushLayout();
+			return res;
+		};
+
+		const runningPressed = await measurePressed(runningBtn);
+		const historyPressed = await measurePressed(historyBtn);
+		const activeBg = getComputedStyle(activeBtn).backgroundColor;
+
+		expect(runningPressed.isActivePseudo).toBe(true);
+		expect(historyPressed.isActivePseudo).toBe(true);
+		// 两条线都不应叠上全局 :where(button):active 的 inset 8% 内阴影
+		expect(runningPressed.shadow).toBe("none");
+		expect(historyPressed.shadow).toBe("none");
+		// 普通历史行与运行中行按压背景必须完全一致，且区别于已切换的 .active 深蓝底
+		expect(historyPressed.bg).toBe(runningPressed.bg);
+		expect(historyPressed.bg).not.toBe(activeBg);
+	});
 });
