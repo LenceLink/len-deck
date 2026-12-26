@@ -6,7 +6,6 @@ import { createChatScrollFsmState, type ChatScrollFsmState } from "../../web/src
 import { useChatScroll, type UseChatScrollReturn } from "../../web/src/components/use-chat-scroll";
 import { MessageList } from "../../web/src/components/MessageList.js";
 import { LanguageProvider } from "../../web/src/i18n.js";
-import { KBD_DISMISS_HOLD_EVENT } from "../../web/src/hooks/useAppHostBridges";
 import type { UiMessage, UiState } from "../../web/src/types.js";
 
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
@@ -242,21 +241,12 @@ function mountScrollHarness(opts: ScrollHarnessOpts) {
 			clamp();
 			triggerRO();
 		},
-		/** 只改可视高度（模拟 --kbd-dismiss-pad 压回布局），不触发 RO、不做浏览器钳位 */
-		setClientHeightOnly(h: number) {
-			clientHeight = h;
-		},
 		setScrollHeight(sh: number, fireRO = false) {
 			scrollHeight = sh;
 			clamp();
 			if (fireRO) triggerRO();
 		},
 		triggerRO,
-		dispatchKbdHold() {
-			act(() => {
-				window.dispatchEvent(new Event(KBD_DISMISS_HOLD_EVENT));
-			});
-		},
 		wheel(deltaY: number, deltaX = 0, target: EventTarget = scrollEl) {
 			act(() => {
 				latest!.handleWheel({
@@ -376,8 +366,8 @@ describe.each(SCROLL_ENVS)("chat-scroll 回归矩阵 [$label] — 视口变矮/�
 		expect(free.api.stickBottom).toBe(false);
 	});
 
-	it("软键盘收起/视口高度恢复：吸底态同步补回 scrollTop，自由浏览态不被拉回底部", () => {
-		// 吸底态：视口先拉高 → 浏览器钳位 scrollTop → --kbd-dismiss-pad 压回高度 → 同步事件补回
+	it("软键盘收起/视口高度恢复：吸底态保持贴底，自由浏览态不被拉回底部", () => {
+		// 吸底态：视口拉高恢复满屏后仍保持贴底与 stick-bottom 状态
 		const fsmStick = { current: createChatScrollFsmState() };
 		const stick = mountScrollHarness({
 			messages: finalReplyMessages(),
@@ -390,15 +380,10 @@ describe.each(SCROLL_ENVS)("chat-scroll 回归矩阵 [$label] — 视口变矮/�
 		stick.growTo(env.initialHeight + 200);
 		expect(stick.gap).toBe(0);
 		expect(stick.scrollTop).toBe(env.scrollHeight - (env.initialHeight + 200));
-		stick.setClientHeightOnly(env.initialHeight);
-		expect(stick.gap).toBe(200);
-		stick.dispatchKbdHold();
-		expect(stick.gap).toBe(0);
-		expect(stick.scrollTop).toBe(env.scrollHeight - env.initialHeight);
 		expect(fsmStick.current.mode).toBe("stick-bottom");
 		stick.dispose();
 
-		// 自由浏览态：视口恢复与同步事件都不得把用户拉回底部
+		// 自由浏览态：视口恢复不得把用户拉回底部
 		const fsmFree = { current: createChatScrollFsmState() };
 		const free = mountScrollHarness({
 			messages: finalReplyMessages(),
@@ -413,8 +398,6 @@ describe.each(SCROLL_ENVS)("chat-scroll 回归矩阵 [$label] — 视口变矮/�
 		free.onScroll();
 		expect(fsmFree.current.mode).toBe("user-free");
 		free.growTo(env.initialHeight + 200);
-		free.setClientHeightOnly(env.initialHeight);
-		free.dispatchKbdHold();
 		expect(free.scrollTop).toBe(freeTop);
 		expect(fsmFree.current.mode).toBe("user-free");
 		expect(free.api.stickBottom).toBe(false);

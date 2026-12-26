@@ -4,7 +4,6 @@ import { act, createElement, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import { createChatScrollFsmState, type ChatScrollFsmState } from "../../web/src/components/chat-scroll-fsm";
 import { useChatScroll, type UseChatScrollReturn } from "../../web/src/components/use-chat-scroll";
-import { KBD_DISMISS_HOLD_EVENT } from "../../web/src/hooks/useAppHostBridges";
 import type { UiMessage } from "../../web/src/types";
 
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
@@ -186,28 +185,41 @@ describe("useChatScroll — 视口变矮（软键盘弹起）滚动同步", () =
 		expect(fsmRef.current.mode).toBe("stick-bottom");
 	});
 
-	it("软键盘收起压回高度（kbd-dismiss-hold）：吸底态同步补回 scrollTop，非底部浏览态保持不动", () => {
-		// 吸底态：模拟视口先拉高导致浏览器把 scrollTop 钳位变小，随后注入 --kbd-dismiss-pad 派发同步事件
-		const hStick = mountHarness({ messages: [] });
-		hStick.setScrollTop(1100);
-		act(() => {
-			window.dispatchEvent(new Event(KBD_DISMISS_HOLD_EVENT));
+	it("触屏移动端软键盘弹起（可视视口骤降 >= 120px）：保持 scrollTop 不顶起正文，且保留吸底态", () => {
+		const origMatchMedia = window.matchMedia;
+		const origInnerHeight = Object.getOwnPropertyDescriptor(window, "innerHeight");
+		const origUA = Object.getOwnPropertyDescriptor(navigator, "userAgent");
+		let viewportH = 844;
+		Object.defineProperty(window, "innerHeight", { configurable: true, get: () => viewportH });
+		Object.defineProperty(navigator, "userAgent", {
+			configurable: true,
+			value: "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 Chrome/134.0.0.0 Mobile Safari/537.36",
 		});
-		expect(hStick.getScrollTop()).toBe(2000);
-
-		// 卸载后再测非底部停靠态（pinned-reply-top）：不应被拉到底部
-		if (root) act(() => root?.unmount());
-		container?.remove();
-		root = null;
-		container = null;
-
-		const fsmRef = { current: createChatScrollFsmState() };
-		const hPinned = mountHarness({ messages, isStreaming: true, fsmRef, withFinalReplyEl: true });
-		expect(fsmRef.current.mode).toBe("pinned-reply-top");
-		expect(hPinned.getScrollTop()).toBe(1197);
-		act(() => {
-			window.dispatchEvent(new Event(KBD_DISMISS_HOLD_EVENT));
+		(window as unknown as { matchMedia: unknown }).matchMedia = (q: string) => ({
+			matches: q.includes("pointer: coarse") || q.includes("hover: none"),
+			media: q,
+			onchange: null,
+			addListener: () => {},
+			removeListener: () => {},
+			addEventListener: () => {},
+			removeEventListener: () => {},
+			dispatchEvent: () => false,
 		});
-		expect(hPinned.getScrollTop()).toBe(1197);
+		try {
+			const fsmRef = { current: createChatScrollFsmState() };
+			const h = mountHarness({ messages: [], fsmRef });
+			expect(fsmRef.current.mode).toBe("stick-bottom");
+			// 弹起前贴底（scrollHeight 2000 - clientHeight 600 = 1400）
+			h.setScrollTop(1400);
+			// 模拟软键盘弹起：视口高度骤降 320px 且列表变矮
+			viewportH = 524;
+			h.shrinkTo(280);
+			expect(h.getScrollTop()).toBe(1400);
+			expect(fsmRef.current.mode).toBe("stick-bottom");
+		} finally {
+			(window as unknown as { matchMedia: unknown }).matchMedia = origMatchMedia;
+			if (origInnerHeight) Object.defineProperty(window, "innerHeight", origInnerHeight);
+			if (origUA) Object.defineProperty(navigator, "userAgent", origUA);
+		}
 	});
 });

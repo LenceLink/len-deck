@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { KBD_DISMISS_HOLD_EVENT, useAppHostBridges } from "../../web/src/hooks/useAppHostBridges.js";
+import { useAppHostBridges } from "../../web/src/hooks/useAppHostBridges.js";
 import { registerFocusSink } from "../../web/src/composer-bridge.js";
 import type { ChatState } from "../../web/src/chat/chat-types.js";
 import type { Translate } from "../../web/src/i18n.js";
@@ -168,64 +168,26 @@ describe("useAppHostBridges 移动端软键盘收起过渡", () => {
 		window.cancelAnimationFrame = origCancelRaf;
 	});
 
-	it("软键盘弹起后收起：同步注入 --kbd-dismiss-pad 并在下一帧平滑归零", () => {
+	it("软键盘弹起与收起：同步更新 --vv-height，不再注入 --kbd-dismiss-pad 占位", () => {
 		mountProbe();
 		innerHeightValue = 520;
 		vv.height = 520;
 		act(() => {
 			vv.dispatchEvent(new Event("resize"));
-		});
-		expect(document.documentElement.style.getPropertyValue("--kbd-lock-h")).toBe("");
-		expect(document.documentElement.classList.contains("kbd-show-anim")).toBe(false);
-
-		const onDismissHold = vi.fn();
-		window.addEventListener(KBD_DISMISS_HOLD_EVENT, onDismissHold);
-		innerHeightValue = 844;
-		vv.height = 844;
-		act(() => {
-			vv.dispatchEvent(new Event("resize"));
-		});
-		window.removeEventListener(KBD_DISMISS_HOLD_EVENT, onDismissHold);
-		expect(document.documentElement.style.getPropertyValue("--kbd-dismiss-pad")).toBe("324px");
-		expect(onDismissHold).toHaveBeenCalledTimes(1);
-
-		act(() => {
 			vi.advanceTimersByTime(16);
 		});
-		expect(document.documentElement.classList.contains("kbd-dismiss-anim")).toBe(true);
-		expect(document.documentElement.style.getPropertyValue("--kbd-dismiss-pad")).toBe("0px");
-
-		act(() => {
-			vi.advanceTimersByTime(210);
-		});
-		expect(document.documentElement.classList.contains("kbd-dismiss-anim")).toBe(false);
+		expect(document.documentElement.style.getPropertyValue("--vv-height")).toBe("520px");
 		expect(document.documentElement.style.getPropertyValue("--kbd-dismiss-pad")).toBe("");
-	});
+		expect(document.documentElement.classList.contains("kbd-dismiss-anim")).toBe(false);
 
-	it("收起过渡期间再次弹起键盘或聚焦输入：立即取消收起过渡", () => {
-		mountProbe();
-		innerHeightValue = 520;
-		vv.height = 520;
-		act(() => {
-			vv.dispatchEvent(new Event("resize"));
-		});
-		const onDismissHold = vi.fn();
-		window.addEventListener(KBD_DISMISS_HOLD_EVENT, onDismissHold);
 		innerHeightValue = 844;
 		vv.height = 844;
 		act(() => {
 			vv.dispatchEvent(new Event("resize"));
+			vi.advanceTimersByTime(16);
 		});
-		window.removeEventListener(KBD_DISMISS_HOLD_EVENT, onDismissHold);
-		expect(document.documentElement.style.getPropertyValue("--kbd-dismiss-pad")).toBe("324px");
-		expect(onDismissHold).toHaveBeenCalledTimes(1);
-
-		innerHeightValue = 520;
-		vv.height = 520;
-		act(() => {
-			vv.dispatchEvent(new Event("resize"));
-		});
-		expect(document.documentElement.classList.contains("kbd-dismiss-anim")).toBe(false);
+		expect(document.documentElement.style.getPropertyValue("--vv-height")).toBe("844px");
 		expect(document.documentElement.style.getPropertyValue("--kbd-dismiss-pad")).toBe("");
+		expect(document.documentElement.classList.contains("kbd-dismiss-anim")).toBe(false);
 	});
 });
