@@ -160,6 +160,8 @@ export function ScmPanel({
 	const lastCwdRef = useRef<string | undefined>(undefined);
 	const selectedFileRef = useRef<ScmFile | null>(null);
 	const prevTerminalsRef = useRef<TerminalMeta[]>([]);
+	/** 最新 loadHistory 引用：runGitCommand 定义早于 loadHistory，完成回调里按需刷新历史 */
+	const loadHistoryRef = useRef<() => void>(() => {});
 
 	const sidebarWidthRef = useRef(sidebarWidth);
 	sidebarWidthRef.current = sidebarWidth;
@@ -460,7 +462,12 @@ export function ScmPanel({
 				repoRoot && title !== "rm"
 					? command.replace(/(^|\s&&\s|\s\|\|\s)git(?=\s)/g, `$1git -C ${quotePath(repoRoot)}`)
 					: command;
-			const def: CommandDef = { name: title, command: finalCommand, cwd: "${pwd}" };
+			// git 写命令跑在交互式 shell 里，shell 跑完命令不会退出（running 一直为 true），
+			// 无法靠终端退出判断完成；在命令末尾追加独占一行的随机完成标记，
+			// 从终端输出识别命令结束，及时解除 opBusy 并刷新状态。
+			const doneMarker = `__SCM_DONE_${randomUuid().replace(/-/g, "").slice(0, 12)}__`;
+			const def: CommandDef = { name: title, command: `${finalCommand}; echo ${doneMarker}`, cwd: "${pwd}" };
+			const convId = chat.activeConversationId || chat.state?.conversationId || "";
 			let targetId: string;
 			const existing = chat.terminals.find((tm) => tm.title === title);
 			if (existing) {
@@ -478,7 +485,7 @@ export function ScmPanel({
 				targetId = randomUuid();
 				terminal.create({
 					id: targetId,
-					conversationId: chat.activeConversationId || chat.state?.conversationId || "",
+					conversationId: convId,
 					title,
 					cwd: chat.state?.cwd ?? "",
 					cols: 80,
@@ -488,10 +495,61 @@ export function ScmPanel({
 					command: def,
 				});
 			}
+			// 监听完成标记（独占一行匹配，避免把命令回显误判为完成）
+			let buf = "";
+			let finished = false;
+			let unsub: (() => void) | null = null;
+			const finish = () => {
+				if (finished) return;
+				finished = true;
+				try {
+					unsub?.();
+				} catch {}
+				clearOpBusy();
+				if (chat.ready && chat.status === "open") {
+					refresh(false, true);
+					if (viewMode === "history") loadHistoryRef.current();
+				}
+			};
+			try {
+				unsub = terminal.register(convId, targetId, {
+					write(data: string) {
+						if (finished) return;
+						buf += data;
+						if (buf.length > 200_000) buf = buf.slice(-200_000);
+						const lines = stripAnsiForScm(buf).split("\n");
+						if (lines.some((line) => line.trim() === doneMarker)) finish();
+					},
+					dispose() {},
+				});
+			} catch {}
+			// 兜底：输出丢失或终端被关闭时清理监听（opBusy 自身另有 60s 超时兜底）
+			window.setTimeout(() => {
+				if (finished) return;
+				finished = true;
+				try {
+					unsub?.();
+				} catch {}
+			}, 65_000);
 			terminal.select(targetId);
 			onSwitchToTerminal();
 		},
-		[chat.ready, chat.state?.cwd, chat.terminals, onSwitchToTerminal, repoRoot, terminal, readOnly, beginOpBusy],
+		[
+			chat.ready,
+			chat.status,
+			chat.state?.cwd,
+			chat.state?.conversationId,
+			chat.activeConversationId,
+			chat.terminals,
+			onSwitchToTerminal,
+			repoRoot,
+			terminal,
+			readOnly,
+			beginOpBusy,
+			clearOpBusy,
+			refresh,
+			viewMode,
+		],
 	);
 
 	const changeLists = useMemo(() => splitScmFiles(status?.files ?? []), [status]);
@@ -937,6 +995,7 @@ export function ScmPanel({
 			setError(tRef.current("scmQueryFailedShort"));
 		}, 20_000);
 	}, [sendScm]);
+	loadHistoryRef.current = loadHistory;
 
 	useEffect(() => {
 		if (active) refresh();
