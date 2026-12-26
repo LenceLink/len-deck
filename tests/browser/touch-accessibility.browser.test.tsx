@@ -324,4 +324,55 @@ describe("移动端触屏可达性真浏览器回归", () => {
 		expect(historyPressed.bg).toBe(runningPressed.bg);
 		expect(historyPressed.bg).not.toBe(activeBg);
 	});
+
+	it("触屏下左栏项目行聚焦/点击「…」时不弹出 .lp-project-actions 遮挡按钮", async () => {
+		await page.viewport(390, 844);
+		await emulateTouch(true);
+
+		let moreClicked = 0;
+		mount(
+			<div className="panel left" style={{ width: 320 }}>
+				<div className="lp-row lp-project-head-row" data-testid="proj-row" style={{ position: "relative" }}>
+					<button type="button" className="lp-project-header-item">
+						<span>quant</span>
+						<span className="project-time">12/23</span>
+					</button>
+					<div className="lp-project-actions" data-testid="proj-actions">
+						<button type="button" className="lp-project-btn">
+							+
+						</button>
+						<button type="button" className="lp-del">
+							×
+						</button>
+					</div>
+					<button
+						type="button"
+						className="lp-row-more-btn"
+						data-testid="proj-more"
+						onClick={() => {
+							moreClicked += 1;
+						}}
+					>
+						…
+					</button>
+				</div>
+			</div>,
+		);
+		await flushLayout();
+
+		const moreBtn = document.querySelector<HTMLButtonElement>("[data-testid='proj-more']")!;
+		const actions = document.querySelector<HTMLElement>("[data-testid='proj-actions']")!;
+
+		// 触发父级 :focus-within 后，触屏下 .lp-project-actions 仍必须保持 display: none
+		moreBtn.focus();
+		await flushLayout();
+		expect(getComputedStyle(actions).display).toBe("none");
+
+		// 真实点击「…」按钮中心点，命中目标必须是按钮自身而非被浮出操作栏截胡
+		const rect = moreBtn.getBoundingClientRect();
+		const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+		expect(hit === moreBtn || moreBtn.contains(hit)).toBe(true);
+		moreBtn.click();
+		expect(moreClicked).toBe(1);
+	});
 });
