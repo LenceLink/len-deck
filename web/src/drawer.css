@@ -36,17 +36,22 @@
 		z-index: 2;
 	}
 
+	/* 桌面端不参与布局（display: contents），手机端作为 42px 底部锚点供抽屉纯 transform 滑入滑出 */
+	.bottom-dock-anchor {
+		display: contents;
+	}
+
 	/* 折叠 = 只剩头部高度（.td-head 32px）；比它高就会在底部多出一条空皮 */
 	.term-drawer.collapsed {
 		height: 32px;
 	}
 
-	/* 折叠时只收起输出区（和命令栏），保留 tab 条：一眼能看到谁还在跑，也还能再展开；
-	 * 仅多标签（存在 .bd-head）时才整块隐藏 .bd-panes，单标签时 .td-head 位于 .bd-panes 内不可隐藏 */
+	/* 折叠时不再用 display: none 销毁布局（否则展开前半程会出现纯白空壳、xterm 延迟闪现）；
+	 * 靠外层 overflow: hidden 裁剪，仅禁用折叠区交互。 */
 	.term-drawer.collapsed .term-cmd-rail,
 	.term-drawer.collapsed .term-body,
 	.term-drawer.collapsed .bd-head + .bd-panes {
-		display: none;
+		pointer-events: none;
 	}
 
 	.term-drawer.dragging {
@@ -1191,15 +1196,46 @@
 
 	/* ============================ 手机端：全屏 sheet ============================ */
 	@media (max-width: 768px) {
+		/* 手机端锚点固定占 42px（折叠态露出的顶条高度），低于 .statusbar (120)，
+		 * 抽屉通过纯 GPU transform 滑入/滑出，零重排、零白屏闪现、滑出部分藏在底栏背后。 */
+		.bottom-dock-anchor {
+			display: block;
+			position: relative;
+			flex: none;
+			height: 42px;
+			z-index: 20;
+		}
+
+		.bottom-dock-anchor.closed {
+			display: none;
+		}
+
 		.term-drawer {
 			/* 覆盖桌面默认 318px，未拖动时回落到 64dvh，拖动把手时由内联 --td-h 实时覆盖 */
 			--td-h: 64dvh;
+			position: absolute;
+			left: 0;
+			right: 0;
+			bottom: 0;
 			height: var(--td-h, 64dvh);
-			max-height: calc(100% - 56px);
+			max-height: calc(100dvh - 100px);
 			border-radius: 16px 16px 0 0;
+			transform: translateY(0);
+			transition: transform 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+			will-change: transform;
 		}
 
 		.term-drawer.collapsed {
+			/* 保持展开高度不变，仅向下位移露出 42px 顶条，避免高度过渡引发整页重排与 xterm 反复 fit */
+			height: var(--td-h, 64dvh);
+			transform: translateY(calc(100% - 42px));
+		}
+
+		.term-drawer.collapsed .td-grip {
+			pointer-events: none;
+		}
+
+		.bottom-dock .bd-head {
 			height: 42px;
 		}
 

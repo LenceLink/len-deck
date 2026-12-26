@@ -73,10 +73,11 @@ export function BottomDock({
 	}, [height, dragging]);
 
 	const maxHeight = useCallback(() => {
-		const host = ref.current?.parentElement?.clientHeight ?? window.innerHeight;
-		// 手机端允许拉到接近顶栏（与 CSS max-height: calc(100% - 56px) 对齐），桌面端保留 70% 上限
+		const host =
+			ref.current?.closest(".app")?.clientHeight ?? ref.current?.parentElement?.clientHeight ?? window.innerHeight;
+		// 手机端允许拉到接近顶栏（与 CSS max-height: calc(100dvh - 100px) 对齐），桌面端保留 70% 上限
 		const isNarrow = typeof window !== "undefined" && window.innerWidth <= 768;
-		return Math.max(MIN_H + 40, isNarrow ? Math.round(host - 56) : Math.round(host * 0.7));
+		return Math.max(MIN_H + 40, isNarrow ? Math.round(host - 100) : Math.round(host * 0.7));
 	}, []);
 
 	const onGripDown = useCallback(
@@ -125,62 +126,64 @@ export function BottomDock({
 	if (tabs.length === 0) return null;
 
 	return (
-		<section
-			ref={ref}
-			className={`term-drawer bottom-dock${open ? "" : " closed"}${open && collapsed ? " collapsed" : ""}${
-				dragging ? " dragging" : ""
-			}`}
-			style={height !== null ? ({ "--td-h": `${Math.round(height)}px` } as React.CSSProperties) : undefined}
-			aria-label={active?.label ?? t("terminal")}
-			aria-expanded={open}
-		>
-			<div
-				className="td-grip"
-				role="separator"
-				aria-orientation="horizontal"
-				title={t("termDrawerResizeTip")}
-				onPointerDown={onGripDown}
-				onDoubleClick={onGripDoubleClick}
-			/>
-			{multi && (
-				<div className="bd-head">
-					<div className="bd-tabs" role="tablist">
-						{tabs.map((tab) => (
+		<div className={`bottom-dock-anchor${open ? "" : " closed"}`}>
+			<section
+				ref={ref}
+				className={`term-drawer bottom-dock${open ? "" : " closed"}${open && collapsed ? " collapsed" : ""}${
+					dragging ? " dragging" : ""
+				}`}
+				style={height !== null ? ({ "--td-h": `${Math.round(height)}px` } as React.CSSProperties) : undefined}
+				aria-label={active?.label ?? t("terminal")}
+				aria-expanded={open}
+			>
+				<div
+					className="td-grip"
+					role="separator"
+					aria-orientation="horizontal"
+					title={t("termDrawerResizeTip")}
+					onPointerDown={onGripDown}
+					onDoubleClick={onGripDoubleClick}
+				/>
+				{multi && (
+					<div className="bd-head">
+						<div className="bd-tabs" role="tablist">
+							{tabs.map((tab) => (
+								<button
+									key={tab.id}
+									type="button"
+									role="tab"
+									className={`bd-tab${tab.id === active?.id ? " on" : ""}`}
+									aria-selected={tab.id === active?.id}
+									title={tab.hint ?? tab.label}
+									onClick={() => onSelectTab(tab.id)}
+								>
+									{tab.label}
+								</button>
+							))}
+						</div>
+						<div className="bd-acts">
 							<button
-								key={tab.id}
 								type="button"
-								role="tab"
-								className={`bd-tab${tab.id === active?.id ? " on" : ""}`}
-								aria-selected={tab.id === active?.id}
-								title={tab.hint ?? tab.label}
-								onClick={() => onSelectTab(tab.id)}
+								className="icon-btn"
+								title={collapsed ? t("termDrawerExpand") : t("termDrawerCollapse")}
+								onClick={onToggleCollapse}
 							>
-								{tab.label}
+								{collapsed ? <FiChevronUp /> : <FiChevronDown />}
 							</button>
-						))}
+							<button type="button" className="icon-btn" title={t("termDrawerHide")} onClick={onHide}>
+								<FiX />
+							</button>
+						</div>
 					</div>
-					<div className="bd-acts">
-						<button
-							type="button"
-							className="icon-btn"
-							title={collapsed ? t("termDrawerExpand") : t("termDrawerCollapse")}
-							onClick={onToggleCollapse}
-						>
-							{collapsed ? <FiChevronUp /> : <FiChevronDown />}
-						</button>
-						<button type="button" className="icon-btn" title={t("termDrawerHide")} onClick={onHide}>
-							<FiX />
-						</button>
-					</div>
+				)}
+				<div className="bd-panes">
+					{tabs.map((tab) => (
+						<div key={tab.id} className={`bd-pane${tab.id === active?.id ? "" : " hidden"}`}>
+							{tab.element}
+						</div>
+					))}
 				</div>
-			)}
-			<div className="bd-panes">
-				{tabs.map((tab) => (
-					<div key={tab.id} className={`bd-pane${tab.id === active?.id ? "" : " hidden"}`}>
-						{tab.element}
-					</div>
-				))}
-			</div>
-		</section>
+			</section>
+		</div>
 	);
 }
