@@ -1,0 +1,253 @@
+/* 全站全局基线：CSS 令牌（:root）、元素 reset 与全局通用元素。
+   由 styles.css 在 domains.css 之前以 @import ... layer(base) 引入，
+   保证全局基线在层内先声明，领域样式后写可正常覆盖，不再出现「全局规则压掉领域规则」。 */
+
+/* 全站关闭移动端原生 tap-highlight 叠加层，避免系统蓝色块穿透到新弹出的上层弹窗 */
+html {
+	-webkit-tap-highlight-color: transparent;
+}
+/* 触屏设备低优先级通用按压反馈：用柔和淡蓝（8% 主题强调色）内阴影叠色，深浅主题都清晰克制且不穿透上层弹窗；
+   排除正有内部子按钮处于 :active 的外层容器（如带 role="button" 的整行卡片），避免点子按钮时整行跟着亮一条 */
+@media (pointer: coarse) {
+	/* 整条状态伪类包进 :where() 保持 (0,0,0) 零优先级，避免反向压过 @layer base 前序组件样式里写的 box-shadow: none */
+	:where(button, a, [role="button"]):where(
+		:active:not(:disabled):not(:has(:where(button, a, [role="button"]):active))
+	) {
+		box-shadow: inset 0 0 0 999px color-mix(in srgb, var(--accent) 8%, transparent);
+	}
+}
+
+:root {
+	--text-muted: var(--text-dim);
+	--border-subtle: var(--border);
+	--muted: var(--text-dim);
+	--ui-font-scale: 1.15;
+	--chat-font-size: 16px;
+	--font-mono: var(--mono);
+	--text-primary: var(--text);
+	--bg-surface: var(--bg-elev);
+	--bg-soft: rgba(255, 255, 255, 0.025);
+	--bg-elevated: rgba(255, 255, 255, 0.02);
+	--bg-hover: rgba(255, 255, 255, 0.08);
+	--bg: #0d0e12;
+	--bg-elev: #14161c;
+	--bg-elev2: #1a1d26;
+	--border: #262a35;
+	--border-soft: #1e2230;
+	--text: #e6e8ef;
+	--text-dim: #9aa1b4;
+	--text-faint: #6b7284;
+	--accent: #8b5cf6;
+	--accent-contrast: #ffffff;
+	--accent-soft: rgba(139, 92, 246, 0.14);
+	/* 当前查看会话行的选中背景：用强调色混合出足够明显的深色/着色底，替代旧「当前」徽标 */
+	--session-active-bg: color-mix(in srgb, var(--accent) 16%, transparent);
+	/* 会话行鼠标悬浮背景：沿用强调色但比选中态（16%）更淡，保持同色系层级 */
+	--session-hover-bg: color-mix(in srgb, var(--accent) 8%, transparent);
+	--green: #34d399;
+	--green-soft: rgba(52, 211, 153, 0.12);
+	--red: #f87171;
+	--red-soft: rgba(248, 113, 113, 0.12);
+	--amber: #fbbf24;
+	--blue: #3b82f6;
+	--blue-soft: rgba(59, 130, 246, 0.12);
+
+	--term-bg: #0b0d12;
+	--term-fg: #e6e8ef;
+	--term-cursor: #8b5cf6;
+	--term-cursor-accent: #0b0d12;
+	--term-selection: rgba(139, 92, 246, 0.35);
+	--term-black: #1a1d26;
+	--term-red: #f87171;
+	--term-green: #34d399;
+	--term-yellow: #fbbf24;
+	--term-blue: #60a5fa;
+	--term-magenta: #c084fc;
+	--term-cyan: #22d3ee;
+	--term-white: #e6e8ef;
+	--term-bright-black: #6b7284;
+	--term-bright-red: #f87171;
+	--term-bright-green: #34d399;
+	--term-bright-yellow: #fbbf24;
+	--term-bright-blue: #60a5fa;
+	--term-bright-magenta: #c084fc;
+	--term-bright-cyan: #22d3ee;
+	--term-bright-white: #ffffff;
+	--mono: "SF Mono", "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
+	--mermaid-font-size: calc(12px * var(--ui-font-scale, 1));
+	--sans:
+		-apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", Roboto,
+		Helvetica, Arial, sans-serif;
+
+	--tooltip-bg: #232733;
+	--code-bg: #0b0d12;
+	--code-text: #c9d1d9;
+
+	--code-border: var(--border-soft);
+	--code-pad: 8px 10px;
+
+	--card-body-pad: 4px 14px 12px;
+	--err-text: #f0a5a5;
+	--red-text: #fca5a5;
+	--amber-text: #fcd34d;
+	--info-blue: #60a5fa;
+	--link: #a78bfa;
+	--link-hover: #c4b5fd;
+	--link-soft: #ddd6fe;
+	--md-strong: #f3f4f6;
+	--skill-blue: #5eb3ff;
+	--plugin-purple: #b58cff;
+	--auth-green: #6ee7a0;
+	--scroll-thumb: #2a2f3d;
+	--scroll-thumb-hover: #3a4152;
+	--notice-err-bg: #401d23;
+	--notice-warn-bg: #38251f;
+	--notice-info-bg: #1b2544;
+	--notice-err-border: #ef4444;
+	--notice-warn-border: #f59e0b;
+	--notice-info-border: #3b82f6;
+	--send-blue: #3b82f6;
+	--send-blue-hover: #2563eb;
+	--stop-red: #ef4444;
+	--stop-red-hover: #dc2626;
+	--brand-grad-a: #8b5cf6;
+	--brand-grad-b: #6366f1;
+
+	--on-green: #1a1a1a;
+	--on-red: #1a1a1a;
+	--on-amber: #1a1a1a;
+	--on-blue: #ffffff;
+	--on-send-blue: #ffffff;
+	--on-stop-red: #ffffff;
+	--on-send-blue-hover: var(--on-send-blue);
+	--on-stop-red-hover: var(--on-stop-red);
+	--search-active-fg: #1a1d26;
+	--switch-knob: #ffffff;
+	--switch-bg-off: #424754;
+	--switch-border-off: #8791a3;
+	--switch-bg-on: var(--accent);
+	--switch-border-on: var(--switch-bg-on);
+	--switch-knob-on: var(--accent-contrast);
+	--bg-elev3: rgba(255, 255, 255, 0.06);
+
+	--sunken-bg: rgba(0, 0, 0, 0.15);
+	--glow-015: rgba(255, 255, 255, 0.015);
+	--glow-025: rgba(255, 255, 255, 0.025);
+	--glow-03: rgba(255, 255, 255, 0.03);
+	--glow-04: rgba(255, 255, 255, 0.04);
+	--glow-05: rgba(255, 255, 255, 0.05);
+	--glow-12: rgba(255, 255, 255, 0.12);
+	--glow-18: rgba(255, 255, 255, 0.18);
+	--glow-22: rgba(255, 255, 255, 0.22);
+	--glow-38: rgba(255, 255, 255, 0.38);
+
+	--control-fg: #9aa1b4;
+	--control-bg: #1a1d26;
+	--control-border: #262a35;
+
+	--button-bg: var(--bg-elev2);
+	--button-fg: var(--text);
+	--button-border: var(--border);
+	--button-hover-bg: var(--bg-elev);
+	--button-hover-fg: var(--text);
+	--button-hover-border: var(--accent);
+	--button-primary-bg: var(--accent);
+	--button-primary-fg: var(--accent-contrast);
+	--button-primary-hover-bg: var(--button-primary-bg);
+	--button-primary-hover-fg: var(--button-primary-fg);
+	--button-danger-bg: var(--button-bg);
+	--button-danger-fg: var(--red-text);
+	--button-danger-hover-bg: var(--red);
+	--button-danger-hover-fg: var(--on-red);
+
+	--bg-image: none;
+	--bg-image-dim: 0.78;
+	--bg-image-blur: 0px;
+	--wallpaper-panel-alpha: 62%;
+	--topbar-bg: color-mix(in srgb, var(--bg-elev) var(--wallpaper-panel-alpha, 62%), transparent);
+	--statusbar-bg: color-mix(in srgb, var(--bg-elev) var(--wallpaper-panel-alpha, 62%), transparent);
+	/* 原生壳（Capacitor/Android）把状态栏盖在 WebView 上，shell 写入 --pi-safe-top（dp = CSS px）；
+	   浏览器/桌面没有该变量，回落到 env()（iOS 生效，Android WebView 通常为 0）。 */
+	--safe-top: var(--pi-safe-top, env(safe-area-inset-top, 0px));
+	/* 桌面壳（macOS）的红黄绿按钮浮在 WebView 上、不占布局：顶栏自己用 padding-left 让位，
+	   贴顶的 fixed 浮层（窄分栏抽屉）用这个高度往下让，否则抽屉头压住按钮。非桌面壳为 0。 */
+	--desktop-titlebar-h: 0px;
+	--panel-bg: color-mix(in srgb, var(--bg-elev) var(--wallpaper-panel-alpha, 62%), transparent);
+
+	--card-bg: color-mix(in srgb, var(--bg-elev) var(--wallpaper-panel-alpha, 62%), transparent);
+	/* 客座样式（移动端设置等）的按压填充：默认中性灰，主题要换色直接覆写这个令牌 */
+	--fill-press: rgba(127, 127, 127, 0.16);
+	--chip-bg: color-mix(in srgb, var(--bg-elev2) var(--wallpaper-panel-alpha, 62%), transparent);
+
+	--msgs-bg: color-mix(in srgb, var(--bg-elev) var(--wallpaper-panel-alpha, 62%), transparent);
+
+	--inputbox-bg: color-mix(in srgb, var(--bg-elev2) var(--wallpaper-panel-alpha, 62%), transparent);
+
+	--menu-bg: var(--bg-elev2);
+
+	/* 输入框投影按主题可覆盖：深色主题用低对比度投影，浅色主题用更淡的值。 */
+	--inputbox-shadow: 0 2px 10px rgba(0, 0, 0, 0.16);
+	--inputbox-shadow-focus: 0 4px 14px rgba(0, 0, 0, 0.2);
+
+	/* 浮层层级：静态浮层最高到 10000（提示气泡一类），别再往上写死数字。
+	   能盖在另一个浮层之上的浮层（工具详情 / 文件预览 / 图片预览 / 审批弹窗）
+	   一律用 web/src/overlay-stack.ts 的 useOverlayZIndex() 拿层号，后打开的在上；
+	   这里只留两个固定锚点：叠栈起点与永远压在叠栈之上的临时通知。 */
+	--z-overlay-stack: 100000;
+	--z-notice: 100050;
+}
+
+* {
+	box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+	height: 100%;
+	margin: 0;
+	overflow: hidden;
+}
+
+body {
+	background: var(--bg);
+	color: var(--text);
+	font-family: var(--sans);
+	font-size: calc(14px * var(--ui-font-scale, 1));
+	line-height: 1.6;
+	overflow: hidden;
+}
+
+/* 状态栏那条留白跟顶栏同色，看起来是顶栏延伸上去而不是断带。 */
+html.pi-native body {
+	background: var(--topbar-bg, var(--bg-elev));
+}
+
+button > svg {
+	min-width: 1em;
+	min-height: 1em;
+	flex-shrink: 0;
+}
+
+* {
+	scrollbar-width: thin;
+	scrollbar-color: var(--scroll-thumb) transparent;
+}
+::-webkit-scrollbar {
+	width: 6px;
+	height: 6px;
+}
+::-webkit-scrollbar-thumb {
+	background: var(--scroll-thumb);
+	border-radius: 6px;
+	border: none;
+}
+::-webkit-scrollbar-thumb:hover {
+	background: var(--scroll-thumb-hover);
+}
+::-webkit-scrollbar-track {
+	background: transparent;
+}
+::-webkit-scrollbar-corner {
+	background: transparent;
+}

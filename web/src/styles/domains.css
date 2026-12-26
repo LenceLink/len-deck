@@ -30,5 +30,8 @@
 @import "./plugins.css";
 @import "./turn-review.css" layer(base);
 
+/* 需压过主题层 / 第三方库的刻意覆盖收口（与主题同名选择器冲突的兜底、触屏 :active、壁纸透明底） */
+@import "./shell-overrides.css" layer(shell);
+
 /* 触屏兜底：置于最高 shell 层，确保任意主题与抽屉下均压掉触屏残留 :hover 底色 */
 @import "./touch-ui.css" layer(shell);

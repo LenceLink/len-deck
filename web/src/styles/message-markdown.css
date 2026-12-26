@@ -52,9 +52,11 @@
 	}
 }
 
-@media (max-width: 640px) {
-	/* 长表头的多列对比表：每列保底 200px，允许外层横向滚动，避免长文本把列挤成竖排 */
-	.md-table-wrap > table.md-table-wide {
-		min-width: calc(var(--md-table-cols, 1) * 200px);
+@layer base {
+	@media (max-width: 640px) {
+		/* 长表头的多列对比表：每列保底 200px，允许外层横向滚动，避免长文本把列挤成竖排 */
+		.md-table-wrap > table.md-table-wide {
+			min-width: calc(var(--md-table-cols, 1) * 200px);
+		}
 	}
 }

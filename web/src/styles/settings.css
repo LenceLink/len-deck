@@ -2364,12 +2364,14 @@
 	}
 }
 
-.group-webhook-actions .set-switch {
-	margin-left: 4px;
-	flex-shrink: 0;
-}
+@layer base {
+	.group-webhook-actions .set-switch {
+		margin-left: 4px;
+		flex-shrink: 0;
+	}
 
-.gwm-switch-row .set-switch {
-	margin-top: 2px;
-	flex-shrink: 0;
+	.gwm-switch-row .set-switch {
+		margin-top: 2px;
+		flex-shrink: 0;
+	}
 }

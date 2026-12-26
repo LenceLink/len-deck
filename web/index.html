@@ -21,10 +21,16 @@
 		<title>LenDeck — AI 编码工作台</title>
 		<!-- 首帧主题底色：优先跟随主题的 --bg，CSS 未加载时用缓存/默认色兜底；避免键盘收起时 html 露出默认深色 -->
 		<style>
-			html,
-			body {
-				margin: 0;
-				background-color: var(--bg, var(--pi-boot-bg, #ffffff));
+			@layer base {
+				html,
+				body {
+					margin: 0;
+				}
+				/* 壁纸模式（body.has-wallpaper）下不铺兜底底色，避免遮挡沉在负层的壁纸伪元素 */
+				html,
+				body:not(.has-wallpaper) {
+					background-color: var(--bg, var(--pi-boot-bg, #ffffff));
+				}
 			}
 		</style>
 		<!-- 插件公共依赖 Import Maps（支持子路径反代部署） -->

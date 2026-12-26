@@ -3,281 +3,283 @@
    命名统一 rules-* 前缀：此前的 settings-section / mcp-card / field-input / modal-card 一整套 class
    在仓库里没有任何样式定义，导致列表与编辑弹窗裸奔（无容器、无输入框边框、按钮浮在遮罩上）。 */
 
-.rules-panel {
-	display: flex;
-	flex-direction: column;
-	gap: 12px;
-	min-width: 0;
-}
+@layer base {
+	.rules-panel {
+		display: flex;
+		flex-direction: column;
+		gap: 12px;
+		min-width: 0;
+	}
 
-/* 头部：标题 + 描述 + 刷新/新建 */
-.rules-head {
-	display: flex;
-	align-items: flex-start;
-	justify-content: space-between;
-	gap: 10px;
-	flex-wrap: wrap;
-}
+	/* 头部：标题 + 描述 + 刷新/新建 */
+	.rules-head {
+		display: flex;
+		align-items: flex-start;
+		justify-content: space-between;
+		gap: 10px;
+		flex-wrap: wrap;
+	}
 
-.rules-head-main {
-	min-width: 0;
-	flex: 1 1 240px;
-}
+	.rules-head-main {
+		min-width: 0;
+		flex: 1 1 240px;
+	}
 
-.rules-head h3 {
-	margin: 0 0 4px;
-	font-size: calc(15px * var(--ui-font-scale, 1));
-}
+	.rules-head h3 {
+		margin: 0 0 4px;
+		font-size: calc(15px * var(--ui-font-scale, 1));
+	}
 
-.rules-desc {
-	margin: 0;
-	color: var(--text-dim);
-	font-size: calc(12.5px * var(--ui-font-scale, 1));
-	line-height: 1.6;
-	overflow-wrap: anywhere;
-	word-break: break-word;
-}
+	.rules-desc {
+		margin: 0;
+		color: var(--text-dim);
+		font-size: calc(12.5px * var(--ui-font-scale, 1));
+		line-height: 1.6;
+		overflow-wrap: anywhere;
+		word-break: break-word;
+	}
 
-.rules-head-actions {
-	display: flex;
-	gap: 8px;
-	flex: none;
-}
+	.rules-head-actions {
+		display: flex;
+		gap: 8px;
+		flex: none;
+	}
 
-/* 全局主指令卡（AGENTS.md / GEMINI.md） */
-.rules-primary {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: 10px;
-	flex-wrap: wrap;
-	background: var(--bg-elev);
-	border: 1px solid var(--border-soft);
-	border-radius: 12px;
-	padding: 10px 12px;
-}
+	/* 全局主指令卡（AGENTS.md / GEMINI.md） */
+	.rules-primary {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 10px;
+		flex-wrap: wrap;
+		background: var(--bg-elev);
+		border: 1px solid var(--border-soft);
+		border-radius: 12px;
+		padding: 10px 12px;
+	}
 
-.rules-primary-main {
-	display: flex;
-	flex-direction: column;
-	gap: 5px;
-	min-width: 0;
-	flex: 1 1 220px;
-}
+	.rules-primary-main {
+		display: flex;
+		flex-direction: column;
+		gap: 5px;
+		min-width: 0;
+		flex: 1 1 220px;
+	}
 
-.rules-primary-title {
-	display: flex;
-	align-items: center;
-	gap: 6px;
-	flex-wrap: wrap;
-	font-size: calc(13.5px * var(--ui-font-scale, 1));
-}
+	.rules-primary-title {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		flex-wrap: wrap;
+		font-size: calc(13.5px * var(--ui-font-scale, 1));
+	}
 
-/* 路径与长文本：必须可断行，否则窄屏会被撑出横向滚动 */
-.rules-path {
-	color: var(--text-dim);
-	font-family: var(--font-mono);
-	font-size: calc(11.5px * var(--ui-font-scale, 1));
-	line-height: 1.5;
-	overflow-wrap: anywhere;
-	word-break: break-word;
-}
+	/* 路径与长文本：必须可断行，否则窄屏会被撑出横向滚动 */
+	.rules-path {
+		color: var(--text-dim);
+		font-family: var(--font-mono);
+		font-size: calc(11.5px * var(--ui-font-scale, 1));
+		line-height: 1.5;
+		overflow-wrap: anywhere;
+		word-break: break-word;
+	}
 
-.rules-badge {
-	display: inline-flex;
-	align-items: center;
-	padding: 1px 7px;
-	border: 1px solid var(--border-soft);
-	border-radius: 999px;
-	background: var(--bg-elev2);
-	color: var(--text-dim);
-	font-size: calc(11px * var(--ui-font-scale, 1));
-	white-space: nowrap;
-}
+	.rules-badge {
+		display: inline-flex;
+		align-items: center;
+		padding: 1px 7px;
+		border: 1px solid var(--border-soft);
+		border-radius: 999px;
+		background: var(--bg-elev2);
+		color: var(--text-dim);
+		font-size: calc(11px * var(--ui-font-scale, 1));
+		white-space: nowrap;
+	}
 
-.rules-badge-accent {
-	border-color: var(--accent);
-	color: var(--accent);
-}
+	.rules-badge-accent {
+		border-color: var(--accent);
+		color: var(--accent);
+	}
 
-/* 筛选与搜索 */
-.rules-toolbar {
-	display: flex;
-	align-items: center;
-	gap: 8px;
-	flex-wrap: wrap;
-}
+	/* 筛选与搜索 */
+	.rules-toolbar {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		flex-wrap: wrap;
+	}
 
-.rules-filters {
-	display: flex;
-	gap: 4px;
-	flex: none;
-}
+	.rules-filters {
+		display: flex;
+		gap: 4px;
+		flex: none;
+	}
 
-.rules-search {
-	position: relative;
-	display: flex;
-	align-items: center;
-	flex: 1 1 200px;
-	min-width: 160px;
-}
+	.rules-search {
+		position: relative;
+		display: flex;
+		align-items: center;
+		flex: 1 1 200px;
+		min-width: 160px;
+	}
 
-.rules-search > svg {
-	position: absolute;
-	left: 10px;
-	opacity: 0.6;
-	pointer-events: none;
-}
+	.rules-search > svg {
+		position: absolute;
+		left: 10px;
+		opacity: 0.6;
+		pointer-events: none;
+	}
 
-.rules-search .rules-input {
-	padding-left: 30px;
-}
+	.rules-search .rules-input {
+		padding-left: 30px;
+	}
 
-/* 规则列表 */
-.rules-list {
-	display: flex;
-	flex-direction: column;
-	gap: 8px;
-}
+	/* 规则列表 */
+	.rules-list {
+		display: flex;
+		flex-direction: column;
+		gap: 8px;
+	}
 
-.rules-empty {
-	padding: 18px 12px;
-	text-align: center;
-	color: var(--text-faint);
-	font-size: calc(12.5px * var(--ui-font-scale, 1));
-	border: 1px dashed var(--border-soft);
-	border-radius: 12px;
-}
+	.rules-empty {
+		padding: 18px 12px;
+		text-align: center;
+		color: var(--text-faint);
+		font-size: calc(12.5px * var(--ui-font-scale, 1));
+		border: 1px dashed var(--border-soft);
+		border-radius: 12px;
+	}
 
-.rules-card {
-	display: flex;
-	flex-direction: column;
-	gap: 6px;
-	min-width: 0;
-	background: var(--bg-elev);
-	border: 1px solid var(--border-soft);
-	border-radius: 12px;
-	padding: 10px 12px;
-}
+	.rules-card {
+		display: flex;
+		flex-direction: column;
+		gap: 6px;
+		min-width: 0;
+		background: var(--bg-elev);
+		border: 1px solid var(--border-soft);
+		border-radius: 12px;
+		padding: 10px 12px;
+	}
 
-.rules-card-head {
-	display: flex;
-	align-items: flex-start;
-	justify-content: space-between;
-	gap: 8px;
-	flex-wrap: wrap;
-}
+	.rules-card-head {
+		display: flex;
+		align-items: flex-start;
+		justify-content: space-between;
+		gap: 8px;
+		flex-wrap: wrap;
+	}
 
-.rules-card-title {
-	display: flex;
-	align-items: center;
-	gap: 6px;
-	flex-wrap: wrap;
-	min-width: 0;
-	font-size: calc(13px * var(--ui-font-scale, 1));
-}
+	.rules-card-title {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		flex-wrap: wrap;
+		min-width: 0;
+		font-size: calc(13px * var(--ui-font-scale, 1));
+	}
 
-.rules-card-desc {
-	color: var(--text-dim);
-	font-size: calc(12.5px * var(--ui-font-scale, 1));
-	line-height: 1.6;
-	overflow-wrap: anywhere;
-	word-break: break-word;
-}
+	.rules-card-desc {
+		color: var(--text-dim);
+		font-size: calc(12.5px * var(--ui-font-scale, 1));
+		line-height: 1.6;
+		overflow-wrap: anywhere;
+		word-break: break-word;
+	}
 
-.rules-card-meta {
-	display: flex;
-	flex-wrap: wrap;
-	gap: 4px;
-	min-width: 0;
-}
+	.rules-card-meta {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 4px;
+		min-width: 0;
+	}
 
-.rules-card-actions {
-	display: flex;
-	gap: 6px;
-	flex: none;
-}
+	.rules-card-actions {
+		display: flex;
+		gap: 6px;
+		flex: none;
+	}
 
-/* 表单控件（自带一份，不复用 .set-input：后者 flex:1 会在纵向表单里把控件撑高）。
-   底色比弹窗底（--bg-elev2）深一层，否则输入区与卡片同色只剩一圈细边框可分 */
-.rules-input {
-	box-sizing: border-box;
-	width: 100%;
-	min-width: 0;
-	background: var(--bg-elev);
-	border: 1px solid var(--border);
-	border-radius: 8px;
-	color: var(--text);
-	padding: 8px 10px;
-	font-size: calc(13px * var(--ui-font-scale, 1));
-	font-family: inherit;
-	outline: none;
-}
+	/* 表单控件（自带一份，不复用 .set-input：后者 flex:1 会在纵向表单里把控件撑高）。
+	   底色比弹窗底（--bg-elev2）深一层，否则输入区与卡片同色只剩一圈细边框可分 */
+	.rules-input {
+		box-sizing: border-box;
+		width: 100%;
+		min-width: 0;
+		background: var(--bg-elev);
+		border: 1px solid var(--border);
+		border-radius: 8px;
+		color: var(--text);
+		padding: 8px 10px;
+		font-size: calc(13px * var(--ui-font-scale, 1));
+		font-family: inherit;
+		outline: none;
+	}
 
-.rules-input:focus {
-	border-color: var(--accent);
-}
+	.rules-input:focus {
+		border-color: var(--accent);
+	}
 
-.rules-input:disabled {
-	opacity: 0.6;
-	cursor: not-allowed;
-}
+	.rules-input:disabled {
+		opacity: 0.6;
+		cursor: not-allowed;
+	}
 
-/* 编辑 / 新建弹窗：body 内部滚动，底部按钮固定 */
-.rules-editor {
-	width: 100%;
-	max-width: 720px;
-	max-height: 86vh;
-	display: flex;
-	flex-direction: column;
-	overflow: hidden;
-}
+	/* 编辑 / 新建弹窗：body 内部滚动，底部按钮固定 */
+	.rules-editor {
+		width: 100%;
+		max-width: 720px;
+		max-height: 86vh;
+		display: flex;
+		flex-direction: column;
+		overflow: hidden;
+	}
 
-.rules-editor-body {
-	display: flex;
-	flex-direction: column;
-	gap: 10px;
-	padding: 10px 14px 12px;
-	overflow-y: auto;
-	overscroll-behavior: contain;
-	min-width: 0;
-}
+	.rules-editor-body {
+		display: flex;
+		flex-direction: column;
+		gap: 10px;
+		padding: 10px 14px 12px;
+		overflow-y: auto;
+		overscroll-behavior: contain;
+		min-width: 0;
+	}
 
-.rules-field {
-	display: flex;
-	flex-direction: column;
-	gap: 5px;
-	min-width: 0;
-}
+	.rules-field {
+		display: flex;
+		flex-direction: column;
+		gap: 5px;
+		min-width: 0;
+	}
 
-.rules-field > span {
-	color: var(--text-dim);
-	font-size: calc(12px * var(--ui-font-scale, 1));
-}
+	.rules-field > span {
+		color: var(--text-dim);
+		font-size: calc(12px * var(--ui-font-scale, 1));
+	}
 
-/* 两列在窄屏自动塌成单列 */
-.rules-grid {
-	display: grid;
-	grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-	gap: 8px;
-}
+	/* 两列在窄屏自动塌成单列 */
+	.rules-grid {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+		gap: 8px;
+	}
 
-.rules-textarea {
-	font-family: var(--font-mono);
-	line-height: 1.6;
-	resize: vertical;
-	min-height: 180px;
-}
+	.rules-textarea {
+		font-family: var(--font-mono);
+		line-height: 1.6;
+		resize: vertical;
+		min-height: 180px;
+	}
 
-.rules-textarea-lg {
-	min-height: 260px;
-}
+	.rules-textarea-lg {
+		min-height: 260px;
+	}
 
-.rules-editor-actions {
-	display: flex;
-	justify-content: flex-end;
-	gap: 8px;
-	flex: none;
-	padding: 10px 14px;
-	border-top: 1px solid var(--border-soft);
+	.rules-editor-actions {
+		display: flex;
+		justify-content: flex-end;
+		gap: 8px;
+		flex: none;
+		padding: 10px 14px;
+		border-top: 1px solid var(--border-soft);
+	}
 }

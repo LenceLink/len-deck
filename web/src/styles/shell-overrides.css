@@ -1,0 +1,236 @@
+/* 需压过 @layer theme / 第三方库的刻意覆盖收口（由 domains.css 以 layer(shell) 导入）。
+   shell 层声明在 theme 之后，同属性普通声明即可盖过主题与 highlight.js（github-dark 在 base 层），
+   不再使用无层裸规则，也不再使用叹号 important。仅收：与主题同名选择器冲突的覆盖、
+   触屏 :active 阴影/底色兜底、壁纸透明底。普通业务样式一律归 @layer base。 */
+
+.goalbar.goalbar-collapsed {
+	border: 0;
+	background: none;
+	box-shadow: none;
+	padding: 0;
+
+	backdrop-filter: none;
+	-webkit-backdrop-filter: none;
+	border-radius: 0;
+}
+
+.lp-project-tree-children .session-item,
+.lp-project-tree-children .session-item.active,
+.lp-project-tree-children .lp-row .session-item,
+.lp-project-tree-children .lp-row .session-item.active,
+.lp-tree-session-item,
+.lp-tree-session-item.active {
+	height: 28px;
+	padding-left: 24px;
+	padding-right: 8px;
+	padding-top: 0;
+	padding-bottom: 0;
+	border: none;
+	border-radius: 6px;
+	display: flex;
+	align-items: center;
+}
+
+.lp-project-tree-children .lp-sub:not(.lp-has-kids) .session-item,
+.lp-project-tree-children .lp-sub:not(.lp-has-kids) .session-item.active,
+.lp-project-tree-children .lp-sub:not(.lp-has-kids) .lp-tree-session-item,
+.lp-project-tree-children .lp-sub:not(.lp-has-kids) .lp-tree-session-item.active {
+	padding-left: calc(24px + var(--depth, 1) * 12px);
+}
+
+.lp-project-tree-children .lp-row.lp-has-kids .session-item,
+.lp-project-tree-children .lp-row.lp-has-kids .session-item.active,
+.lp-project-tree-children .lp-row.lp-has-kids .lp-tree-session-item,
+.lp-project-tree-children .lp-row.lp-has-kids .lp-tree-session-item.active {
+	padding-left: calc(24px + var(--depth, 0) * 12px);
+}
+
+.lp-project-tree-children .session-item.active,
+.lp-project-tree-children .lp-row .session-item.active,
+.lp-tree-session-item.active {
+	background: var(--session-active-bg);
+	font-weight: 600;
+	color: var(--text);
+	position: relative;
+}
+
+.lp-project-tree-children .session-item.is-running,
+.lp-tree-session-item.is-running {
+	background: transparent;
+	box-shadow: none;
+	color: var(--text);
+}
+
+@media (hover: hover) and (pointer: fine) {
+	.lp-project-tree-children .session-item.is-running:hover,
+	.lp-tree-session-item.is-running:hover {
+		background: var(--session-hover-bg);
+	}
+}
+
+@media (hover: none), (pointer: coarse) {
+	.lp-project-tree-children .session-item:active,
+	.lp-project-tree-children .session-item.is-running:active,
+	.lp-tree-session-item:active,
+	.lp-tree-session-item.is-running:active {
+		box-shadow: none;
+	}
+	.lp-project-tree-children .session-item:active:not(.active):not(.elsewhere-static),
+	.lp-project-tree-children .session-item.is-running:active:not(.active),
+	.lp-tree-session-item:active:not(.active):not(.elsewhere-static),
+	.lp-tree-session-item.is-running:active:not(.active) {
+		background: var(--session-hover-bg);
+	}
+}
+
+.lp-project-tree-children .session-item.active.is-running,
+.lp-tree-session-item.active.is-running {
+	background: var(--session-active-bg);
+	box-shadow: none;
+}
+
+/* 「别处运行」当前行 hover 时保持选中底色，避免徽标移除后高亮消失 */
+.session-item.elsewhere-item.active,
+.session-item.elsewhere-item.active:hover,
+button.session-item.elsewhere-item.active:hover {
+	background: var(--session-active-bg);
+	color: var(--text);
+}
+
+.lp-project-tree-children .session-item.active::before,
+.lp-project-tree-children .lp-row .session-item.active::before,
+.lp-tree-session-item.active::before {
+	display: none;
+}
+
+/* 用户显式自定义聊天字号时（main.tsx / 设置页把 --chat-font-size 写到 html 内联 style），
+   才在 shell 层压过主题的字号定制；未自定义时由 base 提供兜底字号，主题可正常覆盖。 */
+html[style*="--chat-font-size"] .msg-body {
+	font-size: var(--chat-font-size);
+}
+html[style*="--chat-font-size"] .msg-body pre,
+html[style*="--chat-font-size"] .msg-body code {
+	font-size: calc(var(--chat-font-size) * 0.92);
+}
+
+/* 代码块每行重置盒模型与配色：压过 @layer theme 里 `.msg-assistant .msg-text code` /
+   `.fp-markdown :not(pre) > code` 等行内代码样式（padding/圆角/实心背景/颜色），布局属性留在 base */
+.codeblock code.code-line-body {
+	padding: 0;
+	background: transparent;
+	border: none;
+	border-radius: 0;
+	color: inherit;
+}
+
+.work-cluster-scroll .msg {
+	padding: 0;
+	margin: 0;
+	border: none;
+	background: transparent;
+	box-shadow: none;
+}
+.work-cluster-final > .msg {
+	padding-top: 0;
+}
+
+/* 文件预览底色：仅 markdown 预览需压过主题（如 dark-teal 的 .fp-markdown 渐变） */
+
+.fp-markdown {
+	background: var(--bg, var(--bg-elev));
+}
+
+/* 可点击文件路径内联链接（使用 <a> 确保跨行自然折行、与前后文字拼接） */
+.path-pill-code {
+	display: inline;
+	background: transparent;
+	border: none;
+	padding: 0;
+	margin: 0;
+	font: inherit;
+	color: inherit;
+	cursor: pointer;
+	text-decoration: none;
+	vertical-align: baseline;
+	overflow-wrap: anywhere;
+	word-break: break-all;
+}
+.path-pill-code code {
+	display: inline;
+	background: transparent;
+	border: none;
+	border-radius: 0;
+	padding: 0;
+	margin: 0;
+	color: var(--accent);
+	text-decoration: underline solid color-mix(in srgb, var(--accent) 75%, transparent);
+	text-underline-offset: 3px;
+	text-decoration-thickness: 1px;
+	text-decoration-skip-ink: none;
+	overflow-wrap: anywhere;
+	word-break: break-all;
+	transition:
+		background-color 0.12s,
+		color 0.12s,
+		text-decoration-color 0.12s;
+}
+.path-pill-code:hover code,
+.path-pill-code:active code {
+	color: var(--accent);
+	background: var(--accent-soft);
+	text-decoration-color: var(--accent);
+}
+.path-pill {
+	display: inline;
+	padding: 0;
+	margin: 0;
+	border: none;
+	border-radius: 0;
+	background: transparent;
+	color: var(--accent);
+	font-family: var(--mono);
+	font-size: 0.92em;
+	cursor: pointer;
+	vertical-align: baseline;
+	overflow-wrap: anywhere;
+	word-break: break-all;
+	text-decoration: underline solid color-mix(in srgb, var(--accent) 75%, transparent);
+	text-underline-offset: 3px;
+	text-decoration-thickness: 1px;
+	text-decoration-skip-ink: none;
+	transition:
+		background-color 0.12s,
+		text-decoration-color 0.12s;
+}
+.path-pill:hover,
+.path-pill:active {
+	background: var(--accent-soft);
+	text-decoration-color: var(--accent);
+}
+/* 表格单元格内的路径链接不许 break-all：break-all 会把单元格 min-content 压到 1 字符，
+   表格自动布局随后把整列挤成一字一行（窄屏行高暴涨，如「文件:行」列只剩 2 字宽）。
+   改用 word-break: normal + overflow-wrap: break-word：路径仍可在放不下时折行，但最小宽度按词计算。 */
+th .path-pill-code,
+td .path-pill-code,
+th .path-pill-code code,
+td .path-pill-code code,
+th .path-pill,
+td .path-pill {
+	word-break: normal;
+	overflow-wrap: break-word;
+}
+
+/* 压过主题自带的 .hljs 实心背景（如 rose-pine-dawn / everforest-light 等），shell 层普通声明即可胜出 */
+
+.turn-review-code.hljs {
+	background: transparent;
+	padding: 0 10px 0 2px;
+	color: inherit;
+}
+
+/* 壁纸沉到负层后，body 不能有背景色/背景图遮挡：shell 层压过 base 与 theme；
+   index.html 的首帧兜底底色已排除 body.has-wallpaper，不再依赖无层声明 */
+
+body.has-wallpaper {
+	background: transparent;
+}

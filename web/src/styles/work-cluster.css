@@ -36,6 +36,23 @@
 		color: var(--text-dim);
 	}
 
+	.work-cluster-scroll .msg-meta {
+		display: none;
+	}
+	.work-cluster-scroll .msg-body {
+		gap: 4px;
+	}
+	/* 工作小窗内的思考窗：高度以外面小窗为上限，扣除外框内边距与卡片上下留白，避免双层滚动打架。 */
+	.work-cluster-scroll .thinking {
+		max-height: calc(var(--work-cluster-max-h) - 30px);
+	}
+	.work-cluster-scroll .msg-actions {
+		display: none;
+	}
+	.work-cluster-final > .msg > .msg-meta {
+		display: none;
+	}
+
 	@keyframes workspace-bar-reveal {
 		from {
 			opacity: 0;

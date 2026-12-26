@@ -1000,7 +1000,12 @@ button.lp-collapsed-history-tip {
 		background: var(--bg-elev2, rgba(255, 255, 255, 0.05));
 	}
 }
-.lp-project-header-item {
+.lp-project-header-item,
+.lp-project-header-item.active,
+.lp-project-header-item.switching,
+.lp-row .lp-project-header-item,
+.lp-row .lp-project-header-item.active,
+.lp-row .lp-project-header-item.switching {
 	height: 28px;
 	display: flex;
 	align-items: center;
@@ -1019,6 +1024,10 @@ button.lp-collapsed-history-tip {
 	cursor: pointer;
 	user-select: none;
 }
+/* 触屏低优先级按压内阴影（tokens-reset 的 :where 规则）不叠在项目头自身：点按反馈只走下面的浅底 */
+.lp-project-header-item:active {
+	box-shadow: none;
+}
 .lp-project-head-row.active {
 	color: var(--text);
 	border: none;
@@ -1036,13 +1045,26 @@ button.lp-collapsed-history-tip {
 }
 .lp-project-head-row .lp-project-header-item,
 .lp-project-head-row .lp-project-header-item.active,
-.lp-project-head-row .lp-project-header-item.switching {
+.lp-project-head-row .lp-project-header-item.switching,
+.lp-project-head-row .project-item,
+.lp-project-head-row .project-item.active,
+.lp-row .lp-project-header-item,
+.lp-row .lp-project-header-item.active,
+.lp-row .lp-project-header-item.switching {
 	background: transparent;
 	border: none;
 	box-shadow: none;
 	outline: none;
 
 	padding: 0 8px 0 4px;
+}
+
+/* 触屏没有真实 hover：点按项目头改用 :active 与短暂 .is-pressed 提供浅底反馈，松手/定时后消失不残留 */
+@media (hover: none), (pointer: coarse) {
+	.lp-project-head-row.is-pressed,
+	.lp-project-head-row .lp-project-header-item:active {
+		background: var(--bg-elev2, rgba(255, 255, 255, 0.05));
+	}
 }
 .lp-project-header-item .lp-project-chevron {
 	display: inline-flex;

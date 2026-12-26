@@ -5,16 +5,18 @@ import { fileURLToPath } from "node:url";
 
 // 脚本现在住在 scripts/：仓库根要上跳一层（此前脚本直接在根目录，here 就是根）。
 const here = dirname(dirname(fileURLToPath(import.meta.url)));
-const srcPath = join(here, "web", "src", "styles.css");
+const srcPath = join(here, "web", "src", "styles", "tokens-reset.css");
 
-const css = readFileSync(srcPath, "utf8").replace(/\r\n/g, "\n");
+// 先剥注释再解析 :root，避免注释里的冒号/分号干扰，也允许值跨行（如多行 --sans）
+const css = readFileSync(srcPath, "utf8")
+	.replace(/\r\n/g, "\n")
+	.replace(/\/\*[\s\S]*?\*\//g, "");
 
-const rootBlock = css.match(/:root \{[^}]*\}/);
-if (!rootBlock) throw new Error("make-light-theme: :root block not found in styles.css");
+const rootBlock = css.match(/:root\s*\{[^}]*\}/);
+if (!rootBlock) throw new Error("make-light-theme: :root block not found in styles/tokens-reset.css");
 const defaults = new Map();
-for (const line of rootBlock[0].split("\n")) {
-	const m = line.match(/^\s*(--[a-z0-9-]+):\s*(.*?);\s*$/);
-	if (m) defaults.set(m[1], m[2]);
+for (const m of rootBlock[0].matchAll(/(--[a-z0-9-]+)\s*:\s*([^;]+);/g)) {
+	defaults.set(m[1], m[2].trim().replace(/\s+/g, " "));
 }
 
 const LIGHT_NOTICE_COLORS = {

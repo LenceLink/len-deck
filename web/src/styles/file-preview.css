@@ -1,107 +1,109 @@
-/* 文件预览编辑态：透明 textarea 叠加高亮渲染层，字体/行高/换行/内边距必须与编辑区严格一致 */
-.fp-edit-wrap,
-.fp-edit-gutter,
-.fp-edit-measure,
-.fp-edit-highlight,
-.fp-edit-highlight-inner,
-.fp-edit-wrap .fp-editor {
-	-webkit-text-size-adjust: 100%;
-	text-size-adjust: 100%;
-}
-
-.fp-edit-area {
-	position: relative;
-	display: flex;
-	flex: 1;
-	min-width: 0;
-	min-height: 0;
-	width: 100%;
-	overflow: hidden;
-	background: var(--bg, var(--bg-elev));
-}
-
-.fp-edit-wrap .fp-editor,
-.fp-edit-highlight-inner,
-.fp-edit-measure {
-	box-sizing: border-box;
-	padding: 12px 14px;
-	font-family: var(--mono);
-	font-size: calc(12px * var(--fp-zoom, 1));
-	font-weight: 400;
-	font-style: normal;
-	font-variant-ligatures: none;
-	letter-spacing: 0;
-	line-height: 1.6;
-	tab-size: 4;
-	white-space: pre-wrap;
-	word-break: normal;
-	overflow-wrap: anywhere;
-}
-
-.fp-edit-wrap .fp-editor {
-	position: relative;
-	background: transparent;
-	color: transparent;
-	-webkit-text-fill-color: transparent;
-	caret-color: var(--text);
-	user-select: text;
-	-webkit-user-select: text;
-	touch-action: pan-x pan-y;
-}
-
-.fp-edit-wrap .fp-editor::selection {
-	background: color-mix(in srgb, var(--accent) 32%, transparent);
-	color: transparent;
-	-webkit-text-fill-color: transparent;
-}
-
-.fp-edit-wrap .fp-editor.no-wrap,
-.fp-edit-highlight.no-wrap .fp-edit-highlight-inner,
-.fp-edit-measure.no-wrap {
-	white-space: pre;
-	overflow-wrap: normal;
-}
-
-.fp-edit-highlight {
-	position: absolute;
-	top: 0;
-	left: 0;
-	width: 100%;
-	height: 100%;
-	overflow: hidden;
-	pointer-events: none;
-	user-select: none;
-	-webkit-user-select: none;
-	color: var(--text);
-}
-
-.fp-edit-highlight-inner {
-	width: 100%;
-}
-
-/* 每个高亮行至少占一行高，避免空节点导致行高坍缩、与 textarea 选区纵向错位 */
-.fp-edit-hl-line {
-	min-height: 1.6em;
-}
-
-/* 锁定高亮 token 字重与字形，避免粗体/斜体改变字符宽度导致与 textarea 折行错位 */
-.fp-edit-highlight-inner * {
-	font-weight: inherit !important;
-	font-style: inherit !important;
-}
-
-/* 移动端/触屏端：透明 textarea 叠加高亮层在系统字体缩放与中英文混排下易出现亚像素错位，导致光标落在文字半截；改用原生可见 textarea 保证光标与选区精准 */
-@media (max-width: 768px), (pointer: coarse) {
-	.fp-edit-highlight {
-		display: none;
-	}
+@layer base {
+	/* 文件预览编辑态：透明 textarea 叠加高亮渲染层，字体/行高/换行/内边距必须与编辑区严格一致 */
+	.fp-edit-wrap,
+	.fp-edit-gutter,
+	.fp-edit-measure,
+	.fp-edit-highlight,
+	.fp-edit-highlight-inner,
 	.fp-edit-wrap .fp-editor {
-		color: var(--text);
-		-webkit-text-fill-color: var(--text);
+		-webkit-text-size-adjust: 100%;
+		text-size-adjust: 100%;
 	}
+
+	.fp-edit-area {
+		position: relative;
+		display: flex;
+		flex: 1;
+		min-width: 0;
+		min-height: 0;
+		width: 100%;
+		overflow: hidden;
+		background: var(--bg, var(--bg-elev));
+	}
+
+	.fp-edit-wrap .fp-editor,
+	.fp-edit-highlight-inner,
+	.fp-edit-measure {
+		box-sizing: border-box;
+		padding: 12px 14px;
+		font-family: var(--mono);
+		font-size: calc(12px * var(--fp-zoom, 1));
+		font-weight: 400;
+		font-style: normal;
+		font-variant-ligatures: none;
+		letter-spacing: 0;
+		line-height: 1.6;
+		tab-size: 4;
+		white-space: pre-wrap;
+		word-break: normal;
+		overflow-wrap: anywhere;
+	}
+
+	.fp-edit-wrap .fp-editor {
+		position: relative;
+		background: transparent;
+		color: transparent;
+		-webkit-text-fill-color: transparent;
+		caret-color: var(--text);
+		user-select: text;
+		-webkit-user-select: text;
+		touch-action: pan-x pan-y;
+	}
+
 	.fp-edit-wrap .fp-editor::selection {
 		background: color-mix(in srgb, var(--accent) 32%, transparent);
-		color: inherit;
-		-webkit-text-fill-color: currentColor;
+		color: transparent;
+		-webkit-text-fill-color: transparent;
+	}
+
+	.fp-edit-wrap .fp-editor.no-wrap,
+	.fp-edit-highlight.no-wrap .fp-edit-highlight-inner,
+	.fp-edit-measure.no-wrap {
+		white-space: pre;
+		overflow-wrap: normal;
+	}
+
+	.fp-edit-highlight {
+		position: absolute;
+		top: 0;
+		left: 0;
+		width: 100%;
+		height: 100%;
+		overflow: hidden;
+		pointer-events: none;
+		user-select: none;
+		-webkit-user-select: none;
+		color: var(--text);
+	}
+
+	.fp-edit-highlight-inner {
+		width: 100%;
+	}
+
+	/* 每个高亮行至少占一行高，避免空节点导致行高坍缩、与 textarea 选区纵向错位 */
+	.fp-edit-hl-line {
+		min-height: 1.6em;
+	}
+
+	/* 锁定高亮 token 字重与字形，避免粗体/斜体改变字符宽度导致与 textarea 折行错位 */
+	.fp-edit-highlight-inner * {
+		font-weight: inherit !important;
+		font-style: inherit !important;
+	}
+
+	/* 移动端/触屏端：透明 textarea 叠加高亮层在系统字体缩放与中英文混排下易出现亚像素错位，导致光标落在文字半截；改用原生可见 textarea 保证光标与选区精准 */
+	@media (max-width: 768px), (pointer: coarse) {
+		.fp-edit-highlight {
+			display: none;
+		}
+		.fp-edit-wrap .fp-editor {
+			color: var(--text);
+			-webkit-text-fill-color: var(--text);
+		}
+		.fp-edit-wrap .fp-editor::selection {
+			background: color-mix(in srgb, var(--accent) 32%, transparent);
+			color: inherit;
+			-webkit-text-fill-color: currentColor;
+		}
 	}
 }

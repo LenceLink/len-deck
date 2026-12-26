@@ -346,7 +346,7 @@
 	overflow: auto;
 	margin: 0;
 	padding: 12px 14px;
-	background: rgba(0, 0, 0, 0.22);
+	background: var(--bg, var(--bg-elev));
 	font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 	font-size: calc(12px * var(--fp-zoom, 1));
 	line-height: 1.55;
@@ -358,7 +358,7 @@
 .fp-code {
 	flex: 1;
 	overflow: auto;
-	background: rgba(0, 0, 0, 0.22);
+	background: var(--bg, var(--bg-elev));
 	font-family: var(--mono);
 	font-size: calc(12px * var(--fp-zoom, 1));
 	line-height: 1.6;
@@ -828,7 +828,7 @@
 	border: none;
 	outline: none;
 	padding: 12px 14px;
-	background: rgba(0, 0, 0, 0.22);
+	background: var(--bg, var(--bg-elev));
 	color: var(--text);
 	font-family: var(--mono);
 	font-size: calc(12px * var(--fp-zoom, 1));

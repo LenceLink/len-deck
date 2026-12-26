@@ -1,22 +1,118 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const STYLES_CSS = join(ROOT, "web", "src", "styles.css");
+const STYLES_DIR = join(ROOT, "web", "src", "styles");
+const TOKENS_RESET_CSS = join(STYLES_DIR, "tokens-reset.css");
+const SHELL_OVERRIDES_CSS = join(STYLES_DIR, "shell-overrides.css");
+const DOMAINS_CSS = join(STYLES_DIR, "domains.css");
 const THEMES_DIR = join(ROOT, "themes");
 const FLOW_BASE_CSS = join(THEMES_DIR, "bases", "flow-base.css");
 const CORE_DOC = join(ROOT, "docs", "architecture-core.md");
+const WEB_SRC = join(ROOT, "web", "src");
+const COMPONENT_CSS_FILES = [
+	join(STYLES_DIR, "group.css"),
+	join(WEB_SRC, "components", "agent-bots.css"),
+	join(WEB_SRC, "components", "group-share.css"),
+	join(WEB_SRC, "components", "settings", "rules-panel.css"),
+	join(WEB_SRC, "components", "settings-mobile", "settings-mobile.css"),
+	join(WEB_SRC, "native-cli.css"),
+];
 
 const MAX_BASE_IMPORTANT = 1;
+
+/** web/src/styles/*.css 的 !important 存量白名单（只降不升；新增样式禁止再写） */
+const ALLOWED_STYLES_DIR_IMPORTANT: Record<string, number> = {
+	"file-preview-panel.css": 1, // .fp-code-text.hljs 压过 highlight.js / 主题 .hljs 实心背景（历史遗留）
+	"file-preview.css": 2, // 高亮层字重/字形锁定，避免与 textarea 折行错位
+	"terminal.css": 1, // xterm 视口底色盖 xterm.css 的 #000（第三方样式）
+};
 
 function readText(path: string): string {
 	return readFileSync(path, "utf8");
 }
 
+/** 剥离 CSS 注释与字符串字面量，避免把注释/字符串里的 `!important` 计入 */
+function stripCssCommentsAndStrings(css: string): string {
+	return css.replace(/\/\*[\s\S]*?\*\//g, "").replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g, "");
+}
+
 function countImportant(css: string): number {
-	return css.split("!important").length - 1;
+	return stripCssCommentsAndStrings(css).split("!important").length - 1;
+}
+
+/** 词法块扫描：返回顶层所有非 `@layer <name> {` 块的描述（含行号） */
+function findUnlayeredTopLevelRules(css: string): string[] {
+	const offenders: string[] = [];
+	let i = 0;
+	let depth = 0;
+	let line = 1;
+	let prelude = "";
+	let preludeLine = 1;
+	while (i < css.length) {
+		const ch = css[i]!;
+		if (ch === "/" && css[i + 1] === "*") {
+			const end = css.indexOf("*/", i + 2);
+			const seg = end === -1 ? css.slice(i) : css.slice(i, end + 2);
+			line += (seg.match(/\n/g) ?? []).length;
+			i = end === -1 ? css.length : end + 2;
+			continue;
+		}
+		if (ch === '"' || ch === "'") {
+			let j = i + 1;
+			while (j < css.length && css[j] !== ch) {
+				if (css[j] === "\\") j++;
+				if (css[j] === "\n") line++;
+				j++;
+			}
+			i = j + 1;
+			continue;
+		}
+		if (ch === "\n") line++;
+		if (ch === ";" && depth === 0) {
+			prelude = "";
+			i++;
+			continue;
+		}
+		if (ch === "{") {
+			if (depth === 0) {
+				const head = prelude.trim();
+				if (!/^@layer\s+[a-z-]+$/.test(head)) {
+					offenders.push(`L${preludeLine}: ${head.slice(0, 80) || "(空选择器)"}`);
+				}
+			}
+			depth++;
+			prelude = "";
+			i++;
+			continue;
+		}
+		if (ch === "}") {
+			depth--;
+			if (depth === 0) prelude = "";
+			i++;
+			continue;
+		}
+		if (depth === 0) {
+			if (!prelude.trim() && !/\s/.test(ch)) preludeLine = line;
+			prelude += ch;
+		}
+		i++;
+	}
+	return offenders;
+}
+
+/** 从 styles.css 顶部层序声明解析合法层名与顺序 */
+function readLayerOrder(): string[] {
+	const css = readText(STYLES_CSS);
+	const decl = css.match(/@layer\s+([^;]+);/);
+	if (!decl) return [];
+	return decl[1]!
+		.split(",")
+		.map((name) => name.trim())
+		.filter(Boolean);
 }
 
 function listCssFiles(dir: string): string[] {
@@ -76,9 +172,102 @@ describe("CSS 分层契约（@layer guard, base, theme）", () => {
 		expect(
 			count,
 			`web/src/styles.css 现有 ${count} 处 !important，上限 ${MAX_BASE_IMPORTANT}（唯一活口：mermaid 运行时内联 style）。` +
-				"新增 !important 前先想：同层内用复合类提权；盖主题/三方库普通声明用文件末尾无层覆盖区；" +
+				"新增 !important 前先想：同层内用复合类提权；盖主题/三方库普通声明收进 @layer shell 的 shell-overrides.css；" +
 				"只有运行时内联 style（如 mermaid d3 .style()）才配写，并写明原因、收进 @layer guard。",
 		).toBeLessThanOrEqual(MAX_BASE_IMPORTANT);
+	});
+
+	it("styles.css 顶层不得出现无层样式规则（全部规则必须归入 @layer 块）", () => {
+		const offenders = findUnlayeredTopLevelRules(readText(STYLES_CSS));
+		expect(
+			offenders,
+			"web/src/styles.css 只允许 @import / @layer 声明与 @layer 块；无层裸规则会压过所有层（含主题），请归入 @layer base 或收进 styles/shell-overrides.css",
+		).toEqual([]);
+	});
+
+	it("裸导入的 styles/*.css 与组件直引 CSS 顶层不得残留无层规则", () => {
+		const domains = readText(DOMAINS_CSS);
+		const bareImports: string[] = [];
+		for (const m of domains.matchAll(/@import\s+["']\.\/([^"']+\.css)["']([^;]*);/g)) {
+			if (!/\blayer\s*\(/.test(m[2] ?? "")) bareImports.push(join(STYLES_DIR, m[1]!));
+		}
+		expect(bareImports.length, "domains.css 应存在裸导入（文件内自带 @layer）的样式").toBeGreaterThan(0);
+		const targets = [...bareImports, ...COMPONENT_CSS_FILES];
+		const offenders: string[] = [];
+		for (const file of targets) {
+			for (const hit of findUnlayeredTopLevelRules(readText(file))) {
+				offenders.push(`${relative(ROOT, file).split("\\").join("/")} ${hit}`);
+			}
+		}
+		expect(
+			offenders,
+			"裸导入/组件直引 CSS 必须整体包进 @layer base { ... }，顶层不得出现无层规则（无层声明会压过所有层与主题）",
+		).toEqual([]);
+	});
+
+	it("所有 @layer <name> { 块只使用层序声明中定义的合法层名，且 drawer 排在 shell 之前", () => {
+		const order = readLayerOrder();
+		expect(order, "styles.css 顶部缺少 @layer 层序声明").toContain("base");
+		expect(order.indexOf("drawer"), "drawer 层必须排在 shell 之前").toBeGreaterThanOrEqual(0);
+		expect(order.indexOf("drawer")).toBeLessThan(order.indexOf("shell"));
+		const allowed = new Set(order);
+		const offenders: string[] = [];
+		const files = [STYLES_CSS, ...listCssFiles(STYLES_DIR), ...COMPONENT_CSS_FILES];
+		for (const file of files) {
+			const css = readText(file);
+			for (const m of css.matchAll(/@layer\s+([a-z0-9-]+)\s*\{/g)) {
+				if (!allowed.has(m[1]!)) {
+					offenders.push(`${relative(ROOT, file).split("\\").join("/")}: @layer ${m[1]}`);
+				}
+			}
+		}
+		expect(offenders, "未知层名不会被层序声明覆盖，会形成新的最高优先级匿名层，请改用已声明层名").toEqual([]);
+	});
+
+	it("tokens-reset.css 必须在 domains.css 之前以 layer(base) 导入，保证全局基线先于领域样式", () => {
+		const css = readText(STYLES_CSS);
+		const tokensImport = css.match(/@import\s+["']\.\/styles\/tokens-reset\.css["']\s+layer\(base\)\s*;/);
+		expect(
+			tokensImport,
+			'styles.css 必须以 @import "./styles/tokens-reset.css" layer(base); 引入全局基线',
+		).not.toBeNull();
+		const domainsAt = css.indexOf('@import "./styles/domains.css"');
+		expect(domainsAt, "styles.css 缺少 domains.css 导入").toBeGreaterThan(-1);
+		expect(
+			css.indexOf(tokensImport![0]),
+			"tokens-reset.css 必须排在 domains.css 之前，否则全局 reset/tokens 会晚于领域样式声明、反向压掉领域覆盖",
+		).toBeLessThan(domainsAt);
+		const tokens = readText(TOKENS_RESET_CSS);
+		expect(tokens, "tokens-reset.css 不应再嵌套 @layer（由 @import layer(base) 归层）").not.toMatch(
+			/^\s*@layer\s+[a-z-]+\s*\{/m,
+		);
+		expect(countImportant(tokens), "tokens-reset.css 不得出现 !important").toBe(0);
+	});
+
+	it("需压过主题的覆盖收口在 shell 层（shell-overrides.css 经 domains.css layer(shell) 导入，无 !important）", () => {
+		expect(existsSync(SHELL_OVERRIDES_CSS), "缺少 web/src/styles/shell-overrides.css").toBe(true);
+		const domains = readText(DOMAINS_CSS);
+		expect(domains, "domains.css 必须以 layer(shell) 导入 shell-overrides.css").toMatch(
+			/@import\s+["']\.\/shell-overrides\.css["']\s+layer\(shell\)\s*;/,
+		);
+		const shell = readText(SHELL_OVERRIDES_CSS);
+		expect(shell, "shell-overrides.css 不应再嵌套 @layer（由 @import layer(shell) 归层）").not.toMatch(
+			/^\s*@layer\s+[a-z-]+\s*\{/m,
+		);
+		expect(countImportant(shell), "shell-overrides.css 靠层序胜出，不得使用 !important").toBe(0);
+	});
+
+	it("web/src/styles/*.css 的 !important 只减不增（仅允许白名单内的存量）", () => {
+		const offenders: string[] = [];
+		for (const name of readdirSync(STYLES_DIR).filter((f) => f.endsWith(".css"))) {
+			const count = countImportant(readText(join(STYLES_DIR, name)));
+			const allowed = ALLOWED_STYLES_DIR_IMPORTANT[name] ?? 0;
+			if (count > allowed) offenders.push(`styles/${name} (${count} > ${allowed})`);
+		}
+		expect(
+			offenders,
+			"web/src/styles/*.css 新增 !important：同层提权用复合类，盖主题/三方库普通声明收进 @layer shell 的 shell-overrides.css",
+		).toEqual([]);
 	});
 
 	it("themes/**/*.css 里 !important 必须为 0（主题只靠 theme 层胜出）", () => {

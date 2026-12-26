@@ -1482,9 +1482,6 @@ span.msg-editor-hint svg {
 	padding-right: 12px;
 }
 .codeblock code.code-line-body {
-	background: transparent;
-	border: none;
-	padding: 0;
 	font-family: var(--mono);
 	font-size: calc(12.5px * var(--ui-font-scale, 1));
 	line-height: 1.55;
@@ -1492,6 +1489,7 @@ span.msg-editor-hint svg {
 	min-width: 0;
 	white-space: pre;
 	word-break: normal;
+	overflow-x: visible;
 }
 
 /* 悬浮在代码上的工具条：实底圆角方框，代码从底下滚过去也不会把图标糊掉 */
@@ -4771,6 +4769,19 @@ div.chead[role="button"]:focus-visible,
 	border: 1px solid rgba(139, 92, 246, 0.25);
 	border-radius: 12px;
 	padding: 10px 14px;
+}
+
+/* 聊天正文默认字号与文本选择兜底：未自定义字号时 base 层兜底，主题可在 theme 层覆盖；
+   用户显式设置 --chat-font-size（写进 html 内联 style）时由 shell 层压过主题。 */
+.msg-body {
+	font-size: var(--chat-font-size, 16px);
+	-webkit-user-select: text;
+	user-select: text;
+	-webkit-touch-callout: default;
+}
+.msg-body pre,
+.msg-body code {
+	font-size: calc(var(--chat-font-size, 16px) * 0.92);
 }
 
 .msg-user .msg-actions {
