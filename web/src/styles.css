@@ -11647,9 +11647,17 @@
 	box-shadow: none;
 	color: var(--text);
 }
-.lp-project-tree-children .session-item.is-running:hover,
-.lp-tree-session-item.is-running:hover {
-	background: var(--session-hover-bg);
+@media (hover: hover) and (pointer: fine) {
+	.lp-project-tree-children .session-item.is-running:hover,
+	.lp-tree-session-item.is-running:hover {
+		background: var(--session-hover-bg);
+	}
+}
+@media (hover: none), (pointer: coarse) {
+	.lp-project-tree-children .session-item.is-running:active:not(.active),
+	.lp-tree-session-item.is-running:active:not(.active) {
+		background: var(--session-hover-bg);
+	}
 }
 .lp-project-tree-children .session-item.active.is-running,
 .lp-tree-session-item.active.is-running {
