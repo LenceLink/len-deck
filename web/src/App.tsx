@@ -24,6 +24,7 @@ import {
 	type ReactNode,
 } from "react";
 import { TopBar } from "./components/TopBar";
+import { isRenderableGlyphIcon } from "./plugin-icon";
 import { ChatActionsProvider, type ChatActions } from "./chat-actions-context";
 const RemoteDesktopWindow = lazy(() =>
 	import("./components/RemoteDesktopWindow").then((m) => ({ default: m.RemoteDesktopWindow })),
@@ -940,7 +941,7 @@ export function App() {
 									title={entry.hint ?? entry.label}
 									onClick={() => onUiAction(entry)}
 								>
-									{entry.icon ? `${entry.icon} ` : ""}
+									{isRenderableGlyphIcon(entry.icon) ? `${entry.icon!.trim()} ` : ""}
 									{entry.badge ?? entry.label}
 								</button>
 							),

@@ -61,14 +61,20 @@ export function SelectionQuoteButton({
 					return;
 				}
 				onSelect?.();
+				const vv = window.visualViewport;
+				const vw = vv?.width ?? window.innerWidth;
+				const vh = vv?.height ?? window.innerHeight;
+				const vTop = vv?.offsetTop ?? 0;
 				if (isCoarse()) {
-					// 移动端避开系统原生选区浮条，居中停靠在底部输入框上方
+					// 移动端避开系统原生选区浮条，居中停靠在底部输入框上方，并夹紧在可视视口内（适配软键盘弹起）
 					const box = document.querySelector('[data-pi-anchor="composer"], .inputbox')?.getBoundingClientRect();
+					const anchorTop = box && box.height > 0 ? box.top : vTop + vh - 130;
+					const clampedTop = Math.min(Math.max(vTop + 56, Math.round(anchorTop - 46)), Math.round(vTop + vh - 46));
 					setPending({
 						quote,
 						docked: true,
-						left: Math.round(window.innerWidth / 2),
-						top: Math.max(56, Math.round((box && box.height > 0 ? box.top : window.innerHeight - 130) - 46)),
+						left: Math.round(vw / 2),
+						top: clampedTop,
 					});
 				} else {
 					setPending({
@@ -76,9 +82,9 @@ export function SelectionQuoteButton({
 						docked: false,
 						left: Math.max(
 							8,
-							Math.min(rect.right - (translateEnabled ? 336 : 256), window.innerWidth - (translateEnabled ? 344 : 264)),
+							Math.min(rect.right - (translateEnabled ? 336 : 256), vw - (translateEnabled ? 344 : 264)),
 						),
-						top: Math.max(8, Math.min(rect.top >= 44 ? rect.top - 40 : rect.bottom + 8, window.innerHeight - 42)),
+						top: Math.max(vTop + 8, Math.min(rect.top >= vTop + 44 ? rect.top - 40 : rect.bottom + 8, vTop + vh - 42)),
 					});
 				}
 			});
@@ -102,12 +108,15 @@ export function SelectionQuoteButton({
 		const key = (event: KeyboardEvent) => {
 			if (event.key === "Escape") clear();
 		};
+		const vv = window.visualViewport;
 		document.addEventListener("mousedown", down);
 		document.addEventListener("mouseup", up);
 		document.addEventListener("selectionchange", change);
 		document.addEventListener("keydown", key);
 		window.addEventListener("scroll", onScrollOrResize, true);
 		window.addEventListener("resize", onScrollOrResize);
+		vv?.addEventListener("resize", onScrollOrResize);
+		vv?.addEventListener("scroll", onScrollOrResize);
 		window.addEventListener("blur", clear);
 		return () => {
 			cancelAnimationFrame(frame);
@@ -117,6 +126,8 @@ export function SelectionQuoteButton({
 			document.removeEventListener("keydown", key);
 			window.removeEventListener("scroll", onScrollOrResize, true);
 			window.removeEventListener("resize", onScrollOrResize);
+			vv?.removeEventListener("resize", onScrollOrResize);
+			vv?.removeEventListener("scroll", onScrollOrResize);
 			window.removeEventListener("blur", clear);
 		};
 	}, [rootRef, sessionId, enabled, translateEnabled, onSelect]);

@@ -6,6 +6,7 @@ import { appSend } from "../../app-globals";
 import { sendBlockedReason, hasSendableContent } from "../../composer-gate";
 import { useT } from "../../i18n";
 import { groupByAlign } from "../../ui-slots";
+import { isRenderableGlyphIcon } from "../../plugin-icon";
 import type { GroupDevice } from "../../device-group-messages";
 import type {
 	DshPermissionOption,
@@ -145,7 +146,16 @@ export function ChatInputToolbar({
 				</select>
 			);
 		}
-		const icon = it.icon === "mic" ? <FiMic /> : it.icon === "camera" ? <FiCamera /> : it.icon || it.label;
+		const icon =
+			it.icon === "mic" ? (
+				<FiMic />
+			) : it.icon === "camera" ? (
+				<FiCamera />
+			) : isRenderableGlyphIcon(it.icon) ? (
+				it.icon!.trim()
+			) : (
+				it.label
+			);
 		return (
 			<button
 				key={it.id}

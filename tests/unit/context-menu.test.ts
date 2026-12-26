@@ -312,6 +312,7 @@ describe("contextMenuGlyph", () => {
 		expect(contextMenuGlyph("branch")).toBe("⚚");
 		expect(contextMenuGlyph("undo")).toBe("↺");
 		expect(contextMenuGlyph("volume")).toBe("🔊");
+		expect(contextMenuGlyph("square")).toBe("⏹");
 		expect(contextMenuGlyph("X")).toBe("✕");
 		expect(contextMenuGlyph("🗑")).toBe("🗑");
 		expect(contextMenuGlyph("folder-open")).toBe("");

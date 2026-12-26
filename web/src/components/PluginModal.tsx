@@ -2,6 +2,7 @@ import type { UiSlotEntry } from "../ui-slots";
 import type { LoadedPluginView } from "../plugin-loader";
 import { PluginView } from "./PluginView";
 import { Modal } from "./Modal";
+import { isRenderableGlyphIcon } from "../plugin-icon";
 import { useT } from "../i18n";
 
 interface PluginModalProps {
@@ -17,7 +18,12 @@ export function PluginModal({ entry, pluginView, onUiAction, onClose }: PluginMo
 	const isView = entry.kind === "view";
 
 	return (
-		<Modal className="plugin-modal" title={label} icon={entry.icon} onClose={onClose}>
+		<Modal
+			className="plugin-modal"
+			title={label}
+			icon={isRenderableGlyphIcon(entry.icon) ? entry.icon!.trim() : undefined}
+			onClose={onClose}
+		>
 			<div className="modal-body plugin-modal-body">
 				{isView ? (
 					pluginView ? (

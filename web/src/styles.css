@@ -2570,7 +2570,7 @@
 		z-index: 60;
 		min-width: 180px;
 		max-width: 320px;
-		max-height: calc(100dvh - 16px);
+		max-height: calc(min(100dvh, var(--vv-height, 100dvh)) - 16px);
 		overflow-y: auto;
 		overflow-x: hidden;
 		overscroll-behavior: contain;
@@ -3250,7 +3250,7 @@
 		position: fixed;
 		min-width: 200px;
 		max-width: 320px;
-		max-height: calc(100dvh - 16px);
+		max-height: calc(min(100dvh, var(--vv-height, 100dvh)) - 16px);
 		overflow-y: auto;
 		overflow-x: hidden;
 		overscroll-behavior: contain;
@@ -12080,6 +12080,7 @@ button.session-item.elsewhere-item.active:hover {
 }
 .toolflow-subhead {
 	display: flex;
+	flex-wrap: wrap;
 	gap: 8px;
 	align-items: center;
 	padding: 10px 12px 0;
@@ -12097,6 +12098,7 @@ button.session-item.elsewhere-item.active:hover {
 .toolflow-subhead .ops {
 	margin-left: auto;
 	display: flex;
+	flex-wrap: wrap;
 	gap: 6px;
 }
 .toolflow-chip .st {

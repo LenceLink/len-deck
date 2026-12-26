@@ -118,6 +118,12 @@ export function sanitizeIconSvg(raw: unknown): string | null {
 	return new XMLSerializer().serializeToString(root);
 }
 
+/** 判断图标字符串是否为可直接展示的字形（如 emoji/符号），过滤掉纯英文图标代号（如 "plus"）。 */
+export function isRenderableGlyphIcon(icon?: string): boolean {
+	const s = icon?.trim();
+	return Boolean(s && !/[a-z]/i.test(s));
+}
+
 export function PluginIcon({
 	icon,
 	iconSvg,
@@ -131,10 +137,10 @@ export function PluginIcon({
 	if (safe) {
 		return <span className={className ?? "plugin-icon-svg"} aria-hidden dangerouslySetInnerHTML={{ __html: safe }} />;
 	}
-	if (icon) {
+	if (isRenderableGlyphIcon(icon)) {
 		return (
 			<span className={className ? `${className} plugin-icon-glyph` : "plugin-icon-glyph"} aria-hidden>
-				{icon}
+				{icon!.trim()}
 			</span>
 		);
 	}

@@ -43,7 +43,10 @@ export function TerminalContextMenu({ x, y, entries, onSelect, onClose }: Termin
 		const el = ref.current;
 		if (!el) return;
 		const rect = el.getBoundingClientRect();
-		setPos(clampMenuPosition(x, y, rect.width, rect.height, window.innerWidth, window.innerHeight));
+		const vv = window.visualViewport;
+		const vw = vv?.width ?? window.innerWidth;
+		const vh = vv?.height ?? window.innerHeight;
+		setPos(clampMenuPosition(x, y, rect.width, rect.height, vw, vh));
 	}, [x, y, entries.length]);
 
 	useClickOutside(ref, () => onClose());
@@ -52,12 +55,15 @@ export function TerminalContextMenu({ x, y, entries, onSelect, onClose }: Termin
 	useEffect(() => {
 		// 终端自己会滚动（视口内部滚，不冒泡）——捕获阶段一并收起，避免菜单挂在旧内容上。
 		const close = () => onClose();
+		const vv = window.visualViewport;
 		window.addEventListener("scroll", close, true);
 		window.addEventListener("resize", close);
+		vv?.addEventListener("resize", close);
 		window.addEventListener("blur", close);
 		return () => {
 			window.removeEventListener("scroll", close, true);
 			window.removeEventListener("resize", close);
+			vv?.removeEventListener("resize", close);
 			window.removeEventListener("blur", close);
 		};
 	}, [onClose]);

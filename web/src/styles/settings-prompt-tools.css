@@ -924,6 +924,7 @@ button.source-default-toggle {
 }
 .toolflow-chead {
 	display: flex;
+	flex-wrap: wrap;
 	gap: 8px;
 	align-items: center;
 	padding: 8px 12px;
@@ -942,6 +943,7 @@ button.source-default-toggle {
 .toolflow-chead .nums {
 	margin-left: auto;
 	display: flex;
+	flex-wrap: wrap;
 	gap: 8px;
 	font-size: calc(11px * var(--ui-font-scale, 1));
 }

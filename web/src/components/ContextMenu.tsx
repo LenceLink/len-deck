@@ -104,7 +104,10 @@ export function ContextMenu({ onAction }: ContextMenuProps): JSX.Element | null 
 		const el = rootRef.current;
 		if (!el) return;
 		const rect = el.getBoundingClientRect();
-		setPos(clampMenuPosition(menu.x, menu.y, rect.width, rect.height, window.innerWidth, window.innerHeight));
+		const vv = window.visualViewport;
+		const vw = vv?.width ?? window.innerWidth;
+		const vh = vv?.height ?? window.innerHeight;
+		setPos(clampMenuPosition(menu.x, menu.y, rect.width, rect.height, vw, vh));
 	}, [menu, menuItems]);
 
 	useLayoutEffect(() => {
@@ -117,10 +120,13 @@ export function ContextMenu({ onAction }: ContextMenuProps): JSX.Element | null 
 		}
 		const rect = el.getBoundingClientRect();
 		const rootRect = root.getBoundingClientRect();
-		const spaceRight = window.innerWidth - rootRect.right;
+		const vv = window.visualViewport;
+		const vw = vv?.width ?? window.innerWidth;
+		const vh = vv?.height ?? window.innerHeight;
+		const spaceRight = vw - rootRect.right;
 		const spaceLeft = rootRect.left;
 		setSubFlip(spaceRight < rect.width + MENU_MARGIN && spaceLeft > spaceRight);
-		const overflow = rect.bottom - (window.innerHeight - MENU_MARGIN);
+		const overflow = rect.bottom - (vh - MENU_MARGIN);
 		setSubShift(overflow > 0 ? -Math.min(overflow, Math.max(0, rect.top - MENU_MARGIN)) : 0);
 	}, [subOpen, menuItems]);
 
@@ -137,13 +143,16 @@ export function ContextMenu({ onAction }: ContextMenuProps): JSX.Element | null 
 			closeContextMenu();
 		};
 		const onResize = () => closeContextMenu();
+		const vv = window.visualViewport;
 		document.addEventListener("mousedown", onDown, true);
 		window.addEventListener("wheel", onWheel, true);
 		window.addEventListener("resize", onResize);
+		vv?.addEventListener("resize", onResize);
 		return () => {
 			document.removeEventListener("mousedown", onDown, true);
 			window.removeEventListener("wheel", onWheel, true);
 			window.removeEventListener("resize", onResize);
+			vv?.removeEventListener("resize", onResize);
 		};
 	}, [menu]);
 

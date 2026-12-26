@@ -1,5 +1,6 @@
 import { Fragment, type ReactNode } from "react";
 import { SlotErrorBoundary } from "./components/SlotErrorBoundary";
+import { isRenderableGlyphIcon } from "./plugin-icon";
 import type { UiSlotEntry } from "./ui-slots";
 
 export function renderSlotToolbar(
@@ -49,7 +50,7 @@ function renderSlotEntry(
 				aria-pressed={!!entry.checked}
 				onClick={() => onUiAction?.(entry)}
 			>
-				{entry.icon ? <span aria-hidden>{entry.icon}</span> : null}
+				{isRenderableGlyphIcon(entry.icon) ? <span aria-hidden>{entry.icon!.trim()}</span> : null}
 				<span>{label}</span>
 			</button>
 		);
@@ -100,7 +101,7 @@ function renderSlotEntry(
 			aria-label={label}
 			onClick={() => onUiAction?.(entry)}
 		>
-			{entry.icon ? <span aria-hidden>{entry.icon}</span> : null}
+			{isRenderableGlyphIcon(entry.icon) ? <span aria-hidden>{entry.icon!.trim()}</span> : null}
 			<span>{label}</span>
 		</button>
 	);

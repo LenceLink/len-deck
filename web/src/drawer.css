@@ -393,10 +393,6 @@
 		overflow: hidden;
 	}
 
-	.term-drawer.collapsed .td-body {
-		display: none;
-	}
-
 	/* 复用旧 DOM 类名（term-tab / term-commands），只换外观，不动 JSX 回归面 */
 	.term-drawer .terminal-view {
 		display: flex;

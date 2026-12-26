@@ -1,3 +1,4 @@
+import { isRenderableGlyphIcon } from "../../plugin-icon";
 import type { UiSlotEntry } from "../../ui-slots";
 
 /** 内联槽位动作条里「动作目标」的最小标识（项目行 / 会话行等）。 */
@@ -73,7 +74,7 @@ export function LeftPanelInlineFileTree({ rows, wrapClass, target, onUiAction }:
 							else onUiAction?.(entry);
 						}}
 					>
-						{entry.icon ? <span aria-hidden>{entry.icon}</span> : <span>{label}</span>}
+						{isRenderableGlyphIcon(entry.icon) ? <span aria-hidden>{entry.icon!.trim()}</span> : <span>{label}</span>}
 					</button>
 				);
 			})}

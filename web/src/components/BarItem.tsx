@@ -44,7 +44,7 @@ import { localeShort, type BarItemProps, type BarItemTheme, type ViewName } from
 import { useFormattedCost } from "../cost-format";
 import { isZhLocale, useT, useI18n } from "../i18n";
 import { useAppGlobals, appSend } from "../app-globals";
-import { PluginIcon } from "../plugin-icon";
+import { isRenderableGlyphIcon, PluginIcon } from "../plugin-icon";
 import { BrandDeviceMenu } from "./BrandDeviceMenu";
 import { focusComposer } from "../composer-bridge";
 import { openContextMenu } from "../context-menu-state";
@@ -1133,8 +1133,8 @@ export function BarItem({
 				const glyph = entry.icon || meta?.icon;
 				iconNode = svg ? (
 					<PluginIcon icon={glyph} iconSvg={svg} className="bar-item-icon plugin-icon-svg" />
-				) : glyph ? (
-					<span className="bar-item-icon bar-item-glyph">{glyph}</span>
+				) : isRenderableGlyphIcon(glyph) ? (
+					<span className="bar-item-icon bar-item-glyph">{glyph!.trim()}</span>
 				) : null;
 				onClick = () => onViewChange?.(target as ViewName);
 			} else {
@@ -1143,8 +1143,8 @@ export function BarItem({
 				extraClasses = bar === "bottom" ? "status-item status-action chip" : "chip";
 				iconNode = svg ? (
 					<PluginIcon icon={glyph} iconSvg={svg} className="bar-item-icon plugin-icon-svg" />
-				) : glyph ? (
-					<span className="bar-item-icon bar-item-glyph">{glyph}</span>
+				) : isRenderableGlyphIcon(glyph) ? (
+					<span className="bar-item-icon bar-item-glyph">{glyph!.trim()}</span>
 				) : null;
 				if (entry.badge) {
 					badgeNode = <span className="bar-item-badge">{entry.badge}</span>;

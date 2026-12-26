@@ -298,6 +298,7 @@ const GLYPHS: Record<string, string> = {
 	undo: "↺",
 	pin: "📌",
 	volume: "🔊",
+	square: "⏹",
 };
 
 export function contextMenuGlyph(icon?: string): string {
