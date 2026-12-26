@@ -268,7 +268,7 @@ spawn 后记录 `server.pid`，测试收尾（含异常 catch 路径）用 `proc
 
 ### 验证项
 
-本地迭代先运行与变更相关的 `npx vitest run <测试文件>`；涉及协议时运行 `npm run check:protocol` 和对应 `tests/*-test.mjs`，涉及真实 UI 交互时再跑相关浏览器测试。测试 server 使用隔离端口与独立 data-dir；Chromium 由 `tests/lib/chrome.mjs` 逐平台探测，`PI_WEB_CHROME` 可覆盖。提交前按 `AGENTS.md` 完成改动文件格式化、`npm run typecheck` 和相关单测；全量 `npm test` 与分层 `test:smoke` 继续由 CI 执行，共享基础设施变更时本地也应跑相应全量套件。
+本地迭代先运行与变更相关的 `npx vitest run <测试文件>`；涉及协议时运行 `npm run check:protocol` 和对应 `tests/*-test.mjs`；**涉及样式、响应式排版、滚动、焦点或局部组件交互时，优先运行或补充 Vitest Browser Mode 用例**（`tests/browser/*.browser.test.tsx`，配置文件 `vitest.browser.config.ts`，入口 `npm run test:browser` 或单文件 `node scripts/with-heavy-lock.mjs -- npx vitest run --config vitest.browser.config.ts <file>`，免起后端即可在真实 Chromium 中做几何/计算样式断言；低核机器务必走 `with-heavy-lock.mjs` 防多浏览器争抢内存）。跨整页多层联动或需真实服务端状态时，再起隔离端口跑相关 `tests/*-browser-test.mjs` 或 Playwright 实测。测试 server 使用隔离端口与独立 data-dir；Chromium 由 `tests/lib/chrome.mjs` 逐平台探测，`PI_WEB_CHROME` 可覆盖。提交前按 `AGENTS.md` 完成改动文件格式化、`npm run typecheck` 和相关单测；全量 `npm test` 与分层 `test:smoke` 继续由 CI 执行，共享基础设施变更时本地也应跑相应全量套件。
 
 ### 测试耗时观测（慢在哪）
 

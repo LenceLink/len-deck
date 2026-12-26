@@ -107,5 +107,5 @@ pi 编码智能体（`@earendil-works/pi-coding-agent` SDK）的 Web 聊天界�
 
 1. `npx prettier --write <改动文件>`
 2. `npm run typecheck`（6 个 tsconfig 零错误；单测 mock 用 `{} as any`）
-3. `npx vitest run <相关单测>`
+3. `npx vitest run <相关单测>`（改 UI/样式同步跑 `test:browser`）
 <!-- prettier-ignore-end -->
