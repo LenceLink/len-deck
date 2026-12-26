@@ -81,6 +81,57 @@ describe("encodeConnectFrame / ConnectFrameDecoder", () => {
 		expect(() => overDecoder.push(overHeader)).toThrow(/exceeds limit/);
 	});
 
+	it("逐字节拆包、零长度帧与外部复用 Uint8Array 缓冲区互不污染", () => {
+		const emptyHeader = Buffer.alloc(5);
+		emptyHeader[0] = 0x00;
+		emptyHeader.writeUInt32BE(0, 1);
+		const f1 = encodeConnectFrame({ seq: 1, text: "中文边界" });
+		const f2 = encodeConnectFrame({ seq: 2 }, 0x02);
+		const stream = Buffer.concat([emptyHeader, f1, f2]);
+
+		const decoder = new ConnectFrameDecoder();
+		const scratch = new Uint8Array(1);
+		const out: Array<{ flags: number; payload: Buffer }> = [];
+		for (let i = 0; i < stream.length; i++) {
+			scratch[0] = stream[i];
+			out.push(...decoder.push(scratch));
+			// 立刻覆写外部复用的单字节缓冲区，验证内部已独立拷贝
+			scratch[0] = 0xff;
+		}
+		expect(out).toHaveLength(3);
+		expect(out[0].payload.length).toBe(0);
+		expect(JSON.parse(out[1].payload.toString("utf8"))).toEqual({ seq: 1, text: "中文边界" });
+		expect(out[2].flags).toBe(0x02);
+		expect(JSON.parse(out[2].payload.toString("utf8"))).toEqual({ seq: 2 });
+	});
+
+	it("大帧分片（8MB 按 16KB 切 512 片）线性 O(N) 拼帧不退化", () => {
+		const payloadSize = 8 * 1024 * 1024;
+		const header = Buffer.alloc(5);
+		header[0] = 0x00;
+		header.writeUInt32BE(payloadSize, 1);
+		const body = Buffer.alloc(payloadSize, 0x61); // 'a'
+		body[0] = 0x7b; // '{'
+		body[payloadSize - 1] = 0x7d; // '}'
+		const full = Buffer.concat([header, body]);
+
+		const decoder = new ConnectFrameDecoder();
+		const chunkSize = 16 * 1024;
+		const t0 = performance.now();
+		let decoded: Array<{ flags: number; payload: Buffer }> = [];
+		for (let off = 0; off < full.length; off += chunkSize) {
+			const res = decoder.push(full.subarray(off, Math.min(off + chunkSize, full.length)));
+			if (res.length > 0) decoded = res;
+		}
+		const elapsedMs = performance.now() - t0;
+		expect(decoded).toHaveLength(1);
+		expect(decoded[0].payload.length).toBe(payloadSize);
+		expect(decoded[0].payload[0]).toBe(0x7b);
+		expect(decoded[0].payload[payloadSize - 1]).toBe(0x7d);
+		// 分块队列为 O(N) 线性拷贝，正常 <50ms；旧版 O(N²) 需拷贝 ~2GB 远超 500ms
+		expect(elapsedMs).toBeLessThan(500);
+	});
+
 	it("EndStream 错误帧：streamAgentState 抛出 AgyConnectError 且对回显的 csrfToken 二次脱敏", async () => {
 		const meta = await writeMeta("secret-csrf-value");
 		const endFrame = encodeConnectFrame(

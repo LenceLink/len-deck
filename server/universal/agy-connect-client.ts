@@ -325,22 +325,29 @@ export function encodeConnectFrame(payload: unknown, flags = 0x00): Buffer {
 /**
  * 增量解码 ConnectRPC 流式二进制块，支持跨 chunk 分片与单 chunk 多帧
  */
+const EMPTY_BUFFER = Buffer.alloc(0);
+
+/** ConnectRPC 5 字节长度前缀流式解码器（分块队列实现，大帧拼接严格 O(N)，避免逐片 Buffer.concat 退化为 O(N²)）。 */
 export class ConnectFrameDecoder {
-	private buf: Buffer = Buffer.alloc(0);
+	private chunks: Buffer[] = [];
+	private headIdx = 0;
+	private headOffset = 0;
+	private bufferedBytes = 0;
+	private readonly headerScratch = Buffer.allocUnsafe(5);
 
 	push(chunk: Uint8Array): ConnectDecodedFrame[] {
 		if (chunk.byteLength === 0) return [];
 		// 允许单次 chunk 含多帧合并超过单帧上限，但仍设总缓冲硬上限防异常 OOM
-		if (this.buf.length + chunk.byteLength > MAX_CONNECT_FRAME_BYTES * 2 + 10) {
+		if (this.bufferedBytes + chunk.byteLength > MAX_CONNECT_FRAME_BYTES * 2 + 10) {
 			this.reset();
 			throw new AgyConnectError("ConnectFrameDecoder", "stream buffer exceeded maximum frame limit");
 		}
-		this.buf = this.buf.length === 0 ? Buffer.from(chunk) : Buffer.concat([this.buf, Buffer.from(chunk)]);
+		this.chunks.push(Buffer.from(chunk));
+		this.bufferedBytes += chunk.byteLength;
+
 		const frames: ConnectDecodedFrame[] = [];
-		let offset = 0;
-		while (this.buf.length - offset >= 5) {
-			const flags = this.buf[offset];
-			const len = this.buf.readUInt32BE(offset + 1);
+		while (this.bufferedBytes >= 5) {
+			const { flags, len } = this.peekHeader();
 			if (len > MAX_CONNECT_FRAME_BYTES) {
 				this.reset();
 				throw new AgyConnectError(
@@ -348,23 +355,90 @@ export class ConnectFrameDecoder {
 					`frame payload length ${len} exceeds limit (${MAX_CONNECT_FRAME_BYTES})`,
 				);
 			}
-			if (this.buf.length - offset < 5 + len) break;
-			// 复制单帧切片，避免长期持有底层大 Buffer 引用
-			const payload = Buffer.from(this.buf.subarray(offset + 5, offset + 5 + len));
-			offset += 5 + len;
+			if (this.bufferedBytes < 5 + len) break;
+			this.consumeBytes(5);
+			const payload = len === 0 ? Buffer.alloc(0) : Buffer.allocUnsafe(len);
+			if (len > 0) this.consumeBytes(len, payload);
 			frames.push({ flags, payload });
 		}
-		if (offset > 0) {
-			this.buf = offset === this.buf.length ? Buffer.alloc(0) : Buffer.from(this.buf.subarray(offset));
-		} else if (this.buf.length > MAX_CONNECT_FRAME_BYTES + 5) {
+
+		if (frames.length === 0 && this.bufferedBytes > MAX_CONNECT_FRAME_BYTES + 5) {
 			this.reset();
 			throw new AgyConnectError("ConnectFrameDecoder", "stream buffer exceeded maximum frame limit");
 		}
+		this.compactQueue();
 		return frames;
 	}
 
+	/** 读取队列前 5 字节帧头（不消费）；优先队头直读，跨分片时拼入复用 scratch。 */
+	private peekHeader(): { flags: number; len: number } {
+		const head = this.chunks[this.headIdx];
+		if (head.length - this.headOffset >= 5) {
+			return {
+				flags: head[this.headOffset],
+				len: head.readUInt32BE(this.headOffset + 1),
+			};
+		}
+		let need = 5;
+		let written = 0;
+		let idx = this.headIdx;
+		let off = this.headOffset;
+		while (need > 0) {
+			const cur = this.chunks[idx];
+			const avail = cur.length - off;
+			const take = Math.min(avail, need);
+			cur.copy(this.headerScratch, written, off, off + take);
+			written += take;
+			need -= take;
+			idx++;
+			off = 0;
+		}
+		return {
+			flags: this.headerScratch[0],
+			len: this.headerScratch.readUInt32BE(1),
+		};
+	}
+
+	/** 从队列头部线性消费 n 字节，若提供 target 则直接写入（避免中间大 Buffer 拼接）。 */
+	private consumeBytes(n: number, target?: Buffer): void {
+		let remaining = n;
+		let written = 0;
+		while (remaining > 0) {
+			const cur = this.chunks[this.headIdx];
+			const avail = cur.length - this.headOffset;
+			const take = Math.min(avail, remaining);
+			if (target) {
+				cur.copy(target, written, this.headOffset, this.headOffset + take);
+				written += take;
+			}
+			this.headOffset += take;
+			this.bufferedBytes -= take;
+			remaining -= take;
+			if (this.headOffset === cur.length) {
+				// 及时释放已消费分片引用，避免长期钉住底层 ArrayBuffer
+				this.chunks[this.headIdx] = EMPTY_BUFFER;
+				this.headIdx++;
+				this.headOffset = 0;
+			}
+		}
+	}
+
+	private compactQueue(): void {
+		if (this.bufferedBytes === 0) {
+			this.chunks.length = 0;
+			this.headIdx = 0;
+			this.headOffset = 0;
+		} else if (this.headIdx >= 32 && this.headIdx * 2 >= this.chunks.length) {
+			this.chunks = this.chunks.slice(this.headIdx);
+			this.headIdx = 0;
+		}
+	}
+
 	reset(): void {
-		this.buf = Buffer.alloc(0);
+		this.chunks.length = 0;
+		this.headIdx = 0;
+		this.headOffset = 0;
+		this.bufferedBytes = 0;
 	}
 }
 
