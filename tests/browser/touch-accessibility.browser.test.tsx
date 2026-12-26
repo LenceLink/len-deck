@@ -375,4 +375,49 @@ describe("移动端触屏可达性真浏览器回归", () => {
 		moreBtn.click();
 		expect(moreClicked).toBe(1);
 	});
+
+	it("全局触屏按压反馈统一走 --press-bg 且自动排除已选中标签，避免点击比选中更深", async () => {
+		await page.viewport(390, 700);
+		await emulateTouch(true);
+		mount(
+			<div className="slot-tabs-bar" role="tablist" style={{ width: 320, background: "#fff" }}>
+				<button type="button" role="tab" aria-selected="true" data-testid="tab-selected">
+					文件列表
+				</button>
+				<button type="button" role="tab" aria-selected="false" data-testid="tab-idle">
+					源代码管理
+				</button>
+			</div>,
+		);
+		await flushLayout();
+
+		const selectedTab = document.querySelector<HTMLButtonElement>("[data-testid='tab-selected']")!;
+		const idleTab = document.querySelector<HTMLButtonElement>("[data-testid='tab-idle']")!;
+		const runner = (globalThis as unknown as { __vitest_browser_runner__?: { cdp?: CdpLike } })
+			.__vitest_browser_runner__;
+		const cdp = runner?.cdp;
+		if (!cdp) throw new Error("CDP 不可用");
+
+		const pressAndReadShadow = async (el: HTMLElement) => {
+			const rect = el.getBoundingClientRect();
+			const x = Math.round(rect.left + rect.width / 2);
+			const y = Math.round(rect.top + rect.height / 2);
+			await cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", clickCount: 1 });
+			await flushLayout();
+			const shadow = getComputedStyle(el).boxShadow;
+			const isActive = el.matches(":active");
+			await cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", clickCount: 1 });
+			await flushLayout();
+			return { shadow, isActive };
+		};
+
+		const selectedRes = await pressAndReadShadow(selectedTab);
+		const idleRes = await pressAndReadShadow(idleTab);
+		expect(selectedRes.isActive).toBe(true);
+		expect(idleRes.isActive).toBe(true);
+		// 已选中标签按下不再叠加全局 8% 内阴影
+		expect(selectedRes.shadow).toBe("none");
+		// 未选中标签按下统一吃到全局 --press-bg 内阴影
+		expect(idleRes.shadow).toContain("inset");
+	});
 });

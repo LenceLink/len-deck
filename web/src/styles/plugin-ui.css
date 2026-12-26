@@ -175,19 +175,10 @@
 	cursor: pointer;
 	white-space: nowrap;
 }
-/* 复用左侧会话栏同款两档令牌：悬停/按压 8% 浅蓝，选中 16% 淡蓝 + 黑字，清掉全局按压内阴影避免双层叠深 */
+/* 复用全站单源令牌：悬停走 --press-bg（8% 浅蓝），触屏按压直接由 tokens-reset.css 全局规则接管（已选中态自动排除不叠色），选中态走 --session-active-bg（16% 淡蓝 + 黑字） */
 @media (hover: hover) and (pointer: fine) {
 	.slot-tabs-bar [role="tab"]:not([aria-selected="true"]):hover {
-		background: var(--session-hover-bg);
-		color: var(--text);
-	}
-}
-@media (hover: none), (pointer: coarse) {
-	.slot-tabs-bar [role="tab"]:active {
-		box-shadow: none;
-	}
-	.slot-tabs-bar [role="tab"]:not([aria-selected="true"]):active {
-		background: var(--session-hover-bg);
+		background: var(--press-bg);
 		color: var(--text);
 	}
 }

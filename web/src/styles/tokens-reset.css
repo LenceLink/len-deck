@@ -6,14 +6,17 @@
 html {
 	-webkit-tap-highlight-color: transparent;
 }
-/* 触屏设备低优先级通用按压反馈：用柔和淡蓝（8% 主题强调色）内阴影叠色，深浅主题都清晰克制且不穿透上层弹窗；
-   排除正有内部子按钮处于 :active 的外层容器（如带 role="button" 的整行卡片），避免点子按钮时整行跟着亮一条 */
+/* 触屏设备低优先级通用按压反馈：全站统一走 --press-bg（8% 主题强调色）内阴影叠色，深浅主题都清晰克制且不穿透上层弹窗；
+   排除已选中态（.active / aria-selected / aria-current）避免在选中底色上双层叠深，
+   并排除正有内部子按钮处于 :active 的外层容器（如带 role="button" 的整行卡片），避免点子按钮时整行跟着亮一条 */
 @media (pointer: coarse) {
 	/* 整条状态伪类包进 :where() 保持 (0,0,0) 零优先级，避免反向压过 @layer base 前序组件样式里写的 box-shadow: none */
 	:where(button, a, [role="button"]):where(
-		:active:not(:disabled):not(:has(:where(button, a, [role="button"]):active))
+		:active:not(:disabled):not(.active):not([aria-selected="true"]):not([aria-current="page"]):not(
+				:has(:where(button, a, [role="button"]):active)
+			)
 	) {
-		box-shadow: inset 0 0 0 999px color-mix(in srgb, var(--accent) 8%, transparent);
+		box-shadow: inset 0 0 0 999px var(--press-bg);
 	}
 }
 
@@ -40,10 +43,12 @@ html {
 	--accent: #8b5cf6;
 	--accent-contrast: #ffffff;
 	--accent-soft: rgba(139, 92, 246, 0.14);
+	/* 全站统一按压 / 悬停浅底令牌（8% 强调色），所有按压反馈与会话悬停共用单源 */
+	--press-bg: color-mix(in srgb, var(--accent) 8%, transparent);
 	/* 当前查看会话行的选中背景：用强调色混合出足够明显的深色/着色底，替代旧「当前」徽标 */
 	--session-active-bg: color-mix(in srgb, var(--accent) 16%, transparent);
-	/* 会话行鼠标悬浮背景：沿用强调色但比选中态（16%）更淡，保持同色系层级 */
-	--session-hover-bg: color-mix(in srgb, var(--accent) 8%, transparent);
+	/* 会话行鼠标悬浮背景：沿用 --press-bg（8%），与选中态（16%）保持同色系层级 */
+	--session-hover-bg: var(--press-bg);
 	--green: #34d399;
 	--green-soft: rgba(52, 211, 153, 0.12);
 	--red: #f87171;
