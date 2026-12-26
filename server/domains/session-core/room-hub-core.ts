@@ -232,6 +232,7 @@ export class RoomHubCore<TRoomPayload extends RoomHubPayloadBase = RoomHubPayloa
 			if (!this.shouldEvictOccupied(occupied, owner, conv)) return occupied;
 		}
 		for (const occupied of candidates) this.registry.evictRoom(occupied.meta.roomId);
+		if (candidates.length > 0) this.pruneViewers();
 		return undefined;
 	}
 	/** 把某条引擎会话登记（或刷新）为全局 Room，并裁决同转录文件冲突。 */
@@ -309,6 +310,7 @@ export class RoomHubCore<TRoomPayload extends RoomHubPayloadBase = RoomHubPayloa
 			if (!owner || this.adapter.isOwnerDisposed?.(owner)) continue;
 			for (const conv of this.adapter.listOwnerConversations(owner)) this.registerConversation(clientId, conv);
 		}
+		let evicted = false;
 		for (const room of [...this.registry.listRooms()]) {
 			const payload = room.payload;
 			if (!payload) continue;
@@ -329,8 +331,12 @@ export class RoomHubCore<TRoomPayload extends RoomHubPayloadBase = RoomHubPayloa
 					break;
 				}
 			}
-			if (!transferred) this.registry.evictRoom(room.meta.roomId);
+			if (!transferred) {
+				this.registry.evictRoom(room.meta.roomId);
+				evicted = true;
+			}
 		}
+		if (evicted) this.pruneViewers();
 	}
 	private isRoomStreaming(room: ConversationRoomRecord<TRoomPayload>): boolean {
 		const ownerId = room.payload?.ownerClientId;

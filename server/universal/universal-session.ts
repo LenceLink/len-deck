@@ -679,7 +679,7 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 		cancelReason?: string,
 	) => boolean;
 	/** 对端正在流式运行当前会话时，确保本端登记为该 Room 的只读观战订阅者（供 set_room_mode 切换）。 */
-	private readonly ensurePeerRoomViewer?: (convId: string) => void;
+	private readonly ensurePeerRoomViewer?: (convId: string, peerOwnerClientId?: string) => void;
 	private readonly listPeerStreamingTurns?: () => Array<{ cwd: string; conv: UniversalConversation }>;
 	readonly notifyPeerViewers?: (
 		cwd: string,
@@ -746,7 +746,7 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 			cancelled?: boolean,
 			cancelReason?: string,
 		) => boolean;
-		ensurePeerRoomViewer?: (convId: string) => void;
+		ensurePeerRoomViewer?: (convId: string, peerOwnerClientId?: string) => void;
 		listPeerStreamingTurns?: () => Array<{ cwd: string; conv: UniversalConversation }>;
 		notifyPeerViewers?: (
 			cwd: string,
@@ -1531,7 +1531,7 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 		// 使首帧快照即带 readOnly=true，且后续 set_room_mode 可正常切换。
 		if (peerOwner && peerSlice) {
 			try {
-				this.ensurePeerRoomViewer?.(conv.id);
+				this.ensurePeerRoomViewer?.(conv.id, peerOwner.clientId);
 			} catch {}
 		}
 		// 会话级单源状态统一由同一套切片构造：对端流式时复用对端切片，否则用本端单源构造

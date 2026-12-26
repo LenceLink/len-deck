@@ -410,6 +410,69 @@ describe("Universal 全局会话 Room（阶段 3）", () => {
 			await service.disposeAll();
 		}
 	});
+
+	it("Room 订阅者与 viewers 脱节或漏登记时，ensurePeerRoomViewer 与 setRoomMode 可自愈补挂", async () => {
+		const pending: Array<{ sink: { onTurnComplete: () => void } }> = [];
+		const service = new UniversalAgentService({
+			cwd: root,
+			dataDir: root,
+			agentDir: root,
+			engine: "agy-acp",
+			driverFactory: (cwd) => {
+				const drv = new MockAgentDriver(cwd);
+				drv.sendPrompt = async (_text, _attachments, sink) => {
+					pending.push({ sink });
+				};
+				return drv;
+			},
+		});
+		const sentB: ServerMessage[] = [];
+		try {
+			const sessionA = (await service.attach("A", () => {})) as unknown as {
+				newChat: () => Promise<boolean>;
+				activeConversationId: () => string;
+				prompt: (text: string) => Promise<void>;
+			};
+			await sessionA.newChat();
+			const convId = sessionA.activeConversationId();
+			const pA = sessionA.prompt("owner task");
+			for (let i = 0; i < 100 && pending.length === 0; i++) {
+				await new Promise((r) => setTimeout(r, 0));
+			}
+			expect(pending).toHaveLength(1);
+
+			const sessionB = (await service.attach("B", (m) => sentB.push(m))) as unknown as {
+				switchConversation: (id: string) => Promise<void>;
+				flushSnapshot: (force?: boolean) => void;
+			};
+			await sessionB.switchConversation(convId);
+
+			// 模拟 Room 被驱逐重建导致 subscribers 丢失但 viewers 仍有残留
+			const hub = (service as any).roomHub;
+			hub.registry.evictRoom(convId);
+			sentB.length = 0;
+			sessionB.flushSnapshot(true);
+			expect(hub.registry.getRoom(convId)?.subscribers.get("B")?.mode).toBe("ro");
+			expect(lastSnapshot(sentB).state.readOnly).toBe(true);
+
+			// 模拟 B 正查看目标会话但从 subscribers 中漏登记，直接点 setRoomMode("ro") 可自愈补挂
+			hub.registry.getRoom(convId)?.subscribers.delete("B");
+			sentB.length = 0;
+			expect(service.setRoomMode("B", convId, "ro")).toBe(true);
+			expect(hub.registry.getRoom(convId)?.subscribers.get("B")?.mode).toBe("ro");
+			expect(lastSnapshot(sentB).state.readOnly).toBe(true);
+
+			// 双向切回 rw 依然生效
+			sentB.length = 0;
+			expect(service.setRoomMode("B", convId, "rw")).toBe(true);
+			expect(lastSnapshot(sentB).state.readOnly).toBe(false);
+
+			pending[0]?.sink.onTurnComplete();
+			await pA;
+		} finally {
+			await service.disposeAll();
+		}
+	});
 });
 
 /** 构造最小 UniversalConversation 假体。 */

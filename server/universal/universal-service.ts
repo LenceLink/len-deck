@@ -174,7 +174,8 @@ export class UniversalAgentService implements EngineService {
 							this.resolvePeerToolApproval(clientId, convId, id, decision, editedParams, reason),
 						resolvePeerQuestion: (convId, id, answers, cancelled, cancelReason) =>
 							this.resolvePeerQuestion(clientId, convId, id, answers, cancelled, cancelReason),
-						ensurePeerRoomViewer: (convId) => this.ensurePeerRoomViewer(clientId, convId),
+						ensurePeerRoomViewer: (convId, peerOwnerClientId) =>
+							this.ensurePeerRoomViewer(clientId, convId, peerOwnerClientId),
 						listPeerStreamingTurns: () => this.listPeerStreamingTurns(clientId),
 						notifyPeerViewers: (cwd, convId, opts) => this.notifyPeerViewers(clientId, cwd, convId, opts),
 						broadcastPeerDelta: (cwd, convId, msg) => this.broadcastPeerDelta(clientId, cwd, convId, msg),
@@ -487,13 +488,33 @@ export class UniversalAgentService implements EngineService {
 		const hub = this.roomHub;
 		hub.syncFromSessions();
 		const targetRoom = hub.registry.getRoom(roomId) ?? hub.findRoom({ conversationId: roomId, roomId });
-		// 未命中该 Room / 未订阅该 Room：直接返回 false，避免跨引擎路由被「恒 true」短路
+		// 未命中该 Room：直接返回 false，避免跨引擎路由被「恒 true」短路
 		if (!targetRoom) return false;
-		if (!hub.setMode(targetRoom.meta.roomId, viewerClientId, mode, "manual")) return false;
 		const session = this.sessions.get(viewerClientId);
+		if (!hub.setMode(targetRoom.meta.roomId, viewerClientId, mode, "manual")) {
+			// 调用方正查看该会话且非本地流式房主，但因时序或 Room 重建漏登记订阅者时，按目标模式自愈补挂
+			const active = session && !session.isDisposed ? session.activeConversationId() : "";
+			const viewingTarget = Boolean(
+				session &&
+				!session.isDisposed &&
+				active &&
+				(active === targetRoom.meta.roomId || active === roomId) &&
+				!session.isConvStreamingLocal(active),
+			);
+			if (!viewingTarget || !session) return false;
+			const attached = hub.attachViewer(
+				targetRoom.meta.roomId,
+				viewerClientId,
+				mode,
+				(msg) => session.emitToClient(msg),
+				hub.viewSeqOf(viewerClientId),
+				"manual",
+			);
+			if (!attached) return false;
+		}
 		if (session && !session.isDisposed) {
 			const active = session.activeConversationId();
-			if (!active || active === targetRoom.meta.roomId) {
+			if (!active || active === targetRoom.meta.roomId || active === roomId) {
 				try {
 					session.flushSnapshot(true);
 				} catch (error) {
@@ -606,27 +627,50 @@ export class UniversalAgentService implements EngineService {
 
 	/**
 	 * 确保正在通过 peer 镜像观看对端流式会话的客户端已登记为该 Room 的订阅者（默认只读）。
-	 * 已附着同一 Room 时保留用户当前选择的模式，不把解锁后的 rw 重置回 ro。
+	 * 已附着同一 Room 且确实在订阅者表中时保留用户当前选择的模式，不把解锁后的 rw 重置回 ro。
 	 */
-	private ensurePeerRoomViewer(viewerClientId: string, convId: string): void {
+	private ensurePeerRoomViewer(viewerClientId: string, convId: string, peerOwnerClientId?: string): void {
 		if (!viewerClientId || !convId) return;
 		const session = this.sessions.get(viewerClientId);
 		if (!session || session.isDisposed) return;
 		const hub = this.roomHub;
 		hub.syncFromSessions();
-		const room = hub.registry.getRoom(convId) ?? hub.findRoom({ conversationId: convId });
+		let room = hub.registry.getRoom(convId) ?? hub.findRoom({ conversationId: convId });
+		// 若已明确识别到正在流式运行的对端，但 Room 未登记或归属仍指向查看端自身，先纠正归属再挂接
+		if (peerOwnerClientId && peerOwnerClientId !== viewerClientId) {
+			const streamingOwner = this.sessions.get(peerOwnerClientId);
+			if (streamingOwner && !streamingOwner.isDisposed) {
+				const ownerConv = streamingOwner.findRoomConversation(convId);
+				if (ownerConv && (!room || room.payload?.ownerClientId === viewerClientId)) {
+					room = hub.registerConversation(peerOwnerClientId, ownerConv, streamingOwner.currentCwd) ?? room;
+					if (room && room.payload?.ownerClientId === viewerClientId) {
+						room.payload = { ownerClientId: peerOwnerClientId, convId: ownerConv.id };
+					}
+				}
+			}
+		}
 		if (!room) return;
-		const prevView = hub.viewerOf(viewerClientId);
-		if (prevView?.roomId === room.meta.roomId && (prevView.mode === "ro" || prevView.modeSource === "manual")) return;
 		const ownerId = room.payload?.ownerClientId ?? "";
 		if (!ownerId || ownerId === viewerClientId) return;
+		const prevView = hub.viewerOf(viewerClientId);
+		const isSubscribed = room.subscribers.has(viewerClientId);
+		if (
+			isSubscribed &&
+			prevView?.roomId === room.meta.roomId &&
+			(prevView.mode === "ro" || prevView.modeSource === "manual")
+		) {
+			return;
+		}
+		const keepManual = prevView?.roomId === room.meta.roomId && prevView.modeSource === "manual" && prevView.mode;
+		const mode: RoomAttachMode = keepManual ? keepManual : "ro";
+		const modeSource = keepManual ? "manual" : "auto-live";
 		hub.attachViewer(
 			room.meta.roomId,
 			viewerClientId,
-			"ro",
+			mode,
 			(msg) => session.emitToClient(msg),
 			hub.viewSeqOf(viewerClientId),
-			"auto-live",
+			modeSource,
 		);
 	}
 
