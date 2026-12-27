@@ -276,10 +276,6 @@ export const TurnWorkCluster = memo(function TurnWorkCluster({
 	};
 
 	const handleWorkTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
-		const el = workScrollRef.current;
-		if (el && el.scrollHeight - el.clientHeight > 1) {
-			e.stopPropagation();
-		}
 		workTouchingRef.current = true;
 		const x = e.touches[0]?.clientX;
 		const y = e.touches[0]?.clientY;
@@ -291,10 +287,6 @@ export const TurnWorkCluster = memo(function TurnWorkCluster({
 	};
 
 	const handleWorkTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
-		const el = workScrollRef.current;
-		if (el && el.scrollHeight - el.clientHeight > 1) {
-			e.stopPropagation();
-		}
 		const x = e.touches[0]?.clientX;
 		const y = e.touches[0]?.clientY;
 		if (x === undefined || y === undefined) return;
@@ -324,11 +316,8 @@ export const TurnWorkCluster = memo(function TurnWorkCluster({
 		}
 	};
 
-	const handleWorkTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
+	const handleWorkTouchEnd = () => {
 		const el = workScrollRef.current;
-		if (el && el.scrollHeight - el.clientHeight > 1) {
-			e.stopPropagation();
-		}
 		workTouchingRef.current = false;
 		workTouchLastYRef.current = null;
 		workTouchStartXRef.current = null;

@@ -491,7 +491,7 @@ it("流式吐字撑高工作小窗内部高度时 ResizeObserver 同步吸底，
 	expect(container.querySelector(".scroll-bottom")).not.toBeNull();
 });
 
-it("移动端小窗在顶/底边界继续滑动时拦截 touchmove，中间位置与横向滑动放行", () => {
+it("移动端小窗起手在顶/底向外滑放行给外层，非边界撞墙拦截，中间与横向放行", () => {
 	const userMsg = {
 		id: "u-touch-lock",
 		role: "user",
@@ -527,34 +527,56 @@ it("移动端小窗在顶/底边界继续滑动时拦截 touchmove，中间位�
 		return ev;
 	};
 
-	// 1. 到顶（scrollTop=0）时继续下拉（dy > 0）：拦截
+	// 1. 起手即到顶（scrollTop=0）时继续下拉（dy > 0）：放行给外层原生滚动
 	scrollTop = 0;
 	dispatchTouch("touchstart", 100, 200);
-	expect(dispatchTouch("touchmove", 100, 230).defaultPrevented).toBe(true);
+	expect(dispatchTouch("touchmove", 100, 230).defaultPrevented).toBe(false);
 
 	// 2. 到顶时向上划（dy < 0）：放行（小窗本身可向下滚）
 	dispatchTouch("touchstart", 100, 200);
 	expect(dispatchTouch("touchmove", 100, 170).defaultPrevented).toBe(false);
 
-	// 3. 到底（scrollTop=300）时继续上拉（dy < 0）：拦截
+	// 3. 起手即到底（scrollTop=300）时继续上拉（dy < 0）：放行给外层原生滚动
 	scrollTop = 300;
 	dispatchTouch("touchstart", 100, 200);
-	expect(dispatchTouch("touchmove", 100, 170).defaultPrevented).toBe(true);
+	expect(dispatchTouch("touchmove", 100, 170).defaultPrevented).toBe(false);
 
-	// 4. 中间位置（scrollTop=120）垂直滑动：放行
+	// 4. 中间位置（scrollTop=120）垂直滑动：放行；同一笔滑到顶/底撞墙时拦截防带跑外层
 	scrollTop = 120;
 	dispatchTouch("touchstart", 100, 200);
 	expect(dispatchTouch("touchmove", 100, 230).defaultPrevented).toBe(false);
+	scrollTop = 0;
+	expect(dispatchTouch("touchmove", 100, 260).defaultPrevented).toBe(true);
+
+	scrollTop = 120;
+	dispatchTouch("touchstart", 100, 200);
+	expect(dispatchTouch("touchmove", 100, 170).defaultPrevented).toBe(false);
+	scrollTop = 300;
+	expect(dispatchTouch("touchmove", 100, 140).defaultPrevented).toBe(true);
 
 	// 5. 到顶时横向滑动（|dx| > |dy|）：放行
 	scrollTop = 0;
 	dispatchTouch("touchstart", 100, 200);
 	expect(dispatchTouch("touchmove", 150, 205).defaultPrevented).toBe(false);
 
-	// 6. 高分屏浮点 scrollTop（0.4px）到顶与首帧微斜抖动（dx=2, dy=1）也必须拦截
-	scrollTop = 0.4;
+	// 6. 起手在顶先滚离顶部再折返回高分屏浮点顶部（0.4px）且微斜抖动（dx=2, dy=1）：必须拦截
+	scrollTop = 0;
 	dispatchTouch("touchstart", 100, 200);
-	expect(dispatchTouch("touchmove", 102, 201).defaultPrevented).toBe(true);
+	scrollTop = 40;
+	expect(dispatchTouch("touchmove", 100, 180).defaultPrevented).toBe(false);
+	scrollTop = 0.4;
+	expect(dispatchTouch("touchmove", 102, 181).defaultPrevented).toBe(true);
+
+	// 7. 起手贴底期间流式吐字撑高 scrollHeight：不误清底边界门闩，向外滑继续放行且不触发 onWorkTouchLock
+	let dynamicHeight = 600;
+	Object.defineProperty(workScroll, "scrollHeight", { get: () => dynamicHeight, configurable: true });
+	scrollTop = 300;
+	dispatchTouch("touchstart", 100, 200);
+	dynamicHeight = 660;
+	expect(dispatchTouch("touchmove", 100, 160).defaultPrevented).toBe(false);
+	expect(container.querySelector(".scroll-bottom")).toBeNull();
+	// 恢复静态 scrollHeight 供后续断言复用
+	Object.defineProperty(workScroll, "scrollHeight", { value: 600, configurable: true });
 
 	// 7. 触摸小窗期间与松手后，外层若发生滚动不得被反向强写回旧 scrollTop（避免与移动端合成器滚动互搏抖动）
 	const outer = container.querySelector<HTMLElement>(".messages")!;
@@ -767,16 +789,24 @@ it("触摸小窗竖向手势让外层脱离跟随但小窗始终贴底，松手�
 		workScroll.dispatchEvent(ev);
 	};
 
-	// 手指向上划看更下方内容：小窗已贴底没有离开底部，但纵向手势会触发 onWorkTouchLock 让外层脱离吸底
+	// 1. 小窗起手已贴底时继续向上划（穿透看外层下方）：直接放行，不触发 onWorkTouchLock 锁外层
 	act(() => {
 		dispatchTouch("touchstart", 200);
 		dispatchTouch("touchmove", 170);
+		dispatchTouch("touchend", 170);
+	});
+	expect(container.querySelector(".scroll-bottom"), "底边界起手向外滑应放行外层，不误显浮标").toBeNull();
+
+	// 2. 手指向下划（意图翻看小窗历史）触发 onWorkTouchLock 让外层脱离吸底，但小窗实际未离底
+	act(() => {
+		dispatchTouch("touchstart", 200);
+		dispatchTouch("touchmove", 230);
 	});
 	expect(container.querySelector(".scroll-bottom"), "外层被触摸锁脱离后应显示浮标").not.toBeNull();
 
 	// 松手时小窗仍贴底：补发贴底通知，外层恢复跟随并隐藏浮标
 	act(() => {
-		dispatchTouch("touchend", 170);
+		dispatchTouch("touchend", 230);
 	});
 	expect(container.querySelector(".scroll-bottom"), "松手贴底后外层浮标应消失").toBeNull();
 });

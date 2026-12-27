@@ -207,7 +207,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 	}, [clearScrollTimers, dispatchFsm, progUntilRef]);
 
 	const pinToBottom = useCallback(
-		(force = false, allowReplyStop = true) => {
+		(force = false, allowReplyStop = true, ignoreTouch = false) => {
 			const el = scrollRef.current;
 			if (!el) return;
 			const fsm = readFsm();
@@ -215,7 +215,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 				(!force && !canFsmAutoPin(fsm)) ||
 				!isFsmAutoFollowing(fsm) ||
 				Date.now() - userUpwardGestureTimeRef.current < 500 ||
-				(!force && isTouchingRef.current)
+				(!force && !ignoreTouch && isTouchingRef.current)
 			) {
 				return;
 			}
@@ -285,7 +285,8 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 			return;
 		}
 		workSuspendRef.current = null;
-		// 仅确认是工作小窗挂起时清除上翻保护窗并恢复原跟随模式
+		// 仅确认是工作小窗挂起时清除上翻保护窗并恢复原跟随模式；
+		// 子元素 touchend 早于外层 handleTouchEnd 冒泡，传 ignoreTouch=true 避免误拦截且不篡改全局 isTouchingRef
 		userUpwardGestureTimeRef.current = 0;
 		touchEndUpwardTimeRef.current = 0;
 		touchMovedUpwardRef.current = false;
@@ -296,7 +297,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 			canExempt: false,
 		});
 		// 按原模式立即对齐：超长回复停靠由 pinToBottom 重新计算并 PIN_SETTLED 回 pinned-reply-top
-		pinToBottom();
+		pinToBottom(false, true, true);
 	}, [scrollRef, readFsm, dispatchFsm, pinToBottom]);
 
 	// 区分用户主动回底（强拉到底并按条件豁免当前最终回复）与系统自动滚底（不覆盖豁免标记且尊重最终回复刹车）

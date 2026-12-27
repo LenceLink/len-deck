@@ -392,4 +392,78 @@ describe("useChatScroll — 触摸步进方向 / 吸底距离 / 长惯性续期"
 		expect(h.api.escapedRef.current).toBe(false);
 		expect(h.api.stickRef.current).toBe(true);
 	});
+
+	it("嵌套内层滚动容器（工作小窗内嵌思考块）：仅当整条祖先链均到顶时才放行外层脱离吸底", () => {
+		const loadEarlier = vi.fn();
+		const h = mountHarness({ hasEarlier: true, loadEarlier });
+		h.setScrollTop(100);
+		const workScroll = document.createElement("div");
+		workScroll.className = "work-cluster-scroll";
+		const thinkingBody = document.createElement("div");
+		thinkingBody.className = "thinking-body";
+		const leaf = document.createElement("span");
+		thinkingBody.appendChild(leaf);
+		workScroll.appendChild(thinkingBody);
+
+		Object.defineProperty(workScroll, "scrollHeight", { value: 600, configurable: true });
+		Object.defineProperty(workScroll, "clientHeight", { value: 200, configurable: true });
+		Object.defineProperty(workScroll, "scrollTop", { value: 120, writable: true, configurable: true });
+
+		Object.defineProperty(thinkingBody, "scrollHeight", { value: 300, configurable: true });
+		Object.defineProperty(thinkingBody, "clientHeight", { value: 100, configurable: true });
+		Object.defineProperty(thinkingBody, "scrollTop", { value: 0, writable: true, configurable: true });
+
+		// 思考块已到顶，但外层工作小窗 scrollTop=120 仍可向上滚：触摸/滚轮都不应提前脱离外层吸底
+		act(() => {
+			h.api.handleTouchStart({ touches: [{ clientX: 100, clientY: 200 }], target: leaf } as any);
+			h.api.handleTouchMove({ touches: [{ clientX: 100, clientY: 230 }], target: leaf } as any);
+		});
+		expect(h.api.escapedRef.current).toBe(false);
+		expect(h.api.stickRef.current).toBe(true);
+
+		act(() => {
+			h.api.handleWheel({ deltaY: -60, target: leaf } as any);
+		});
+		expect(h.api.escapedRef.current).toBe(false);
+
+		// 两者均到顶（含浮点容差 <=1px）：放行外层脱离吸底
+		workScroll.scrollTop = 0.4;
+		act(() => {
+			h.api.handleTouchStart({ touches: [{ clientX: 100, clientY: 200 }], target: leaf } as any);
+			h.api.handleTouchMove({ touches: [{ clientX: 100, clientY: 230 }], target: leaf } as any);
+		});
+		expect(h.api.escapedRef.current).toBe(true);
+		expect(h.api.stickRef.current).toBe(false);
+
+		// 内层思考块仅 3px 亚像素溢出（<=4px 视为不可滚），应跳过它直接命中可滚祖先 workScroll（向下仍可滚）
+		Object.defineProperty(thinkingBody, "scrollHeight", { value: 103, configurable: true });
+		thinkingBody.scrollTop = 0;
+		workScroll.scrollTop = 100;
+		vi.useFakeTimers();
+		try {
+			h.api.scrollToBottom();
+			act(() => {
+				h.api.handleTouchStart({ touches: [{ clientX: 100, clientY: 200 }], target: leaf } as any);
+				h.api.handleTouchMove({ touches: [{ clientX: 100, clientY: 160 }], target: leaf } as any);
+				h.api.handleTouchEnd();
+			});
+			vi.advanceTimersByTime(60);
+			expect(loadEarlier, "仅在小窗内触摸松手不应误触发外层 loadEarlier").not.toHaveBeenCalled();
+		} finally {
+			vi.useRealTimers();
+		}
+
+		// touchstart 时小窗尚未溢出、touchmove 前流式撑高：应实时识别内层可滚，不误驱动外层
+		Object.defineProperty(workScroll, "scrollHeight", { value: 200, configurable: true });
+		workScroll.scrollTop = 0;
+		act(() => {
+			h.api.handleTouchStart({ touches: [{ clientX: 100, clientY: 200 }], target: leaf } as any);
+		});
+		Object.defineProperty(workScroll, "scrollHeight", { value: 600, configurable: true });
+		workScroll.scrollTop = 120;
+		act(() => {
+			h.api.handleTouchMove({ touches: [{ clientX: 100, clientY: 240 }], target: leaf } as any);
+		});
+		expect(h.api.escapedRef.current).toBe(false);
+	});
 });

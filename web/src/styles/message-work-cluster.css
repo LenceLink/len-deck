@@ -379,7 +379,6 @@
 	--work-cluster-max-h: min(320px, 42dvh);
 	max-height: var(--work-cluster-max-h);
 	overflow-y: auto;
-	overscroll-behavior: contain;
 	scrollbar-width: thin;
 	border: 1px solid var(--border-soft);
 	background: var(--bg-elev);

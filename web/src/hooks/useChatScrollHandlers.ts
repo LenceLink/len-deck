@@ -1,4 +1,4 @@
-import { useCallback, useEffect, type MutableRefObject, type RefObject } from "react";
+import { useCallback, useEffect, useRef, type MutableRefObject, type RefObject } from "react";
 import type React from "react";
 import {
 	classifyScroll,
@@ -20,6 +20,7 @@ import {
 	AUTO_LOAD_EARLIER_SETTLE_MS,
 	AUTO_LOAD_EARLIER_TOP_PX,
 	attachGlobalScrollGuards,
+	hasScrollableInnerInDirection,
 	isScrollableInnerTarget,
 } from "../components/chat-scroll-helpers";
 
@@ -96,21 +97,21 @@ export function useChatScrollHandlers({
 	touchInnerElRef,
 	lastInputWasTouchRef,
 }: ChatScrollHandlersParams) {
+	// 记录本次触摸是否实际驱动了外层容器：仅在小窗内滑动松手时不误触发外层 scheduleAutoLoadEarlier
+	const touchDroveOuterRef = useRef(false);
 	const handleWheel = useCallback(
 		(e: React.WheelEvent<HTMLDivElement>) => {
 			lastInputWasTouchRef.current = false;
 			clearAutoLoadTimer();
 			if (e.deltaY < 0) {
-				const innerScroll = isScrollableInnerTarget(e.target);
-				if (innerScroll && innerScroll.scrollTop > 0) return;
+				if (hasScrollableInnerInDirection(e.target, "up")) return;
 				onUserScroll?.();
 				userUpwardGestureTimeRef.current = Date.now();
 				disengageStick();
 				// 已在顶部继续向上滚轮时（可能不触发 scroll 事件），同样触发距顶自动加载
 				scheduleAutoLoadEarlier();
 			} else if (e.deltaY > 0) {
-				const innerScroll = isScrollableInnerTarget(e.target);
-				if (innerScroll && innerScroll.scrollTop + innerScroll.clientHeight < innerScroll.scrollHeight - 1) return;
+				if (hasScrollableInnerInDirection(e.target, "down")) return;
 				onUserScroll?.();
 				workSuspendRef.current = null;
 				userUpwardGestureTimeRef.current = 0;
@@ -156,6 +157,7 @@ export function useChatScrollHandlers({
 			touchLastYRef.current = startY;
 			touchHorizontalLockedRef.current = false;
 			touchInnerElRef.current = isScrollableInnerTarget(e.target);
+			touchDroveOuterRef.current = false;
 			onUserScroll?.();
 		},
 		[clearScrollTimers, clearAutoLoadTimer, onUserScroll],
@@ -191,21 +193,28 @@ export function useChatScrollHandlers({
 			if (direction === "none") return;
 			touchLastXRef.current = curX;
 			touchLastYRef.current = curY;
-			lastUserScrollAtRef.current = Date.now();
 			const el = scrollRef.current;
 			if (direction === "up") {
-				if (touchInnerElRef.current && touchInnerElRef.current.scrollTop > 0) return;
+				if (
+					hasScrollableInnerInDirection(e.target, "up") ||
+					hasScrollableInnerInDirection(touchInnerElRef.current, "up")
+				) {
+					return;
+				}
+				touchDroveOuterRef.current = true;
+				lastUserScrollAtRef.current = Date.now();
 				onUserScroll?.();
 				touchMovedUpwardRef.current = true;
 				disengageStick();
 			} else {
 				if (
-					touchInnerElRef.current &&
-					touchInnerElRef.current.scrollTop + touchInnerElRef.current.clientHeight <
-						touchInnerElRef.current.scrollHeight - 1
+					hasScrollableInnerInDirection(e.target, "down") ||
+					hasScrollableInnerInDirection(touchInnerElRef.current, "down")
 				) {
 					return;
 				}
+				touchDroveOuterRef.current = true;
+				lastUserScrollAtRef.current = Date.now();
 				onUserScroll?.();
 				workSuspendRef.current = null;
 				touchMovedUpwardRef.current = false;
@@ -245,7 +254,9 @@ export function useChatScrollHandlers({
 		isTouchingRef.current = false;
 		touchMovedUpwardRef.current = false;
 		touchHorizontalLockedRef.current = false;
-		scheduleAutoLoadEarlier();
+		const shouldCheckEarlier = touchDroveOuterRef.current || !touchInnerElRef.current;
+		touchDroveOuterRef.current = false;
+		if (shouldCheckEarlier) scheduleAutoLoadEarlier();
 	}, [scheduleAutoLoadEarlier]);
 
 	const handlePointerDown = useCallback(

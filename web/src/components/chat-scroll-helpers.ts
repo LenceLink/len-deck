@@ -13,6 +13,13 @@ type NumRef = React.MutableRefObject<number>;
 export const INNER_SCROLL_SELECTOR =
 	".work-cluster-scroll, .thinking-body, .toolcall-output pre, .toolcall-args pre, .codemode-code, .compaction-summary";
 
+/** 非工作小窗的嵌套子容器（如思考块/代码块）可滚动溢出阈值：忽略 1~4px 亚像素/行高舍入误差 */
+export const INNER_CHILD_SCROLL_MIN_OVERFLOW_PX = 4;
+
+function getInnerScrollMinOverflow(node: HTMLElement): number {
+	return node.classList.contains("work-cluster-scroll") ? 1 : INNER_CHILD_SCROLL_MIN_OVERFLOW_PX;
+}
+
 export const PROGRAMMATIC_SCROLL_GRACE_MS = 250;
 
 /** How long a user-opened disclosure stops stick-to-bottom from pinning. */
@@ -88,11 +95,33 @@ export function computeFinalReplyPinTop(scrollEl: HTMLElement, msgId: string | n
 
 /**
  * wheel/touchstart 事件目标是否落在“自身可滚动”的内层容器（工具输出/代码块等）内：
- * 命中时由内层消费该手势，外层不脱离吸底。纯 DOM 几何判断，无副作用。
+ * 沿祖先链查找第一个自身可滚动的内层容器，避免内层不可滚动子块遮蔽外层工作小窗。纯 DOM 几何判断，无副作用。
  */
 export function isScrollableInnerTarget(target: EventTarget | null): HTMLElement | null {
-	const innerScroll = target instanceof Element ? target.closest<HTMLElement>(INNER_SCROLL_SELECTOR) : null;
-	return innerScroll && innerScroll.scrollHeight > innerScroll.clientHeight ? innerScroll : null;
+	let node = target instanceof Element ? target.closest<HTMLElement>(INNER_SCROLL_SELECTOR) : null;
+	while (node) {
+		if (node.scrollHeight - node.clientHeight > getInnerScrollMinOverflow(node)) return node;
+		node = node.parentElement ? node.parentElement.closest<HTMLElement>(INNER_SCROLL_SELECTOR) : null;
+	}
+	return null;
+}
+
+/**
+ * 检查事件目标沿祖先链是否存在“在当前滚动方向上仍可继续滚动”的内层容器
+ * （例如工作小窗内嵌展开的思考块/代码块）：命中时由内层消费该手势，外层不脱离吸底。
+ * 溢出与边界容差与 useWorkScrollTouchLock 共享，避免高分屏浮点或行高舍入造成内外层判定分裂。
+ */
+export function hasScrollableInnerInDirection(target: EventTarget | null, direction: "up" | "down"): boolean {
+	let node = target instanceof Element ? target.closest<HTMLElement>(INNER_SCROLL_SELECTOR) : null;
+	while (node) {
+		const maxScroll = node.scrollHeight - node.clientHeight;
+		if (maxScroll > getInnerScrollMinOverflow(node)) {
+			if (direction === "up" && node.scrollTop > 1) return true;
+			if (direction === "down" && node.scrollTop < maxScroll - 1) return true;
+		}
+		node = node.parentElement ? node.parentElement.closest<HTMLElement>(INNER_SCROLL_SELECTOR) : null;
+	}
+	return false;
 }
 
 export interface UseChatScrollOptions {
