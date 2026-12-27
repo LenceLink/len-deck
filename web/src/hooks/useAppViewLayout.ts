@@ -12,6 +12,13 @@ export const PANEL_DEFAULT = 240;
 const SCM_DOCK_MIN_W = 560;
 export const RIGHT_TAB_FILES = "files";
 export const RIGHT_TAB_SCM = "scm";
+/** 右栏标签切换时联动的 view 变化（git ↔ chat/terminal）不应收起移动端右侧抽屉。 */
+export function isRightPanelTabViewChange(prevView: string, view: string, rightTab: string): boolean {
+	return (
+		(prevView === "git" && (view === "chat" || view === "terminal") && rightTab !== RIGHT_TAB_SCM) ||
+		(view === "git" && rightTab === RIGHT_TAB_SCM)
+	);
+}
 const BOTTOM_TAB_TERMINAL = "host:bottom-terminal";
 export type PanelSide = "left" | "right";
 
@@ -153,14 +160,19 @@ export function useAppViewLayout({
 		setView(termDrawerOpen ? "terminal" : "chat");
 	}, [rightCollapsed, view, termDrawerOpen, setView]);
 	// 切换主视图（如从左栏进入设备中心 / 画布）时自动收起移动抽屉，避免遮罩残留；
-	// 例外：切往 "git" 往往是右抽屉内切到「源码管理」标签触发，保留右抽屉避免闪关。
+	// 例外：右栏内部在「源代码管理」与「文件列表」间切换标签时联动的 view 变化（git ↔ chat/terminal），
+	// 应保留移动端右抽屉，避免从源代码管理点到文件列表时抽屉直接收起。
 	const prevViewForDrawerRef = useRef(view);
 	useEffect(() => {
 		if (prevViewForDrawerRef.current !== view) {
+			const prevView = prevViewForDrawerRef.current;
 			prevViewForDrawerRef.current = view;
-			setDrawer((cur) => (view === "git" && cur === "right" ? cur : null));
+			setDrawer((cur) => {
+				if (cur !== "right") return null;
+				return isRightPanelTabViewChange(prevView, view, rightTab) ? cur : null;
+			});
 		}
-	}, [view]);
+	}, [view, rightTab]);
 	const layoutRef = useRef<HTMLDivElement | null>(null);
 	useEffect(() => {
 		const open = () => {
