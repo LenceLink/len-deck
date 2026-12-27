@@ -60,8 +60,37 @@ function wrapDeferredStream(getStream: () => Promise<unknown>) {
 }
 
 /**
+ * 在请求经本地 bili 代理转发时，将 Pi SDK 的 `options.sessionId` 注入为 `x-session-id` 请求头，
+ * 供 bili 按真实会话 UUID 建账与记日志，避免多目录会话退化撞车到同一 `pfa-*` 指纹。
+ * 仅在命中 bili 代理分支时调用（直连与回退直连不注入）；不原地修改原对象，也不覆盖已有头。
+ */
+function withBiliSessionHeader(options: unknown): unknown {
+	if (!options || typeof options !== "object") return options;
+	const opts = options as { sessionId?: unknown; headers?: Record<string, string> };
+	const sessionId = typeof opts.sessionId === "string" ? opts.sessionId.trim() : "";
+	if (!sessionId) return options;
+	const existingHeaders =
+		opts.headers && typeof opts.headers === "object" && !Array.isArray(opts.headers) ? opts.headers : undefined;
+	if (existingHeaders) {
+		for (const key of Object.keys(existingHeaders)) {
+			if (key.toLowerCase() === "x-session-id") {
+				return options;
+			}
+		}
+	}
+	return {
+		...opts,
+		headers: {
+			...existingHeaders,
+			"x-session-id": sessionId,
+		},
+	};
+}
+
+/**
  * 包装 Pi 引擎的 modelRuntime.streamSimple：
- * 当开启 billion-context 时，将带 http(s) baseUrl 的模型请求经本地 bili 代理转发（/bili/<protocol>/<baseUrl>）。
+ * 当开启 billion-context 时，将带 http(s) baseUrl 的模型请求经本地 bili 代理转发（/bili/<protocol>/<baseUrl>），
+ * 并把 `options.sessionId` 透传为 `x-session-id` 请求头。
  * 注意：必须同步返回带 `.result()` / `[Symbol.asyncIterator]()` 的流对象，不能直接把 `rt.streamSimple` 设为 `async` 函数。
  */
 export function wrapPiModelRuntimeWithBili(modelRuntime: unknown): void {
@@ -83,7 +112,7 @@ export function wrapPiModelRuntimeWithBili(modelRuntime: unknown): void {
 						const endpoint = await ensureBillionContextProxyReady();
 						const proxiedUrl = buildBiliModelProxyUrl(endpoint.port, m.api, baseUrl);
 						if (proxiedUrl && proxiedUrl !== baseUrl) {
-							return await origStreamSimple({ ...m, baseUrl: proxiedUrl }, context, options);
+							return await origStreamSimple({ ...m, baseUrl: proxiedUrl }, context, withBiliSessionHeader(options));
 						}
 					} catch (err) {
 						console.warn(
