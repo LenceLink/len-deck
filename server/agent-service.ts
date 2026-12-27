@@ -1069,6 +1069,12 @@ export class ClientSession implements DispatchSession {
 		return conv?.nativeCli && conv.terminals === manager ? conv : void 0;
 	}
 
+	private saveNativeCliBinding(conv: Conversation, binding: NativeCliBinding): void {
+		persistNativeCliBinding(conv.session.sessionManager, binding);
+		// 本端写入原生 CLI 绑定元数据后立即同步磁盘转录指纹，避免切回会话时被误判为外部陈旧修改而销毁重建
+		this.refreshTranscriptSig(conv);
+	}
+
 	private ensureNativeCliBinding(conv: Conversation): NativeCliBinding {
 		if (!conv.nativeCli) throw new Error("Not a native CLI conversation");
 		return (conv.nativeCliBinding ??=
@@ -1091,7 +1097,7 @@ export class ClientSession implements DispatchSession {
 				const conv = owner();
 				if (!conv) throw new Error("CLI conversation is no longer owned by this client");
 				const binding = this.ensureNativeCliBinding(conv);
-				persistNativeCliBinding(conv.session.sessionManager, binding);
+				this.saveNativeCliBinding(conv, binding);
 				const prepared = await prepareNativeCliSessionLaunch(
 					config,
 					{ key: binding.key, nativeId: binding.nativeId },
@@ -1106,7 +1112,7 @@ export class ClientSession implements DispatchSession {
 					},
 				);
 				if (prepared.ref.nativeId) binding.nativeId = prepared.ref.nativeId;
-				persistNativeCliBinding(conv.session.sessionManager, binding);
+				this.saveNativeCliBinding(conv, binding);
 				return prepared;
 			},
 			onEvent: (terminalId, event) => {
@@ -1126,7 +1132,7 @@ export class ClientSession implements DispatchSession {
 				const all = [...new Set([...(binding.stagingPaths ?? []), ...paths])];
 				if (all.length > 2048) throw new Error("Too many remote CLI staging directories");
 				binding.stagingPaths = all;
-				persistNativeCliBinding(conv.session.sessionManager, binding);
+				this.saveNativeCliBinding(conv, binding);
 			},
 			onProcess: (terminalId, created) => {
 				const conv = owner();
@@ -1135,7 +1141,7 @@ export class ClientSession implements DispatchSession {
 				if (created || !binding.processId) {
 					binding.processId = randomUUID();
 					if (created) void this.cleanupNativeCliResources(conv);
-					persistNativeCliBinding(conv.session.sessionManager, binding);
+					this.saveNativeCliBinding(conv, binding);
 				}
 				return binding.processId;
 			},
@@ -1180,7 +1186,7 @@ export class ClientSession implements DispatchSession {
 		)
 			return;
 		if (event.type === "session") binding.nativeId = event.nativeId;
-		if (event.type !== "working") persistNativeCliBinding(conv.session.sessionManager, binding);
+		if (event.type !== "working") this.saveNativeCliBinding(conv, binding);
 		if (event.type === "session") {
 			this.updateNativeCliStatus(conv, { sessionId: event.nativeId, resumable: true });
 			return;
@@ -1252,7 +1258,7 @@ export class ClientSession implements DispatchSession {
 			}
 		}
 		binding.stagingPaths = binding.stagingPaths?.filter((path) => !removed.includes(path));
-		if (this.convs.get(conv.id) === conv) persistNativeCliBinding(conv.session.sessionManager, binding);
+		if (this.convs.get(conv.id) === conv) this.saveNativeCliBinding(conv, binding);
 	}
 
 	async controlNativeCli(
@@ -11322,6 +11328,8 @@ export class ClientSession implements DispatchSession {
 
 	/** 会话当前是否忙碌；忙碌时即使磁盘有变化也不能重载，避免打断正在运行的轮次。 */
 	private isConversationBusyForReload(conv: Conversation): boolean {
+		// 原生 CLI 会话由常驻 PTY 承载，sessionFile 仅记录绑定元数据，切回时绝不能按陈旧转录销毁重建 runtime 并强杀终端
+		if (conv.nativeCli) return true;
 		if (conv.promptInFlight) return true;
 		if (this.conversationStreaming(conv)) return true;
 		try {

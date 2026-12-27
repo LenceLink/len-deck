@@ -2177,6 +2177,16 @@ export class TerminalManager {
 				}
 				return;
 			}
+			// 原生 CLI 终端内跑的是 AI 代理 TUI（如 Antigravity/Claude/Codex），写入 "\x03exit\r" 会把 "exit" 当作普通对话发给模型污染会话历史；
+			// 直接终止 PTY，不向 TUI 灌入 shell 退出命令。
+			if (entry.nativeCli) {
+				if (!shutdown) {
+					try {
+						entry.pty.kill();
+					} catch {}
+				}
+				return;
+			}
 			try {
 				entry.pty.write("\x03exit\r");
 			} catch {}
