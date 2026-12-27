@@ -27,8 +27,9 @@ export function useLeftPanelScrollSpacer({ filterText }: UseLeftPanelScrollSpace
 			const c = projectScrollRef.current;
 			const sp = projectScrollSpacerRef.current;
 			if (!c || !sp) return;
-			// 过滤态下不垫高，避免列表变短时残留大段空白
-			if (filterTextRef.current.trim()) {
+			// 过滤态或已位于顶部（scrollTop <= 0）时无需垫高：
+			// 内容不足一屏时浏览器会把 scrollHeight 钳位到 clientHeight，若不先判 scrollTop <= 0 会导致垫片自锁并撑出虚假滚动条
+			if (filterTextRef.current.trim() || c.scrollTop <= 0) {
 				sp.style.height = "";
 				return;
 			}
@@ -46,7 +47,8 @@ export function useLeftPanelScrollSpacer({ filterText }: UseLeftPanelScrollSpace
 	const holdProjectScrollTopOnShrink = useCallback((delta: number) => {
 		const c = projectScrollRef.current;
 		const sp = projectScrollSpacerRef.current;
-		if (!c || !sp || delta <= 0) return;
+		// 仅在列表已向下滚动（scrollTop > 0）时才可能发生钳位跳顶；顶部收起无需垫高
+		if (!c || !sp || delta <= 0 || c.scrollTop <= 0) return;
 		const natural = c.scrollHeight - sp.offsetHeight;
 		const needed = Math.max(0, c.scrollTop + c.clientHeight - (natural - delta));
 		if (needed > sp.offsetHeight) {
@@ -89,6 +91,10 @@ export function useLeftPanelScrollSpacer({ filterText }: UseLeftPanelScrollSpace
 		const c = projectScrollRef.current;
 		const sp = projectScrollSpacerRef.current;
 		if (!c || !sp || !sp.offsetHeight) return;
+		if (c.scrollTop <= 0) {
+			sp.style.height = "";
+			return;
+		}
 		const natural = c.scrollHeight - sp.offsetHeight;
 		const needed = Math.max(0, c.scrollTop + c.clientHeight - natural);
 		const next = needed > 0 ? Math.ceil(needed) : 0;

@@ -984,7 +984,6 @@ export const LeftPanel = memo(function LeftPanel({
 							const shouldMountChildren =
 								!isCollapsed ||
 								pRunningRows.length > 0 ||
-								hasUnread ||
 								active ||
 								// 刷新后一直是收起状态、也没展开过的项目：只要里面有钉住的行，
 								// 子节点就得挂上，否则那行永远不出现（要手动展开再收才看得到）。

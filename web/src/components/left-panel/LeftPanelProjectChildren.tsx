@@ -92,10 +92,8 @@ export function LeftPanelProjectChildren({
 		orderedBlocks,
 		maxVisible,
 		hasMore,
-		unreadCount,
 		serverHasMore,
 	} = m;
-	const hasUnread = unreadCount > 0;
 
 	const activeBlocks = orderedBlocks.filter((block) =>
 		block.kind === "conversation" ? !isConvArch(block.target) : !isHistArch(block.target),
@@ -285,7 +283,7 @@ export function LeftPanelProjectChildren({
 				</div>
 			</div>
 
-			{isCollapsed && collapsedHistoryCount > 0 && (visibleCollapsedConvCount > 0 || hasUnread) && (
+			{isCollapsed && collapsedHistoryCount > 0 && visibleCollapsedConvCount > 0 && (
 				<button
 					type="button"
 					className="lp-collapsed-history-tip"
