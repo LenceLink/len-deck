@@ -28,9 +28,10 @@ export function TextQuoteCard({
 	return (
 		<div className="quote-card">
 			<details open={open || forceOpen} onToggle={(event) => setOpen(event.currentTarget.open)}>
-				<summary title={t("quoteSource", { id: quote.messageId })}>
+				<summary title={quote.messageId ? t("quoteSource", { id: quote.messageId }) : undefined}>
 					<span className="quote-source">
-						↪ {t("quoteText")} · {t(roleKey)}
+						↪ {t("quoteText")}
+						{quote.role ? ` · ${t(roleKey)}` : ""}
 					</span>
 					<span className="quote-preview">{quote.text.replace(/\s+/g, " ").slice(0, 80)}</span>
 				</summary>

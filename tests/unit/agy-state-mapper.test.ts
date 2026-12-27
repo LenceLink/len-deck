@@ -215,6 +215,31 @@ describe("AgyCascadeProjection", () => {
 		]);
 	});
 
+	it("USER_INPUT 携带 [Attachments] 区块时，差分正文与快照均拆为纯正文 + 附件卡片", () => {
+		const p = new AgyCascadeProjection("conv-att");
+		const raw = "这个效果是啥\n\n[Attachments]\n<quote>\n现在能校验\n</quote>";
+		const deltas = p.applyEnvelope(
+			stepsEnvelope([0], [{ type: "CORTEX_STEP_TYPE_USER_INPUT", userInput: { userResponse: raw } }], 1),
+		);
+		expect(deltas).toEqual([
+			{
+				type: "external_user_message",
+				stepIndex: 0,
+				clientMessageId: undefined,
+				text: "这个效果是啥",
+				timestamp: undefined,
+			},
+		]);
+		const snap = p.buildSnapshot();
+		expect(snap.messages.map((m) => m.id)).toEqual(["agy-live-u-0", "agy-live-u-0-att-0"]);
+		expect(snap.messages[0].content).toEqual([{ type: "text", text: "这个效果是啥" }]);
+		expect(snap.messages[1]).toMatchObject({
+			role: "custom",
+			customType: "file",
+			details: { mode: "quote", quote: { text: "现在能校验", messageId: "", role: "" } },
+		});
+	});
+
 	it("回滚截断：totalLength 变小时清理越界 step，其游标一并清空（重新下发可再次发射）", () => {
 		const p = new AgyCascadeProjection("conv-1");
 		p.applyEnvelope(

@@ -23,7 +23,7 @@ import type {
 	ToolStatus,
 	UiMessage,
 } from "../types";
-import { readTextQuote } from "../../../server/text-quote.js";
+import { readHistoryTextQuote, readTextQuote } from "../../../server/text-quote.js";
 import { TextQuoteCard } from "./TextQuoteCard";
 import { Markdown, PluginWidgetBlock } from "./Markdown";
 import { appResourceCrossOrigin, appResourceUrl } from "../base-url";
@@ -232,12 +232,15 @@ export const Message = memo(function Message({
 	const isFileAttachment = message.role === "custom" && message.customType === "file";
 	const fileQuote =
 		isFileAttachment && (message.details as { mode?: string })?.mode === "quote"
-			? readTextQuote((message.details as { quote?: unknown }).quote)
+			? (() => {
+					const raw = (message.details as { quote?: unknown }).quote;
+					return readTextQuote(raw) ?? readHistoryTextQuote(raw);
+				})()
 			: null;
 	const quoteValues = (message.details as { quotes?: unknown[] })?.quotes;
 	const messageQuotes: TextQuote[] =
 		message.role === "user" && Array.isArray(quoteValues)
-			? quoteValues.map(readTextQuote).filter((q): q is TextQuote => q !== null)
+			? quoteValues.map((v) => readTextQuote(v) ?? readHistoryTextQuote(v)).filter((q): q is TextQuote => q !== null)
 			: [];
 	const queuedAtts = (
 		message.details as

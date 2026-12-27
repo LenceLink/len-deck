@@ -8,7 +8,7 @@ import { appResourceUrl } from "../base-url";
 import { openImageLightbox } from "../image-lightbox-bridge";
 import { openFilePreview } from "../file-preview-bridge";
 import { TextQuoteCard } from "./TextQuoteCard";
-import { readTextQuote, splitQuotedPrompt, type TextQuote } from "../../../server/text-quote.js";
+import { readHistoryTextQuote, readTextQuote, splitQuotedPrompt, type TextQuote } from "../../../server/text-quote.js";
 import { useT } from "../i18n";
 import { useAppField } from "../app-globals";
 import { useUserMessageFold } from "../hooks/useUserMessageFold";
@@ -101,7 +101,7 @@ export function QueuedMessage({
 	const seenQuoteKeys = new Set(displayQuotes.map((q) => `${q.role}:${q.messageId}:${q.text.trim()}`));
 	for (const att of structuredAtts) {
 		if (att.mode !== "quote") continue;
-		const q = readTextQuote(att.quote);
+		const q = readTextQuote(att.quote) ?? readHistoryTextQuote(att.quote);
 		if (!q) continue;
 		const key = `${q.role}:${q.messageId}:${q.text.trim()}`;
 		if (seenQuoteKeys.has(key)) continue;

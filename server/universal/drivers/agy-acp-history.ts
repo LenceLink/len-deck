@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { createLogger } from "../../logger.js";
 import { resolveAgyTranscriptPath } from "../../domains/agy-magpie-route.js";
+import { parseCliPromptAttachments } from "../../domains/attachments.js";
 import type { AcpConnection } from "../acp/index.js";
 import type { AcpMcpServer } from "../acp/types.js";
 
@@ -85,7 +86,8 @@ export function resolveRevertStepIndex(sessionId: string, options: AgyRevertOpti
 	if (sources.length === 0) return null;
 	const extractUserRequestBody = (content: string): string => {
 		const m = /<USER_REQUEST>\r?\n([\s\S]*?)\r?\n<\/USER_REQUEST>/.exec(content);
-		return (m ? m[1] : content).trim();
+		// 与展示层一致：剥离 LenDeck 追加的 [Attachments] 区块后再比对，避免历史消息正文纯净后匹配失败
+		return parseCliPromptAttachments((m ? m[1] : content).trim()).text.trim();
 	};
 	const stepMap = new Map<number, { step_index: number; type?: string; createdAtMs?: number; userText?: string }>();
 	for (const { transcriptPath, maxStepIndex } of sources) {
@@ -149,7 +151,7 @@ export function resolveRevertStepIndex(sessionId: string, options: AgyRevertOpti
 		const tsMatch = /^u-(\d{10,15})-/.exec(options.messageId || "");
 		if (tsMatch) targetTs = Number.parseInt(tsMatch[1], 10);
 	}
-	const normText = options.messageText?.trim();
+	const normText = options.messageText ? parseCliPromptAttachments(options.messageText).text.trim() : "";
 	if (!target && normText) {
 		const textMatches = userInputs.filter((entry) => entry.userText === normText);
 		if (textMatches.length === 1) {

@@ -519,18 +519,26 @@ export function syncAgyWakeupForConv(
 			.trim();
 	};
 	// 正常发送的用户消息 ID 为 u-*，wakeup 同步的为 agy-wakeup-u-*；补充尾部内容+时间窗去重，防重复插两条相同用户消息
+	// 注意先按 role=user 过滤再取尾部窗口：一轮内工具结果很多，按全部消息 slice(-8) 会漏掉本轮本地用户消息
 	const recentUsers = liveConv.messages
-		.slice(-8)
 		.filter((m) => m.role === "user")
+		.slice(-20)
 		.map((m) => ({ text: extractUserText(m), ts: typeof m.timestamp === "number" ? m.timestamp : 0 }));
+	const droppedWakeupUserIds = new Set<string>();
 	const fresh = wakeupMsgs.filter((m) => {
 		if (existingIds.has(m.id)) return false;
 		if (m.role === "user" && m.id.startsWith("agy-wakeup-u-")) {
 			const text = extractUserText(m);
 			const ts = typeof m.timestamp === "number" ? m.timestamp : 0;
-			if (text && recentUsers.some((u) => u.text === text && Math.abs(u.ts - ts) <= 120_000)) {
+			if (recentUsers.some((u) => u.text === text && Math.abs(u.ts - ts) <= 120_000)) {
+				droppedWakeupUserIds.add(m.id);
 				return false;
 			}
+		}
+		// 附属于被去重用户消息的附件卡片一并丢弃，避免孤立引用卡片残留
+		if (m.role === "custom" && m.id.startsWith("agy-wakeup-u-")) {
+			const baseId = m.id.replace(/-att-\d+$/, "");
+			if (droppedWakeupUserIds.has(baseId)) return false;
 		}
 		return true;
 	});
@@ -563,10 +571,10 @@ export function syncAgyWakeupForConv(
 	return true;
 }
 
-/** 从 agy-live-* 消息 ID 提取原生 stepIndex（兼容 agy-live-a-N / agy-live-hook-a-N / agy-live-hook-tr-N） */
+/** 从 agy-live-* 消息 ID 提取原生 stepIndex（兼容 agy-live-a-N / agy-live-hook-a-N / agy-live-hook-tr-N / agy-live-u-N-att-K） */
 function parseAgyLiveStepIndex(id: string | undefined): number {
 	if (!id) return -1;
-	const m = /^agy-live-(?:[a-z]+-)+(\d+)$/.exec(id);
+	const m = /^agy-live-(?:[a-z]+-)+(\d+)(?:-att-\d+)?$/.exec(id);
 	if (!m) return -1;
 	const n = Number.parseInt(m[1], 10);
 	return Number.isInteger(n) && n >= 0 ? n : -1;

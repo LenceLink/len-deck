@@ -21,6 +21,22 @@ export function readTextQuote(value: unknown): TextQuote | null {
 	};
 }
 
+/**
+ * 容错读取历史回放中的文字引用：CLI transcript 只保留被引用正文，不含原始 messageId/role。
+ * 缺失时以空串明示未知，仅用于展示与再次编辑；需要按消息 ID 定位的流程仍用 `readTextQuote`。
+ */
+export function readHistoryTextQuote(value: unknown): TextQuote | null {
+	if (!value || typeof value !== "object") return null;
+	const q = value as Partial<TextQuote>;
+	if (typeof q.text !== "string" || !q.text.trim()) return null;
+	return {
+		text: q.text,
+		messageId: typeof q.messageId === "string" ? q.messageId : "",
+		role: typeof q.role === "string" ? q.role : "",
+		...(typeof q.sessionId === "string" && q.sessionId ? { sessionId: q.sessionId } : {}),
+	};
+}
+
 export function formatTextQuote(quote: TextQuote): string {
 	return `<quoted-text>\n${JSON.stringify(quote)}\n</quoted-text>`;
 }
@@ -86,7 +102,7 @@ export function formatStreamingPrompt(
 export function formatQueuedPromptDisplay(text: string, attachments?: readonly PromptAttachment[]): string {
 	const quotes = (attachments ?? [])
 		.filter((a) => a.mode === "quote")
-		.map((a) => readTextQuote(a.quote))
+		.map((a) => readTextQuote(a.quote) ?? readHistoryTextQuote(a.quote))
 		.filter((q): q is TextQuote => q !== null);
 	const imageNames: string[] = [];
 	const textAsides: string[] = [];

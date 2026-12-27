@@ -8,6 +8,7 @@ import {
 	type BiliSampleProbeStep,
 } from "../domains/bili-samples.js";
 import { createLogger } from "../logger.js";
+import { parseCliPromptAttachments } from "../domains/attachments.js";
 import type { UiMessage } from "../protocol.js";
 import type { UniversalConversation, UniversalConversationStats } from "./universal-types.js";
 import { cleanAgyToolOutput } from "./drivers/agy.js";
@@ -228,12 +229,30 @@ export function preserveAgyAttachmentCards(messages: AgyUiMessage[], existingMes
 	const existingIds = new Set(messages.map((m) => m.id));
 	const userText = (m: AgyUiMessage): string => {
 		const b = Array.isArray(m.content) ? m.content.find((x) => (x as { type?: string }).type === "text") : undefined;
-		return typeof (b as { text?: unknown } | undefined)?.text === "string" ? (b as { text: string }).text.trim() : "";
+		const raw = typeof (b as { text?: unknown } | undefined)?.text === "string" ? (b as { text: string }).text : "";
+		// 旧版同步正文可能带 [Attachments] 区块，归一后再与新版纯正文比对，避免历史卡片对不上位
+		return parseCliPromptAttachments(raw).text.trim();
+	};
+	const isFileCard = (m: AgyUiMessage) => m.role === "custom" && (m as { customType?: string }).customType === "file";
+	// 卡片语义指纹：transcript 重建出的卡片与既有 live 卡片按 mode/path/正文去重，避免相邻重复
+	const cardKey = (m: AgyUiMessage): string => {
+		const details = (m as { details?: Record<string, unknown> }).details ?? {};
+		const mode = typeof details.mode === "string" ? details.mode : "";
+		const path = typeof details.path === "string" ? details.path : "";
+		const text = Array.isArray(m.content)
+			? m.content
+					.filter(
+						(b): b is { type: "text"; text: string } =>
+							(b as { type?: string })?.type === "text" && typeof (b as { text?: unknown }).text === "string",
+					)
+					.map((b) => b.text)
+					.join("\n")
+			: "";
+		return `${mode}|${path}|${text}`;
 	};
 	type CardGroup = { userTextKey: string; occIndex: number; cards: AgyUiMessage[]; position: "before" | "after" };
 	const groups: CardGroup[] = [];
 	const seenUserCounts = new Map<string, number>();
-	const isFileCard = (m: AgyUiMessage) => m.role === "custom" && (m as { customType?: string }).customType === "file";
 	for (let i = 0; i < existingMessages.length; i++) {
 		const m = existingMessages[i];
 		if (m.role !== "user") continue;
@@ -269,12 +288,31 @@ export function preserveAgyAttachmentCards(messages: AgyUiMessage[], existingMes
 		targetCounts.set(key, occ + 1);
 		const matched = groups.filter((g) => g.userTextKey === key && g.occIndex === occ);
 		for (const g of matched) {
+			// 先收集目标 user 消息相邻的已有卡片（transcript 重建产物），同语义键直接替换为既有卡片保留更完整元数据
+			const adjacentKeys = new Map<string, number>();
 			if (g.position === "before") {
-				messages.splice(i, 0, ...g.cards);
-				i += g.cards.length;
+				for (let j = i - 1; j >= 0 && isFileCard(messages[j]!); j--) {
+					adjacentKeys.set(cardKey(messages[j]!), j);
+				}
 			} else {
-				messages.splice(i + 1, 0, ...g.cards);
-				i += g.cards.length;
+				for (let j = i + 1; j < messages.length && isFileCard(messages[j]!); j++) {
+					adjacentKeys.set(cardKey(messages[j]!), j);
+				}
+			}
+			const toInsert: AgyUiMessage[] = [];
+			for (const c of g.cards) {
+				const dupIdx = adjacentKeys.get(cardKey(c));
+				if (dupIdx !== undefined) {
+					messages[dupIdx] = c;
+				} else if (g.position === "before") {
+					toInsert.unshift(c);
+				} else {
+					toInsert.push(c);
+				}
+			}
+			if (toInsert.length > 0) {
+				messages.splice(g.position === "before" ? i : i + 1, 0, ...toInsert);
+				i += toInsert.length;
 			}
 			for (const c of g.cards) existingIds.add(c.id);
 		}

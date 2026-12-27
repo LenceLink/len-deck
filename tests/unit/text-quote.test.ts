@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
 	formatTextQuote,
 	parseTextQuote,
+	readHistoryTextQuote,
 	readTextQuote,
 	formatQuotedPrompt,
 	formatStreamingPrompt,
@@ -70,6 +71,15 @@ describe("文字引用", () => {
 			expect(readTextQuote(value)).toBeNull();
 		},
 	);
+	it("历史回放容错引用：缺失 messageId/role 时以空串占位，仍保留被引用正文", () => {
+		expect(readHistoryTextQuote({ text: "被引用的话" })).toEqual({
+			text: "被引用的话",
+			messageId: "",
+			role: "",
+		});
+		expect(readHistoryTextQuote({ text: "  \n " })).toBeNull();
+		expect(readHistoryTextQuote(null)).toBeNull();
+	});
 	it.each(["普通消息", "<quoted-text>\n错误数据\n</quoted-text>"])("普通文字或损坏标记不解析为引用", (text) => {
 		expect(parseTextQuote(text)).toBeNull();
 	});

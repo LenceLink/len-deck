@@ -3,11 +3,18 @@ import fs from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+	buildAttachmentUiMessagesWithIds,
 	createAttachmentUiMessages,
+	describeCliAttachment,
 	formatUnavailableCanvasReference,
 	materializeUploads,
+	normalizeCliPromptAttachmentMessages,
+	parseCliPromptAttachments,
 	scanAtMentions,
 } from "../../server/domains/attachments.js";
+import type { PromptAttachment, UiMessage } from "../../server/protocol.js";
+import { resetUniversalStoreCacheForTests, UniversalSessionStore } from "../../server/universal/session-store.js";
+import type { UniversalConversation } from "../../server/universal/universal-types.js";
 
 describe("uploads for native CLI engines", () => {
 	it("persists browser uploads under the client upload dir and shows a file card", () => {
@@ -134,6 +141,150 @@ describe("canvas attachments in other engines", () => {
 			content: [{ type: "text", text: '<file path="notes.md" />' }],
 			details: { name: "notes.md", path: "notes.md", mode: "reference", isDir: false, size: 11 },
 		});
+	});
+});
+
+describe("parseCliPromptAttachments", () => {
+	it("拆解 [Attachments] 区块并还原 quote / 文件引用 / 上传文件 / 画布 / 终端 / 网页", () => {
+		const attachments: PromptAttachment[] = [
+			{
+				path: "",
+				mode: "quote",
+				quote: { text: "被引用的话\n第二行", messageId: "m1", role: "assistant" },
+			},
+			{ path: "src/app.ts", name: "app.ts", mode: "lines", lines: { start: 3, end: 9 } },
+			{ path: "src/util.ts", name: "util.ts", mode: "reference" },
+			{ path: "", uploadPath: "/tmp/a.txt", name: "a.txt", mode: "reference" },
+			{ path: "graph-1", name: 'Build "UI" & <test>', mode: "canvas" },
+			{ path: "", name: "zsh", mode: "terminal" },
+			{ path: "https://example.com/a", mode: "page" },
+		];
+		const notes = attachments
+			.map((att) => describeCliAttachment(att))
+			.filter((line): line is string => typeof line === "string" && line.length > 0);
+		const raw = `这个效果是啥\n\n[Attachments]\n${notes.join("\n")}`;
+		const parsed = parseCliPromptAttachments(raw);
+		expect(parsed.text).toBe("这个效果是啥");
+		expect(parsed.attachments).toHaveLength(attachments.length);
+		expect(parsed.attachments[0]).toMatchObject({
+			mode: "quote",
+			quote: { text: "被引用的话\n第二行", messageId: "", role: "" },
+		});
+		expect(parsed.attachments[1]).toMatchObject({
+			path: "src/app.ts",
+			mode: "lines",
+			lines: { start: 3, end: 9 },
+		});
+		expect(parsed.attachments[2]).toMatchObject({ path: "src/util.ts", mode: "reference" });
+		expect(parsed.attachments[3]).toMatchObject({
+			uploadPath: "/tmp/a.txt",
+			name: "a.txt",
+			mode: "reference",
+		});
+		expect(parsed.attachments[4]).toMatchObject({
+			path: "graph-1",
+			name: 'Build "UI" & <test>',
+			mode: "canvas",
+		});
+		expect(parsed.attachments[5]).toMatchObject({ name: "zsh", mode: "terminal" });
+		expect(parsed.attachments[6]).toMatchObject({ path: "https://example.com/a", mode: "page" });
+	});
+
+	it("用户正文里的 [Attachments] 非合法说明段不拆分", () => {
+		const raw = "看下这个\n\n[Attachments]\n随便写点什么";
+		expect(parseCliPromptAttachments(raw)).toEqual({ text: raw, attachments: [] });
+	});
+
+	it("空正文纯附件也能拆出附件卡片", () => {
+		const raw = "[Attachments]\n<quote>\n只有引用\n</quote>";
+		const parsed = parseCliPromptAttachments(raw);
+		expect(parsed.text).toBe("");
+		expect(parsed.attachments[0]).toMatchObject({ mode: "quote", quote: { text: "只有引用" } });
+	});
+});
+
+describe("normalizeCliPromptAttachmentMessages", () => {
+	it("把旧版写进用户正文的 [Attachments] 拆回纯正文 + 确定性附件卡片，重复执行幂等", () => {
+		const messages: UiMessage[] = [
+			{
+				id: "agy-wakeup-u-88",
+				role: "user",
+				content: [{ type: "text", text: "这个效果是啥\n\n[Attachments]\n<quote>\n现在能校验\n</quote>" }],
+				timestamp: 1000,
+			},
+			{ id: "agy-wakeup-a-89", role: "assistant", content: [{ type: "text", text: "回复" }], timestamp: 2000 },
+		];
+		const first = normalizeCliPromptAttachmentMessages(messages);
+		expect(first.changed).toBe(true);
+		expect(first.messages.map((m) => m.id)).toEqual(["agy-wakeup-u-88", "agy-wakeup-u-88-att-0", "agy-wakeup-a-89"]);
+		expect(first.messages[0].content).toEqual([{ type: "text", text: "这个效果是啥" }]);
+		expect(first.messages[1]).toMatchObject({
+			role: "custom",
+			customType: "file",
+			details: { mode: "quote", quote: { text: "现在能校验", messageId: "", role: "" } },
+		});
+		const second = normalizeCliPromptAttachmentMessages(first.messages);
+		expect(second.changed).toBe(false);
+		expect(second.messages).toHaveLength(first.messages.length);
+	});
+
+	it("buildAttachmentUiMessagesWithIds 产出稳定 ID 的卡片", () => {
+		const cards = buildAttachmentUiMessagesWithIds([{ path: "src/a.ts", name: "a.ts", mode: "reference" }], {
+			timestamp: 123,
+			idPrefix: "agy-u-5-att",
+		});
+		expect(cards).toHaveLength(1);
+		expect(cards[0]).toMatchObject({
+			id: "agy-u-5-att-0",
+			role: "custom",
+			customType: "file",
+			timestamp: 123,
+			details: { name: "a.ts", path: "src/a.ts", mode: "reference" },
+		});
+	});
+});
+
+describe("UniversalSessionStore 历史消息归一化", () => {
+	it("冷读旧会话时把正文里的 [Attachments] 拆成纯正文 + 附件卡片并回写磁盘", async () => {
+		const dataDir = fs.mkdtempSync(join(tmpdir(), "pi-store-att-"));
+		dirs.push(dataDir);
+		const cwd = join(dataDir, "proj");
+		const conv = {
+			id: "uconv-1798310040171-b82a2345",
+			title: "历史会话",
+			engine: "agy-q",
+			createdAt: 1,
+			updatedAt: 1,
+			isEphemeral: false,
+			messages: [
+				{
+					id: "agy-wakeup-u-88",
+					role: "user",
+					content: [{ type: "text", text: "这个效果是啥\n\n[Attachments]\n<quote>\n现在能校验\n</quote>" }],
+					timestamp: 1000,
+				},
+			],
+		};
+		const writer = new UniversalSessionStore(dataDir, "agy-q");
+		await writer.saveConversation(cwd, conv as unknown as UniversalConversation);
+		// 模拟服务重启后的冷读：清掉进程内缓存，强制从磁盘解析
+		resetUniversalStoreCacheForTests();
+
+		const store = new UniversalSessionStore(dataDir, "agy-q");
+		const loaded = store.loadConversation(cwd, conv.id);
+		expect(loaded?.messages.map((m) => m.id)).toEqual(["agy-wakeup-u-88", "agy-wakeup-u-88-att-0"]);
+		expect(loaded?.messages[0].content).toEqual([{ type: "text", text: "这个效果是啥" }]);
+		expect(loaded?.messages[1]).toMatchObject({
+			role: "custom",
+			customType: "file",
+			details: { mode: "quote", quote: { text: "现在能校验", messageId: "", role: "" } },
+		});
+
+		await store.flush();
+		resetUniversalStoreCacheForTests();
+		const reloaded = new UniversalSessionStore(dataDir, "agy-q").loadConversation(cwd, conv.id);
+		expect(reloaded?.messages.map((m) => m.id)).toEqual(["agy-wakeup-u-88", "agy-wakeup-u-88-att-0"]);
+		expect(reloaded?.messages[0].content).toEqual([{ type: "text", text: "这个效果是啥" }]);
 	});
 });
 

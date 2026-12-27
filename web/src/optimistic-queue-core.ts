@@ -1,6 +1,11 @@
 /** 乐观队列的共享纯函数：排队文本归一化、计数匹配与回显消息构造（无状态）。 */
 import type { PromptAttachment, UiContentBlock, UiMessage } from "./types";
-import { formatQueuedPromptDisplay, readTextQuote, splitQuotedPrompt } from "../../server/text-quote";
+import {
+	formatQueuedPromptDisplay,
+	readHistoryTextQuote,
+	readTextQuote,
+	splitQuotedPrompt,
+} from "../../server/text-quote";
 import { buildAttachmentUiMessage } from "../../shared/attachment-ui";
 import {
 	isEchoMessageId,
@@ -114,7 +119,7 @@ export function buildEchoAttachmentMessages(entry: PendingPromptEcho, createdAt:
 		const card = buildAttachmentUiMessage(atts[i], {
 			id: `${entry.messageId}-att-${i}`,
 			timestamp: createdAt,
-			readQuote: readTextQuote,
+			readQuote: (raw) => readTextQuote(raw) ?? readHistoryTextQuote(raw),
 		});
 		if (card) {
 			out.push({

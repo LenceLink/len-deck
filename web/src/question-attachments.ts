@@ -1,4 +1,4 @@
-import { readTextQuote } from "../../server/text-quote.js";
+import { readHistoryTextQuote, readTextQuote } from "../../server/text-quote.js";
 
 export interface EditPromptAttachment {
 	path: string;
@@ -68,7 +68,7 @@ function parseFileCardAttachment(msg: { content: readonly unknown[]; details?: u
 		upload?: boolean;
 	};
 	if (details.mode === "quote") {
-		const quote = readTextQuote(details.quote);
+		const quote = readTextQuote(details.quote) ?? readHistoryTextQuote(details.quote);
 		if (quote) return { path: "", mode: "quote", quote };
 		return null;
 	}
@@ -164,7 +164,7 @@ export function collectQuestionAttachments(
 		pushImageAttachments(atts, msg.content);
 		const quotes = (msg.details as { quotes?: unknown[] } | undefined)?.quotes;
 		for (const value of Array.isArray(quotes) ? quotes : []) {
-			const quote = readTextQuote(value);
+			const quote = readTextQuote(value) ?? readHistoryTextQuote(value);
 			if (quote) atts.push({ path: "", mode: "quote", quote });
 		}
 		const leadingAtts: EditPromptAttachment[] = [];

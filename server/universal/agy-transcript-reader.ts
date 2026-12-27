@@ -2,7 +2,8 @@ import { closeSync, existsSync, fstatSync, openSync, readSync, statSync } from "
 import { dirname, join } from "node:path";
 import { createLogger } from "../logger.js";
 import { getAgyCliDataDirs, resolveAgyTranscriptPath } from "../domains/agy-magpie-route.js";
-import type { UiContentBlock, UiMessage } from "../protocol.js";
+import { parseCliPromptAttachments } from "../domains/attachments.js";
+import type { PromptAttachment, UiContentBlock, UiMessage } from "../protocol.js";
 import type { UniversalConversation, UniversalConversationStats } from "./universal-types.js";
 const agySyncLog = createLogger("agy-session-sync");
 export const MAX_BG_TOOL_OUTPUT_CHARS = 16000;
@@ -105,10 +106,14 @@ export function extractAgyStepUsage(step: AgyTranscriptStep | null | undefined):
 	};
 }
 /* 从解析后的消息列表汇总会话 stats（tokens / lastModel / contextUsage） */
-export function extractUserPrompt(raw: unknown): string {
-	if (typeof raw !== "string") return "";
+export function extractUserPromptParts(raw: unknown): { text: string; attachments: PromptAttachment[] } {
+	if (typeof raw !== "string") return { text: "", attachments: [] };
 	const m = /<USER_REQUEST>\s*([\s\S]*?)\s*<\/USER_REQUEST>/i.exec(raw);
-	return (m ? m[1] : raw).trim();
+	const body = (m ? m[1] : raw).trim();
+	return parseCliPromptAttachments(body);
+}
+export function extractUserPrompt(raw: unknown): string {
+	return extractUserPromptParts(raw).text;
 }
 export function normalizeToolArgs(rawArgs: unknown): Record<string, unknown> {
 	if (!rawArgs || typeof rawArgs !== "object") return {};

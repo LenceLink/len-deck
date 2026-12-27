@@ -8,6 +8,7 @@
  * - 对未知 step 类型与残缺字段全面防御，绝不因私有协议版本演进抛出未捕获异常。
  */
 import type { UiContentBlock, UiMessage, UiThinkingBlock, UiToolCallBlock } from "../protocol.js";
+import { buildAttachmentUiMessagesWithIds, parseCliPromptAttachments } from "../domains/attachments.js";
 import { buildHookUiMessages, extractHookSystemMessage } from "../domains/hook-observer.js";
 import { formatStepToolLabel } from "../domains/bili-samples.js";
 import { createLogger } from "../logger.js";
@@ -864,7 +865,9 @@ export class AgyCascadeProjection {
 			const stepType = typeof step.type === "string" ? step.type : "";
 			if (stepType === "CORTEX_STEP_TYPE_USER_INPUT") {
 				if (!this.seenUserStepIndices.has(stepIndex)) {
-					const { text, clientMessageId } = extractUserInputText(step);
+					const { text: rawText, clientMessageId } = extractUserInputText(step);
+					// cli-server 回推的 userResponse 含引擎追加的 [Attachments] 段，展示时拆出纯正文
+					const text = parseCliPromptAttachments(rawText).text;
 					// 优先匹配本端待回执插话（支持纯附件/纯图片，不依赖 text 非空）
 					if (clientMessageId && this.pendingLocalSteerIds.has(clientMessageId)) {
 						const syntheticText = this.consumePendingLocalSteer(clientMessageId) ?? text;
@@ -1169,14 +1172,23 @@ export class AgyCascadeProjection {
 			}
 
 			if (stepType === "CORTEX_STEP_TYPE_USER_INPUT") {
-				const { text } = extractUserInputText(step);
-				if (!text) continue;
+				const { text: rawText } = extractUserInputText(step);
+				const { text, attachments } = parseCliPromptAttachments(rawText);
+				if (!text && attachments.length === 0) continue;
 				messages.push({
 					id: `agy-live-u-${stepIndex}`,
 					role: "user",
 					content: [{ type: "text", text }],
 					timestamp: ts ?? 0,
 				});
+				if (attachments.length > 0) {
+					messages.push(
+						...buildAttachmentUiMessagesWithIds(attachments, {
+							timestamp: ts ?? 0,
+							idPrefix: `agy-live-u-${stepIndex}-att`,
+						}),
+					);
+				}
 				continue;
 			}
 

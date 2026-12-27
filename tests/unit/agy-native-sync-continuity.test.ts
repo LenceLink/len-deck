@@ -8,6 +8,7 @@ import {
 	findAgyTurnLiveUsage,
 	findAgyTurnWatermark,
 	getAgyTranscriptFingerprint,
+	parseTranscriptWithWatermark,
 	rebuildAgyConversationFromTranscript,
 } from "../../server/universal/agy-session-sync.js";
 import { UniversalSession } from "../../server/universal/universal-session.js";
@@ -27,17 +28,23 @@ function writeTranscript(homeDir: string, convId: string, steps: Array<Record<st
 
 describe("原生 agy 会话跨多轮同步连续性", () => {
 	let origHome: string | undefined;
+	let origUserProfile: string | undefined;
 	let tempHome: string;
 
 	beforeEach(() => {
 		origHome = process.env.HOME;
+		origUserProfile = process.env.USERPROFILE;
 		tempHome = mkdtempSync(join(tmpdir(), "pi-agy-sync-cont-"));
+		// Windows 下 os.homedir() 读取 USERPROFILE，两套变量都指向临时目录保证跨平台隔离
 		process.env.HOME = tempHome;
+		process.env.USERPROFILE = tempHome;
 	});
 
 	afterEach(() => {
 		if (origHome === undefined) delete process.env.HOME;
 		else process.env.HOME = origHome;
+		if (origUserProfile === undefined) delete process.env.USERPROFILE;
+		else process.env.USERPROFILE = origUserProfile;
 		rmSync(tempHome, { recursive: true, force: true });
 	});
 
@@ -242,6 +249,7 @@ describe("原生 agy 会话跨多轮同步连续性", () => {
 		let queued = 0;
 		const fakeSession = {
 			conversations: new Map([[conv.id, conv]]),
+			activeConvId: conv.id,
 			agyWatchers: new Map(),
 			agyRollbackSyncSuppressed: new Set(),
 			disposed: false,
@@ -696,6 +704,98 @@ describe("原生 agy 会话跨多轮同步连续性", () => {
 		expect(userTexts).toEqual(["第一轮", "改成其他数据库能更加高效吗"]);
 		expect(conv.messages.some((m) => m.id === "agy-wakeup-u-3")).toBe(false);
 		expect(conv.messages.some((m) => m.id === "agy-wakeup-a-4")).toBe(true);
+	});
+
+	it("transcript USER_INPUT 的 [Attachments] 区块拆为纯正文 + 附件卡片，历史回放不再暴露原始标记", () => {
+		const convId = "conv-user-attachments";
+		writeTranscript(tempHome, convId, [
+			{
+				step_index: 5,
+				type: "USER_INPUT",
+				content: "<USER_REQUEST>\n这个效果是啥\n\n[Attachments]\n<quote>\n现在能校验\n</quote>\n</USER_REQUEST>",
+				created_at: "2026-12-27T03:41:26Z",
+			},
+			{
+				step_index: 6,
+				type: "PLANNER_RESPONSE",
+				content: "说明",
+				model: "gemini-neon-medium",
+				created_at: "2026-12-27T03:41:30Z",
+			},
+		]);
+
+		const full = parseTranscriptWithWatermark(convId);
+		expect(full.messages.map((m) => m.id)).toEqual(["agy-u-5", "agy-u-5-att-0", "agy-a-6"]);
+		expect(full.messages[0].content).toEqual([{ type: "text", text: "这个效果是啥" }]);
+		expect(full.messages[1]).toMatchObject({
+			role: "custom",
+			customType: "file",
+			details: { mode: "quote", quote: { text: "现在能校验", messageId: "", role: "" } },
+		});
+
+		const inc = collectAgyWakeupMessages(convId, 0);
+		expect(inc.messages.map((m) => m.id)).toEqual(["agy-wakeup-u-5", "agy-wakeup-u-5-att-0", "agy-wakeup-a-6"]);
+		expect(inc.messages[0].content).toEqual([{ type: "text", text: "这个效果是啥" }]);
+		expect(inc.messages[1]).toMatchObject({ role: "custom", customType: "file", details: { mode: "quote" } });
+	});
+
+	it("syncAgyWakeupForConv 对含附件的本地用户消息去重时同步丢弃唤醒附件卡片", () => {
+		const convId = "conv-dedup-wakeup-att";
+		const userTs = Date.parse("2026-12-27T03:41:26Z");
+		writeTranscript(tempHome, convId, [
+			{
+				step_index: 5,
+				type: "USER_INPUT",
+				content: "<USER_REQUEST>\n这个效果是啥\n\n[Attachments]\n<quote>\n现在能校验\n</quote>\n</USER_REQUEST>",
+				created_at: "2026-12-27T03:41:26Z",
+			},
+			{
+				step_index: 6,
+				type: "PLANNER_RESPONSE",
+				content: "说明",
+				model: "gemini-neon-medium",
+				created_at: "2026-12-27T03:41:30Z",
+			},
+		]);
+
+		const conv = {
+			id: "uconv-test-dedup-att",
+			driverSessionId: convId,
+			agySyncedStep: 4,
+			createdAt: 1,
+			updatedAt: 1,
+			messages: [
+				{
+					id: "u-1798342886000-abc",
+					role: "user",
+					content: [{ type: "text", text: "这个效果是啥" }],
+					timestamp: userTs - 120,
+				},
+			],
+		};
+		const syncFn = (
+			UniversalSession.prototype as unknown as {
+				syncAgyWakeupForConv: (this: unknown, c: unknown, cwd: string, force?: boolean) => boolean;
+			}
+		).syncAgyWakeupForConv;
+		const fakeSession = {
+			conversations: new Map([[conv.id, conv]]),
+			agyWatchers: new Map(),
+			agyRollbackSyncSuppressed: new Set(),
+			disposed: false,
+			currentModel: "gemini-neon-medium",
+			store: { queueWrite: () => {}, loadConversation: () => conv },
+			isConvStreaming: () => false,
+			isConvStreamingLocal: () => false,
+			flushSnapshot: () => {},
+			refreshSessions: async () => {},
+			extractLastAssistantText: () => "",
+			reconcileAgyStatsFromMessages: (UniversalSession.prototype as unknown as Record<string, unknown>)
+				.reconcileAgyStatsFromMessages,
+		};
+
+		expect(syncFn.call(fakeSession, conv, "/tmp", false)).toBe(true);
+		expect(conv.messages.map((m) => m.id)).toEqual(["u-1798342886000-abc", "agy-wakeup-a-6"]);
 	});
 
 	it("startTurnTiming(conv, now, true) 在上一轮未写入 finishedAt 时仍强制重置 startedAt", () => {

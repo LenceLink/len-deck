@@ -3,6 +3,7 @@ import { access, readdir, readFile, stat, unlink } from "node:fs/promises";
 import { basename, join, relative, sep } from "node:path";
 import { createHash } from "node:crypto";
 import { externalizeUiMessageImages, externalizeUiMessageImagesDetailed } from "./media-externalize.js";
+import { normalizeCliPromptAttachmentMessages } from "../domains/attachments.js";
 import { writeJsonAtomic } from "../atomic-file.js";
 import { createLogger } from "../logger.js";
 import { isInsideRoots } from "../path-boundary.js";
@@ -504,10 +505,13 @@ export class UniversalSessionStore {
 			const rawData = withoutExternalWorking(raw);
 			// 加载历史大文件时若仍含内联 base64 图片，立即外置为附件 URL；非冷扫场景异步回写磁盘一次性瘦身
 			const { messages: extMessages, changed: externalized } = externalizeUiMessageImagesDetailed(rawData.messages);
-			const data = externalized ? { ...rawData, messages: extMessages } : rawData;
+			// 旧版 CLI transcript 同步把 [Attachments] 区块写进了用户正文，读取时归一为「纯正文 + 附件卡片」并回写
+			const { messages: normalizedMessages, changed: normalized } = normalizeCliPromptAttachmentMessages(extMessages);
+			const messagesChanged = externalized || normalized;
+			const data = messagesChanged ? { ...rawData, messages: normalizedMessages } : rawData;
 			if (!opts?.skipCacheWrite) {
 				this.cachePut(full, { mtimeMs: st.mtimeMs, size: st.size, conv: data });
-				if (externalized) {
+				if (messagesChanged) {
 					void this.enqueueWrite(full, data).catch(() => {});
 				}
 			}
@@ -556,10 +560,13 @@ export class UniversalSessionStore {
 			const rawData = withoutExternalWorking(raw);
 			// 加载历史大文件时若仍含内联 base64 图片，立即外置为附件 URL；非冷扫场景异步回写磁盘一次性瘦身
 			const { messages: extMessages, changed: externalized } = externalizeUiMessageImagesDetailed(rawData.messages);
-			const data = externalized ? { ...rawData, messages: extMessages } : rawData;
+			// 旧版 CLI transcript 同步把 [Attachments] 区块写进了用户正文，读取时归一为「纯正文 + 附件卡片」并回写
+			const { messages: normalizedMessages, changed: normalized } = normalizeCliPromptAttachmentMessages(extMessages);
+			const messagesChanged = externalized || normalized;
+			const data = messagesChanged ? { ...rawData, messages: normalizedMessages } : rawData;
 			if (!opts?.skipCacheWrite) {
 				this.cachePut(full, { mtimeMs: st.mtimeMs, size: st.size, conv: data });
-				if (externalized) {
+				if (messagesChanged) {
 					void this.enqueueWrite(full, data).catch(() => {});
 				}
 			}

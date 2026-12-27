@@ -1,4 +1,5 @@
 import { formatStepToolLabel, getCachedBiliSamples } from "../domains/bili-samples.js";
+import { buildAttachmentUiMessagesWithIds } from "../domains/attachments.js";
 import { buildHookUiMessages, extractHookSystemMessage } from "../domains/hook-observer.js";
 import type { UiContentBlock, UiMessage, UiThinkingBlock } from "../protocol.js";
 import { cleanAgyToolOutput } from "./drivers/agy.js";
@@ -12,7 +13,7 @@ import {
 	extractAgyStepStopReason,
 	extractAgyStepUsage,
 	extractSystemPrompt,
-	extractUserPrompt,
+	extractUserPromptParts,
 	isAgyTranscriptWorking,
 	normalizeToolArgs,
 	readAgyTranscriptSteps,
@@ -43,9 +44,14 @@ export function parseTranscriptWithWatermark(convId: string): {
 		if (step.type === "USER_INPUT") {
 			pendingToolCallIds.length = 0;
 			pendingEmptyUsageSteps.length = 0;
-			const text = extractUserPrompt(step.content);
-			if (!text) continue;
+			const { text, attachments } = extractUserPromptParts(step.content);
+			if (!text && attachments.length === 0) continue;
 			messages.push({ id: `agy-u-${stepIdx}`, role: "user", content: [{ type: "text", text }], timestamp: ts });
+			if (attachments.length > 0) {
+				messages.push(
+					...buildAttachmentUiMessagesWithIds(attachments, { timestamp: ts, idPrefix: `agy-u-${stepIdx}-att` }),
+				);
+			}
 		} else if (step.type === "SYSTEM_MESSAGE" && messages.length === 0) {
 			// 子代理会话通常以 SYSTEM_MESSAGE 接收父会话下发的任务，提取首条作为用户提示词便于只读回看
 			const text = extractSystemPrompt(step.content);
@@ -434,14 +440,22 @@ export function collectAgyWakeupMessages(
 		const ts = step.created_at ? Date.parse(step.created_at) || Date.now() : Date.now();
 		if (step.type === "USER_INPUT") {
 			pendingToolCallIds.length = 0;
-			const text = extractUserPrompt(step.content);
-			if (text) {
+			const { text, attachments } = extractUserPromptParts(step.content);
+			if (text || attachments.length > 0) {
 				messages.push({
 					id: `agy-wakeup-u-${stepIdx}`,
 					role: "user",
 					content: [{ type: "text", text }],
 					timestamp: ts,
 				});
+				if (attachments.length > 0) {
+					messages.push(
+						...buildAttachmentUiMessagesWithIds(attachments, {
+							timestamp: ts,
+							idPrefix: `agy-wakeup-u-${stepIdx}-att`,
+						}),
+					);
+				}
 			}
 			continue;
 		}

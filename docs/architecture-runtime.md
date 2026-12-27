@@ -344,6 +344,7 @@ pointer-events:none、2.2s 淡出），避免用户以为页面自己在动。�
 ### 长驻引擎进程的读写边界
 
 - **agy transcript 增量读（E-05）**：`server/universal/agy-session-sync.ts` 按 `logPath` 维护字节偏移缓存，追加行只读新增区间；用 `mtime` + 首/尾签名识别文件轮转或截断，命中即回退全量重读。未以换行结束的尾部半行只在无法 `JSON.parse` 时暂存 `carryBuf`，下次追加拼回，避免把写了一半的步骤丢掉。回归：`tests/unit/wave3-agy-incremental-sync.test.ts`。
+- **CLI 提示词 `[Attachments]` 区块回拆**：CLI 引擎会把附件说明（`describeCliAttachment` 产出的 `<quote>` / `File reference` / `Attached file` 等）追加在提示词末尾并随 transcript 落盘。`server/domains/attachments.ts` 的 `parseCliPromptAttachments` 负责逆解析（整段必须全部命中合法说明才拆，避免误伤用户正文）；agy transcript / 实时快照与排队同步在生成用户消息时统一拆为「纯正文 + 确定性 ID 的附件卡片」，`UniversalSessionStore` 冷读旧会话时对存量消息做同款归一化并回写。历史引用缺少原始 `messageId/role` 时以空串占位，前端用 `readHistoryTextQuote` 容错展示引用卡片。回归：`tests/unit/universal-attachments.test.ts`、`tests/unit/agy-native-sync-continuity.test.ts`、`tests/unit/agy-state-mapper.test.ts`。
 - **DSH stdin 背压（E-04）**：`server/dsh/dsh-client.ts` 串行写入子进程 stdin；`write()` 返回 false 时等待 `drain`（或 `close` / `error` 退出）再写下一条，避免大 payload 在内存里无限排队。回归：`tests/unit/wave4-dsh-backpressure.test.ts`。
 
 ### 扩展 UI 桥
