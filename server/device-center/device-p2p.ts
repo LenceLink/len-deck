@@ -230,11 +230,11 @@ export function createDeviceBrowserP2PTarget(
 					}
 					bucket.add(stop);
 				}
-				// 单调相对超时：夹紧在 min(grant剩余, 30分钟, 中继下发的maxLifetimeMs)，到期必断且绝不溢出
+				// 单调相对超时：严格夹紧在 min(grant剩余, 30分钟, 中继下发的maxLifetimeMs)，到期必断且绝不超出截止时间
 				const grantRemaining = Math.max(1, grant.expiresAt - Date.now());
 				let effectiveLifetimeMs = Math.min(grantRemaining, BROWSER_P2P_SESSION_MAX_MS);
 				if (parsed.maxLifetimeMs !== undefined) {
-					effectiveLifetimeMs = Math.max(1000, Math.min(effectiveLifetimeMs, parsed.maxLifetimeMs));
+					effectiveLifetimeMs = Math.max(1, Math.min(effectiveLifetimeMs, parsed.maxLifetimeMs));
 				}
 				timer = setTimeout(stop, effectiveLifetimeMs);
 				timer.unref();

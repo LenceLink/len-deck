@@ -1,4 +1,4 @@
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomInt, randomUUID, timingSafeEqual } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -75,11 +75,15 @@ export interface TunnelLinkPublicView {
 	routes: Record<TunnelRouteKind, number>;
 }
 
+export type TunnelPasscodeMode = "random" | "custom" | "none";
+
 export interface CreateTunnelLinkInput {
 	ownerScope: string;
 	deviceId: string;
 	ttlMode?: TunnelLinkTtlMode;
 	ttlMs?: number;
+	/** 口令模式：random（生成 6 位随机访问码）/ custom（使用 passcode）/ none（免口令）；不传时兼容由 passcode 决定 */
+	passcodeMode?: TunnelPasscodeMode;
 	passcode?: string;
 	maxSessions?: number;
 	/** 固定专属链接模式下：若已存在未撤销固定链，是否直接复用/恢复而非报错（默认 true） */
@@ -91,6 +95,8 @@ export interface CreateTunnelLinkResult {
 	link: TunnelLinkPublicView;
 	/** 仅新建/轮换时返回一次性明文 token；复用既有固定链时为 undefined（本机从 0600 配置读取） */
 	token?: string;
+	/** 仅新建/轮换且生成或更新随机访问码时返回一次性明文口令（中继侧只落盘 scrypt 哈希） */
+	passcode?: string;
 	reused: boolean;
 	entitlement: TunnelEntitlementDecision;
 }
@@ -116,6 +122,8 @@ export type TunnelRedeemResult =
 			linkId: string;
 			deviceId: string;
 			ownerScope: string;
+			/** 在同步临界区内预占的 capability token（防并发 TOCTOU 突破 maxSessions） */
+			capabilityToken: string;
 			capabilityExpiresAt: number;
 			maxP2PLifetimeMs?: number;
 			entitlement: TunnelEntitlementDecision;
@@ -171,6 +179,14 @@ export function hashTunnelToken(token: string): string {
 
 function generateLinkToken(): string {
 	return randomBytes(32).toString("base64url");
+}
+
+function generateRandomPasscode(): string {
+	return String(randomInt(100_000, 1_000_000));
+}
+
+function hashClientSecret(secret: string): string {
+	return createHash("sha256").update(secret).digest("hex");
 }
 
 function clampSessions(requested: number | undefined, limit: number): number {
@@ -240,9 +256,50 @@ export class TunnelLinkManager {
 			);
 			CREATE INDEX IF NOT EXISTS idx_tunnel_links_device ON tunnel_links(device_id);
 			CREATE INDEX IF NOT EXISTS idx_tunnel_links_owner ON tunnel_links(owner_scope);
+			CREATE TABLE IF NOT EXISTS tunnel_clients (
+				client_key_id TEXT PRIMARY KEY,
+				secret_hash TEXT NOT NULL,
+				created_at INTEGER NOT NULL,
+				last_seen_at INTEGER NOT NULL
+			);
 		`);
 		this.loadFromDb();
 		this.scheduleCleanup(this.now() + ARCHIVE_CLEANUP_INTERVAL_MS);
+	}
+
+	/**
+	 * 校验或首次绑定托管客户端密钥（TOFU）：
+	 * 同一 clientKeyId 首次连接时登记其 secret 的 SHA-256 哈希，后续重连必须恒定时间匹配，防止 clientKeyId 泄露导致设备被抢占。
+	 */
+	verifyOrRegisterClientSecret(clientKeyId: string, clientSecret: string | undefined): boolean {
+		if (!clientSecret || clientSecret.length < 16 || clientSecret.length > 256) return false;
+		const incomingHash = hashClientSecret(clientSecret);
+		const now = this.now();
+		const row = this.db.prepare("SELECT secret_hash FROM tunnel_clients WHERE client_key_id = ?").get(clientKeyId) as
+			{ secret_hash?: string } | undefined;
+		if (!row?.secret_hash) {
+			this.db
+				.prepare(
+					"INSERT INTO tunnel_clients (client_key_id, secret_hash, created_at, last_seen_at) VALUES (?, ?, ?, ?)",
+				)
+				.run(clientKeyId, incomingHash, now, now);
+			return true;
+		}
+		const expectedBuf = Buffer.from(row.secret_hash, "hex");
+		const actualBuf = Buffer.from(incomingHash, "hex");
+		if (expectedBuf.length !== actualBuf.length || !timingSafeEqual(expectedBuf, actualBuf)) {
+			return false;
+		}
+		this.db.prepare("UPDATE tunnel_clients SET last_seen_at = ? WHERE client_key_id = ?").run(now, clientKeyId);
+		return true;
+	}
+
+	/** 清理离线且无活跃链接的权益缓存，防止长期运行内存无界增长。 */
+	evictOwnerEntitlementCache(ownerScope: string): void {
+		for (const record of this.byId.values()) {
+			if (record.ownerScope === ownerScope && record.activeCapabilities.size > 0) return;
+		}
+		this.ownerEntitlementCache.delete(ownerScope);
 	}
 
 	private loadFromDb(): void {
@@ -442,10 +499,22 @@ export class TunnelLinkManager {
 					: DEFAULT_FIXED_TTL_MS
 				: 0;
 		let normalizedPasscode: string | undefined;
-		try {
-			normalizedPasscode = normalizePasscode(input.passcode);
-		} catch {
-			return { ok: false, error: "invalid_input", message: "访问口令格式不合法" };
+		let generatedPasscode: string | undefined;
+		const passcodeMode = input.passcodeMode;
+		if (passcodeMode === "random") {
+			generatedPasscode = generateRandomPasscode();
+			normalizedPasscode = generatedPasscode;
+		} else if (passcodeMode === "none") {
+			normalizedPasscode = undefined;
+		} else {
+			try {
+				normalizedPasscode = normalizePasscode(input.passcode);
+			} catch {
+				return { ok: false, error: "invalid_input", message: "访问口令格式不合法" };
+			}
+			if (passcodeMode === "custom" && !normalizedPasscode) {
+				return { ok: false, error: "invalid_input", message: "自定义口令不能为空" };
+			}
 		}
 
 		const decision = await this.gate.checkCreateLink({
@@ -472,14 +541,23 @@ export class TunnelLinkManager {
 				const existing = this.byId.get(id);
 				if (!existing || existing.ownerScope !== input.ownerScope) continue;
 				if (existing.ttlMode !== "follow_entitlement" || existing.status === "revoked") continue;
-				const nextPasscodeHash =
-					input.passcode !== undefined
-						? normalizedPasscode
-							? await hashPassword(normalizedPasscode)
-							: undefined
-						: existing.passcodeHash;
+				let nextPasscodeHash = existing.passcodeHash;
+				let returnedPasscode: string | undefined;
+				if (passcodeMode === "none") {
+					nextPasscodeHash = undefined;
+				} else if (passcodeMode === "custom" || (passcodeMode === undefined && input.passcode !== undefined)) {
+					nextPasscodeHash = normalizedPasscode ? await hashPassword(normalizedPasscode) : undefined;
+				} else if (passcodeMode === "random" && !existing.passcodeHash) {
+					// 历史无口令固定链按 random 模式恢复时补齐 6 位随机访问码
+					returnedPasscode = generatedPasscode ?? generateRandomPasscode();
+					nextPasscodeHash = await hashPassword(returnedPasscode);
+				}
 				existing.passcodeHash = nextPasscodeHash;
-				existing.maxSessions = maxSessions;
+				// 复用固定链时，未显式传入 maxSessions 保留既有并发上限，仅按当前权益上限夹紧
+				existing.maxSessions =
+					input.maxSessions !== undefined
+						? maxSessions
+						: clampSessions(existing.maxSessions, decision.limits.maxSessionsPerLink);
 				existing.status = "active";
 				existing.pausedAt = undefined;
 				this.updateRecordSql(existing);
@@ -487,6 +565,7 @@ export class TunnelLinkManager {
 				return {
 					ok: true,
 					link: this.toPublicView(existing, now),
+					...(returnedPasscode ? { passcode: returnedPasscode } : {}),
 					reused: true,
 					entitlement: decision,
 				};
@@ -538,6 +617,7 @@ export class TunnelLinkManager {
 			ok: true,
 			link: this.toPublicView(record, now),
 			token,
+			...(generatedPasscode ? { passcode: generatedPasscode } : {}),
 			reused: false,
 			entitlement: decision,
 		};
@@ -550,6 +630,7 @@ export class TunnelLinkManager {
 		ownerScope: string;
 		deviceId: string;
 		linkId: string;
+		passcodeMode?: TunnelPasscodeMode;
 		passcode?: string | null;
 		maxSessions?: number;
 		ttlMs?: number;
@@ -585,7 +666,11 @@ export class TunnelLinkManager {
 		}
 
 		let nextPasscodeHash = oldRecord.passcodeHash;
-		if (input.passcode === null || input.passcode === "") {
+		let generatedPasscode: string | undefined;
+		if (input.passcodeMode === "random") {
+			generatedPasscode = generateRandomPasscode();
+			nextPasscodeHash = await hashPassword(generatedPasscode);
+		} else if (input.passcodeMode === "none" || input.passcode === null || input.passcode === "") {
 			nextPasscodeHash = undefined;
 		} else if (typeof input.passcode === "string") {
 			try {
@@ -594,6 +679,8 @@ export class TunnelLinkManager {
 			} catch {
 				return { ok: false, error: "invalid_input", message: "访问口令格式不合法" };
 			}
+		} else if (input.passcodeMode === "custom") {
+			return { ok: false, error: "invalid_input", message: "自定义口令不能为空" };
 		}
 
 		const newToken = generateLinkToken();
@@ -642,6 +729,7 @@ export class TunnelLinkManager {
 			ok: true,
 			link: this.toPublicView(newRecord, now),
 			token: newToken,
+			...(generatedPasscode ? { passcode: generatedPasscode } : {}),
 			reused: false,
 			entitlement: decision,
 		};
@@ -840,6 +928,11 @@ export class TunnelLinkManager {
 			this.passcodeLimiter.clear(rateKey);
 		}
 
+		// 同步临界区复核状态与并发上限，并原子占位 capabilityToken，杜绝并发 POST /t/<token> TOCTOU 突破 maxSessions
+		const afterNow = this.now();
+		if (record.status !== "active" || !input.isDeviceOnline(record.deviceId)) {
+			return { ok: false, status: 503, reason: "offline", message: "目标设备当前不在线或链接已暂停" };
+		}
 		const effectiveMaxSessions = Math.min(record.maxSessions, decision.limits.maxSessionsPerLink);
 		if (record.activeCapabilities.size >= effectiveMaxSessions) {
 			return {
@@ -851,30 +944,36 @@ export class TunnelLinkManager {
 		}
 
 		// 计算 capability 有效期：min(8h, 临时链接截止时间, 权益截止时间)
-		let capabilityExpiresAt = now + MAX_CAPABILITY_TTL_MS;
+		let capabilityExpiresAt = afterNow + MAX_CAPABILITY_TTL_MS;
 		if (record.fixedExpiresAt !== undefined) {
 			capabilityExpiresAt = Math.min(capabilityExpiresAt, record.fixedExpiresAt);
 		}
 		if (decision.expiresAt !== undefined) {
 			capabilityExpiresAt = Math.min(capabilityExpiresAt, decision.expiresAt);
 		}
-		if (capabilityExpiresAt <= now) {
+		if (capabilityExpiresAt <= afterNow) {
 			return { ok: false, status: 410, reason: "revoked", message: "链接已过期" };
 		}
 
-		// 计算下发给本机 P2P 的相对寿命上限（仅在存在明确截止时间时传递）
+		// 计算下发给本机 P2P 的相对寿命上限（严格夹紧，不抬高超出剩余截止时间）
 		let hardDeadline: number | undefined;
 		if (record.fixedExpiresAt !== undefined) hardDeadline = record.fixedExpiresAt;
 		if (decision.expiresAt !== undefined) {
 			hardDeadline = hardDeadline !== undefined ? Math.min(hardDeadline, decision.expiresAt) : decision.expiresAt;
 		}
-		const maxP2PLifetimeMs = hardDeadline !== undefined ? Math.max(1000, hardDeadline - now) : undefined;
+		const maxP2PLifetimeMs = hardDeadline !== undefined ? Math.max(1, hardDeadline - afterNow) : undefined;
+		const capabilityToken = randomBytes(32).toString("hex");
+		record.activeCapabilities.add(capabilityToken);
+		this.capToLink.set(capabilityToken, record.id);
+		this.capRoutes.set(capabilityToken, { route: "hub", updatedAt: afterNow });
+		this.onRoutesChanged?.(record.deviceId, record.id);
 
 		return {
 			ok: true,
 			linkId: record.id,
 			deviceId: record.deviceId,
 			ownerScope: record.ownerScope,
+			capabilityToken,
 			capabilityExpiresAt,
 			maxP2PLifetimeMs,
 			entitlement: decision,
@@ -951,19 +1050,24 @@ export class TunnelLinkManager {
 		if (decision.expiresAt !== undefined) {
 			deadline = deadline !== undefined ? Math.min(deadline, decision.expiresAt) : decision.expiresAt;
 		}
-		const maxP2PLifetimeMs = deadline !== undefined ? Math.max(1000, deadline - now) : undefined;
+		const maxP2PLifetimeMs = deadline !== undefined ? Math.max(1, deadline - now) : undefined;
 		return { allowed: true, linkId: record.id, deviceId: record.deviceId, maxP2PLifetimeMs };
 	}
 
-	/** 供中继周期巡检调用：扫描有活跃连接的设备权益，发现到期立即冻结并级联清场。 */
-	async sweepActiveEntitlements(): Promise<
-		Array<{ deviceId: string; ownerScope: string; reason: TunnelEntitlementReason }>
-	> {
+	/**
+	 * 供中继周期巡检调用：扫描所有在线托管设备及活跃链接的权益，
+	 * 发现到期立即冻结链接、级联清场并返回到期设备列表（不依赖 activeCapabilities 非空，避免心跳先清 cap 导致漏踢设备 WS）。
+	 */
+	async sweepActiveEntitlements(
+		onlineDevices: Array<{ deviceId: string; ownerScope: string }> = [],
+	): Promise<Array<{ deviceId: string; ownerScope: string; reason: TunnelEntitlementReason }>> {
 		const now = this.now();
-		const checkedOwners = new Set<string>();
+		const checkedDevices = new Set<string>();
 		const expiredDevices: Array<{ deviceId: string; ownerScope: string; reason: TunnelEntitlementReason }> = [];
+		const candidates: Array<{ deviceId: string; ownerScope: string; linkId: string }> = [];
+
 		for (const record of this.byId.values()) {
-			if (record.activeCapabilities.size === 0) continue;
+			if (record.status === "revoked") continue;
 			if (record.ttlMode === "fixed_duration" && record.fixedExpiresAt !== undefined && now >= record.fixedExpiresAt) {
 				record.status = "revoked";
 				record.revokedAt = now;
@@ -971,17 +1075,27 @@ export class TunnelLinkManager {
 				this.clearCapabilitiesForRecord(record, "fixed_expired");
 				continue;
 			}
-			if (checkedOwners.has(record.ownerScope)) continue;
-			checkedOwners.add(record.ownerScope);
+			if (record.activeCapabilities.size > 0 || record.status === "active") {
+				candidates.push({ deviceId: record.deviceId, ownerScope: record.ownerScope, linkId: record.id });
+			}
+		}
+		for (const dev of onlineDevices) {
+			candidates.push({ deviceId: dev.deviceId, ownerScope: dev.ownerScope, linkId: "" });
+		}
+
+		for (const item of candidates) {
+			const dedupKey = `${item.ownerScope}:${item.deviceId}`;
+			if (checkedDevices.has(dedupKey)) continue;
+			checkedDevices.add(dedupKey);
 			const decision = await this.gate.checkRuntime({
-				ownerScope: record.ownerScope,
-				deviceId: record.deviceId,
-				tunnelLinkId: record.id,
+				ownerScope: item.ownerScope,
+				deviceId: item.deviceId,
+				tunnelLinkId: item.linkId,
 			});
-			this.updateOwnerEntitlementCache(record.ownerScope, decision);
+			this.updateOwnerEntitlementCache(item.ownerScope, decision);
 			if (!decision.allowed || (decision.expiresAt !== undefined && now >= decision.expiresAt)) {
-				this.pauseAllForDevice(record.ownerScope, record.deviceId, "entitlement_expired");
-				expiredDevices.push({ deviceId: record.deviceId, ownerScope: record.ownerScope, reason: decision.reason });
+				this.pauseAllForDevice(item.ownerScope, item.deviceId, "entitlement_expired");
+				expiredDevices.push({ deviceId: item.deviceId, ownerScope: item.ownerScope, reason: decision.reason });
 			}
 		}
 		return expiredDevices;

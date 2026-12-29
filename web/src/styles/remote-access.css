@@ -412,4 +412,21 @@
 	.ra-disable-btn {
 		margin-left: auto;
 	}
+	.ra-passcode-row {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 8px;
+		min-width: 0;
+	}
+	.ra-passcode-code {
+		padding: 2px 8px;
+		border: 1px solid var(--border);
+		border-radius: 6px;
+		background: var(--bg);
+		font-family: var(--mono);
+		font-size: calc(13px * var(--ui-font-scale, 1));
+		font-weight: 600;
+		letter-spacing: 0.12em;
+	}
 }

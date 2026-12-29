@@ -28,13 +28,19 @@ import { HubRateLimiter, nativeOrigin, type NativeOrigin } from "./hub-auth.js";
 import type { NativeCapabilityRequest } from "./hub-mobile.js";
 import {
 	AllowAllEntitlementGate,
+	decisionToEntitlementSummary,
 	deriveManagedDeviceId,
 	isValidManagedClientKey,
 	managedOwnerScope,
 	type TunnelEntitlementDecision,
 	type TunnelEntitlementGate,
 } from "./tunnel-entitlement.js";
-import { TUNNEL_ROUTE_KINDS, type TunnelLinkManager, type TunnelRouteKind } from "./tunnel-links.js";
+import {
+	TUNNEL_ROUTE_KINDS,
+	type TunnelLinkManager,
+	type TunnelPasscodeMode,
+	type TunnelRouteKind,
+} from "./tunnel-links.js";
 
 const relayLog = createLogger("device-relay");
 
@@ -49,6 +55,8 @@ export const RELAY_LIMITS = {
 	devices: 128,
 	sessions: 2048,
 };
+/** 访客 tunnel capability 在无任何活跃流/WS 且无流量交互时的空闲回收阈值（90 秒，防强关标签页占满 maxSessions）。 */
+const TUNNEL_CAPABILITY_IDLE_MS = 90_000;
 /** The hub owns the browser P2P session lifetime; the device's grant is only an upper bound. */
 const BROWSER_SESSION_MAX = 30 * 60_000;
 /** Devices report their own clock, so a grant needs bounded skew before it counts as dead. */
@@ -681,6 +689,8 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 			tunnelLinkId?: string;
 			/** 同步内存态 O(1) 授权断言，热路径禁 await 查库 */
 			isGrantActive?: () => boolean;
+			/** 最近活跃时间戳（用于无活跃流/WS 时回收泄漏的 tunnel capability） */
+			lastActivityAt?: number;
 			lastRouteReportAt?: number;
 			nativeOrigin?: NativeOrigin;
 			isSessionActive?: () => boolean;
@@ -750,6 +760,7 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 			(websocket && !safePath(path.path, "WS", scope))
 		)
 			return false;
+		grant.lastActivityAt = Date.now();
 		if (!grant.nativeOrigin)
 			return (!req.headers.origin || req.headers.origin === "null") && (!websocket || req.headers.origin === "null");
 		if (req.headers.origin !== grant.nativeOrigin || !grant.isSessionActive?.()) return false;
@@ -837,6 +848,15 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 			stream.ws?.terminate();
 		}
 		entry.streams.clear();
+		// 设备断开时同步释放其名下全部 tunnel capability（含空闲未发流会话），防止 maxSessions 占满与缓存泄漏
+		for (const [token, grant] of Array.from(capabilities)) {
+			if (grant.deviceId === id && grant.scope === "tunnel") {
+				revokeCapabilityToken(token);
+			}
+		}
+		if (entry.managedOwnerScope) {
+			tunnelLinks?.evictOwnerEntitlementCache(entry.managedOwnerScope);
+		}
 		if (devices.get(id) === entry) devices.delete(id);
 		relayLog.warn(optionsDrop?.isRevoke ? "relay_device_revoked" : "relay_device_disconnected", {
 			deviceId: id,
@@ -1047,8 +1067,15 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 			else res.destroy();
 		}
 	}
-	function sendTunnelWrapper(res: ServerResponse, id: string, linkId: string, capabilityExpiresAt: number) {
+	function sendTunnelWrapper(
+		res: ServerResponse,
+		id: string,
+		linkId: string,
+		token: string,
+		capabilityExpiresAt: number,
+	) {
 		if (closed || !devices.has(id) || !tunnelLinks) {
+			tunnelLinks?.unregisterCapability(token);
 			const page = renderTunnelUnavailablePage({
 				title: "目标设备不在线",
 				message: "目标设备当前未连接到中继服务器，请确认设备已开启远程访问后重试。",
@@ -1065,37 +1092,39 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 			return;
 		}
 		if (capabilities.size >= RELAY_LIMITS.sessions) {
+			tunnelLinks.unregisterCapability(token);
 			res.writeHead(503).end();
 			return;
 		}
-		const token = randomBytes(32).toString("hex");
+		const now = Date.now();
 		capabilities.set(token, {
 			deviceId: id,
 			accountId: "",
 			expiresAt: capabilityExpiresAt,
 			scope: "tunnel",
 			tunnelLinkId: linkId,
+			lastActivityAt: now,
 			isGrantActive: () => tunnelLinks.isCapabilityActiveSync(token),
 		});
-		tunnelLinks.registerCapability(linkId, token);
 		pushTunnelRoutes(id);
 		const label = deviceLabel(options.getDeviceName?.(id), options.getDeviceRemark?.(id), "Remote LenDeck");
+		const base = capabilityBase(id, token);
 		const wrapper = wrapperHtml(
-			capabilityBase(id, token),
+			base,
 			"",
 			undefined,
 			label,
 			JSON.stringify(["tunnel", linkId]),
 			undefined,
 			"hub",
+			hub.origin + base + "__tunnel_close",
 			undefined,
 			undefined,
 			undefined,
-			undefined,
-			hub.origin + capabilityBase(id, token) + "__browser_p2p",
+			hub.origin + base + "__browser_p2p",
 			{
 				tunnelVisitor: true,
-				routeReportPath: hub.origin + capabilityBase(id, token) + "__tunnel_route",
+				routeReportPath: hub.origin + base + "__tunnel_route",
 			},
 		);
 		res
@@ -1108,11 +1137,36 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 			})
 			.end(wrapper.html);
 	}
+	function normalizeSocketIp(raw: string | undefined): string {
+		if (!raw) return "unknown";
+		return raw.startsWith("::ffff:") ? raw.slice(7) : raw;
+	}
+	function isLoopbackIp(ip: string): boolean {
+		return ip === "127.0.0.1" || ip === "::1";
+	}
+	/**
+	 * 提取来源 IP 用于限速：默认严格以 socket.remoteAddress 为准，防客户端伪造 X-Forwarded-For 绕过限速；
+	 * 仅当直连来自本机回环反代（如 Nginx 127.0.0.1）时，取 X-Real-IP 或 X-Forwarded-For 最右侧非客户端首段（反代追加项）。
+	 */
 	function extractRemoteIp(req: IncomingMessage): string {
+		const socketIp = normalizeSocketIp(req.socket.remoteAddress);
+		if (!isLoopbackIp(socketIp)) return socketIp;
+		const realIp =
+			typeof req.headers["x-real-ip"] === "string" ? normalizeSocketIp(req.headers["x-real-ip"].trim()) : "";
+		if (realIp && realIp.length <= 64 && /^[a-fA-F0-9:.]+$/.test(realIp) && !isLoopbackIp(realIp)) {
+			return realIp;
+		}
 		const forwarded = req.headers["x-forwarded-for"];
-		const raw = typeof forwarded === "string" ? forwarded.split(",")[0]?.trim() : undefined;
-		if (raw && raw.length <= 64 && /^[a-fA-F0-9:.]+$/.test(raw)) return raw;
-		return req.socket.remoteAddress || "unknown";
+		if (typeof forwarded === "string") {
+			const parts = forwarded
+				.split(",")
+				.map((s) => normalizeSocketIp(s.trim()))
+				.filter((s) => s.length > 0 && s.length <= 64 && /^[a-fA-F0-9:.]+$/.test(s));
+			// 取最右一项（可信反代写入的直连对端），绝不取攻击者可控的最左第一段
+			const rightmost = parts[parts.length - 1];
+			if (rightmost) return rightmost;
+		}
+		return socketIp;
 	}
 	function sendTunnelPage(res: ServerResponse, status: number, page: { html: string; csp: string }) {
 		res
@@ -1261,7 +1315,7 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 			return;
 		}
 		relayLog.info("tunnel_link_redeemed", { linkId: redeemed.linkId, deviceId: redeemed.deviceId });
-		sendTunnelWrapper(res, redeemed.deviceId, redeemed.linkId, redeemed.capabilityExpiresAt);
+		sendTunnelWrapper(res, redeemed.deviceId, redeemed.linkId, redeemed.capabilityToken, redeemed.capabilityExpiresAt);
 	}
 	function handleRequest(req: IncomingMessage, res: ServerResponse): boolean {
 		if (tunnelLinks && req.headers.host?.toLowerCase() === hub.host.toLowerCase()) {
@@ -1531,8 +1585,26 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 				return true;
 			}
 			grant.lastRouteReportAt = now;
+			grant.lastActivityAt = now;
 			tunnelLinks.updateCapabilityRoute(path.token!, parsedRoute as TunnelRouteKind);
 			pushTunnelRoutes(id);
+			res.writeHead(204).end();
+			return true;
+		}
+		// 访客关闭标签页 / 刷新时由包装页 pagehide keepalive 上报，立即释放 capability 名额
+		if (path?.path === "/__tunnel_close") {
+			const grant = capabilities.get(path.token!);
+			if (
+				req.method !== "POST" ||
+				req.headers.origin !== hub.origin ||
+				!grant ||
+				grant.scope !== "tunnel" ||
+				grant.deviceId !== id
+			) {
+				res.writeHead(403).end();
+				return true;
+			}
+			revokeCapabilityToken(path.token!);
 			res.writeHead(204).end();
 			return true;
 		}
@@ -1674,7 +1746,22 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 			return true;
 		}
 		if (!safePath(forwardPath, req.method, requestScope)) {
-			res.writeHead(requestScope === "tunnel" ? 403 : 400).end();
+			if (requestScope === "tunnel") {
+				const cleanForward = (forwardPath || "").split("?")[0];
+				const isRemoteAccessPath =
+					cleanForward === "/api/remote-access" || cleanForward.startsWith("/api/remote-access/");
+				res.writeHead(403, { "content-type": "application/json; charset=utf-8" }).end(
+					JSON.stringify({
+						error: isRemoteAccessPath ? "remote_access_local_only" : "tunnel_path_forbidden",
+						code: isRemoteAccessPath ? "remote_access_local_only" : "tunnel_path_forbidden",
+						message: isRemoteAccessPath
+							? "Remote access management is only available on the host device."
+							: "This endpoint is not accessible over a remote access tunnel.",
+					}),
+				);
+			} else {
+				res.writeHead(400).end();
+			}
 			return true;
 		}
 		const rewriteHtml = !!path && ["/", "/desktop", "/desktop-preview"].includes(path.path!.split("?")[0]);
@@ -1717,6 +1804,8 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 			const item = entry.streams.get(streamId);
 			if (item) {
 				clearTimeout(item.timer);
+				item.cleanupCap?.();
+				entry.messages.discard(streamId);
 				entry.streams.delete(streamId);
 				sendFrame(entry.ws, { type: "cancel", id: streamId });
 			}
@@ -1822,10 +1911,16 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 				}
 				const clientKeyHeader = req.headers["x-len-client-key"];
 				const clientKeyId = Array.isArray(clientKeyHeader) ? clientKeyHeader[0] : clientKeyHeader;
+				const clientSecret = req.headers.authorization?.match(/^Bearer (\S+)$/)?.[1];
 				const tokenHeader = req.headers["x-len-entitlement-token"];
 				const licenseToken = Array.isArray(tokenHeader) ? tokenHeader[0] : tokenHeader;
 				if (closed || !hostOk || req.headers.origin || !isValidManagedClientKey(clientKeyId)) {
 					rejectUpgradeJson(400, { error: "activation_required", message: "无效的隧道客户端标识" });
+					return;
+				}
+				if (!tunnelLinks!.verifyOrRegisterClientSecret(clientKeyId, clientSecret)) {
+					relayLog.warn("tunnel_connect_secret_rejected", { clientKeyPrefix: clientKeyId.slice(0, 8) });
+					rejectUpgradeJson(401, { error: "invalid_client_secret", message: "隧道客户端密钥校验失败" });
 					return;
 				}
 				const decision = await entitlementGate.checkConnect({
@@ -1918,7 +2013,7 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 						type: "tunnel_ready",
 						deviceId: device,
 						publicUrl: hub.origin,
-						entitlement: managedEntitlement,
+						entitlement: managedEntitlement ? decisionToEntitlementSummary(managedEntitlement) : undefined,
 						links: tunnelLinks.listDeviceLinks(managedScope, device),
 					});
 				}
@@ -1941,11 +2036,18 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 							void (async () => {
 								try {
 									if (action === "create") {
+										const passcodeMode: TunnelPasscodeMode | undefined =
+											payload.passcodeMode === "random" ||
+											payload.passcodeMode === "custom" ||
+											payload.passcodeMode === "none"
+												? payload.passcodeMode
+												: undefined;
 										const created = await tunnelLinks.createLink({
 											ownerScope,
 											deviceId: device,
 											ttlMode: payload.ttlMode === "fixed_duration" ? "fixed_duration" : "follow_entitlement",
 											ttlMs: typeof payload.ttlMs === "number" ? payload.ttlMs : undefined,
+											passcodeMode,
 											passcode: typeof payload.passcode === "string" ? payload.passcode : undefined,
 											maxSessions: typeof payload.maxSessions === "number" ? payload.maxSessions : undefined,
 											reuseFixed: payload.reuseFixed !== false,
@@ -1970,18 +2072,26 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 											data: {
 												link: created.link,
 												...(created.token ? { token: created.token, url: `${hub.origin}/t/${created.token}` } : {}),
+												...(created.passcode ? { passcode: created.passcode } : {}),
 												reused: created.reused,
-												entitlement: created.entitlement,
+												entitlement: decisionToEntitlementSummary(created.entitlement),
 											},
 										});
 										return;
 									}
 									if (action === "rotate") {
 										const linkId = typeof payload.linkId === "string" ? payload.linkId : "";
+										const passcodeMode: TunnelPasscodeMode | undefined =
+											payload.passcodeMode === "random" ||
+											payload.passcodeMode === "custom" ||
+											payload.passcodeMode === "none"
+												? payload.passcodeMode
+												: undefined;
 										const rotated = await tunnelLinks.rotateLink({
 											ownerScope,
 											deviceId: device,
 											linkId,
+											passcodeMode,
 											passcode:
 												payload.passcode === null || typeof payload.passcode === "string"
 													? (payload.passcode as string | null)
@@ -2009,7 +2119,8 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 											data: {
 												link: rotated.link,
 												...(rotated.token ? { token: rotated.token, url: `${hub.origin}/t/${rotated.token}` } : {}),
-												entitlement: rotated.entitlement,
+												...(rotated.passcode ? { passcode: rotated.passcode } : {}),
+												entitlement: decisionToEntitlementSummary(rotated.entitlement),
 											},
 										});
 										return;
@@ -2048,7 +2159,9 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 											ok: true,
 											data: {
 												links: tunnelLinks.listDeviceLinks(ownerScope, device),
-												entitlement: entry.lastEntitlement,
+												entitlement: entry.lastEntitlement
+													? decisionToEntitlementSummary(entry.lastEntitlement)
+													: undefined,
 											},
 										});
 										return;
@@ -2417,13 +2530,16 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 				},
 			);
 		for (const map of [tickets, sessions]) for (const [key, value] of map) if (value.expiresAt <= now) map.delete(key);
-		for (const [key, value] of Array.from(capabilities)) {
-			if (value.expiresAt <= now || value.isGrantActive?.() === false) revokeCapabilityToken(key);
-		}
-		// 每 60 秒（4 次心跳）执行一次活跃权益巡检，到期设备即刻收到失效通知并断开连接
+		// 先执行活跃权益巡检（不依赖 activeCapabilities 非空），避免先清 cap 导致设备 WS 漏收 tunnel_entitlement_changed
 		if (tunnelLinks && heartbeatTick % 4 === 0) {
+			const onlineManaged: Array<{ deviceId: string; ownerScope: string }> = [];
+			for (const [devId, entry] of devices) {
+				if (entry.managedOwnerScope && entry.ws.readyState === WebSocket.OPEN) {
+					onlineManaged.push({ deviceId: devId, ownerScope: entry.managedOwnerScope });
+				}
+			}
 			void tunnelLinks
-				.sweepActiveEntitlements()
+				.sweepActiveEntitlements(onlineManaged)
 				.then((expiredList) => {
 					for (const item of expiredList) {
 						const entry = devices.get(item.deviceId);
@@ -2439,6 +2555,17 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 				.catch((error) => {
 					relayLog.warn("tunnel_entitlement_sweep_failed", { err: error });
 				});
+		}
+		for (const [key, value] of Array.from(capabilities)) {
+			const hasActiveStreams = (capabilityStreams.get(key)?.size ?? 0) > 0;
+			const tunnelIdleExpired =
+				value.scope === "tunnel" &&
+				!hasActiveStreams &&
+				value.lastActivityAt !== undefined &&
+				now - value.lastActivityAt >= TUNNEL_CAPABILITY_IDLE_MS;
+			if (value.expiresAt <= now || value.isGrantActive?.() === false || tunnelIdleExpired) {
+				revokeCapabilityToken(key);
+			}
 		}
 		for (const [deviceId, entry] of devices) {
 			if (!alive.has(entry.ws)) {

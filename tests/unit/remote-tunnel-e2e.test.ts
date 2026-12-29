@@ -121,7 +121,7 @@ describe("remote-tunnel 本机端到端与鉴权/存储完整性", () => {
 		});
 		expect(crossOrigin.status).toBe(403);
 
-		// 2. 开启远程访问并自动生成固定链
+		// 2. 开启远程访问并默认生成固定链 + 6 位随机访问码（且免费权益正常为 active）
 		const enableRes = await fetch(`${local1.localOrigin}/api/remote-access/enable`, {
 			method: "POST",
 			headers: authHeader,
@@ -132,36 +132,51 @@ describe("remote-tunnel 本机端到端与鉴权/存储完整性", () => {
 			enabled: boolean;
 			connectionState: string;
 			clientKeyId: string;
-			link?: { id: string; url?: string; mode: string };
-			links: Array<{ id: string; url?: string }>;
+			entitlement?: { plan: string; status: string };
+			link?: { id: string; url?: string; passcode?: string; hasPasscode: boolean; mode: string };
+			links: Array<{ id: string; url?: string; passcode?: string }>;
 		};
 		expect(enabledBody.enabled).toBe(true);
 		expect(enabledBody.connectionState).toBe("connected");
+		expect(enabledBody.entitlement?.plan).toBe("free");
+		expect(enabledBody.entitlement?.status).toBe("active");
 		expect(enabledBody.link?.mode).toBe("fixed");
 		expect(enabledBody.link?.url).toMatch(new RegExp(`^${publicUrl}/t/`));
+		expect(enabledBody.link?.hasPasscode).toBe(true);
+		expect(enabledBody.link?.passcode).toMatch(/^\d{6}$/);
 
 		// 验证配置文件 0600 权限（POSIX）且状态接口不泄漏 clientSecret
 		const configPath = join(local1.dataDir, "remote-tunnel.json");
 		const persistedRaw = JSON.parse(readFileSync(configPath, "utf8")) as {
 			clientSecret: string;
-			fixedLink?: { url: string };
+			fixedLink?: { url: string; passcode?: string };
 		};
 		expect(persistedRaw.clientSecret.length).toBeGreaterThan(20);
+		expect(persistedRaw.fixedLink?.passcode).toBe(enabledBody.link?.passcode);
 		expect(JSON.stringify(enabledBody)).not.toContain(persistedRaw.clientSecret);
 		if (process.platform !== "win32") {
 			expect(statSync(configPath).mode & 0o777).toBe(0o600);
 		}
 
-		// 3. 访客通过固定链接兑换 capability 并访问本机业务接口
+		// 3. 访客通过固定链接：无口令 401，带 6 位随机访问码兑换 capability 并访问本机业务接口
 		const fixedUrl = enabledBody.link!.url!;
-		const redeemRes = await fetch(fixedUrl, {
+		const fixedPasscode = enabledBody.link!.passcode!;
+		const noPassRes = await fetch(fixedUrl, {
 			method: "POST",
 			headers: { "content-type": "application/x-www-form-urlencoded" },
 			body: "",
 		});
+		expect(noPassRes.status).toBe(401);
+
+		const redeemRes = await fetch(fixedUrl, {
+			method: "POST",
+			headers: { "content-type": "application/x-www-form-urlencoded" },
+			body: `passcode=${encodeURIComponent(fixedPasscode)}`,
+		});
 		expect(redeemRes.status).toBe(200);
 		const wrapperHtml = await redeemRes.text();
 		expect(wrapperHtml).not.toContain("__desktop_open");
+		expect(wrapperHtml).toContain("__tunnel_close");
 		const capMatch = wrapperHtml.match(/\/device\/t-[a-f0-9]{24}\/__relay\/[a-f0-9]{64}\//);
 		expect(capMatch).toBeTruthy();
 		const capLocation = capMatch![0];
@@ -170,9 +185,11 @@ describe("remote-tunnel 本机端到端与鉴权/存储完整性", () => {
 		expect(helloRes.status).toBe(200);
 		expect(await helloRes.json()).toEqual({ ok: true, from: "local-len" });
 
-		// 4. 访客尝试访问本机远程管理与设备中心接口必须被阻断（403）
+		// 4. 访客尝试访问本机远程管理与设备中心接口必须被阻断（403 且带精确错误码）
 		const blockedRemote = await fetch(`${publicUrl}${capLocation}api/remote-access/status`);
 		expect(blockedRemote.status).toBe(403);
+		const blockedRemoteBody = (await blockedRemote.json()) as { error: string; code: string };
+		expect(blockedRemoteBody.code).toBe("remote_access_local_only");
 		const blockedDc = await fetch(`${publicUrl}${capLocation}api/device-center/probe`);
 		expect(blockedDc.status).toBe(403);
 
@@ -208,17 +225,23 @@ describe("remote-tunnel 本机端到端与鉴权/存储完整性", () => {
 
 		const local2 = await startLocalLenApp({ relayUrl: publicUrl, dataDir: local1.dataDir, authToken });
 		await local2.manager.startIfEnabled();
-		// 等待重连完成
-		let restoredStatus: { connectionState: string; links: Array<{ id: string; url?: string }> } | undefined;
-		for (let i = 0; i < 40; i++) {
-			const res = await fetch(`${local2.localOrigin}/api/remote-access/status`, { headers: authHeader });
-			restoredStatus = (await res.json()) as { connectionState: string; links: Array<{ id: string; url?: string }> };
-			if (restoredStatus.connectionState === "connected" && restoredStatus.links.length > 0) break;
-			await new Promise((resolve) => setTimeout(resolve, 50));
-		}
+		const restoredStatus = await (async () => {
+			let last: { connectionState: string; links: Array<{ id: string; url?: string; passcode?: string }> } | undefined;
+			for (let i = 0; i < 40; i++) {
+				const res = await fetch(`${local2.localOrigin}/api/remote-access/status`, { headers: authHeader });
+				last = (await res.json()) as {
+					connectionState: string;
+					links: Array<{ id: string; url?: string; passcode?: string }>;
+				};
+				if (last.connectionState === "connected" && last.links.length > 0) break;
+				await new Promise((resolve) => setTimeout(resolve, 50));
+			}
+			return last;
+		})();
 		expect(restoredStatus?.connectionState).toBe("connected");
 		expect(restoredStatus?.links[0]?.id).toBe(rotatedBody.link.id);
 		expect(restoredStatus?.links[0]?.url).toBe(rotatedBody.link.url);
+		expect(restoredStatus?.links[0]?.passcode).toBe(fixedPasscode);
 
 		// 8. 关闭远程访问
 		const disableRes = await fetch(`${local2.localOrigin}/api/remote-access/disable`, {

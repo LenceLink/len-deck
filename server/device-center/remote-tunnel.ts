@@ -10,7 +10,7 @@ import {
 	deriveManagedDeviceId,
 	type TunnelEntitlementSummary,
 } from "./tunnel-entitlement.js";
-import type { TunnelLinkPublicView } from "./tunnel-links.js";
+import type { TunnelLinkPublicView, TunnelPasscodeMode } from "./tunnel-links.js";
 
 const log = createLogger("remote-tunnel");
 
@@ -22,6 +22,8 @@ export interface RemoteAccessTunnelLinkView {
 	mode: "fixed" | "temporary";
 	/** 明文访问链接（仅本机受鉴权接口返回；绝不从无依据处伪造） */
 	url?: string;
+	/** 本机展示/复制用访问口令（仅本机受鉴权接口返回，随机/自定义口令时存在，绝不落日志） */
+	passcode?: string;
 	hasPasscode: boolean;
 	maxConcurrent: number;
 	activeSessions: number;
@@ -56,6 +58,7 @@ export interface RemoteAccessStatus {
 export interface EnableRemoteAccessOptions {
 	mode?: "fixed" | "temporary";
 	ttlMs?: number;
+	passcodeMode?: TunnelPasscodeMode;
 	passcode?: string;
 	maxConcurrent?: number;
 	relayUrl?: string;
@@ -64,19 +67,23 @@ export interface EnableRemoteAccessOptions {
 export interface CreateRemoteAccessLinkOptions {
 	mode?: "fixed" | "temporary";
 	ttlMs?: number;
+	passcodeMode?: TunnelPasscodeMode;
 	passcode?: string;
 	maxConcurrent?: number;
 }
 
 export interface RotateRemoteAccessLinkOptions {
+	passcodeMode?: TunnelPasscodeMode;
 	passcode?: string;
 	maxConcurrent?: number;
+	ttlMs?: number;
 }
 
 interface PersistedFixedLink {
 	id: string;
 	token: string;
 	url: string;
+	passcode?: string;
 	hasPasscode: boolean;
 	maxConcurrent: number;
 	createdAt: number;
@@ -88,12 +95,15 @@ interface PersistedRemoteTunnelConfig {
 	clientKeyId: string;
 	clientSecret: string;
 	fixedLink?: PersistedFixedLink;
+	/** 上次 disable 时中继离线或 stop RPC 失败，下次上线需先补发 stop 清理遗留临时链 */
+	pendingStop?: boolean;
 }
 
 interface RemoteRpcCreateResult {
 	link: TunnelLinkPublicView;
 	token?: string;
 	url?: string;
+	passcode?: string;
 	reused?: boolean;
 	entitlement?: TunnelEntitlementSummary;
 }
@@ -123,19 +133,35 @@ function summarizeBestRoute(links: TunnelLinkPublicView[]): TunnelRouteKind {
 	return "unknown";
 }
 
-function projectEntitlementView(summary?: TunnelEntitlementSummary): RemoteAccessEntitlementView | undefined {
-	if (!summary) return undefined;
-	const status: RemoteAccessEntitlementView["status"] =
-		summary.status === "active" ? "active" : summary.status === "expired" ? "expired" : "suspended";
+function projectEntitlementView(
+	raw?: TunnelEntitlementSummary | Record<string, unknown>,
+): RemoteAccessEntitlementView | undefined {
+	if (!raw || typeof raw !== "object") return undefined;
+	const summary = raw as Partial<TunnelEntitlementSummary> & {
+		allowed?: boolean;
+		reason?: string;
+		plan?: string;
+	};
+	let status: RemoteAccessEntitlementView["status"];
+	if (summary.status === "active") status = "active";
+	else if (summary.status === "expired") status = "expired";
+	else if (summary.status === "revoked" || summary.status === "unactivated") status = "suspended";
+	else if (typeof summary.allowed === "boolean") {
+		status = summary.allowed ? "active" : summary.reason === "license_expired" ? "expired" : "suspended";
+	} else {
+		status = "suspended";
+	}
+	const plan: RemoteAccessEntitlementView["plan"] =
+		summary.mode === "licensed" || summary.plan === "monthly" || summary.plan === "custom" ? "licensed" : "free";
 	return {
-		plan: summary.mode === "licensed" ? "licensed" : "free",
+		plan,
 		status,
-		...(summary.expiresAt !== undefined ? { expiresAt: summary.expiresAt } : {}),
+		...(typeof summary.expiresAt === "number" ? { expiresAt: summary.expiresAt } : {}),
 		maxConcurrent: summary.limits?.maxSessionsPerLink ?? 4,
 	};
 }
 
-function projectLinkView(item: TunnelLinkPublicView, url?: string): RemoteAccessTunnelLinkView {
+function projectLinkView(item: TunnelLinkPublicView, url?: string, passcode?: string): RemoteAccessTunnelLinkView {
 	const mode = item.ttlMode === "follow_entitlement" ? "fixed" : "temporary";
 	const expired = item.fixedExpiresAt !== undefined && item.fixedExpiresAt <= Date.now();
 	const status: RemoteAccessTunnelLinkView["status"] =
@@ -144,6 +170,7 @@ function projectLinkView(item: TunnelLinkPublicView, url?: string): RemoteAccess
 		id: item.id,
 		mode,
 		...(url ? { url } : {}),
+		...(item.hasPasscode && passcode ? { passcode } : {}),
 		hasPasscode: item.hasPasscode,
 		maxConcurrent: item.maxSessions,
 		activeSessions: item.activeSessions,
@@ -218,10 +245,12 @@ function parsePersistedFixedLink(raw: unknown): PersistedFixedLink | undefined |
 	) {
 		return null;
 	}
+	if (obj.passcode !== undefined && typeof obj.passcode !== "string") return null;
 	return {
 		id: obj.id,
 		token: obj.token,
 		url: obj.url,
+		...(typeof obj.passcode === "string" && obj.passcode ? { passcode: obj.passcode } : {}),
 		hasPasscode: obj.hasPasscode,
 		maxConcurrent: obj.maxConcurrent,
 		createdAt: obj.createdAt,
@@ -232,11 +261,29 @@ function mapRpcError(error: unknown): RemoteTunnelError {
 	if (error instanceof RemoteTunnelError) return error;
 	const err = error as Error & { code?: string };
 	const code = typeof err?.code === "string" && err.code ? err.code : "tunnel_rpc_failed";
+	const normalized = code.toLowerCase();
 	const message = err instanceof Error ? err.message : String(error);
-	if (code === "ENTITLEMENT_EXPIRED" || code === "ENTITLEMENT_SUSPENDED" || code === "ENTITLEMENT_QUOTA_EXCEEDED") {
+	if (
+		normalized === "license_expired" ||
+		normalized === "activation_required" ||
+		normalized === "license_revoked" ||
+		normalized === "device_limit_exceeded" ||
+		normalized === "paused_expired" ||
+		normalized === "entitlement_expired" ||
+		normalized === "entitlement_suspended"
+	) {
 		return new RemoteTunnelError(403, code, message);
 	}
-	if (code === "not_found" || /not found/i.test(message)) {
+	if (normalized === "quota_exceeded" || normalized === "entitlement_quota_exceeded") {
+		return new RemoteTunnelError(429, code, message);
+	}
+	if (normalized === "already_revoked") {
+		return new RemoteTunnelError(409, code, message);
+	}
+	if (normalized === "invalid_input") {
+		return new RemoteTunnelError(400, code, message);
+	}
+	if (normalized === "not_found" || /not found/i.test(message)) {
 		return new RemoteTunnelError(404, code, message);
 	}
 	if (/not connected|disconnected|closed/i.test(message)) {
@@ -276,6 +323,7 @@ export function createRemoteTunnelManager(options: RemoteTunnelManagerOptions) {
 			if (typeof raw.enabled !== "boolean") return null;
 			if (raw.relayUrl !== undefined && typeof raw.relayUrl !== "string") return null;
 			if (typeof raw.clientKeyId !== "string" || typeof raw.clientSecret !== "string") return null;
+			if (raw.pendingStop !== undefined && typeof raw.pendingStop !== "boolean") return null;
 			const fixedLink = parsePersistedFixedLink(raw.fixedLink);
 			if (fixedLink === null) return null;
 			return {
@@ -284,6 +332,7 @@ export function createRemoteTunnelManager(options: RemoteTunnelManagerOptions) {
 				clientKeyId: raw.clientKeyId,
 				clientSecret: raw.clientSecret,
 				...(fixedLink ? { fixedLink } : {}),
+				...(raw.pendingStop ? { pendingStop: true } : {}),
 			};
 		},
 		serialize(value) {
@@ -293,6 +342,7 @@ export function createRemoteTunnelManager(options: RemoteTunnelManagerOptions) {
 				clientKeyId: value.clientKeyId,
 				clientSecret: value.clientSecret,
 				...(value.fixedLink ? { fixedLink: value.fixedLink } : {}),
+				...(value.pendingStop ? { pendingStop: true } : {}),
 			};
 		},
 	});
@@ -306,8 +356,8 @@ export function createRemoteTunnelManager(options: RemoteTunnelManagerOptions) {
 	let routeUpdatedAt: number | undefined;
 	let entitlement: RemoteAccessEntitlementView | undefined;
 	let remoteLinksCache: TunnelLinkPublicView[] = [];
-	/** 临时链明文 URL 仅存内存，重启或过期/吊销后自然清除 */
-	const ephemeralUrls = new Map<string, { url: string; expiresAt?: number }>();
+	/** 临时链明文 URL 与口令仅存内存，重启或过期/吊销后自然清除 */
+	const ephemeralUrls = new Map<string, { url: string; passcode?: string; expiresAt?: number }>();
 	let closed = false;
 
 	/** 等待当前连接就绪或收到握手错误的监听集合 */
@@ -507,12 +557,16 @@ export function createRemoteTunnelManager(options: RemoteTunnelManagerOptions) {
 			}
 			activeIds.add(item.id);
 			let url: string | undefined;
+			let passcode: string | undefined;
 			if (cfg.fixedLink && cfg.fixedLink.id === item.id) {
 				url = cfg.fixedLink.url;
+				passcode = cfg.fixedLink.passcode;
 			} else {
-				url = ephemeralUrls.get(item.id)?.url;
+				const eph = ephemeralUrls.get(item.id);
+				url = eph?.url;
+				passcode = eph?.passcode;
 			}
-			views.push(projectLinkView(item, url));
+			views.push(projectLinkView(item, url, passcode));
 		}
 		for (const id of [...ephemeralUrls.keys()]) {
 			if (!activeIds.has(id)) ephemeralUrls.delete(id);
@@ -594,9 +648,11 @@ export function createRemoteTunnelManager(options: RemoteTunnelManagerOptions) {
 	async function enable(
 		input: EnableRemoteAccessOptions = {},
 	): Promise<RemoteAccessStatus & { link?: RemoteAccessTunnelLinkView }> {
-		let cfg = await doc.assertWritableAsync();
+		const prevCfg = await doc.assertWritableAsync();
+		let cfg = prevCfg;
 		const envRelay = resolveEnvRelayUrl();
 		let relayChanged = false;
+		let candidateRelayUrl: string | undefined;
 		if (input.relayUrl !== undefined) {
 			const nextRelay = normalizeRelayUrl(input.relayUrl);
 			if (envRelay && nextRelay !== envRelay) {
@@ -605,24 +661,56 @@ export function createRemoteTunnelManager(options: RemoteTunnelManagerOptions) {
 			const prevRelay = cfg.relayUrl ? normalizeRelayUrl(cfg.relayUrl) : DEFAULT_TUNNEL_RELAY_URL;
 			if (nextRelay !== prevRelay) {
 				relayChanged = true;
-				cfg = {
-					...cfg,
-					relayUrl: nextRelay === DEFAULT_TUNNEL_RELAY_URL ? undefined : nextRelay,
-					fixedLink: undefined,
-				};
-				ephemeralUrls.clear();
-				remoteLinksCache = [];
+				candidateRelayUrl = nextRelay;
 			}
 		}
 
 		const ensured = ensureIdentity(cfg);
-		cfg = { ...ensured.cfg, enabled: true };
+		cfg = ensured.cfg;
+		if (ensured.changed) {
+			// 先持久化设备身份（不改动 relayUrl 与 fixedLink），确保切换失败时旧固定链凭据完整保留
+			await doc.write(cfg);
+		}
+
+		const targetRelayUrl = candidateRelayUrl ?? effectiveRelayUrl(cfg).url;
+		if (relayChanged) stopConnector();
+		const active = ensureConnector(cfg, targetRelayUrl);
+		try {
+			await waitUntilConnected(active);
+		} catch (error) {
+			if (relayChanged) {
+				stopConnector();
+				if (prevCfg.enabled) {
+					ensureConnector(cfg, effectiveRelayUrl(prevCfg).url);
+				}
+			}
+			throw error;
+		}
+
+		// 试连成功后再提交新 relayUrl、清空旧中继的 fixedLink 并标记 enabled: true
+		if (relayChanged) {
+			cfg = {
+				...cfg,
+				relayUrl: candidateRelayUrl === DEFAULT_TUNNEL_RELAY_URL ? undefined : candidateRelayUrl,
+				fixedLink: undefined,
+				pendingStop: undefined,
+			};
+			ephemeralUrls.clear();
+			remoteLinksCache = [];
+		}
+		cfg = { ...cfg, enabled: true };
 		await doc.write(cfg);
 
-		const { url: relayUrl } = effectiveRelayUrl(cfg);
-		if (relayChanged) stopConnector();
-		const active = ensureConnector(cfg, relayUrl);
-		await waitUntilConnected(active);
+		// 若上次 disable 时中继离线导致 stop 未送达，上线后先清理遗留临时链
+		if (cfg.pendingStop) {
+			try {
+				await active.sendTunnelRpc("stop", {}, 3_000);
+				cfg = { ...cfg, pendingStop: undefined };
+				await doc.write(cfg);
+			} catch (error) {
+				log.warn("remote_tunnel_replay_stop_failed", { err: error });
+			}
+		}
 
 		let links = await syncRemoteLinks(active);
 		const requestedMode = input.mode ?? "fixed";
@@ -632,6 +720,7 @@ export function createRemoteTunnelManager(options: RemoteTunnelManagerOptions) {
 			// 调用 create（reuseFixed: true）：若已有固定链（含 paused_by_owner）中继会自动恢复/复用，避免重开丢原链接
 			const created = await createLinkOnConnector(active, cfg, {
 				mode: "fixed",
+				passcodeMode: input.passcodeMode,
 				passcode: input.passcode,
 				maxConcurrent: input.maxConcurrent,
 			});
@@ -642,6 +731,7 @@ export function createRemoteTunnelManager(options: RemoteTunnelManagerOptions) {
 			const created = await createLinkOnConnector(active, cfg, {
 				mode: "temporary",
 				ttlMs: input.ttlMs,
+				passcodeMode: input.passcodeMode,
 				passcode: input.passcode,
 				maxConcurrent: input.maxConcurrent,
 			});
@@ -663,12 +753,17 @@ export function createRemoteTunnelManager(options: RemoteTunnelManagerOptions) {
 		input: CreateRemoteAccessLinkOptions,
 	): Promise<{ cfg: PersistedRemoteTunnelConfig; link: RemoteAccessTunnelLinkView }> {
 		const isFixed = (input.mode ?? "temporary") === "fixed";
+		// 安全基线：未显式指定免口令且未传自定义口令时，默认由中继生成 6 位随机访问码
+		const effectivePasscodeMode: TunnelPasscodeMode =
+			input.passcodeMode ?? (input.passcode !== undefined ? (input.passcode.trim() ? "custom" : "none") : "random");
+		const trimmedPasscode = typeof input.passcode === "string" ? input.passcode.trim() : "";
 		let created: RemoteRpcCreateResult;
 		try {
 			created = await active.sendTunnelRpc<RemoteRpcCreateResult>("create", {
 				ttlMode: isFixed ? "follow_entitlement" : "fixed_duration",
 				...(input.ttlMs !== undefined ? { ttlMs: input.ttlMs } : {}),
-				...(input.passcode !== undefined ? { passcode: input.passcode } : {}),
+				passcodeMode: effectivePasscodeMode,
+				...(effectivePasscodeMode === "custom" ? { passcode: trimmedPasscode } : {}),
 				...(input.maxConcurrent !== undefined ? { maxSessions: input.maxConcurrent } : {}),
 				reuseFixed: isFixed,
 			});
@@ -677,8 +772,14 @@ export function createRemoteTunnelManager(options: RemoteTunnelManagerOptions) {
 		}
 		if (created.entitlement) entitlement = projectEntitlementView(created.entitlement);
 
+		const resolvedPasscode =
+			effectivePasscodeMode === "none"
+				? undefined
+				: (created.passcode ?? (effectivePasscodeMode === "custom" && trimmedPasscode ? trimmedPasscode : undefined));
+
 		let nextCfg = cfg;
 		let resolvedUrl = created.url;
+		let finalPasscode = resolvedPasscode;
 		if (created.link.ttlMode === "follow_entitlement") {
 			if (created.token && created.url) {
 				nextCfg = {
@@ -687,6 +788,7 @@ export function createRemoteTunnelManager(options: RemoteTunnelManagerOptions) {
 						id: created.link.id,
 						token: created.token,
 						url: created.url,
+						...(resolvedPasscode ? { passcode: resolvedPasscode } : {}),
 						hasPasscode: created.link.hasPasscode,
 						maxConcurrent: created.link.maxSessions,
 						createdAt: created.link.createdAt,
@@ -695,29 +797,53 @@ export function createRemoteTunnelManager(options: RemoteTunnelManagerOptions) {
 				await doc.write(nextCfg);
 			} else if (cfg.fixedLink && cfg.fixedLink.id === created.link.id) {
 				resolvedUrl = cfg.fixedLink.url;
+				finalPasscode =
+					effectivePasscodeMode === "none"
+						? undefined
+						: (resolvedPasscode ?? (created.link.hasPasscode ? cfg.fixedLink.passcode : undefined));
+				if (
+					cfg.fixedLink.hasPasscode !== created.link.hasPasscode ||
+					cfg.fixedLink.passcode !== finalPasscode ||
+					cfg.fixedLink.maxConcurrent !== created.link.maxSessions
+				) {
+					nextCfg = {
+						...cfg,
+						fixedLink: {
+							...cfg.fixedLink,
+							hasPasscode: created.link.hasPasscode,
+							maxConcurrent: created.link.maxSessions,
+							...(finalPasscode ? { passcode: finalPasscode } : { passcode: undefined }),
+						},
+					};
+					await doc.write(nextCfg);
+				}
 			}
 		} else if (created.url) {
 			ephemeralUrls.set(created.link.id, {
 				url: created.url,
+				...(finalPasscode ? { passcode: finalPasscode } : {}),
 				expiresAt: created.link.fixedExpiresAt,
 			});
 		}
 		return {
 			cfg: nextCfg,
-			link: projectLinkView(created.link, resolvedUrl),
+			link: projectLinkView(created.link, resolvedUrl, finalPasscode),
 		};
 	}
 
 	async function disable(): Promise<RemoteAccessStatus> {
 		let cfg = await doc.assertWritableAsync();
+		let stopDelivered = false;
 		if (connector?.isOnline()) {
 			try {
 				await connector.sendTunnelRpc("stop", {}, 3_000);
+				stopDelivered = true;
 			} catch (error) {
-				log.debug("remote_tunnel_stop_rpc_failed", { err: error });
+				log.warn("remote_tunnel_stop_rpc_failed", { err: error });
 			}
 		}
-		cfg = { ...cfg, enabled: false };
+		// 若离线或 stop RPC 未确认送达，记录 pendingStop 以便下次上线先清理 Hub 遗留临时链
+		cfg = { ...cfg, enabled: false, ...(stopDelivered ? { pendingStop: undefined } : { pendingStop: true }) };
 		await doc.write(cfg);
 		connectionState = "disabled";
 		lastError = undefined;
@@ -727,7 +853,10 @@ export function createRemoteTunnelManager(options: RemoteTunnelManagerOptions) {
 		remoteLinksCache = [];
 		ephemeralUrls.clear();
 		stopConnector();
-		log.info("remote_tunnel_disabled", { deviceId: cfg.clientKeyId ? deriveManagedDeviceId(cfg.clientKeyId) : "" });
+		log.info("remote_tunnel_disabled", {
+			deviceId: cfg.clientKeyId ? deriveManagedDeviceId(cfg.clientKeyId) : "",
+			stopDelivered,
+		});
 		return buildStatus(cfg, []);
 	}
 
@@ -766,16 +895,31 @@ export function createRemoteTunnelManager(options: RemoteTunnelManagerOptions) {
 		try {
 			rotated = await connector.sendTunnelRpc<RemoteRpcCreateResult>("rotate", {
 				linkId: id,
+				...(input.passcodeMode !== undefined ? { passcodeMode: input.passcodeMode } : {}),
 				...(input.passcode !== undefined ? { passcode: input.passcode } : {}),
 				...(input.maxConcurrent !== undefined ? { maxSessions: input.maxConcurrent } : {}),
+				...(input.ttlMs !== undefined ? { ttlMs: input.ttlMs } : {}),
 			});
 		} catch (error) {
 			throw mapRpcError(error);
 		}
 		// 本机双保险：同步吊销旧链接上的所有直连 P2P 会话
 		connector.revokeBrowserP2P(id);
+		const prevEphemeral = ephemeralUrls.get(id);
 		ephemeralUrls.delete(id);
 		if (rotated.entitlement) entitlement = projectEntitlementView(rotated.entitlement);
+
+		const inheritedPasscode =
+			input.passcodeMode === "none" || input.passcode === ""
+				? undefined
+				: (rotated.passcode ??
+					(typeof input.passcode === "string" && input.passcode.trim()
+						? input.passcode.trim()
+						: rotated.link.hasPasscode
+							? cfg.fixedLink?.id === id
+								? cfg.fixedLink.passcode
+								: prevEphemeral?.passcode
+							: undefined));
 
 		if (rotated.link.ttlMode === "follow_entitlement" && rotated.token && rotated.url) {
 			cfg = {
@@ -784,6 +928,7 @@ export function createRemoteTunnelManager(options: RemoteTunnelManagerOptions) {
 					id: rotated.link.id,
 					token: rotated.token,
 					url: rotated.url,
+					...(inheritedPasscode ? { passcode: inheritedPasscode } : {}),
 					hasPasscode: rotated.link.hasPasscode,
 					maxConcurrent: rotated.link.maxSessions,
 					createdAt: rotated.link.createdAt,
@@ -793,13 +938,14 @@ export function createRemoteTunnelManager(options: RemoteTunnelManagerOptions) {
 		} else if (rotated.url) {
 			ephemeralUrls.set(rotated.link.id, {
 				url: rotated.url,
+				...(inheritedPasscode ? { passcode: inheritedPasscode } : {}),
 				expiresAt: rotated.link.fixedExpiresAt,
 			});
 		}
 
 		const links = await syncRemoteLinks(connector);
 		return {
-			link: projectLinkView(rotated.link, rotated.url),
+			link: projectLinkView(rotated.link, rotated.url, inheritedPasscode),
 			status: buildStatus(cfg, links),
 		};
 	}
@@ -944,17 +1090,21 @@ export function installRemoteAccessRoutes(app: Express, options: InstallRemoteAc
 		}
 	});
 
+	const parsePasscodeMode = (raw: unknown): TunnelPasscodeMode | undefined =>
+		raw === "random" || raw === "custom" || raw === "none" ? raw : undefined;
+
 	app.post("/api/remote-access/enable", async (req, res) => {
 		if (!requireAuth(req, res, true)) return;
 		try {
 			const body = (req.body && typeof req.body === "object" ? req.body : {}) as Record<string, unknown>;
 			const mode = body.mode === "temporary" ? "temporary" : body.mode === "fixed" ? "fixed" : undefined;
 			const ttlMs = typeof body.ttlMs === "number" && Number.isFinite(body.ttlMs) ? body.ttlMs : undefined;
+			const passcodeMode = parsePasscodeMode(body.passcodeMode);
 			const passcode = typeof body.passcode === "string" ? body.passcode : undefined;
 			const maxConcurrent =
 				typeof body.maxConcurrent === "number" && Number.isFinite(body.maxConcurrent) ? body.maxConcurrent : undefined;
 			const relayUrl = typeof body.relayUrl === "string" ? body.relayUrl : undefined;
-			res.json(await options.manager.enable({ mode, ttlMs, passcode, maxConcurrent, relayUrl }));
+			res.json(await options.manager.enable({ mode, ttlMs, passcodeMode, passcode, maxConcurrent, relayUrl }));
 		} catch (error) {
 			sendRouteError(res, error);
 		}
@@ -975,10 +1125,11 @@ export function installRemoteAccessRoutes(app: Express, options: InstallRemoteAc
 			const body = (req.body && typeof req.body === "object" ? req.body : {}) as Record<string, unknown>;
 			const mode = body.mode === "fixed" ? "fixed" : "temporary";
 			const ttlMs = typeof body.ttlMs === "number" && Number.isFinite(body.ttlMs) ? body.ttlMs : undefined;
+			const passcodeMode = parsePasscodeMode(body.passcodeMode);
 			const passcode = typeof body.passcode === "string" ? body.passcode : undefined;
 			const maxConcurrent =
 				typeof body.maxConcurrent === "number" && Number.isFinite(body.maxConcurrent) ? body.maxConcurrent : undefined;
-			res.status(201).json(await options.manager.createLink({ mode, ttlMs, passcode, maxConcurrent }));
+			res.status(201).json(await options.manager.createLink({ mode, ttlMs, passcodeMode, passcode, maxConcurrent }));
 		} catch (error) {
 			sendRouteError(res, error);
 		}
@@ -988,10 +1139,19 @@ export function installRemoteAccessRoutes(app: Express, options: InstallRemoteAc
 		if (!requireAuth(req, res, true)) return;
 		try {
 			const body = (req.body && typeof req.body === "object" ? req.body : {}) as Record<string, unknown>;
+			const passcodeMode = parsePasscodeMode(body.passcodeMode);
 			const passcode = typeof body.passcode === "string" ? body.passcode : undefined;
 			const maxConcurrent =
 				typeof body.maxConcurrent === "number" && Number.isFinite(body.maxConcurrent) ? body.maxConcurrent : undefined;
-			res.json(await options.manager.rotateLink(String(req.params.id ?? ""), { passcode, maxConcurrent }));
+			const ttlMs = typeof body.ttlMs === "number" && Number.isFinite(body.ttlMs) ? body.ttlMs : undefined;
+			res.json(
+				await options.manager.rotateLink(String(req.params.id ?? ""), {
+					passcodeMode,
+					passcode,
+					maxConcurrent,
+					ttlMs,
+				}),
+			);
 		} catch (error) {
 			sendRouteError(res, error);
 		}

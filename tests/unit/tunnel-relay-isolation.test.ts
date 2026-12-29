@@ -76,16 +76,34 @@ describe("tunnel relay isolation & managed tunnel flow", () => {
 		cleanups.push(() => instance.close());
 
 		const clientKey = "managed-e2e-client-key-0123456789";
+		const clientSecret = "managed-e2e-client-secret-0123456789abcdef";
 		const deviceWs = new WebSocket(`ws://127.0.0.1:${port}/tunnel-connect`, {
-			headers: { "x-len-client-key": clientKey },
+			headers: { "x-len-client-key": clientKey, authorization: `Bearer ${clientSecret}` },
 		});
 		cleanups.push(() => {
 			if (deviceWs.readyState === WebSocket.OPEN) deviceWs.close();
 		});
 
-		const readyFrame = await waitMessage(deviceWs, (f) => f.type === "tunnel_ready");
+		const readyFrame = (await waitMessage(deviceWs, (f) => f.type === "tunnel_ready")) as {
+			deviceId?: string;
+			entitlement?: { mode?: string; status?: string };
+		};
 		expect(typeof readyFrame.deviceId).toBe("string");
 		expect(String(readyFrame.deviceId)).toMatch(/^t-[a-f0-9]{24}$/);
+		// 回归 P0-3：relay 必须下发 TunnelEntitlementSummary，免费默认状态为 active 而非 undefined/suspended
+		expect(readyFrame.entitlement?.mode).toBe("free");
+		expect(readyFrame.entitlement?.status).toBe("active");
+
+		// 回归 P1-5：错误 clientSecret 试图抢占已注册 clientKeyId 必须被 401 拒绝
+		const hijackWs = new WebSocket(`ws://127.0.0.1:${port}/tunnel-connect`, {
+			headers: { "x-len-client-key": clientKey, authorization: "Bearer wrong-client-secret-9876543210" },
+		});
+		const hijackStatus = await new Promise<number>((resolve, reject) => {
+			hijackWs.once("unexpected-response", (_req, res) => resolve(res.statusCode ?? 0));
+			hijackWs.once("open", () => reject(new Error("Hijack should not succeed")));
+			hijackWs.once("error", () => {});
+		});
+		expect(hijackStatus).toBe(401);
 
 		// 模拟本机回复 HTTP 与 WS 代理请求
 		const revokedFrames: string[] = [];
@@ -256,6 +274,16 @@ describe("tunnel relay isolation & managed tunnel flow", () => {
 
 		const oldCapRetry = await fetch(`${publicUrl}/device/${devIdA}/__relay/${capA}/api/health`);
 		expect(oldCapRetry.status).toBe(403);
+
+		// 回归 P0-2：包装页发 POST /__tunnel_close 后立即释放 capability 名额
+		expect(wrapperA).toContain("__tunnel_close");
+		expect(instance.tunnelLinks.getLinkById(linkB.link.id)?.activeCapabilities.size).toBe(1);
+		const closeRes = await fetch(`${publicUrl}/device/${devIdB}/__relay/${capB}/__tunnel_close`, {
+			method: "POST",
+			headers: { origin: publicUrl },
+		});
+		expect(closeRes.status).toBe(204);
+		expect(instance.tunnelLinks.getLinkById(linkB.link.id)?.activeCapabilities.size).toBe(0);
 	});
 
 	it("权益门禁拒绝 /tunnel-connect 时返回结构化 403 JSON 错误码", async () => {
@@ -288,7 +316,10 @@ describe("tunnel relay isolation & managed tunnel flow", () => {
 		cleanups.push(() => instance.close());
 
 		const ws = new WebSocket(`ws://127.0.0.1:${port}/tunnel-connect`, {
-			headers: { "x-len-client-key": "expired-client-key-0123456789" },
+			headers: {
+				"x-len-client-key": "expired-client-key-0123456789",
+				authorization: "Bearer expired-client-secret-0123456789abcdef",
+			},
 		});
 		const rejected = await new Promise<{ status: number; body: string }>((resolve, reject) => {
 			ws.once("unexpected-response", (_req, res) => {

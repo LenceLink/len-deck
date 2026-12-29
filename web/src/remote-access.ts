@@ -9,10 +9,13 @@ import { ApiError, requestJson } from "./api-client";
 export type TunnelRouteKind = "unknown" | "relay" | "lan" | "p2p" | "turn";
 export type TunnelConnectionState = "disabled" | "connecting" | "connected" | "reconnecting" | "error";
 
+export type TunnelPasscodeMode = "random" | "custom" | "none";
+
 export interface RemoteAccessTunnelLinkView {
 	id: string;
 	mode: "fixed" | "temporary";
 	url?: string;
+	passcode?: string;
 	hasPasscode: boolean;
 	maxConcurrent: number;
 	activeSessions: number;
@@ -47,11 +50,13 @@ export interface RemoteAccessStatus {
 export interface CreateRemoteAccessLinkOptions {
 	mode?: "fixed" | "temporary";
 	ttlMs?: number;
+	passcodeMode?: TunnelPasscodeMode;
 	passcode?: string;
 	maxConcurrent?: number;
 }
 
 export interface RotateRemoteAccessLinkOptions {
+	passcodeMode?: TunnelPasscodeMode;
 	passcode?: string;
 	maxConcurrent?: number;
 	ttlMs?: number;
@@ -60,6 +65,7 @@ export interface RotateRemoteAccessLinkOptions {
 export interface EnableRemoteAccessOptions {
 	mode?: "fixed" | "temporary";
 	ttlMs?: number;
+	passcodeMode?: TunnelPasscodeMode;
 	passcode?: string;
 	maxConcurrent?: number;
 	relayUrl?: string;
@@ -121,12 +127,29 @@ export function updateRemoteAccessConfig(body: { relayUrl?: string }): Promise<R
 	return requestJson<RemoteAccessStatus>(`${REMOTE_ACCESS_BASE}/config`, { method: "PUT", body });
 }
 
-/** 是否为本机受限（403）错误：访客通过隧道访问时无法管理远程访问。 */
-export function isRemoteAccessForbiddenError(error: unknown): boolean {
-	if (error instanceof ApiError) return error.status === 403;
-	return (
-		typeof error === "object" && error !== null && "status" in error && (error as { status?: unknown }).status === 403
-	);
+/**
+ * 是否为访客隧道访问受限（仅本机可用）错误。
+ * 精准识别服务端返回的 `remote_access_local_only`，避免将 CSRF（`forbidden_origin`）或权益拒绝（403）误判为访客受限。
+ */
+export function isRemoteAccessForbiddenError(error: unknown, allowGeneric403 = false): boolean {
+	if (error instanceof ApiError) {
+		if (error.status !== 403) return false;
+		const bodyError =
+			error.body && typeof error.body === "object" && "error" in error.body
+				? String((error.body as { error?: unknown }).error ?? "")
+				: "";
+		const code = (error.code || bodyError).toLowerCase();
+		if (code === "remote_access_local_only") return true;
+		return allowGeneric403 && code === "";
+	}
+	if (typeof error === "object" && error !== null && "status" in error) {
+		const record = error as { status?: unknown; code?: unknown };
+		if (record.status !== 403) return false;
+		const code = typeof record.code === "string" ? record.code.toLowerCase() : "";
+		if (code === "remote_access_local_only") return true;
+		return allowGeneric403 && code === "";
+	}
+	return false;
 }
 
 /** 提取可展示的错误文本（无消息时返回空串，由调用方回落默认文案）。 */

@@ -38,6 +38,7 @@ import {
 	updateRemoteAccessConfig,
 	type RemoteAccessStatus,
 	type RemoteAccessTunnelLinkView,
+	type TunnelPasscodeMode,
 } from "../remote-access";
 
 /** 临时链接 / 开启选项的固定有效期预设。 */
@@ -90,6 +91,7 @@ export function RemoteAccessPopover({ anchor, onClose }: RemoteAccessPopoverProp
 	const [showAdvanced, setShowAdvanced] = useState(false);
 	const [mode, setMode] = useState<"fixed" | "temporary">("fixed");
 	const [ttlMs, setTtlMs] = useState<number>(DEFAULT_TTL_MS);
+	const [passcodeMode, setPasscodeMode] = useState<TunnelPasscodeMode>("random");
 	const [passcode, setPasscode] = useState("");
 	const [relayInput, setRelayInput] = useState("");
 	const [showQr, setShowQr] = useState(false);
@@ -97,6 +99,7 @@ export function RemoteAccessPopover({ anchor, onClose }: RemoteAccessPopoverProp
 	const [qrError, setQrError] = useState(false);
 	const [confirmRotateId, setConfirmRotateId] = useState<string | null>(null);
 	const [tempTtlMs, setTempTtlMs] = useState<number>(DEFAULT_TTL_MS);
+	const [tempPasscodeMode, setTempPasscodeMode] = useState<TunnelPasscodeMode>("random");
 	const [tempPasscode, setTempPasscode] = useState("");
 	const [showRelaySettings, setShowRelaySettings] = useState(false);
 	const [relaySaved, setRelaySaved] = useState(false);
@@ -105,7 +108,7 @@ export function RemoteAccessPopover({ anchor, onClose }: RemoteAccessPopoverProp
 	const savedTimerRef = useRef<number | null>(null);
 
 	const showError = (err: unknown, key: "remoteAccessLoadFailed" | "remoteAccessActionFailed") => {
-		if (isRemoteAccessForbiddenError(err)) {
+		if (isRemoteAccessForbiddenError(err, key === "remoteAccessLoadFailed")) {
 			setForbidden(true);
 			setStatus(null);
 			setError("");
@@ -151,7 +154,7 @@ export function RemoteAccessPopover({ anchor, onClose }: RemoteAccessPopoverProp
 				setError("");
 			} catch (err) {
 				if (cancelled) return;
-				if (isRemoteAccessForbiddenError(err)) {
+				if (isRemoteAccessForbiddenError(err, true)) {
 					setForbidden(true);
 					setStatus(null);
 					setError("");
@@ -229,10 +232,12 @@ export function RemoteAccessPopover({ anchor, onClose }: RemoteAccessPopoverProp
 
 	const handleEnable = () =>
 		runAction("enable", async () => {
-			const body: Parameters<typeof enableRemoteAccess>[0] = { mode };
+			const body: Parameters<typeof enableRemoteAccess>[0] = { mode, passcodeMode };
 			if (mode === "temporary") body.ttlMs = ttlMs;
-			const trimmedPasscode = passcode.trim();
-			if (trimmedPasscode) body.passcode = trimmedPasscode;
+			if (passcodeMode === "custom") {
+				const trimmedPasscode = passcode.trim();
+				if (trimmedPasscode) body.passcode = trimmedPasscode;
+			}
 			const trimmedRelay = relayInput.trim();
 			if (trimmedRelay && !status?.relayUrlFromEnv) body.relayUrl = trimmedRelay;
 			const next = await enableRemoteAccess(body);
@@ -266,7 +271,8 @@ export function RemoteAccessPopover({ anchor, onClose }: RemoteAccessPopoverProp
 			const next = await createRemoteAccessLink({
 				mode: "temporary",
 				ttlMs: tempTtlMs,
-				...(trimmed ? { passcode: trimmed } : {}),
+				passcodeMode: tempPasscodeMode,
+				...(tempPasscodeMode === "custom" && trimmed ? { passcode: trimmed } : {}),
 			});
 			setStatus(mergeLinkIntoStatus(next.status, next.link));
 			setTempPasscode("");
@@ -303,6 +309,21 @@ export function RemoteAccessPopover({ anchor, onClose }: RemoteAccessPopoverProp
 			setRelayInput(next.relayUrl ?? "");
 			markRelaySaved();
 		});
+
+	const renderLinkPasscode = (link: RemoteAccessTunnelLinkView) => {
+		if (!link.passcode) return null;
+		const copyKey = `passcode:${link.id}`;
+		return (
+			<div className="ra-passcode-row">
+				<span className="ra-muted">{t("remoteAccessPasscodeValueLabel")}</span>
+				<code className="ra-passcode-code">{link.passcode}</code>
+				<button type="button" className="ra-btn" onClick={() => void copyLink(copyKey, link.passcode as string)}>
+					{copiedId === copyKey ? <FiCheck /> : <FiCopy />}
+					<span>{copiedId === copyKey ? t("remoteAccessCopied") : t("remoteAccessCopyPasscode")}</span>
+				</button>
+			</div>
+		);
+	};
 
 	const renderLinkMeta = (link: RemoteAccessTunnelLinkView) => (
 		<div className="ra-link-meta">
@@ -376,15 +397,25 @@ export function RemoteAccessPopover({ anchor, onClose }: RemoteAccessPopoverProp
 						</label>
 					) : null}
 					<label className="ra-field">
-						<span>{t("remoteAccessPasscodeLabel")}</span>
-						<input
-							type="password"
-							autoComplete="off"
-							value={passcode}
-							placeholder={t("remoteAccessPasscodePlaceholder")}
-							onChange={(e) => setPasscode(e.target.value)}
-						/>
+						<span>{t("remoteAccessPasscodeModeLabel")}</span>
+						<select value={passcodeMode} onChange={(e) => setPasscodeMode(e.target.value as TunnelPasscodeMode)}>
+							<option value="random">{t("remoteAccessPasscodeModeRandom")}</option>
+							<option value="custom">{t("remoteAccessPasscodeModeCustom")}</option>
+							<option value="none">{t("remoteAccessPasscodeModeNone")}</option>
+						</select>
 					</label>
+					{passcodeMode === "custom" ? (
+						<label className="ra-field">
+							<span>{t("remoteAccessPasscodeLabel")}</span>
+							<input
+								type="password"
+								autoComplete="off"
+								value={passcode}
+								placeholder={t("remoteAccessPasscodePlaceholder")}
+								onChange={(e) => setPasscode(e.target.value)}
+							/>
+						</label>
+					) : null}
 					<label className="ra-field">
 						<span>{t("remoteAccessRelayLabel")}</span>
 						{status.relayUrlFromEnv ? (
@@ -467,6 +498,7 @@ export function RemoteAccessPopover({ anchor, onClose }: RemoteAccessPopoverProp
 						) : (
 							<div className="ra-muted">{t("remoteAccessNoLinks")}</div>
 						)}
+						{renderLinkPasscode(primaryLink)}
 						{renderLinkMeta(primaryLink)}
 						{isRemoteAccessLinkPausedExpired(primaryLink) ? (
 							<div className="ra-banner ra-banner-warn">
@@ -556,6 +588,7 @@ export function RemoteAccessPopover({ anchor, onClose }: RemoteAccessPopoverProp
 										{link.url}
 									</div>
 								) : null}
+								{renderLinkPasscode(link)}
 								{renderLinkMeta(link)}
 								{link.statusReason ? <div className="ra-muted">{link.statusReason}</div> : null}
 								<div className="ra-actions">
@@ -596,15 +629,28 @@ export function RemoteAccessPopover({ anchor, onClose }: RemoteAccessPopoverProp
 							</select>
 						</label>
 						<label className="ra-field">
-							<span>{t("remoteAccessPasscodeLabel")}</span>
-							<input
-								type="password"
-								autoComplete="off"
-								value={tempPasscode}
-								placeholder={t("remoteAccessPasscodePlaceholder")}
-								onChange={(e) => setTempPasscode(e.target.value)}
-							/>
+							<span>{t("remoteAccessPasscodeModeLabel")}</span>
+							<select
+								value={tempPasscodeMode}
+								onChange={(e) => setTempPasscodeMode(e.target.value as TunnelPasscodeMode)}
+							>
+								<option value="random">{t("remoteAccessPasscodeModeRandom")}</option>
+								<option value="custom">{t("remoteAccessPasscodeModeCustom")}</option>
+								<option value="none">{t("remoteAccessPasscodeModeNone")}</option>
+							</select>
 						</label>
+						{tempPasscodeMode === "custom" ? (
+							<label className="ra-field">
+								<span>{t("remoteAccessPasscodeLabel")}</span>
+								<input
+									type="password"
+									autoComplete="off"
+									value={tempPasscode}
+									placeholder={t("remoteAccessPasscodePlaceholder")}
+									onChange={(e) => setTempPasscode(e.target.value)}
+								/>
+							</label>
+						) : null}
 						<button
 							type="button"
 							className="ra-btn ra-btn-primary"

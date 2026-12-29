@@ -26,7 +26,7 @@
 
 /* 多入口共用的域样式（统一随主包归层加载，消灭懒加载弹窗因访问顺序缺失样式的问题） */
 @import "./device-center.css";
-@import "./remote-access.css" layer(base);
+@import "./remote-access.css";
 @import "./settings.css";
 @import "./plugins.css";
 @import "./turn-review.css" layer(base);

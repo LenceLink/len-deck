@@ -148,12 +148,17 @@ describe("远程访问 API 封装（全部走 requestJson）", () => {
 		});
 	});
 
-	it("API 失败错误原样透传，且 403 可识别为访客受限", async () => {
-		const err = new ApiError(403, "本机端可用", "REMOTE_ACCESS_LOCAL_ONLY");
+	it("API 失败错误原样透传，且仅访客受限 403 被识别为仅本机可用", async () => {
+		const err = new ApiError(403, "本机端可用", "remote_access_local_only");
 		requestJsonMock.mockRejectedValueOnce(err);
 		await expect(fetchRemoteAccessStatus()).rejects.toBe(err);
 		expect(isRemoteAccessForbiddenError(err)).toBe(true);
-		expect(isRemoteAccessForbiddenError({ status: 403 })).toBe(true);
+		expect(isRemoteAccessForbiddenError(new ApiError(403, "本机端可用", "REMOTE_ACCESS_LOCAL_ONLY"))).toBe(true);
+		// CSRF 或权益拒绝类 403 不应被误判为访客受限
+		expect(isRemoteAccessForbiddenError(new ApiError(403, "Cross-origin", "forbidden_origin"), true)).toBe(false);
+		expect(isRemoteAccessForbiddenError(new ApiError(403, "Expired", "license_expired"), true)).toBe(false);
+		expect(isRemoteAccessForbiddenError({ status: 403 }, true)).toBe(true);
+		expect(isRemoteAccessForbiddenError({ status: 403 }, false)).toBe(false);
 		expect(isRemoteAccessForbiddenError(new ApiError(500, "boom"))).toBe(false);
 		expect(isRemoteAccessForbiddenError(new Error("boom"))).toBe(false);
 	});

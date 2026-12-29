@@ -126,7 +126,7 @@ describe("tunnel-entitlement & TunnelLinkManager", () => {
 		expect(blocked.ok).toBe(false);
 		if (!blocked.ok) expect(blocked.reason).toBe("rate_limited");
 
-		// 另一 IP 不受影响，输对一次后并发占满 1 个名额，第 2 人被 session_limit 拒绝
+		// 另一 IP 不受影响，输对一次后 verifyRedeem 已在同步临界区原子占满 1 个名额，第 2 人被 session_limit 拒绝
 		const ok1 = await mgr.verifyRedeem({
 			linkToken: token,
 			passcode: "998877",
@@ -135,7 +135,6 @@ describe("tunnel-entitlement & TunnelLinkManager", () => {
 		});
 		expect(ok1.ok).toBe(true);
 		if (!ok1.ok) throw new Error("unexpected");
-		mgr.registerCapability(ok1.linkId, "cap-1");
 
 		const over = await mgr.verifyRedeem({
 			linkToken: token,
@@ -146,9 +145,9 @@ describe("tunnel-entitlement & TunnelLinkManager", () => {
 		expect(over.ok).toBe(false);
 		if (!over.ok) expect(over.reason).toBe("session_limit");
 
-		// 窗口期过后原被限速 IP 恢复，且正确口令清零失败计数
+		// 窗口期过后释放原原子占位 cap，原被限速 IP 恢复且正确口令清零失败计数
 		now += 61_000;
-		mgr.unregisterCapability("cap-1");
+		mgr.unregisterCapability(ok1.capabilityToken);
 		const recovered = await mgr.verifyRedeem({
 			linkToken: token,
 			passcode: "998877",
@@ -156,6 +155,16 @@ describe("tunnel-entitlement & TunnelLinkManager", () => {
 			isDeviceOnline: () => true,
 		});
 		expect(recovered.ok).toBe(true);
+		if (recovered.ok) mgr.unregisterCapability(recovered.capabilityToken);
+
+		// 回归 P1-3：并发 redeem 严格不突破 maxSessions=1（无 TOCTOU）
+		const concurrent = await Promise.all([
+			mgr.verifyRedeem({ linkToken: token, passcode: "998877", remoteIp: "198.51.100.11", isDeviceOnline: () => true }),
+			mgr.verifyRedeem({ linkToken: token, passcode: "998877", remoteIp: "198.51.100.12", isDeviceOnline: () => true }),
+			mgr.verifyRedeem({ linkToken: token, passcode: "998877", remoteIp: "198.51.100.13", isDeviceOnline: () => true }),
+		]);
+		expect(concurrent.filter((r) => r.ok).length).toBe(1);
+		expect(concurrent.filter((r) => !r.ok && r.reason === "session_limit").length).toBe(2);
 		mgr.close();
 	});
 
@@ -264,11 +273,30 @@ describe("tunnel-entitlement & TunnelLinkManager", () => {
 		mgr.close();
 	});
 
-	it("AllowAllEntitlementGate 默认放行并返回配额", async () => {
+	it("AllowAllEntitlementGate 默认放行并返回配额；无活跃 cap 时 sweepActiveEntitlements 仍能检出到期在线设备", async () => {
 		const gate = new AllowAllEntitlementGate({ maxActiveLinks: 3 });
 		const decision = await gate.checkConnect();
 		expect(decision.allowed).toBe(true);
 		expect(decision.plan).toBe("free");
 		expect(decision.limits.maxActiveLinks).toBe(3);
+
+		// 回归 P1-1：即便没有活跃访客 capability，到期在线设备也必须被 sweepActiveEntitlements 检出以便关闭设备 WS
+		const expiredGate: TunnelEntitlementGate = {
+			async checkConnect() {
+				return { allowed: false, reason: "license_expired", limits: DEFAULT_TUNNEL_LIMITS };
+			},
+			async checkCreateLink() {
+				return { allowed: true, reason: "ok", limits: DEFAULT_TUNNEL_LIMITS };
+			},
+			async checkRuntime() {
+				return { allowed: false, reason: "license_expired", limits: DEFAULT_TUNNEL_LIMITS };
+			},
+		};
+		const mgr = new TunnelLinkManager({ dbPath: ":memory:", entitlementGate: expiredGate });
+		const devId = deriveManagedDeviceId("sweep-online-client-key-0123456");
+		const scope = managedOwnerScope("sweep-online-client-key-0123456");
+		const swept = await mgr.sweepActiveEntitlements([{ deviceId: devId, ownerScope: scope }]);
+		expect(swept).toEqual([{ deviceId: devId, ownerScope: scope, reason: "license_expired" }]);
+		mgr.close();
 	});
 });

@@ -985,7 +985,14 @@ export function createDeviceConnector(options: DeviceConnectorOptions) {
 			stopTasks(false);
 			for (const id of streams.keys()) dispose(id);
 			if (!closed) {
-				const delay = Math.min(30_000, 500 * 2 ** Math.min(attempts++, 6)) + Math.floor(Math.random() * 250);
+				// 托管隧道模式遵循 1s 起步、±25% 双向抖动、上限 30s 退避；普通设备模式保留既有节奏
+				const delay =
+					options.mode === "managed-tunnel"
+						? Math.max(
+								500,
+								Math.round(Math.min(30_000, 1_000 * 2 ** Math.min(attempts++, 5)) * (0.75 + Math.random() * 0.5)),
+							)
+						: Math.min(30_000, 500 * 2 ** Math.min(attempts++, 6)) + Math.floor(Math.random() * 250);
 				connectorLog.warn("connector_disconnected", {
 					hubUrl: hub.origin,
 					deviceId: options.deviceId,
