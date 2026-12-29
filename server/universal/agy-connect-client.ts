@@ -1308,9 +1308,37 @@ export class AgyConnectClient {
 		return this.unary("HandleCascadeUserInteraction", { cascadeId, interaction }, { autoStart: false });
 	}
 
-	/** 原地回滚到指定 stepIndex（仅回滚对话历史，不动工作区文件，与 agy-acp 对齐） */
-	async revertToStep(cascadeId: string, stepIndex: number): Promise<Record<string, unknown>> {
-		return this.unary("RevertToCascadeStep", { cascadeId, stepIndex, conversationOnly: true }, { autoStart: false });
+	/** 将磁盘上的历史 Cascade 轨迹加载到共享 agy server 内存 run state（重复加载幂等） */
+	async loadTrajectory(
+		cascadeId: string,
+		options?: { autoStart?: boolean; signal?: AbortSignal; timeoutMs?: number },
+	): Promise<Record<string, unknown>> {
+		return this.unary(
+			"LoadTrajectory",
+			{ cascadeId },
+			{
+				autoStart: options?.autoStart ?? true,
+				signal: options?.signal,
+				timeoutMs: options?.timeoutMs,
+			},
+		);
+	}
+
+	/** 原地回滚到指定 stepIndex（仅回滚对话历史，不动工作区文件，与 agy-acp 对齐；默认 autoStart=true 兼容重启后首次冷回滚） */
+	async revertToStep(
+		cascadeId: string,
+		stepIndex: number,
+		options?: { autoStart?: boolean; signal?: AbortSignal; timeoutMs?: number },
+	): Promise<Record<string, unknown>> {
+		return this.unary(
+			"RevertToCascadeStep",
+			{ cascadeId, stepIndex, conversationOnly: true },
+			{
+				autoStart: options?.autoStart ?? true,
+				signal: options?.signal,
+				timeoutMs: options?.timeoutMs,
+			},
+		);
 	}
 
 	/** 删除指定轨迹（主要用于清理临时/测试会话） */

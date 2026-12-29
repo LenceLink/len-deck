@@ -24,6 +24,11 @@ function messageOf(err: unknown): string {
 	return err instanceof Error ? err.message : String(err);
 }
 
+/** 识别共享 agy server 内存尚未加载该会话运行态的错误（常见于服务重启或空闲淘汰后的冷会话） */
+function isRunStateNotFoundError(err: unknown): boolean {
+	return /run state not found/i.test(messageOf(err));
+}
+
 /** 驱动层斜杠命令上下文（与 BaseAgentDriver 契约保持一致） */
 export interface AgyNativeSlashCommandContext {
 	emitNotice?: (level: "info" | "warning" | "error", text: string, textEn?: string) => void;
@@ -216,7 +221,15 @@ export async function executeNativeRevertToTurn(params: {
 		};
 	}
 	try {
-		await params.client.revertToStep(sessionId, resolved);
+		try {
+			await params.client.revertToStep(sessionId, resolved);
+		} catch (err) {
+			if (!isRunStateNotFoundError(err)) throw err;
+			// 服务重启或空闲淘汰后历史会话尚未常驻内存 run state，先 LoadTrajectory 加载再重试原地回滚
+			agyNativeLog.info("agy_native.revert.load_trajectory_retry", { sessionId, stepIndex: resolved });
+			await params.client.loadTrajectory(sessionId);
+			await params.client.revertToStep(sessionId, resolved);
+		}
 		params.onConnected();
 		params.resetLocalState();
 		return { ok: true };
@@ -235,12 +248,21 @@ export async function executeNativeForkSession(params: {
 }): Promise<string> {
 	const sid = typeof params.sessionId === "string" ? params.sessionId.trim() : "";
 	if (!sid) return "";
+	const forkReq = {
+		sourceCascadeId: sid,
+		...(typeof params.atEntryId === "number" && params.atEntryId >= 0 ? { forkAtStepIndex: params.atEntryId } : {}),
+		sourceWorkspaceUris: [pathToFileURL(params.cwd).href],
+	};
 	try {
-		const res = await params.client.forkConversation({
-			sourceCascadeId: sid,
-			...(typeof params.atEntryId === "number" && params.atEntryId >= 0 ? { forkAtStepIndex: params.atEntryId } : {}),
-			sourceWorkspaceUris: [pathToFileURL(params.cwd).href],
-		});
+		let res: Awaited<ReturnType<AgyConnectClient["forkConversation"]>>;
+		try {
+			res = await params.client.forkConversation(forkReq);
+		} catch (err) {
+			if (!isRunStateNotFoundError(err)) throw err;
+			agyNativeLog.info("agy_native.fork.load_trajectory_retry", { sessionId: sid });
+			await params.client.loadTrajectory(sid);
+			res = await params.client.forkConversation(forkReq);
+		}
 		const newCascadeId = typeof res?.newCascadeId === "string" ? res.newCascadeId.trim() : "";
 		if (!newCascadeId) return "";
 		params.onForked(newCascadeId);

@@ -39,6 +39,7 @@ function createMockClient() {
 	const cancelInvocation = vi.fn(async (_cascadeId: string, _killBg?: boolean) => {});
 	const cancelSteps = vi.fn(async (_cascadeId: string, _stepIndices: number[]) => {});
 	const handleUserInteraction = vi.fn(async (_cascadeId: string, _interaction: Record<string, unknown>) => ({}));
+	const loadTrajectory = vi.fn(async (_cascadeId: string) => ({}));
 	const revertToStep = vi.fn(async (_cascadeId: string, _stepIndex: number) => ({}));
 	const deleteTrajectory = vi.fn(async (_cascadeId: string) => {});
 	const getModelConfigData = vi.fn(async (_options?: { forceRefresh?: boolean; autoStart?: boolean }) => ({}));
@@ -84,6 +85,7 @@ function createMockClient() {
 		cancelInvocation,
 		cancelSteps,
 		handleUserInteraction,
+		loadTrajectory,
 		revertToStep,
 		deleteTrajectory,
 		getModelConfigData,
@@ -105,6 +107,7 @@ function createMockClient() {
 		cancelInvocation,
 		cancelSteps,
 		handleUserInteraction,
+		loadTrajectory,
 		revertToStep,
 		deleteTrajectory,
 		getModelConfigData,
@@ -693,6 +696,120 @@ describe("AgyNativeDriver", () => {
 		expect(failedRes.ok).toBe(false);
 		expect(failedRes.reason).toContain("step_index out of bounds");
 		expect(failedRes.mutated).toBeUndefined();
+		expect(mock.loadTrajectory).not.toHaveBeenCalled();
+	});
+
+	it("revertToTurn 遇到 run state not found 时先 LoadTrajectory 再重试回滚", async () => {
+		const mock = createMockClient();
+		const driver = new AgyNativeDriver("/tmp/agy-native-project", { client: mock.client });
+		await driver.resumeSession("cascade-cold-revert");
+
+		const callOrder: string[] = [];
+		mock.revertToStep
+			.mockImplementationOnce(async () => {
+				callOrder.push("revert:1");
+				throw new AgyConnectError("RevertToCascadeStep", "run state not found (error ID: test-err)", {
+					status: 500,
+					code: "unknown",
+				});
+			})
+			.mockImplementationOnce(async () => {
+				callOrder.push("revert:2");
+				return {};
+			});
+		mock.loadTrajectory.mockImplementationOnce(async (cid: string) => {
+			callOrder.push(`load:${cid}`);
+			return {};
+		});
+
+		const res = await driver.revertToTurn("cascade-cold-revert", {
+			messageId: "agy-u-12",
+			userTurnIndex: 2,
+			inclusive: false,
+		});
+		expect(res).toEqual({ ok: true });
+		expect(callOrder).toEqual(["revert:1", "load:cascade-cold-revert", "revert:2"]);
+		expect(mock.loadTrajectory).toHaveBeenCalledTimes(1);
+		expect(mock.loadTrajectory).toHaveBeenCalledWith("cascade-cold-revert");
+		expect(mock.revertToStep).toHaveBeenCalledTimes(2);
+		expect(mock.revertToStep).toHaveBeenNthCalledWith(1, "cascade-cold-revert", 11);
+		expect(mock.revertToStep).toHaveBeenNthCalledWith(2, "cascade-cold-revert", 11);
+	});
+
+	it("revertToTurn 在 LoadTrajectory 失败或重试仍报 run state not found 时保持 fail-closed", async () => {
+		const mock = createMockClient();
+		const driver = new AgyNativeDriver("/tmp/agy-native-project", { client: mock.client });
+		await driver.resumeSession("cascade-cold-fail");
+
+		// 1) LoadTrajectory 失败：直接报错且不再二次回滚
+		mock.revertToStep.mockRejectedValueOnce(
+			new AgyConnectError("RevertToCascadeStep", "run state not found", { status: 500, code: "unknown" }),
+		);
+		mock.loadTrajectory.mockRejectedValueOnce(
+			new AgyConnectError("LoadTrajectory", "trajectory not found on disk", { status: 404, code: "not_found" }),
+		);
+		const loadFailed = await driver.revertToTurn("cascade-cold-fail", {
+			messageId: "agy-u-5",
+			userTurnIndex: 1,
+			inclusive: true,
+		});
+		expect(loadFailed.ok).toBe(false);
+		expect(loadFailed.reason).toContain("trajectory not found on disk");
+		expect(loadFailed.mutated).toBeUndefined();
+		expect(mock.revertToStep).toHaveBeenCalledTimes(1);
+
+		// 2) LoadTrajectory 成功但二次回滚仍失败：报错退出不无限循环
+		mock.revertToStep
+			.mockRejectedValueOnce(
+				new AgyConnectError("RevertToCascadeStep", "run state not found", { status: 500, code: "unknown" }),
+			)
+			.mockRejectedValueOnce(
+				new AgyConnectError("RevertToCascadeStep", "run state not found", { status: 500, code: "unknown" }),
+			);
+		mock.loadTrajectory.mockResolvedValueOnce({});
+		const retryFailed = await driver.revertToTurn("cascade-cold-fail", {
+			messageId: "agy-u-5",
+			userTurnIndex: 1,
+			inclusive: true,
+		});
+		expect(retryFailed.ok).toBe(false);
+		expect(retryFailed.reason).toContain("run state not found");
+		expect(retryFailed.mutated).toBeUndefined();
+		expect(mock.loadTrajectory).toHaveBeenCalledTimes(2);
+		expect(mock.revertToStep).toHaveBeenCalledTimes(3);
+	});
+
+	it("forkSession 遇到 run state not found 时先 LoadTrajectory 再重试分叉", async () => {
+		const mock = createMockClient();
+		const driver = new AgyNativeDriver("/tmp/agy-native-project", { client: mock.client });
+		await driver.resumeSession("cascade-cold-fork");
+
+		const callOrder: string[] = [];
+		mock.forkConversation
+			.mockImplementationOnce(async () => {
+				callOrder.push("fork:1");
+				throw new AgyConnectError(
+					"ForkConversation",
+					'run state not found for source conversation "cascade-cold-fork"',
+					{
+						status: 500,
+						code: "unknown",
+					},
+				);
+			})
+			.mockImplementationOnce(async () => {
+				callOrder.push("fork:2");
+				return { newCascadeId: "cascade-forked-after-load" };
+			});
+		mock.loadTrajectory.mockImplementationOnce(async (cid: string) => {
+			callOrder.push(`load:${cid}`);
+			return {};
+		});
+
+		const newId = await driver.forkSession("cascade-cold-fork", 5);
+		expect(newId).toBe("cascade-forked-after-load");
+		expect(callOrder).toEqual(["fork:1", "load:cascade-cold-fork", "fork:2"]);
+		expect(mock.loadTrajectory).toHaveBeenCalledWith("cascade-cold-fork");
 	});
 
 	it("Proxy sink 安全判定：supportsApproval/supportsQuestion 非 true 时即便回调是函数也不触发", async () => {

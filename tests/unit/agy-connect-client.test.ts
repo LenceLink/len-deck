@@ -408,6 +408,32 @@ describe("AgyConnectClient", () => {
 		expect(res2.newCascadeId).toBe("c-new");
 	});
 
+	it("loadTrajectory / revertToStep：透传请求参数且默认开启 autoStart", async () => {
+		const meta = await writeMeta();
+		const calls: Array<{ url: string; body: Record<string, unknown> }> = [];
+		const fetchImpl = vi.fn(async (url: unknown, init: RequestInit) => {
+			calls.push({ url: String(url), body: JSON.parse(String(init.body)) as Record<string, unknown> });
+			return new Response(JSON.stringify({}), { status: 200 });
+		});
+		const client = new AgyConnectClient({ cliServerMetaPath: meta, fetchImpl: fetchImpl as unknown as typeof fetch });
+		const ensureSpy = vi.spyOn(client, "ensureServer");
+
+		await client.loadTrajectory("c-cold-1");
+		await client.revertToStep("c-cold-1", 42);
+
+		expect(calls).toEqual([
+			{
+				url: expect.stringContaining("/LoadTrajectory"),
+				body: { cascadeId: "c-cold-1" },
+			},
+			{
+				url: expect.stringContaining("/RevertToCascadeStep"),
+				body: { cascadeId: "c-cold-1", stepIndex: 42, conversationOnly: true },
+			},
+		]);
+		expect(ensureSpy).toHaveBeenCalledTimes(2);
+	});
+
 	it("getModelResponse：透传全部请求字段并兼容 response/text/content 返回", async () => {
 		const meta = await writeMeta();
 		const calls: Array<{ url: string; body: Record<string, unknown> }> = [];
