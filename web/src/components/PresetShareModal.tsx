@@ -217,13 +217,23 @@ export function PresetShareModal({
 		if (requestLocks.current.has("export")) return;
 		requestLocks.current.add("export");
 		setExporting(true);
-		appSend({ type: "preset_export", ...shareArgs, requestId: request("export", `export:${randomUuid()}`) });
+		if (
+			appSend({ type: "preset_export", ...shareArgs, requestId: request("export", `export:${randomUuid()}`) }) === false
+		) {
+			requestLocks.current.delete("export");
+			setExporting(false);
+		}
 	};
 	const doShare = () => {
 		if (requestLocks.current.has("share")) return;
 		requestLocks.current.add("share");
 		setSharing(true);
-		appSend({ type: "preset_share", ...shareArgs, requestId: request("share", `share:${randomUuid()}`) });
+		if (
+			appSend({ type: "preset_share", ...shareArgs, requestId: request("share", `share:${randomUuid()}`) }) === false
+		) {
+			requestLocks.current.delete("share");
+			setSharing(false);
+		}
 	};
 
 	const downloadExport = () => {
@@ -243,7 +253,7 @@ export function PresetShareModal({
 		requestLocks.current.add("import");
 		setImporting(true);
 		setPending({ source: src, json });
-		if (!appSend({ type: "preset_import", json, dryRun: true, requestId: request("import", reqId(src)) })) {
+		if (appSend({ type: "preset_import", json, dryRun: true, requestId: request("import", reqId(src)) }) === false) {
 			requestLocks.current.delete("import");
 			setImporting(false);
 		}
@@ -253,7 +263,10 @@ export function PresetShareModal({
 		requestLocks.current.add("import");
 		setImporting(true);
 		setPending({ source: src, url: target });
-		if (!appSend({ type: "preset_import_url", url: target, dryRun: true, requestId: request("import", reqId(src)) })) {
+		if (
+			appSend({ type: "preset_import_url", url: target, dryRun: true, requestId: request("import", reqId(src)) }) ===
+			false
+		) {
 			requestLocks.current.delete("import");
 			setImporting(false);
 		}
@@ -275,7 +288,7 @@ export function PresetShareModal({
 			: pending.json
 				? appSend({ type: "preset_import", json: pending.json, ...base })
 				: false;
-		if (!sent) {
+		if (sent === false) {
 			requestLocks.current.delete("import");
 			setImporting(false);
 		}
@@ -293,7 +306,12 @@ export function PresetShareModal({
 
 	const refreshCatalog = () => {
 		setBrowsing(true);
-		appSend({ type: "preset_catalog", refresh: true, requestId: request("catalog", `catalog:${randomUuid()}`) });
+		if (
+			appSend({ type: "preset_catalog", refresh: true, requestId: request("catalog", `catalog:${randomUuid()}`) }) ===
+			false
+		) {
+			setBrowsing(false);
+		}
 	};
 
 	const entries = presetCatalog?.entries ?? [];
@@ -322,7 +340,16 @@ export function PresetShareModal({
 		installLocks.current.add(dependency.id);
 		const jobId = randomUuid();
 		setInstallJobs((prev) => ({ ...prev, [dependency.id]: jobId }));
-		appSend({ type: "plugin_job", action: "install", jobId, id: dependency.id, source: dependency.source });
+		if (
+			appSend({ type: "plugin_job", action: "install", jobId, id: dependency.id, source: dependency.source }) === false
+		) {
+			installLocks.current.delete(dependency.id);
+			setInstallJobs((prev) => {
+				const next = { ...prev };
+				delete next[dependency.id];
+				return next;
+			});
+		}
 	};
 	useEffect(() => {
 		for (const [id, jobId] of Object.entries(installJobs)) {

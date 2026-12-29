@@ -69,10 +69,12 @@ export function useCopyFeedback(options: UseCopyFeedbackOptions = {}): UseCopyFe
 	const copy = useCallback(
 		async (text: string): Promise<boolean> => {
 			let ok = false;
+			let errorReported = false;
 			try {
 				ok = await copyTextToClipboard(text);
 			} catch (err) {
 				ok = false;
+				errorReported = true;
 				if (onError) onError(err);
 			}
 
@@ -84,7 +86,7 @@ export function useCopyFeedback(options: UseCopyFeedbackOptions = {}): UseCopyFe
 					timerRef.current = null;
 				}, duration);
 				onSuccess?.(text);
-			} else if (onError && !ok) {
+			} else if (onError && !errorReported) {
 				onError(new Error("Copy failed"));
 			}
 

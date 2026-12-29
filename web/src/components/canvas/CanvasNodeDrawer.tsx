@@ -135,6 +135,8 @@ export function CanvasNodeDrawer({
 			// 输入法组合中的 Esc 用于取消候选，不关闭抽屉
 			if (isImeComposingKey(e)) return;
 			if (e.key === "Escape") {
+				e.preventDefault();
+				e.stopImmediatePropagation();
 				if (isMaximized) {
 					setIsMaximized(false);
 				} else {
@@ -599,17 +601,6 @@ export function CanvasNodeDrawer({
 											title={t("canvas.drawer.insertInputHint")}
 										>
 											+ &#123;&#123;input&#125;&#125;
-										</button>
-										<button
-											type="button"
-											className="canvas-var-chip"
-											onClick={() => {
-												const cur = node.instruction || "";
-												onUpdate(node.id, { instruction: cur ? `${cur} {{upstream}}` : "{{upstream}}" });
-											}}
-											title={t("canvas.drawer.insertSummaryHint")}
-										>
-											+ &#123;&#123;upstream&#125;&#125;
 										</button>
 										<button
 											type="button"

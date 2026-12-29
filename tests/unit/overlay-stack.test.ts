@@ -151,7 +151,7 @@ describe("浮层层级的样式契约", () => {
 		const expectations: { file: string; pattern: RegExp; why: string }[] = [
 			{
 				file: join(SRC_DIR, "components", "ImageLightbox.tsx"),
-				pattern: /useOverlayZIndex\(\)/,
+				pattern: /useOverlayZIndex(?:Handle)?\(/,
 				why: "图片预览会从工具详情/文件预览里打开",
 			},
 			{

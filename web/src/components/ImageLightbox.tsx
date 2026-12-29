@@ -21,7 +21,7 @@ import {
 import { isZhLocale, useLocale, useT } from "../i18n";
 import { listImageOcrProviders, subscribeImageOcrProviders } from "../image-ocr-providers";
 import { useCopyFeedback } from "../use-copy-feedback";
-import { useOverlayZIndex } from "../overlay-stack";
+import { useOverlayZIndexHandle } from "../overlay-stack";
 import { ImageAnnotationEditor } from "./ImageAnnotationEditor";
 import type { ImageLightboxTarget } from "../image-lightbox-bridge";
 import { getImageOcrInstallState, subscribeImageOcrInstall, installImageOcr } from "../image-ocr-install";
@@ -75,7 +75,7 @@ function LightboxButton({
 
 export function ImageLightbox({ src, alt, onClose, onSaveAnnotation, actions, composerSessionId }: ImageLightboxProps) {
 	const t = useT();
-	const zIndex = useOverlayZIndex();
+	const { zIndex, isTop } = useOverlayZIndexHandle();
 	const isZh = isZhLocale(useLocale());
 	const sessionId = composerSessionId;
 	const session = useRef(sessionId);
@@ -160,6 +160,8 @@ export function ImageLightbox({ src, alt, onClose, onSaveAnnotation, actions, co
 		// 焦点先落脚在关闭键上（键盘/读屏一进来就有出口），但不点亮 focus 环和提示
 		closeButton.current?.focus({ focusVisible: false });
 		const onKeyDown = (e: KeyboardEvent) => {
+			// 多实例灯箱叠加时仅最顶层处理 Esc / Tab / F，避免按注册顺序误关底层实例
+			if (!isTop()) return;
 			if (document.querySelector(".approval-modal, .perm-modal-backdrop")) return;
 			if (e.key === "Escape") {
 				e.stopImmediatePropagation();

@@ -238,9 +238,11 @@ export function GlobalSearchModal({
 	useEffect(() => {
 		if (debounceRef.current) clearTimeout(debounceRef.current);
 		const q = deferredQuery.trim();
+		// 查询词变更即刻作废上一轮请求号并清空旧文件命中，避免 300ms 防抖窗口内展示旧词或迟到回包
+		lastReqRef.current = nextSearchReqId();
+		setActiveFileSearch(null);
 		if (!q) {
 			settleSearchPending();
-			setActiveFileSearch(null);
 			return;
 		}
 		debounceRef.current = setTimeout(() => {
@@ -274,7 +276,7 @@ export function GlobalSearchModal({
 	}, [sessionSearch, q]);
 	const projectHits = useMemo(() => (q ? projects.filter((p) => matches(p.path, q)).slice(0, 10) : []), [projects, q]);
 	const fileHits = useMemo(() => {
-		if (!q || !activeFileSearch || !activeFileSearch.ok) return [];
+		if (!q || !activeFileSearch || activeFileSearch.reqId !== lastReqRef.current || !activeFileSearch.ok) return [];
 		return activeFileSearch.results;
 	}, [activeFileSearch, q]);
 
@@ -289,7 +291,11 @@ export function GlobalSearchModal({
 			settleSearchPending();
 		}
 	}, [activeFileSearch, sessionSearch, settleSearchPending]);
-	const fileTruncated = !!activeFileSearch && activeFileSearch.ok && activeFileSearch.truncated;
+	const fileTruncated =
+		!!activeFileSearch &&
+		activeFileSearch.reqId === lastReqRef.current &&
+		activeFileSearch.ok &&
+		activeFileSearch.truncated;
 
 	interface PluginHit {
 		providerId: string;
@@ -306,6 +312,8 @@ export function GlobalSearchModal({
 			setPluginHits([]);
 			return;
 		}
+		// 切换搜索词时先清空上一轮插件命中，避免异步搜索返回前展示旧词结果
+		setPluginHits([]);
 		let cancelled = false;
 		interface ProviderLike {
 			id: string;

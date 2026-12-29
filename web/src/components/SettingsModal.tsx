@@ -97,7 +97,6 @@ import type { UiExtensionInventoryEntry } from "../types";
 import { findMatchingSettingItem, getTabSearchItems } from "../settings-search-index";
 
 import { isZhLocale, useT, useI18n } from "../i18n";
-import { apiFetch } from "../api-client";
 import { useEscapeKey } from "../shortcut-stack";
 import { buildUiSlots, withPluginViewItems, type UiDiagnostic } from "../ui-slots";
 import type {
@@ -369,21 +368,6 @@ function LoadedSettingsModal({
 
 	useEffect(() => clearSearchHit, []);
 	const railRef = useRef<HTMLElement>(null);
-	// 拉取随手问可用模型列表，供「思考过程翻译模型」下拉选择复用
-	const [qaModels, setQaModels] = useState<Array<{ provider: string; id: string; label: string }> | null>(null);
-	useEffect(() => {
-		const controller = new AbortController();
-		(async () => {
-			try {
-				const res = await apiFetch("/api/quick-ask/models", { signal: controller.signal });
-				const data = (await res.json()) as { models?: Array<{ provider: string; id: string; label: string }> };
-				if (res.ok && Array.isArray(data.models) && !controller.signal.aborted) {
-					setQaModels(data.models);
-				}
-			} catch {}
-		})();
-		return () => controller.abort();
-	}, []);
 	useLayoutEffect(() => {
 		railRef.current?.querySelector(".settings-tab.active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
 	}, [tab]);
@@ -1417,9 +1401,7 @@ function LoadedSettingsModal({
 							</div>
 						)}
 
-						{tab === "display" && (
-							<DisplayTab settings={settings} isDsh={isDsh} isPi={isPi} qaModels={qaModels} setPartial={setPartial} />
-						)}
+						{tab === "display" && <DisplayTab settings={settings} isDsh={isDsh} isPi={isPi} setPartial={setPartial} />}
 
 						{tab === "sound" && (
 							<div className="set-section">

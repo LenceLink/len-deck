@@ -784,6 +784,10 @@ export function useChat() {
 				clearTimeout(timerRef.current);
 				timerRef.current = null;
 			}
+			if (resyncTimerRef.current) {
+				clearTimeout(resyncTimerRef.current);
+				resyncTimerRef.current = null;
+			}
 			if (typeof document !== "undefined") {
 				document.removeEventListener("visibilitychange", onWake);
 			}

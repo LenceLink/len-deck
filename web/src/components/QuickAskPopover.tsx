@@ -422,6 +422,8 @@ export function QuickAskPopover({
 	]);
 	useEffect(
 		() => () => {
+			// 卸载时递增 topicRef，终止 await refreshLiveContext() 返回后可能继续触发的幽灵请求
+			topicRef.current++;
 			referenceEpoch.current++;
 			for (const pending of referenceControllers.current) pending.abort();
 			referenceControllers.current.clear();

@@ -37,7 +37,7 @@ import {
 	type ChatScrollFsmEvent,
 	type ChatScrollFsmState,
 } from "./chat-scroll-fsm";
-import { deriveMessageWindowConfig, jumpToMessageElement } from "./scroll-viewport-controller";
+import { deriveMessageWindowConfig, jumpToMessageElement, noteUserLayoutChange } from "./scroll-viewport-controller";
 import { EmptyTemplateCards } from "./PromptTemplates";
 import { renderSlotToolbar } from "../slot-toolbar";
 import { useT } from "../i18n";
@@ -315,6 +315,7 @@ export function MessageList({
 	const quietActive = quietMode.enabled && !searchOpen && !exportImage.open;
 	const [quietExpanded, setQuietExpanded] = useState<Set<string>>(() => new Set());
 	const toggleQuietFold = useCallback((id: string) => {
+		noteUserLayoutChange();
 		setQuietExpanded((prev) => {
 			const next = new Set(prev);
 			if (next.has(id)) next.delete(id);
@@ -663,10 +664,12 @@ export function MessageList({
 	scheduleActiveFromScrollRef.current = scheduleActiveFromScroll;
 
 	const expand = useCallback((id: string) => {
+		noteUserLayoutChange();
 		setExpanded((prev) => (prev.has(id) ? prev : new Set(prev).add(id)));
 	}, []);
 
 	const collapse = useCallback((id: string) => {
+		noteUserLayoutChange();
 		setExpanded((prev) => {
 			if (!prev.has(id)) return prev;
 			const next = new Set(prev);

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { randomUuid } from "../uuid";
 import { isImeComposingKey } from "../ime-guard";
+import { useOverlayZIndex } from "../overlay-stack";
 import {
 	FiAlertTriangle,
 	FiCheck,
@@ -164,6 +165,9 @@ export function McpServersPanel({ settings, chat }: McpServersPanelProps) {
 	const [deleteConfirm, setDeleteConfirm] = useState<{ name: string; scope: McpScope; engine: McpEngineId } | null>(
 		null,
 	);
+	const loginZIndex = useOverlayZIndex(Boolean(login));
+	const deleteZIndex = useOverlayZIndex(Boolean(deleteConfirm));
+	const draftZIndex = useOverlayZIndex(Boolean(draft));
 	const [selectedPresetId, setSelectedPresetId] = useState<string>("custom");
 
 	const servers: UiMcpServer[] = settings.mcpServers ?? [];
@@ -571,7 +575,7 @@ export function McpServersPanel({ settings, chat }: McpServersPanelProps) {
 			{viewMode === "market" && <McpMarketView />}
 
 			{login && (
-				<div className="modal-backdrop sub-modal" onClick={closeLogin}>
+				<div className="modal-backdrop sub-modal" style={{ zIndex: loginZIndex }} onClick={closeLogin}>
 					<div
 						className="modal mcp-edit-modal"
 						role="dialog"
@@ -636,12 +640,16 @@ export function McpServersPanel({ settings, chat }: McpServersPanelProps) {
 									onClick={() => {
 										if (!result.id) return;
 										setFinishing(true);
-										appSend({
+										const sent = appSend({
 											type: "mcp_oauth_finish",
 											reqId: login.reqId,
 											id: result.id,
 											redirectUrl: redirectUrl.trim(),
 										});
+										if (sent === false) {
+											setFinishing(false);
+											return;
+										}
 										setRedirectUrl("");
 									}}
 								>
@@ -653,7 +661,11 @@ export function McpServersPanel({ settings, chat }: McpServersPanelProps) {
 				</div>
 			)}
 			{deleteConfirm && (
-				<div className="modal-backdrop sub-modal" onClick={() => setDeleteConfirm(null)}>
+				<div
+					className="modal-backdrop sub-modal"
+					style={{ zIndex: deleteZIndex }}
+					onClick={() => setDeleteConfirm(null)}
+				>
 					<div className="modal confirm-modal" onClick={(e) => e.stopPropagation()}>
 						<div className="modal-head">
 							<FiAlertTriangle className="modal-head-icon" />
@@ -684,7 +696,7 @@ export function McpServersPanel({ settings, chat }: McpServersPanelProps) {
 			)}
 
 			{draft && (
-				<div className="modal-backdrop sub-modal" onClick={() => setDraft(null)}>
+				<div className="modal-backdrop sub-modal" style={{ zIndex: draftZIndex }} onClick={() => setDraft(null)}>
 					<div className="modal mcp-edit-modal" onClick={(e) => e.stopPropagation()}>
 						<button type="button" className="modal-close" aria-label={t("close")} onClick={() => setDraft(null)}>
 							<FiX />

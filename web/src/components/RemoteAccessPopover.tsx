@@ -111,6 +111,8 @@ export function RemoteAccessPopover({ anchor, onClose }: RemoteAccessPopoverProp
 	const [copiedId, setCopiedId] = useState<string | null>(null);
 	const copyTimerRef = useRef<number | null>(null);
 	const savedTimerRef = useRef<number | null>(null);
+	// 递增代数防止写操作（启用/关闭/撤销/轮换）与 5s 后台轮询回包竞态覆写最新状态
+	const statusEpochRef = useRef(0);
 
 	const showError = (err: unknown, key: "remoteAccessLoadFailed" | "remoteAccessActionFailed") => {
 		if (isRemoteAccessForbiddenError(err, key === "remoteAccessLoadFailed")) {
@@ -154,20 +156,26 @@ export function RemoteAccessPopover({ anchor, onClose }: RemoteAccessPopoverProp
 	useEffect(() => {
 		if (!enabled) return;
 		let cancelled = false;
+		let inFlight = false;
 		const timer = window.setInterval(async () => {
+			if (inFlight) return;
+			inFlight = true;
+			const epoch = statusEpochRef.current;
 			try {
 				const next = await fetchRemoteAccessStatus();
-				if (cancelled) return;
+				if (cancelled || epoch !== statusEpochRef.current) return;
 				setStatus(next);
 				setForbidden(false);
 				setError("");
 			} catch (err) {
-				if (cancelled) return;
+				if (cancelled || epoch !== statusEpochRef.current) return;
 				if (isRemoteAccessForbiddenError(err, true)) {
 					setForbidden(true);
 					setStatus(null);
 					setError("");
 				}
+			} finally {
+				inFlight = false;
 			}
 		}, STATUS_POLL_MS);
 		return () => {
@@ -188,12 +196,13 @@ export function RemoteAccessPopover({ anchor, onClose }: RemoteAccessPopoverProp
 	});
 
 	const primaryLink = findPrimaryRemoteAccessLink(status);
-	const primaryUrl = primaryLink?.url ?? "";
+	const primaryUrl = primaryLink?.status === "active" ? (primaryLink.url ?? "") : "";
 	const restricted = isRemoteAccessEntitlementRestricted(status);
 
 	// 二维码始终本地生成 data URL，不请求第三方服务
 	useEffect(() => {
 		if (!showQr || !primaryUrl) {
+			if (!primaryUrl) setShowQr(false);
 			setQrDataUrl("");
 			setQrError(false);
 			return;
@@ -217,10 +226,12 @@ export function RemoteAccessPopover({ anchor, onClose }: RemoteAccessPopoverProp
 
 	const runAction = async (key: string, action: () => Promise<void>) => {
 		if (busy) return;
+		statusEpochRef.current += 1;
 		setBusy(key);
 		setError("");
 		try {
 			await action();
+			statusEpochRef.current += 1;
 		} catch (err) {
 			showError(err, "remoteAccessActionFailed");
 		} finally {
@@ -554,7 +565,7 @@ export function RemoteAccessPopover({ anchor, onClose }: RemoteAccessPopoverProp
 								<span>{t("remoteAccessRotate")}</span>
 							</button>
 						</div>
-						{showQr ? (
+						{showQr && primaryUrl ? (
 							<div className="ra-qr-card">
 								{qrError ? (
 									<span className="ra-error">{t("remoteAccessQrFailed")}</span>

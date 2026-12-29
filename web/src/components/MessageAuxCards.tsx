@@ -431,7 +431,14 @@ export function AgyUsageCard({ message }: { message: UiMessage }) {
 			)}
 			{!collapsed && data.description && (
 				<div className="agy-usage-note-wrap">
-					<button type="button" className="agy-usage-note-toggle" onClick={() => setNoteOpen((v) => !v)}>
+					<button
+						type="button"
+						className="agy-usage-note-toggle"
+						onClick={() => {
+							noteUserLayoutChange();
+							setNoteOpen((v) => !v);
+						}}
+					>
 						{noteOpen ? <FiChevronDown /> : <FiChevronRight />}
 						<span>{t("agyQuotaDetails")}</span>
 					</button>

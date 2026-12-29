@@ -17,11 +17,12 @@ export function GroupNativeInteractions({
 	const [items, setItems] = useState<DeviceTaskInteraction[]>([]);
 	const [error, setError] = useState("");
 	const [refresh, setRefresh] = useState(0);
-	const mutation = useRef<AbortController | null>(null);
+	// 按交互 id 分别持有 AbortController，避免同时操作多个卡片时互相打断
+	const mutations = useRef(new Map<string, AbortController>());
 	useEffect(
 		() => () => {
-			mutation.current?.abort();
-			mutation.current = null;
+			for (const ctrl of mutations.current.values()) ctrl.abort();
+			mutations.current.clear();
 		},
 		[roomId, disabled],
 	);
@@ -77,9 +78,9 @@ export function GroupNativeInteractions({
 		setItems([]);
 	}, [roomId]);
 	async function answer(item: DeviceTaskInteraction, value: Partial<DeviceTaskInteractionAnswer>) {
-		mutation.current?.abort();
+		mutations.current.get(item.id)?.abort();
 		const controller = new AbortController();
-		mutation.current = controller;
+		mutations.current.set(item.id, controller);
 		try {
 			const res = await apiFetch(path, {
 				method: "POST",
@@ -90,7 +91,7 @@ export function GroupNativeInteractions({
 			if (!res.ok) throw new Error(data.error || String(res.status));
 			if (!controller.signal.aborted) setRefresh((n) => n + 1);
 		} finally {
-			if (mutation.current === controller) mutation.current = null;
+			if (mutations.current.get(item.id) === controller) mutations.current.delete(item.id);
 		}
 	}
 	if (!items.length && !error) return null;

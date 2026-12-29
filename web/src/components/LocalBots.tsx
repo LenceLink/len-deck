@@ -104,7 +104,7 @@ export function LocalBots({
 	const [tab, setTab] = useState<"identity" | "runtime" | "permissions">("identity");
 	const controller = useRef<AbortController | null>(null);
 	// 就地弹窗形态（`BotCreateDialog` / `BotEditDialog` 复用本编辑器）：只渲染编辑器，不渲染列表。
-	const solo = createOnly;
+	const solo = createOnly || Boolean(editBot);
 	const baseCwd = useRef("");
 	const drawer = useRef<HTMLDialogElement>(null);
 	const drawerOpen = draft !== null;

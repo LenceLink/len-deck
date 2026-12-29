@@ -75,6 +75,8 @@ export function GroupTaskDetails({ roomId, taskId, onClose }: GroupTaskDetailsPr
 		setError("");
 		setJournalError("");
 		setLoading(true);
+		setLoadingMore(false);
+		setLoadingReport(false);
 
 		async function loadInitial() {
 			const [detailsResult, journalResult] = await Promise.allSettled([

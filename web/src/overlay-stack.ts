@@ -69,6 +69,11 @@ export function bringOverlaySlotToFront(token: object): void {
 	notify();
 }
 
+/** 判断 token 当前是否处于叠栈最顶层（多浮层共存时仅顶层响应全局快捷键，不受 OVERLAY_STACK_MAX 钳位影响）。 */
+export function isOverlaySlotTop(token: object): boolean {
+	return order.length > 0 && order[order.length - 1] === token;
+}
+
 /** 当前叠栈层数（含正在打开的这一层），用于测试与诊断。 */
 export function overlayStackSize(): number {
 	return order.length;
@@ -84,7 +89,11 @@ export function resetOverlayStack(): void {
  * 取一个叠栈层号及置顶句柄。`active=false` 时不占层（浮层没显示，不该把别的浮层顶上去）。
  * 返回值直接塞进浮层的 `style.zIndex`（内联样式压过主题里的写死值）。
  */
-export function useOverlayZIndexHandle(active = true): { zIndex: number; bringToFront: () => void } {
+export function useOverlayZIndexHandle(active = true): {
+	zIndex: number;
+	bringToFront: () => void;
+	isTop: () => boolean;
+} {
 	const token = useRef<object>({});
 	const [zIndex, setZIndex] = useState(() => overlayZIndexAt(order.length));
 
@@ -104,8 +113,9 @@ export function useOverlayZIndexHandle(active = true): { zIndex: number; bringTo
 	const bringToFront = useRef(() => {
 		bringOverlaySlotToFront(token.current);
 	}).current;
+	const isTop = useRef(() => isOverlaySlotTop(token.current)).current;
 
-	return { zIndex, bringToFront };
+	return { zIndex, bringToFront, isTop };
 }
 
 /**

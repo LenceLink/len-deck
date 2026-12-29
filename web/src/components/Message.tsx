@@ -485,25 +485,28 @@ export const Message = memo(function Message({
 		}
 	};
 
-	const [_ttsSpeaking, setTtsSpeaking] = useState(isSpeaking());
-	useEffect(() => onSpeakingChange(setTtsSpeaking), []);
-	// 流式期间绝不计算 messagePlainText，避免每帧全量 stripMarkdown
+	// 仅订阅当前消息自身的朗读态，避免任意消息朗读切换时所有历史消息全量重渲染
+	const [isThisSpeaking, setIsThisSpeaking] = useState(() => isSpeaking() && speakingSourceId() === message.id);
+	useEffect(() => {
+		setIsThisSpeaking(isSpeaking() && speakingSourceId() === message.id);
+		return onSpeakingChange((speaking) => {
+			setIsThisSpeaking(speaking && speakingSourceId() === message.id);
+		});
+	}, [message.id]);
+	// 流式期间绝不计算 messagePlainText，非流式时按 content 缓存避免无意义重算
+	const assistantPlainText = useMemo(() => {
+		if (streaming || message.role !== "assistant") return "";
+		return messagePlainText(message.content);
+	}, [streaming, message.role, message.content]);
 	const canSpeak =
-		!streaming &&
-		message.role === "assistant" &&
-		isTtsAvailable() &&
-		messagePlainText(message.content).trim().length > 0;
-	const speakActive = canSpeak && speakingSourceId() === message.id;
+		!streaming && message.role === "assistant" && isTtsAvailable() && assistantPlainText.trim().length > 0;
+	const speakActive = canSpeak && isThisSpeaking;
 	const toggleSpeak = () => {
 		if (speakActive) {
 			stopSpeaking();
 			return;
 		}
-		speak(
-			stripMarkdownForSpeech(messagePlainText(message.content), 5000),
-			{ ...loadTtsSettings(), enabled: true },
-			message.id,
-		);
+		speak(stripMarkdownForSpeech(assistantPlainText, 5000), { ...loadTtsSettings(), enabled: true }, message.id);
 	};
 	const [copyDropdownOpen, setCopyDropdownOpen] = useState(false);
 	const [selectTextOpen, setSelectTextOpen] = useState(false);
@@ -572,7 +575,7 @@ export const Message = memo(function Message({
 					return !readOnly && !streaming && Boolean(sid && message.id) ? entry : { ...entry, hidden: true };
 				}
 				case "host:msg-ctx-copy-id":
-					return Boolean(message.id) ? entry : { ...entry, hidden: true };
+					return message.id ? entry : { ...entry, hidden: true };
 				case "host:msg-ctx-reask":
 				case "host:msg-ctx-edit-reask":
 					return canEdit ? entry : { ...entry, hidden: true };

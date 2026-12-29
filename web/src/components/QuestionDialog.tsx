@@ -171,32 +171,6 @@ export function QuestionDialog({
 		if (scrollBodyRef.current) scrollBodyRef.current.scrollTop = 0;
 	}, [question.id, currentStep]);
 	const q = visibleQuestions[currentStep];
-	if (!q) {
-		return (
-			<div className="dialog-inline" data-dialog-kind="select">
-				<div className="dialog-head">
-					<span className="dialog-badge">{t("modelQuestion")}</span>
-					{project && <span className="question-conv-title">{project}</span>}
-					{convTitle && (
-						<span className="question-conv-title" title={convTitle}>
-							{convTitle}
-						</span>
-					)}
-					<button
-						type="button"
-						className="dialog-dismiss"
-						title={t(onDefer ? "questionQueueDefer" : "cancel")}
-						onClick={() => (onDefer ? onDefer() : cancel())}
-					>
-						✕
-					</button>
-				</div>
-				<div className="set-section">
-					<div className="set-hint">{t("questionNoneAvailable")}</div>
-				</div>
-			</div>
-		);
-	}
 
 	const effectiveOptions = (() => {
 		if (!q) return [];
@@ -268,6 +242,76 @@ export function QuestionDialog({
 		return (selections[qid]?.length ?? 0) > 0 || (customs[qid] ?? "").trim() !== "";
 	};
 
+	// 用 ref 镜像最新键盘交互上下文，既遵守 Rules of Hooks（在条件 return 之前调用），又避免倒计时期间每秒解绑重绑监听
+	const keyHandlerRef = useRef<(e: KeyboardEvent) => void>(() => {});
+	keyHandlerRef.current = (e: KeyboardEvent) => {
+		if (!q) return;
+		const target = e.target as HTMLElement | null;
+		const isEditing = target?.tagName === "INPUT" || target?.tagName === "TEXTAREA" || target?.isContentEditable;
+		if (isEditing || imeGuard.isImeKey(e)) return;
+		if (e.key === "Enter" && target?.closest?.("button, select, label")) return;
+
+		if (e.key >= "1" && e.key <= "9") {
+			const idx = parseInt(e.key, 10) - 1;
+			if (idx < effectiveOptions.length) {
+				e.preventDefault();
+				onOptionClick(q.id, effectiveOptions[idx].label, !!q.multiSelect);
+				return;
+			}
+		}
+
+		if (e.key === "ArrowLeft" && currentStep > 0) {
+			e.preventDefault();
+			setStep(currentStep - 1);
+			return;
+		}
+		if (e.key === "ArrowRight" && currentStep < total - 1 && answered(q.id)) {
+			e.preventDefault();
+			setStep(currentStep + 1);
+			return;
+		}
+
+		if (e.key === "Enter" && answered(q.id)) {
+			e.preventDefault();
+			onNext();
+		}
+	};
+
+	const hasActiveQuestion = Boolean(q);
+	useEffect(() => {
+		if (collapsed || !hasActiveQuestion) return;
+		const onKeyDown = (e: KeyboardEvent) => keyHandlerRef.current(e);
+		window.addEventListener("keydown", onKeyDown);
+		return () => window.removeEventListener("keydown", onKeyDown);
+	}, [collapsed, hasActiveQuestion]);
+
+	if (!q) {
+		return (
+			<div className="dialog-inline" data-dialog-kind="select">
+				<div className="dialog-head">
+					<span className="dialog-badge">{t("modelQuestion")}</span>
+					{project && <span className="question-conv-title">{project}</span>}
+					{convTitle && (
+						<span className="question-conv-title" title={convTitle}>
+							{convTitle}
+						</span>
+					)}
+					<button
+						type="button"
+						className="dialog-dismiss"
+						title={t(onDefer ? "questionQueueDefer" : "cancel")}
+						onClick={() => (onDefer ? onDefer() : cancel())}
+					>
+						✕
+					</button>
+				</div>
+				<div className="set-section">
+					<div className="set-hint">{t("questionNoneAvailable")}</div>
+				</div>
+			</div>
+		);
+	}
+
 	const previews = effectiveOptions
 		.filter((o) => (selections[q.id] ?? []).includes(o.label) && o.preview)
 		.map((o) => o.preview as string);
@@ -281,44 +325,6 @@ export function QuestionDialog({
 		.join(";\n");
 	const hasRejectNote = currentCustom.length > 0 || allCustoms.length > 0;
 	const rejectReason = currentCustom || allCustoms;
-
-	useEffect(() => {
-		if (collapsed) return;
-		const onKeyDown = (e: KeyboardEvent) => {
-			const target = e.target as HTMLElement | null;
-			const isEditing = target?.tagName === "INPUT" || target?.tagName === "TEXTAREA" || target?.isContentEditable;
-			if (isEditing || imeGuard.isImeKey(e)) return;
-			if (e.key === "Enter" && target?.closest?.("button, select, label")) return;
-
-			if (e.key >= "1" && e.key <= "9") {
-				const idx = parseInt(e.key, 10) - 1;
-				if (idx < effectiveOptions.length) {
-					e.preventDefault();
-					onOptionClick(q.id, effectiveOptions[idx].label, !!q.multiSelect);
-					return;
-				}
-			}
-
-			if (e.key === "ArrowLeft" && currentStep > 0) {
-				e.preventDefault();
-				setStep(currentStep - 1);
-				return;
-			}
-			if (e.key === "ArrowRight" && currentStep < total - 1 && answered(q.id)) {
-				e.preventDefault();
-				setStep(currentStep + 1);
-				return;
-			}
-
-			if (e.key === "Enter" && answered(q.id)) {
-				e.preventDefault();
-				onNext();
-			}
-		};
-
-		window.addEventListener("keydown", onKeyDown);
-		return () => window.removeEventListener("keydown", onKeyDown);
-	}, [collapsed, effectiveOptions, q.id, q.multiSelect, currentStep, total, answered, onNext, onOptionClick]);
 
 	return (
 		<div className={`dialog-inline${collapsed ? " collapsed" : ""}`} data-dialog-kind="select">

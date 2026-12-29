@@ -264,6 +264,8 @@ export function useAppPluginHost({
 	setViewRef.current = setView;
 	const localeRef = useRef(locale);
 	localeRef.current = locale;
+	const tRef = useRef(t);
+	tRef.current = t;
 	const uiSlotsRef = useRef(uiSlots);
 	uiSlotsRef.current = uiSlots;
 	useEffect(() => {
@@ -467,7 +469,9 @@ export function useAppPluginHost({
 							case "host:file-extract":
 								return isFile && isExtractableArchive(label) ? entry : { ...entry, hidden: true };
 							case "host:file-upload":
-								return isDir || isList ? { ...entry, label: t("uploadToFolder") } : { ...entry, hidden: true };
+								return isDir || isList
+									? { ...entry, label: tRef.current("uploadToFolder") }
+									: { ...entry, hidden: true };
 							case "host:file-upload-folder":
 								return isDir || isList ? entry : { ...entry, hidden: true };
 							case "host:file-open":
@@ -530,17 +534,17 @@ export function useAppPluginHost({
 									break;
 								case "host:file-copy-name":
 									void navigator.clipboard?.writeText(tg.label ?? tg.id);
-									pushNotice("info", t("copied"));
+									pushNotice("info", tRef.current("copied"));
 									break;
 								case "host:file-copy-rel":
 									void navigator.clipboard?.writeText(tg.id);
-									pushNotice("info", t("copied"));
+									pushNotice("info", tRef.current("copied"));
 									break;
 								case "host:file-copy-path": {
 									const cwd = chatRef.current.state?.cwd ?? "";
 									const full = cwd ? `${cwd.replace(/\\/g, "/").replace(/\/+$/, "")}/${tg.id}` : tg.id;
 									void navigator.clipboard?.writeText(full);
-									pushNotice("info", t("copied"));
+									pushNotice("info", tRef.current("copied"));
 									break;
 								}
 							}

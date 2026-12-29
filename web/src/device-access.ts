@@ -131,16 +131,26 @@ export async function requestDeviceAccessUrl(
 	const data = await response.json();
 	const direct = data.transport === "lan" || data.transport === "p2p";
 	const url = direct ? new URL(appUrl(data.url), window.location.href) : new URL(data.url);
-	const hub = new URL(hubUrl);
 	const directEndpoint = new URL(appUrl(`/device-lan/${id}/__open`), window.location.href);
-	const allowedLocation = direct
-		? typeof data.url === "string" &&
+	let allowedLocation = false;
+	if (direct) {
+		allowedLocation =
+			typeof data.url === "string" &&
 			/^\/device-lan\/[a-z0-9][a-z0-9-]{0,62}\/__open\?ticket=[a-f0-9]{64}$/.test(data.url) &&
 			url.origin === directEndpoint.origin &&
-			url.pathname === directEndpoint.pathname
-		: url.hostname === hub.hostname &&
+			url.pathname === directEndpoint.pathname;
+	} else {
+		let hub: URL;
+		try {
+			hub = new URL(hubUrl);
+		} catch {
+			throw new Error(t("deviceAccessOpenFailed"));
+		}
+		allowedLocation =
+			url.hostname === hub.hostname &&
 			(url.pathname === "/__device/open" ||
 				(url.origin === hub.origin && url.pathname === `/device/${encodeURIComponent(id)}/__open`));
+	}
 	if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || !allowedLocation)
 		throw new Error("Invalid device access URL");
 	url.searchParams.delete("next");
@@ -190,12 +200,17 @@ export async function openDeviceAccess(
 	if (tab) {
 		// 取票要一次网络往返：先写一张「正在打开」的静态页，用户不会对着空白标签页发呆；
 		// 取票失败时这个标签页会被关掉，不会留下一张白板。
+		const openingText = t("deviceAccessOpening")
+			.replace(/&/g, "&amp;")
+			.replace(/</g, "&lt;")
+			.replace(/>/g, "&gt;")
+			.replace(/"/g, "&quot;");
 		try {
 			tab.document.open();
 			tab.document.write(
-				`<!doctype html><meta charset="utf-8"><title>${t("deviceAccessOpening")}</title>` +
+				`<!doctype html><meta charset="utf-8"><title>${openingText}</title>` +
 					'<style>html,body{height:100%;margin:0}body{display:grid;place-items:center;background:#0d0e12;color:#9aa1b4;font:14px/1.6 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif}</style>' +
-					`<body>${t("deviceAccessOpening")}</body>`,
+					`<body>${openingText}</body>`,
 			);
 			tab.document.close();
 		} catch {}
@@ -206,7 +221,11 @@ export async function openDeviceAccess(
 		const url = new URL(target.url);
 		if (shell?.openHub) {
 			if (target.transport !== "hub") {
-				url.searchParams.set("hub", new URL(hubUrl).origin);
+				if (hubUrl) {
+					try {
+						url.searchParams.set("hub", new URL(hubUrl).origin);
+					} catch {}
+				}
 				if (typeof target.fallbackOrigin === "string") url.searchParams.set("portal", target.fallbackOrigin);
 			}
 			if (!(await shell.openHub(url.href))) throw new Error(t("deviceAccessWindowFailed"));

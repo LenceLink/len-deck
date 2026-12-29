@@ -76,6 +76,22 @@ export function isAllowedIconAttr(name: string): boolean {
 	return ALLOWED_ATTRS_LC.has(name.toLowerCase());
 }
 
+const SANITIZE_SVG_CACHE_LIMIT = 256;
+const sanitizeSvgCache = new Map<string, string | null>();
+
+function isUnsafeSvgAttr(name: string, rawValue: string): boolean {
+	const lc = name.toLowerCase();
+	if (!isAllowedIconAttr(lc) || /^on/i.test(lc)) return true;
+	// 剥离 ASCII 控制字符后再做协议与外链校验，防止前导 NUL/控制符绕过
+	const value = rawValue.replace(/[\u0000-\u001f\u007f]+/g, "").trim();
+	if (/^(javascript|data|vbscript):/i.test(value)) return true;
+	// href / xlink:href 仅允许文档内 #fragment 引用，禁止外链或协议跳转
+	if ((lc === "href" || lc === "xlink:href") && !/^#[A-Za-z_][\w:.-]*$/.test(value)) return true;
+	// fill / stroke / clip-path 等 URL 型属性同样禁止外链 url(...)，仅允许文档内 #fragment
+	if (/url\s*\(/i.test(value) && !/^url\(\s*(['"]?)#[A-Za-z_][\w:.-]*\1\s*\)$/i.test(value)) return true;
+	return false;
+}
+
 export function sanitizeIconSvg(raw: unknown): string | null {
 	if (typeof raw !== "string") return null;
 	const s = raw.trim();
@@ -85,10 +101,19 @@ export function sanitizeIconSvg(raw: unknown): string | null {
 		if (/<script[\s>]/i.test(s) || /\son\w+\s*=/i.test(s) || /javascript\s*:/i.test(s)) return null;
 		return s;
 	}
+	if (sanitizeSvgCache.has(s)) return sanitizeSvgCache.get(s) ?? null;
 	const doc = new DOMParser().parseFromString(s, "image/svg+xml");
-	if (doc.querySelector("parsererror")) return null;
+	if (doc.querySelector("parsererror")) {
+		if (sanitizeSvgCache.size >= SANITIZE_SVG_CACHE_LIMIT) sanitizeSvgCache.clear();
+		sanitizeSvgCache.set(s, null);
+		return null;
+	}
 	const root = doc.documentElement;
-	if (root.tagName.toLowerCase() !== "svg") return null;
+	if (root.tagName.toLowerCase() !== "svg") {
+		if (sanitizeSvgCache.size >= SANITIZE_SVG_CACHE_LIMIT) sanitizeSvgCache.clear();
+		sanitizeSvgCache.set(s, null);
+		return null;
+	}
 	const clean = (el: Element): void => {
 		for (const child of Array.from(el.children)) {
 			const tag = child.tagName.toLowerCase();
@@ -102,8 +127,7 @@ export function sanitizeIconSvg(raw: unknown): string | null {
 				continue;
 			}
 			for (const attr of Array.from(child.attributes)) {
-				const name = attr.name.toLowerCase();
-				if (!isAllowedIconAttr(name) || /^on/i.test(name) || /^(javascript|data|vbscript):/i.test(attr.value.trim())) {
+				if (isUnsafeSvgAttr(attr.name, attr.value)) {
 					child.removeAttribute(attr.name);
 				}
 			}
@@ -111,11 +135,13 @@ export function sanitizeIconSvg(raw: unknown): string | null {
 		}
 	};
 	for (const attr of Array.from(root.attributes)) {
-		const name = attr.name.toLowerCase();
-		if (!isAllowedIconAttr(name) || /^on/i.test(name)) root.removeAttribute(attr.name);
+		if (isUnsafeSvgAttr(attr.name, attr.value)) root.removeAttribute(attr.name);
 	}
 	clean(root);
-	return new XMLSerializer().serializeToString(root);
+	const serialized = new XMLSerializer().serializeToString(root);
+	if (sanitizeSvgCache.size >= SANITIZE_SVG_CACHE_LIMIT) sanitizeSvgCache.clear();
+	sanitizeSvgCache.set(s, serialized);
+	return serialized;
 }
 
 /** 判断图标字符串是否为可直接展示的字形（如 emoji/符号），过滤掉纯英文图标代号（如 "plus"）。 */

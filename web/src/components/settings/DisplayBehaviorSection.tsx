@@ -15,11 +15,10 @@ import { DisplayFontScaleSection } from "./DisplayFontScaleSection";
 
 interface DisplayBehaviorSectionProps {
 	settings: UiSettingsState;
-	qaModels: Array<{ provider: string; id: string; label: string }> | null;
 	setPartial: (patch: SettingsPatch) => void;
 }
 
-export function DisplayBehaviorSection({ settings, qaModels, setPartial }: DisplayBehaviorSectionProps) {
+export function DisplayBehaviorSection({ settings, setPartial }: DisplayBehaviorSectionProps) {
 	const t = useT();
 	const presentAutoOpen = usePresentAutoOpen();
 	const singleTildeStrikethrough = useSingleTildeStrikethrough();

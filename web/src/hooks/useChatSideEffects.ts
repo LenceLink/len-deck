@@ -4,7 +4,14 @@ import { useT } from "../i18n";
 import { getLiveMessagesSnapshot, subscribeLiveMessages } from "../messages-store";
 import { currentPresence, notify, shouldSuppressNotify } from "../notify";
 import { playSound, type SoundSettings } from "../sounds";
-import { speak, startStreamSpeech, StreamSentenceExtractor, type StreamSpeechQueue, type TtsSettings } from "../tts";
+import {
+	speak,
+	startStreamSpeech,
+	stopSpeaking,
+	StreamSentenceExtractor,
+	type StreamSpeechQueue,
+	type TtsSettings,
+} from "../tts";
 import type { UiTextBlock } from "../types";
 import type { ChatState, Notice } from "../chat/chat-types";
 
@@ -52,25 +59,30 @@ export function useChatSideEffects({
 	const streamLastScanTimeRef = useRef(0);
 	const openedPreviewIds = useRef<Set<string>>(new Set());
 
-	useEffect(() => {
-		const canStreamTts = tts.enabled && tts.readReplies && tts.streamReplies;
+	const ttsRef = useRef(tts);
+	ttsRef.current = tts;
+	const canStreamTts = Boolean(tts.enabled && tts.readReplies && tts.streamReplies);
 
-		const flushAndClose = () => {
+	useEffect(() => {
+		const flushAndClose = (flushTail: boolean) => {
 			if (!streamSpeechQueueRef.current) return;
-			const snap = getLiveMessagesSnapshot();
-			// 仅当全局快照仍属于当前朗读队列对应的会话时才 flush 尾部文本，防止切会话串话
-			if (streamConvIdRef.current && snap.conversationId === streamConvIdRef.current) {
-				const msgs = snap.messages;
-				const lastMsg = snap.streamingMessage ?? (msgs.length > 0 ? msgs[msgs.length - 1] : null);
-				if (lastMsg && lastMsg.role === "assistant" && streamExtractorRef.current) {
-					const text = (lastMsg.content ?? [])
-						.filter((b): b is UiTextBlock => b.type === "text")
-						.map((b) => b.text ?? "")
-						.join("\n");
-					streamExtractorRef.current.flush(text);
+			if (flushTail) {
+				const snap = getLiveMessagesSnapshot();
+				// 仅当全局快照仍属于当前朗读队列对应的会话时才 flush 尾部文本，防止切会话串话
+				if (streamConvIdRef.current && snap.conversationId === streamConvIdRef.current) {
+					const msgs = snap.messages;
+					const lastMsg = snap.streamingMessage ?? (msgs.length > 0 ? msgs[msgs.length - 1] : null);
+					if (lastMsg && lastMsg.role === "assistant" && streamExtractorRef.current) {
+						const text = (lastMsg.content ?? [])
+							.filter((b): b is UiTextBlock => b.type === "text")
+							.map((b) => b.text ?? "")
+							.join("\n");
+						streamExtractorRef.current.flush(text);
+					}
 				}
 			}
 			streamSpeechQueueRef.current.finish();
+			if (!flushTail) stopSpeaking();
 			streamSpeechQueueRef.current = null;
 			streamExtractorRef.current = null;
 			streamConvIdRef.current = null;
@@ -79,11 +91,15 @@ export function useChatSideEffects({
 
 		// 切会话时先结束旧会话的流式朗读队列，避免跨会话混流
 		if (streamConvIdRef.current && streamConvIdRef.current !== conversationId) {
-			flushAndClose();
+			flushAndClose(true);
 		}
 
-		if (!canStreamTts || !isStreaming) {
-			flushAndClose();
+		if (!canStreamTts) {
+			flushAndClose(false);
+			return;
+		}
+		if (!isStreaming) {
+			flushAndClose(true);
 			return;
 		}
 
@@ -101,7 +117,7 @@ export function useChatSideEffects({
 			streamLastScanTimeRef.current = now;
 
 			if (!streamSpeechQueueRef.current) {
-				const queue = startStreamSpeech(tts, conversationId);
+				const queue = startStreamSpeech(ttsRef.current, conversationId);
 				streamSpeechQueueRef.current = queue;
 				streamConvIdRef.current = conversationId;
 				streamExtractorRef.current = new StreamSentenceExtractor((cleanSentence) => {
@@ -118,8 +134,13 @@ export function useChatSideEffects({
 		};
 
 		processStreamTts();
-		return subscribeLiveMessages(processStreamTts);
-	}, [isStreaming, conversationId, tts]);
+		const unsubscribe = subscribeLiveMessages(processStreamTts);
+		return () => {
+			unsubscribe();
+			const latest = ttsRef.current;
+			flushAndClose(Boolean(latest.enabled && latest.readReplies && latest.streamReplies));
+		};
+	}, [isStreaming, conversationId, canStreamTts]);
 
 	useEffect(() => {
 		if (dialogId !== null && !notifiedDialogIds.current.has(dialogId)) {

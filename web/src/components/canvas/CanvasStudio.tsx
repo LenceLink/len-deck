@@ -135,6 +135,7 @@ export function CanvasStudio({
 	const canvasRef = useRef<HTMLDivElement>(null);
 	const [nodeHeights, setNodeHeights] = useState<Record<string, number>>({});
 	const [canvasSize, setCanvasSize] = useState({ width: 1, height: 1 });
+	const nodeIdsKey = useMemo(() => graph.nodes.map((n) => n.id).join("\0"), [graph.nodes]);
 	useEffect(() => {
 		const root = canvasRef.current;
 		if (!root || typeof ResizeObserver === "undefined") return;
@@ -150,7 +151,7 @@ export function CanvasStudio({
 		observer.observe(root);
 		root.querySelectorAll(".canvas-node-card").forEach((el) => observer.observe(el));
 		return () => observer.disconnect();
-	}, [graph.id, graph.nodes.length]);
+	}, [graph.id, nodeIdsKey]);
 	const minimap = useMemo(() => computeMinimap(graph.nodes, 160, 100, nodeHeights), [graph.nodes, nodeHeights]);
 
 	const historyRef = useRef(new HistoryStack(50));
@@ -212,7 +213,10 @@ export function CanvasStudio({
 		const unsubscribe = client.subscribe((msg) => incomingRef.current(msg));
 		const unsubscribeConnection = client.subscribeConnection((connected) => {
 			if (connected) return;
-			draftState.current.retain({ ...graphRef.current, viewport: viewportRef.current });
+			// 首次加载未完成时 graphRef 仍是占位空图，切勿保留为本地草稿以免重连后覆盖服务端真实画布
+			if (initialLoadComplete.current) {
+				draftState.current.retain({ ...graphRef.current, viewport: viewportRef.current });
+			}
 			draftState.current.disconnected();
 			client.setCurrentGraphId(graphRef.current.id);
 			afterSaveRef.current = null;
@@ -679,7 +683,6 @@ export function CanvasStudio({
 
 	const handleApplyTemplate = useCallback(
 		(tmpl: CanvasGraph) => {
-			pushHistory(graph);
 			const remapped: CanvasGraph = {
 				...tmpl,
 				nodes: tmpl.nodes.map((n) => ({ ...n, model: resolveNodeModel(n.model) })),
@@ -708,6 +711,11 @@ export function CanvasStudio({
 				setSaveNotice(t("canvas.studio.waitBeforeTemplate"));
 				return;
 			}
+			// 切换到新画布（模板/导入）时清空上一画布的撤销栈与选中/抽屉状态，防止旧图节点残留
+			historyRef.current.clear();
+			setHistoryVersion((v) => v + 1);
+			setSelectedNodeId(null);
+			setDrawerNodeId(null);
 			setGraph(remapped);
 			graphRef.current = remapped;
 			graphIdRef.current = remapped.id;
@@ -717,7 +725,7 @@ export function CanvasStudio({
 				setSaveNotice(t("canvas.studio.saveDisconnected"));
 			}
 		},
-		[graph, pushHistory, resolveNodeModel, sendMessage, t],
+		[resolveNodeModel, sendMessage, t],
 	);
 
 	const activePortsByNode = useMemo(() => {
@@ -915,6 +923,11 @@ export function CanvasStudio({
 				setSaveNotice(t("canvas.studio.waitBeforeCreate"));
 				return;
 			}
+			// 新建空白画布时清空撤销栈与选中/抽屉状态，避免按 Ctrl+Z 或 Esc 残留旧节点状态
+			historyRef.current.clear();
+			setHistoryVersion((v) => v + 1);
+			setSelectedNodeId(null);
+			setDrawerNodeId(null);
 			setGraph(newGraph);
 			graphRef.current = newGraph;
 			graphIdRef.current = newGraph.id;
@@ -942,11 +955,31 @@ export function CanvasStudio({
 
 	const handleRenameGraph = useCallback(
 		(name: string) => {
-			const renamedGraph = { ...graph, name, updatedAt: Date.now() };
+			if (draftState.current.unknownSaves.has(graphRef.current.id)) {
+				setSaveNotice(t("canvas.studio.unknownSaveResult"));
+				return;
+			}
+			if (draftConflict) {
+				setSaveNotice(t("canvas.studio.resolveDraftConflict"));
+				return;
+			}
+			const renamedGraph: CanvasGraph = {
+				...graphRef.current,
+				name,
+				updatedAt: Date.now(),
+				viewport: viewportRef.current,
+			};
 			setGraph(renamedGraph);
-			if (!draftState.current.pendingSave) sendMessage(draftState.current.beginSave(renamedGraph, randomUuid()));
+			graphRef.current = renamedGraph;
+			if (!draftState.current.pendingSave) {
+				const req = draftState.current.beginSave(renamedGraph, randomUuid());
+				if (!sendMessage(req)) {
+					draftState.current.fail(req.requestId, t("canvas.studio.connectionUnavailable"));
+					setSaveNotice(t("canvas.studio.saveDisconnected"));
+				}
+			}
 		},
-		[graph, sendMessage],
+		[draftConflict, sendMessage, t],
 	);
 
 	const handleFitView = useCallback(() => {
@@ -1066,6 +1099,8 @@ export function CanvasStudio({
 		[graph.id, sendMessage],
 	);
 
+	const drawerNode = graph.nodes.find((n) => n.id === drawerNodeId) || null;
+
 	useEffect(() => {
 		const handleKeyDown = (e: KeyboardEvent) => {
 			if (!active || e.repeat || (e.target instanceof HTMLElement && e.target.isContentEditable)) return;
@@ -1112,9 +1147,12 @@ export function CanvasStudio({
 					setMousePos(null);
 					return;
 				}
+				// 仅当节点抽屉实际渲染时才由 CanvasNodeDrawer 接管 Esc；节点已不存在时回退由画布兜底清理
+				if (drawerNodeId && drawerNode) {
+					return;
+				}
 				if (drawerNodeId) {
 					setDrawerNodeId(null);
-					return;
 				}
 				if (selectedNodeId) {
 					setSelectedNodeId(null);
@@ -1128,6 +1166,7 @@ export function CanvasStudio({
 		connectingSource,
 		selectedNodeId,
 		drawerNodeId,
+		drawerNode,
 		handleSave,
 		handleFitView,
 		handleDeleteNode,
@@ -1135,8 +1174,6 @@ export function CanvasStudio({
 		handleRedo,
 		handleDuplicateNode,
 	]);
-
-	const drawerNode = graph.nodes.find((n) => n.id === drawerNodeId) || null;
 
 	const incomingSet = useMemo(() => new Set(graph.edges.map((e) => e.targetNodeId)), [graph.edges]);
 	const outgoingSet = useMemo(() => new Set(graph.edges.map((e) => e.sourceNodeId)), [graph.edges]);

@@ -9,11 +9,10 @@ export interface DisplayTabProps {
 	settings: UiSettingsState;
 	isDsh: boolean;
 	isPi: boolean;
-	qaModels: Array<{ provider: string; id: string; label: string }> | null;
 	setPartial: (patch: SettingsPatch) => void;
 }
 
-export function DisplayTab({ settings, qaModels, setPartial }: DisplayTabProps) {
+export function DisplayTab({ settings, setPartial }: DisplayTabProps) {
 	const t = useT();
 
 	return (
@@ -63,7 +62,7 @@ export function DisplayTab({ settings, qaModels, setPartial }: DisplayTabProps) 
 					<FiMessageSquare className="set-section-icon" />
 					{t("settingsMessageDisplay")}
 				</div>
-				<DisplayBehaviorSection settings={settings} qaModels={qaModels} setPartial={setPartial} />
+				<DisplayBehaviorSection settings={settings} setPartial={setPartial} />
 				<DisplayAppearanceSection />
 			</div>
 		</>

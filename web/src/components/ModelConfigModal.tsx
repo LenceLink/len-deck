@@ -162,7 +162,7 @@ export function ModelConfigModal({
 	const [testingConn, setTestingConn] = useState(false);
 	const [connReqId, setConnReqId] = useState(0);
 	const [connFeedback, setConnFeedback] = useState<{ ok: boolean; latencyMs?: number; error?: string } | null>(null);
-	const handledConnReq = useRef(0);
+	const pendingConnReq = useRef<{ reqId: number; draftKey: string } | null>(null);
 
 	const [addKeys, setAddKeys] = useState<Record<string, string>>({});
 	const [addKeyNames, setAddKeyNames] = useState<Record<string, string>>({});
@@ -187,7 +187,7 @@ export function ModelConfigModal({
 	);
 
 	const [fetching, setFetching] = useState(false);
-	const pendingFetchReq = useRef<number | null>(null);
+	const pendingFetchReq = useRef<{ reqId: number; draftKey: string } | null>(null);
 	const [fetchMsg, setFetchMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
 	const [enriching, setEnriching] = useState(false);
@@ -196,7 +196,32 @@ export function ModelConfigModal({
 	const [enrichMsg, setEnrichMsg] = useState<{ ok: boolean; text: string } | null>(null);
 	const [_enrichRest, setEnrichRest] = useState<{ id: string; suggestions: string[]; note?: string }[]>([]);
 	const [hintText] = useState("");
-	const handledEnrichReq = useRef(0);
+	const pendingEnrichReq = useRef<{ reqId: number; draftKey: string } | null>(null);
+	// 以左侧导航身份而非可编辑的 providerId 字段作为草稿归属键，避免编辑 providerId 时误作废在途请求
+	const draftKey = editing ? `${activeNav.type}:${activeNav.id}` : "";
+	const draftKeyRef = useRef<string>(draftKey);
+	draftKeyRef.current = draftKey;
+	// 真正切换 Provider 草稿时作废在途连接测试/拉取/补全请求，防止旧 Provider 回包串写新草稿
+	useEffect(() => {
+		if (pendingConnReq.current && pendingConnReq.current.draftKey !== draftKey) {
+			pendingConnReq.current = null;
+			setTestingConn(false);
+			setConnFeedback(null);
+		}
+		if (pendingFetchReq.current && pendingFetchReq.current.draftKey !== draftKey) {
+			pendingFetchReq.current = null;
+			setFetching(false);
+			setFetchMsg(null);
+			setCandidateList(null);
+		}
+		if (pendingEnrichReq.current && pendingEnrichReq.current.draftKey !== draftKey) {
+			pendingEnrichReq.current = null;
+			setEnriching(false);
+			setEnrichCancelling(false);
+			setEnrichMsg(null);
+			setEnrichRest([]);
+		}
+	}, [draftKey]);
 
 	const [expandedThinkingIdx, setExpandedThinkingIdx] = useState<number | null>(null);
 	const [userPresets, setUserPresets] = useState<CustomThinkingPreset[]>(thinkingPresetStore.load);
@@ -286,8 +311,16 @@ export function ModelConfigModal({
 	}, []);
 
 	useEffect(() => {
-		if (!testModelConnectionResult || testModelConnectionResult.reqId === handledConnReq.current) return;
-		handledConnReq.current = testModelConnectionResult.reqId;
+		const pending = pendingConnReq.current;
+		if (
+			!testModelConnectionResult ||
+			!pending ||
+			testModelConnectionResult.reqId !== pending.reqId ||
+			pending.draftKey !== draftKeyRef.current
+		) {
+			return;
+		}
+		pendingConnReq.current = null;
 		setTestingConn(false);
 		setConnFeedback({
 			ok: testModelConnectionResult.ok,
@@ -297,7 +330,15 @@ export function ModelConfigModal({
 	}, [testModelConnectionResult]);
 
 	useEffect(() => {
-		if (!fetchModelsResult || fetchModelsResult.reqId !== pendingFetchReq.current) return;
+		const pending = pendingFetchReq.current;
+		if (
+			!fetchModelsResult ||
+			!pending ||
+			fetchModelsResult.reqId !== pending.reqId ||
+			pending.draftKey !== draftKeyRef.current
+		) {
+			return;
+		}
 		pendingFetchReq.current = null;
 		setFetching(false);
 		if (fetchModelsResult.ok && fetchModelsResult.models?.length) {
@@ -312,15 +353,23 @@ export function ModelConfigModal({
 	}, [fetchModelsResult, t]);
 
 	useEffect(() => {
-		if (!enrichModelsResult || enrichModelsResult.reqId === handledEnrichReq.current) return;
-		handledEnrichReq.current = enrichModelsResult.reqId;
+		const pending = pendingEnrichReq.current;
+		if (
+			!enrichModelsResult ||
+			!pending ||
+			enrichModelsResult.reqId !== pending.reqId ||
+			pending.draftKey !== draftKeyRef.current
+		) {
+			return;
+		}
+		pendingEnrichReq.current = null;
 		setEnriching(false);
 		setEnrichCancelling(false);
 		if (enrichModelsResult.ok && enrichModelsResult.results?.length) {
 			const res = enrichModelsResult.results;
 			const byId = new Map(res.map((r) => [r.id.trim(), r]));
 			setEditing((prev) => {
-				if (!prev) return prev;
+				if (!prev || pending.draftKey !== draftKeyRef.current) return prev;
 				return {
 					...prev,
 					models: prev.models.map((m) => {
@@ -407,6 +456,7 @@ export function ModelConfigModal({
 		setConnFeedback(null);
 		const reqId = connReqId + 1;
 		setConnReqId(reqId);
+		pendingConnReq.current = { reqId, draftKey: draftKeyRef.current };
 		appSend({
 			type: "test_model_connection",
 			reqId,
@@ -430,7 +480,7 @@ export function ModelConfigModal({
 		setFetchMsg(null);
 		const reqId = Math.max(Date.now(), lastFetchModelsReqId + 1);
 		lastFetchModelsReqId = reqId;
-		pendingFetchReq.current = reqId;
+		pendingFetchReq.current = { reqId, draftKey: draftKeyRef.current };
 		appSend({
 			type: "fetch_models",
 			reqId,
@@ -468,6 +518,7 @@ export function ModelConfigModal({
 		setEnrichRest([]);
 		const reqId = enrichReqId + 1;
 		setEnrichReqId(reqId);
+		pendingEnrichReq.current = { reqId, draftKey: draftKeyRef.current };
 		appSend({ type: "enrich_models", reqId, ids, hints: parseEnrichHints(hintText) });
 	};
 

@@ -210,8 +210,9 @@ export function SkillsPanel({
 									value={skillsMaxDescDraft}
 									onChange={(e) => setSkillsMaxDescDraft(e.target.value)}
 									onBlur={() => {
-										const raw = Math.floor(Number(skillsMaxDescDraft));
-										const n = Number.isFinite(raw) && raw >= 0 ? raw : 250;
+										const trimmed = skillsMaxDescDraft.trim();
+										const raw = trimmed === "" ? Number.NaN : Math.floor(Number(trimmed));
+										const n = Number.isFinite(raw) ? Math.min(2000, Math.max(0, raw)) : 250;
 										setSkillsMaxDescDraft(String(n));
 										if (n !== settings.skillsCatalogMaxDesc) {
 											setPartial({ skillsCatalogMaxDesc: n });
@@ -233,8 +234,9 @@ export function SkillsPanel({
 									value={skillsFileLimitDraft}
 									onChange={(e) => setSkillsFileLimitDraft(e.target.value)}
 									onBlur={() => {
-										const kb = Math.floor(Number(skillsFileLimitDraft));
-										const n = Number.isFinite(kb) && kb >= 0 ? kb : 8;
+										const trimmed = skillsFileLimitDraft.trim();
+										const kb = trimmed === "" ? Number.NaN : Math.floor(Number(trimmed));
+										const n = Number.isFinite(kb) ? Math.min(1024, Math.max(0, kb)) : 8;
 										setSkillsFileLimitDraft(String(n));
 										if (n * 1024 !== settings.skillsMaxFileBytes) {
 											setPartial({ skillsMaxFileBytes: n * 1024 });
@@ -260,8 +262,9 @@ export function SkillsPanel({
 									value={skillsFullTextBudgetDraft}
 									onChange={(e) => setSkillsFullTextBudgetDraft(e.target.value)}
 									onBlur={() => {
-										const kb = Math.floor(Number(skillsFullTextBudgetDraft));
-										const n = Number.isFinite(kb) && kb >= 0 ? kb : 32;
+										const trimmed = skillsFullTextBudgetDraft.trim();
+										const kb = trimmed === "" ? Number.NaN : Math.floor(Number(trimmed));
+										const n = Number.isFinite(kb) ? Math.min(4096, Math.max(0, kb)) : 32;
 										setSkillsFullTextBudgetDraft(String(n));
 										if (n * 1024 !== settings.skillsFullTextMaxBytes) {
 											setPartial({ skillsFullTextMaxBytes: n * 1024 });

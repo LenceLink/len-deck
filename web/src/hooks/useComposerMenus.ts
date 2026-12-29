@@ -72,13 +72,21 @@ export function useComposerMenus({
 		fileSearchAbortRef.current = controller;
 		const { signal } = controller;
 		return new Promise((resolve) => {
+			let settled = false;
+			const done = (value: unknown) => {
+				if (settled) return;
+				settled = true;
+				resolve(value);
+			};
+			// 防抖等待期内若再次输入或组件卸载，立即结算避免 Promise 悬挂
+			signal.addEventListener("abort", () => done([]), { once: true });
 			fileSearchTimerRef.current = setTimeout(() => {
 				fileSearchTimerRef.current = null;
 				if (signal.aborted) {
-					resolve([]);
+					done([]);
 					return;
 				}
-				void searchBuiltinFiles(query, signal).then(resolve);
+				void searchBuiltinFiles(query, signal).then(done);
 			}, AT_FILE_SEARCH_DEBOUNCE_MS);
 		});
 	};
@@ -167,12 +175,25 @@ export function useComposerMenus({
 			setMenuIndex(0);
 		}
 		void Promise.allSettled(
-			jobs.map((j) =>
-				Promise.race([
-					j.run(),
-					new Promise<never>((_, reject) => setTimeout(() => reject(new Error("at-mention timeout")), 2000)),
-				]),
-			),
+			jobs.map((j) => {
+				let timer: ReturnType<typeof setTimeout> | null = null;
+				return Promise.race([
+					Promise.resolve()
+						.then(() => j.run())
+						.finally(() => {
+							if (timer !== null) {
+								clearTimeout(timer);
+								timer = null;
+							}
+						}),
+					new Promise<never>((_, reject) => {
+						timer = setTimeout(() => {
+							timer = null;
+							reject(new Error("at-mention timeout"));
+						}, 2000);
+					}),
+				]);
+			}),
 		).then((results) => {
 			if (atReqRef.current !== req || menuTextRef.current !== snapshot) return;
 			const canvasItems: AtHit[] = [];
@@ -202,10 +223,15 @@ export function useComposerMenus({
 		if (typeof onSearchFiles !== "function" || signal?.aborted) return Promise.resolve([]);
 		const reqId = nextSearchReqId();
 		return new Promise((resolve) => {
+			let timeoutTimer: ReturnType<typeof setTimeout> | null = null;
 			// 收尾必须只生效一次：回执 / 中止 / 超时三者谁先到谁结算，后来的直接忽略
 			const finish = (value: unknown) => {
 				if (fileWaiters.current.get(reqId) !== finish) return;
 				fileWaiters.current.delete(reqId);
+				if (timeoutTimer !== null) {
+					clearTimeout(timeoutTimer);
+					timeoutTimer = null;
+				}
 				resolve(value);
 			};
 			fileWaiters.current.set(reqId, finish);
@@ -213,11 +239,10 @@ export function useComposerMenus({
 			try {
 				onSearchFiles(reqId, query);
 			} catch {
-				fileWaiters.current.delete(reqId);
-				resolve([]);
+				finish([]);
 				return;
 			}
-			setTimeout(() => finish([]), 3000);
+			timeoutTimer = setTimeout(() => finish([]), 3000);
 		});
 	};
 
@@ -225,11 +250,11 @@ export function useComposerMenus({
 	useEffect(() => () => cancelPendingFileSearch(), []);
 
 	useEffect(() => {
-		if (!fileSearch || !fileSearch.ok) return;
-		const resolve = fileWaiters.current.get(fileSearch.reqId);
-		if (!resolve) return;
-		fileWaiters.current.delete(fileSearch.reqId);
-		resolve(fileSearch.results ?? []);
+		if (!fileSearch) return;
+		const finish = fileWaiters.current.get(fileSearch.reqId);
+		if (!finish) return;
+		// 由 finish 内部统一 delete map 与清理超时 timer，避免提前 delete 导致 finish 误判已失效
+		finish(fileSearch.ok ? (fileSearch.results ?? []) : []);
 	}, [fileSearch]);
 	const updateCompletions = (value: string) => refreshMenus(value, null);
 	return {

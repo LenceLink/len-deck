@@ -395,6 +395,10 @@ export function FilePreview({
 		return true;
 	}, focused);
 
+	const selRef = useRef(sel);
+	selRef.current = sel;
+	const linesCountRef = useRef(0);
+
 	useEffect(() => {
 		if (!focused) return;
 		const onKey = (e: KeyboardEvent) => {
@@ -412,7 +416,7 @@ export function FilePreview({
 			}
 			if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "c" && !typing) {
 				const hasNativeSelection = Boolean(window.getSelection()?.toString());
-				if (!hasNativeSelection && sel && lines.length > 0 && !loaded?.binary) {
+				if (!hasNativeSelection && selRef.current && linesCountRef.current > 0 && !loaded?.binary) {
 					e.preventDefault();
 					void copySelectedLinesRef.current();
 				}
@@ -438,6 +442,7 @@ export function FilePreview({
 		if (parts.length > 0 && parts[parts.length - 1] === "") parts.pop();
 		return parts.slice(0, MAX_PREVIEW_LINES);
 	}, [loaded]);
+	linesCountRef.current = lines.length;
 
 	// 编辑态按实际换行拆分（保留末尾空行，与 textarea 内显示的行一一对应）
 	const editLines = useMemo(() => (editing ? draft.split("\n") : []), [editing, draft]);

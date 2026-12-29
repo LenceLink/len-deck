@@ -159,6 +159,15 @@ export function ScmPanel({
 	const historyTimerRef = useRef<number | null>(null);
 	const lastCwdRef = useRef<string | undefined>(undefined);
 	const selectedFileRef = useRef<ScmFile | null>(null);
+	const statMapRef = useRef<Map<string, StatInfo>>(new Map());
+	/** 统一清理当前选中文件及其在途 diff 请求，防止返回/切提交/非仓库后被状态刷新复活 */
+	const clearFileSelection = useCallback(() => {
+		selectedFileRef.current = null;
+		diffReqRef.current = -1;
+		setSelected(null);
+		setFileDiff(null);
+		setDiffLoading(false);
+	}, []);
 	const prevTerminalsRef = useRef<TerminalMeta[]>([]);
 	/** 最新 loadHistory 引用：runGitCommand 定义早于 loadHistory，完成回调里按需刷新历史 */
 	const loadHistoryRef = useRef<() => void>(() => {});
@@ -270,10 +279,11 @@ export function ScmPanel({
 				setStatus(null);
 				setBranches([]);
 				setStatMap(new Map());
+				statMapRef.current = new Map();
 				setHistory([]);
 				setSelectedCommit(null);
 				setCommitDetail("");
-				setFileDiff(null);
+				clearFileSelection();
 				return;
 			}
 			setNotRepo(false);
@@ -292,10 +302,41 @@ export function ScmPanel({
 			for (const [path, pair] of Object.entries(data.stats ?? {})) {
 				stats.set(path, { add: pair[0], del: pair[1] });
 			}
+			const prevStatMap = statMapRef.current;
+			statMapRef.current = stats;
 			setStatus(st);
 			setBranches(brs);
 			setStatMap(stats);
-			setFileDiff((prev) => (prev && !st.files.some((f) => f.path === prev.file.path) ? null : prev));
+			const curSel = selectedFileRef.current;
+			const updatedSel = curSel ? st.files.find((f) => f.path === curSel.path) : undefined;
+			if (!curSel || !updatedSel) {
+				if (curSel) {
+					clearFileSelection();
+				} else {
+					setFileDiff(null);
+				}
+			} else {
+				const prevStat = prevStatMap.get(updatedSel.path);
+				const nextStat = stats.get(updatedSel.path);
+				const fileChanged =
+					updatedSel.x !== curSel.x ||
+					updatedSel.y !== curSel.y ||
+					prevStat?.add !== nextStat?.add ||
+					prevStat?.del !== nextStat?.del;
+				selectedFileRef.current = updatedSel;
+				setSelected(updatedSel);
+				// 仅当选中文件状态或增删行数变化（如 stage/unstage/编辑）时同步刷新 diff，避免 30s 静默轮询重复拉取
+				if (fileChanged) {
+					const nextDiffId = ++seqRef.current;
+					setDiffLoading(true);
+					if (appSend({ type: "scm_filediff", path: updatedSel.path, reqId: nextDiffId } as ClientMessage) !== false) {
+						diffReqRef.current = nextDiffId;
+					} else {
+						seqRef.current -= 1;
+						setDiffLoading(false);
+					}
+				}
+			}
 		} else if (data.reqId === diffReqRef.current) {
 			diffReqRef.current = -1;
 			setDiffLoading(false);
@@ -392,7 +433,11 @@ export function ScmPanel({
 				setHistory([]);
 				setHistoryFilter("");
 				setHistoryLoading(false);
+				statusReqRef.current = -1;
+				diffReqRef.current = -1;
+				commitReqRef.current = -1;
 				historyReqRef.current = -1;
+				selectedFileRef.current = null;
 				if (historyTimerRef.current !== null) {
 					window.clearTimeout(historyTimerRef.current);
 					historyTimerRef.current = null;
@@ -422,6 +467,7 @@ export function ScmPanel({
 			setSelected(f);
 			setSelectedCommit(null);
 			selectedFileRef.current = f;
+			setFileDiff((prev) => (prev && prev.file.path === f.path ? prev : null));
 			// 未跟踪文件也照常请求：服务端用 `diff --no-index` 给出整文件新增内容
 			setDiffLoading(true);
 			setError(null);
@@ -435,8 +481,7 @@ export function ScmPanel({
 	const showCommitDetail = useCallback(
 		(commit: ScmCommit) => {
 			setSelectedCommit(commit);
-			setSelected(null);
-			setFileDiff(null);
+			clearFileSelection();
 			setCommitDetail("");
 			setCommitLoading(true);
 			setError(null);
@@ -444,7 +489,7 @@ export function ScmPanel({
 				setCommitLoading(false);
 			}
 		},
-		[sendScm],
+		[clearFileSelection, sendScm],
 	);
 
 	// 断线或切换工作目录时清理悬挂的 diff/commit loading，避免永久转圈
@@ -454,7 +499,7 @@ export function ScmPanel({
 	}, [chat.state?.cwd, chat.status]);
 
 	const runGitCommand = useCallback(
-		(title: string, command: string) => {
+		(title: string, command: string, onDone?: () => void) => {
 			if (!chat.ready || readOnly || opBusyRef.current) return;
 			beginOpBusy();
 			// 终端 cwd 必须位于当前工作区内；当会话位于 git 子目录时，通过 git -C <repoRoot> 让所有 git 子命令在仓库根目录执行
@@ -509,6 +554,7 @@ export function ScmPanel({
 				if (chat.ready && chat.status === "open") {
 					refresh(false, true);
 					if (viewMode === "history") loadHistoryRef.current();
+					onDone?.();
 				}
 			};
 			try {
@@ -787,8 +833,7 @@ export function ScmPanel({
 			const parts = ["git stash push"];
 			if (includeUntracked) parts.push("-u");
 			if (trimmed) parts.push(`-m "${escaped}"`);
-			runGitCommand("git stash", parts.join(" "));
-			handleStashList();
+			runGitCommand("git stash", parts.join(" "), handleStashList);
 		},
 		[notRepo, readOnly, runGitCommand, handleStashList, t],
 	);
@@ -1627,7 +1672,7 @@ export function ScmPanel({
 					commitDetail={commitDetail}
 					commitLoading={commitLoading}
 					diffLoading={diffLoading}
-					fileDiff={fileDiff}
+					fileDiff={fileDiff && selected && fileDiff.file.path === selected.path ? fileDiff : null}
 					fileAdd={fileAdd}
 					fileDel={fileDel}
 					fileHunks={fileHunks}
@@ -1646,7 +1691,7 @@ export function ScmPanel({
 					blameLines={blameLines}
 					blameError={blameError}
 					onBack={() => {
-						setSelected(null);
+						clearFileSelection();
 						setSelectedCommit(null);
 					}}
 				/>
