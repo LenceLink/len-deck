@@ -1386,12 +1386,18 @@ fi
 			timeoutMs?: number;
 			signal?: AbortSignal;
 			onData?: (chunk: Buffer) => void;
+			maxBufferBytes?: number;
 		},
 	): Promise<{ stdout: string; stderr: string; exitCode: number }> {
+		const maxBufferBytes = opts?.maxBufferBytes ?? 16 * 1024 * 1024;
 		return new Promise((resolve, reject) => {
 			let stream: ClientChannel | undefined;
 			let stdout = "";
 			let stderr = "";
+			let stdoutBytes = 0;
+			let stderrBytes = 0;
+			let stdoutTruncated = false;
+			let stderrTruncated = false;
 			let settled = false;
 			let timer: NodeJS.Timeout | undefined;
 			let release: (() => void) | undefined;
@@ -1458,12 +1464,34 @@ fi
 						}
 						channel.on("data", (chunk: Buffer) => {
 							if (settled) return;
-							stdout += chunk.toString("utf8");
+							if (!stdoutTruncated) {
+								const remaining = maxBufferBytes - stdoutBytes;
+								if (chunk.length <= remaining) {
+									stdout += chunk.toString("utf8");
+									stdoutBytes += chunk.length;
+								} else {
+									if (remaining > 0) stdout += chunk.subarray(0, remaining).toString("utf8");
+									stdoutBytes = maxBufferBytes;
+									stdoutTruncated = true;
+									stdout += `\n[stdout truncated: exceeded ${maxBufferBytes} bytes]\n`;
+								}
+							}
 							opts?.onData?.(chunk);
 						});
 						channel.stderr.on("data", (chunk: Buffer) => {
 							if (settled) return;
-							stderr += chunk.toString("utf8");
+							if (!stderrTruncated) {
+								const remaining = maxBufferBytes - stderrBytes;
+								if (chunk.length <= remaining) {
+									stderr += chunk.toString("utf8");
+									stderrBytes += chunk.length;
+								} else {
+									if (remaining > 0) stderr += chunk.subarray(0, remaining).toString("utf8");
+									stderrBytes = maxBufferBytes;
+									stderrTruncated = true;
+									stderr += `\n[stderr truncated: exceeded ${maxBufferBytes} bytes]\n`;
+								}
+							}
 							opts?.onData?.(chunk);
 						});
 						channel.on("close", (code: number | null) => {
@@ -1565,6 +1593,12 @@ fi
 			const err = new Error(`Not a file: ${remoteAbsPath}`) as NodeJS.ErrnoException;
 			err.code = "EISDIR";
 			throw err;
+		}
+		const DEFAULT_SFTP_READ_MAX_BYTES = 64 * 1024 * 1024;
+		if (maxBytes === undefined && st.size > DEFAULT_SFTP_READ_MAX_BYTES) {
+			throw new Error(
+				`Remote file too large to read into memory (${st.size} bytes > ${DEFAULT_SFTP_READ_MAX_BYTES} bytes limit): ${remoteAbsPath}`,
+			);
 		}
 		const toRead = maxBytes !== undefined ? Math.min(st.size, maxBytes) : st.size;
 		if (toRead <= 0) {

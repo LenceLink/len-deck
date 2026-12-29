@@ -119,6 +119,48 @@ export function sendFrame(ws: WebSocket, frame: RelayFrame): boolean {
 	});
 	return true;
 }
+
+/**
+ * 等待 WS 发送缓冲降到阈值以下：优先监听底层 TCP socket 的 drain 事件，辅以短定时兜底，
+ * 避免高吞吐流式传输时的 5ms 忙等轮询或大上传冲爆队列水位。
+ */
+async function waitForWsDrain(ws: WebSocket, threshold: number, cancelled: () => boolean): Promise<boolean> {
+	// 同一中继连接可承载多路并发流，提前调高监听器上限避免 EventEmitter 发出 MaxListenersExceededWarning
+	if (typeof ws.getMaxListeners === "function" && typeof ws.setMaxListeners === "function") {
+		const curMax = ws.getMaxListeners();
+		if (curMax > 0 && curMax < 64) ws.setMaxListeners(64);
+	}
+	while (ws.bufferedAmount > threshold) {
+		if (cancelled() || ws.readyState !== WebSocket.OPEN) return false;
+		await new Promise<void>((resolve) => {
+			let settled = false;
+			const sock = (
+				ws as unknown as {
+					_socket?: {
+						once?: (ev: string, fn: () => void) => void;
+						off?: (ev: string, fn: () => void) => void;
+						removeListener?: (ev: string, fn: () => void) => void;
+					};
+				}
+			)._socket;
+			const done = () => {
+				if (settled) return;
+				settled = true;
+				clearTimeout(timer);
+				if (sock?.off) sock.off("drain", done);
+				else sock?.removeListener?.("drain", done);
+				ws.off("close", done);
+				resolve();
+			};
+			sock?.once?.("drain", done);
+			ws.once("close", done);
+			const timer = setTimeout(done, 25);
+			timer.unref();
+		});
+		if (cancelled() || ws.readyState !== WebSocket.OPEN) return false;
+	}
+	return !cancelled() && ws.readyState === WebSocket.OPEN;
+}
 export function parseFrame(data: Buffer): RelayFrame {
 	if (data.length > RELAY_LIMITS.frame) throw new Error("Frame too large");
 	const frame = JSON.parse(data.toString());
@@ -233,12 +275,8 @@ export function createCommandChannel(
 		const bytes = Buffer.from(json);
 		if (bytes.length > RPC_BYTES) throw new Error("Command payload too large");
 		for (let offset = 0; offset < bytes.length; offset += RELAY_LIMITS.chunk) {
-			while (ws.bufferedAmount > RELAY_LIMITS.queue / 2) {
-				await new Promise<void>((resolve) => {
-					const timer = setTimeout(resolve, 5);
-					timer.unref();
-				});
-				if (signal.aborted || ended || ws.readyState !== WebSocket.OPEN) throw new Error("Command cancelled");
+			if (!(await waitForWsDrain(ws, RELAY_LIMITS.queue / 2, () => signal.aborted || ended))) {
+				throw new Error("Command cancelled");
 			}
 			if (
 				signal.aborted ||
@@ -440,12 +478,8 @@ export function createWsMessageChannel(transport: WebSocket) {
 				.then(async () => {
 					const messageId = randomUUID();
 					for (let offset = 0; offset < data.length; offset += RELAY_LIMITS.chunk) {
-						while (transport.bufferedAmount > RELAY_LIMITS.queue / 2) {
-							await new Promise<void>((resolve) => {
-								const timer = setTimeout(resolve, 5);
-								timer.unref();
-							});
-							if (ended || transport.readyState !== WebSocket.OPEN) throw new Error("Disconnected");
+						if (!(await waitForWsDrain(transport, RELAY_LIMITS.queue / 2, () => ended))) {
+							throw new Error("Disconnected");
 						}
 						if (
 							ended ||
@@ -1770,6 +1804,16 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 				: {}),
 		});
 		let bytes = 0;
+		let reqPaused = false;
+		let reqEnded = false;
+		let reqFailed = false;
+		let reqChain: Promise<void> = Promise.resolve();
+		const abortUploadStream = () => {
+			if (reqFailed) return;
+			reqFailed = true;
+			sendFrame(entry.ws, { type: "cancel", id: streamId });
+			req.destroy();
+		};
 		sendFrame(entry.ws, {
 			type: "request",
 			id: streamId,
@@ -1778,14 +1822,67 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 			headers: { ...cleanHeaders(req.headers), ...(rewriteHtml ? { "accept-encoding": "identity" } : {}) },
 		});
 		req.on("data", (chunk: Buffer) => {
+			if (reqFailed) return;
 			bytes += chunk.length;
-			if (bytes > RELAY_LIMITS.body || !sendChunks(entry.ws, "request_body", streamId, chunk)) {
-				sendFrame(entry.ws, { type: "cancel", id: streamId });
-				req.destroy();
+			if (bytes > RELAY_LIMITS.body) {
+				abortUploadStream();
+				return;
 			}
+			// 队列水位过半时暂停 HTTP 读取，避免大上传打爆 RELAY_LIMITS.queue 触发 ws.terminate() 误杀整条设备连接
+			if (entry.ws.bufferedAmount > RELAY_LIMITS.queue / 2 && !reqPaused) {
+				reqPaused = true;
+				req.pause();
+			}
+			reqChain = reqChain.then(async () => {
+				if (reqFailed) return;
+				for (let offset = 0; offset < chunk.length; offset += RELAY_LIMITS.chunk) {
+					const ok = await waitForWsDrain(
+						entry.ws,
+						RELAY_LIMITS.queue / 2,
+						() => reqFailed || entry.ws.readyState !== WebSocket.OPEN,
+					);
+					if (!ok) {
+						abortUploadStream();
+						return;
+					}
+					if (
+						!sendFrame(entry.ws, {
+							type: "request_body",
+							id: streamId,
+							data: chunk.subarray(offset, offset + RELAY_LIMITS.chunk).toString("base64"),
+						})
+					) {
+						abortUploadStream();
+						return;
+					}
+				}
+				if (reqPaused && !reqFailed && !reqEnded) {
+					if (entry.ws.bufferedAmount <= RELAY_LIMITS.queue / 2) {
+						reqPaused = false;
+						req.resume();
+					} else {
+						// 发送当前 chunk 后水位若再次超半，必须继续等待 drain 再恢复 req，否则 req 永远处于 paused 导致上传死锁
+						const drained = await waitForWsDrain(
+							entry.ws,
+							RELAY_LIMITS.queue / 2,
+							() => reqFailed || reqEnded || entry.ws.readyState !== WebSocket.OPEN,
+						);
+						if (drained && reqPaused && !reqFailed && !reqEnded) {
+							reqPaused = false;
+							req.resume();
+						}
+					}
+				}
+			});
 		});
-		req.on("end", () => sendFrame(entry.ws, { type: "request_end", id: streamId }));
+		req.on("end", () => {
+			reqEnded = true;
+			reqChain = reqChain.then(() => {
+				if (!reqFailed) sendFrame(entry.ws, { type: "request_end", id: streamId });
+			});
+		});
 		res.on("close", () => {
+			reqFailed = true;
 			const item = entry.streams.get(streamId);
 			if (item) {
 				clearTimeout(item.timer);
@@ -1795,8 +1892,14 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 				sendFrame(entry.ws, { type: "cancel", id: streamId });
 			}
 		});
-		req.on("error", () => res.destroy());
-		req.on("aborted", () => res.destroy());
+		req.on("error", () => {
+			reqFailed = true;
+			res.destroy();
+		});
+		req.on("aborted", () => {
+			reqFailed = true;
+			res.destroy();
+		});
 		return true;
 	}
 	async function upgrade(req: IncomingMessage, socket: Duplex, head: Buffer) {

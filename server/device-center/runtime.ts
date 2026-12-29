@@ -977,7 +977,8 @@ export function createDeviceRuntime(options: {
 					if (bound.taskId === task.id && bound.roomId === task.roomId) sessions.delete(id);
 				if (stoppedCleanly && !owner.blocked && workspaceHandle && workspaceBinding) {
 					try {
-						await cleanupTaskWorkspace(workspaceHandle, workspaceBinding, { force: false });
+						// 产物快照已成功落盘时允许强制清理隔离 worktree，避免每次有改动的 code 任务都泄漏 worktree 与内存登记
+						await cleanupTaskWorkspace(workspaceHandle, workspaceBinding, { force: Boolean(capturedArtifact) });
 					} catch (error) {
 						runtimeLog.warn("runtime_workspace_cleanup_failed", {
 							taskId: task.id,
@@ -1343,10 +1344,13 @@ export function createDeviceRuntime(options: {
 				if (action === "transfer_chunk")
 					return await receipt.files.writeTransferChunk(command.chunk as any, { signal: commandSignal });
 				if (action === "transfer_status") return await receipt.files.getTransferStatus(command.transferId as string);
+				const isUnknownTransferError = (err: unknown): boolean =>
+					err instanceof Error && /Unknown transfer|Transfer session not found/i.test(err.message);
 				if (action === "transfer_preview") {
 					try {
 						return await receipt.files.previewChunked(command.transferId as string, { signal: commandSignal });
-					} catch {
+					} catch (err) {
+						if (!isUnknownTransferError(err)) throw err;
 						return await receipt.files.preview(command.transferId as string, { signal: commandSignal });
 					}
 				}
@@ -1364,7 +1368,8 @@ export function createDeviceRuntime(options: {
 							decisions,
 							signal: commandSignal,
 						});
-					} catch {
+					} catch (err) {
+						if (!isUnknownTransferError(err)) throw err;
 						return await receipt.files.apply({
 							id: command.transferId as string,
 							revision: command.revision,

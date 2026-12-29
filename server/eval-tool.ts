@@ -187,7 +187,7 @@ rl.on("line", (line) => {
 interface PendingRequest {
 	req: { action: string; code?: string };
 	timeoutMs: number;
-	timer: ReturnType<typeof setTimeout>;
+	timer: ReturnType<typeof setTimeout> | null;
 	done: boolean;
 	resolve: (res: EvalWorkerResult) => void;
 	reject: (err: Error) => void;
@@ -270,6 +270,7 @@ class EvalKernel {
 	}
 
 	private async ensureSpawned(): Promise<void> {
+		if (this.closed) throw new Error("Eval kernel is closed");
 		if (this.proc && !this.proc.killed && this.proc.exitCode === null) {
 			return;
 		}
@@ -277,6 +278,7 @@ class EvalKernel {
 		if (this.killInFlight) {
 			await this.killInFlight;
 			this.killInFlight = null;
+			if (this.closed) throw new Error("Eval kernel is closed");
 		}
 
 		const env = {
@@ -289,11 +291,13 @@ class EvalKernel {
 		let child: ChildProcessWithoutNullStreams;
 		if (this.language === "py") {
 			const pyCmd = await resolvePythonCmd();
+			if (this.closed) throw new Error("Eval kernel is closed");
 			if (!pyCmd) {
 				throw new Error("Python executable not found in PATH. Please install Python or use language: 'js'.");
 			}
 			child = this.startKernel(pyCmd, ["-X", "utf8", "-u", "-c", PYTHON_DRIVER_SCRIPT], env);
 		} else {
+			if (this.closed) throw new Error("Eval kernel is closed");
 			const nodeArgs =
 				this.language === "ts" ? ["--experimental-strip-types", "-e", NODE_DRIVER_SCRIPT] : ["-e", NODE_DRIVER_SCRIPT];
 			child = this.startKernel(process.execPath, nodeArgs, env);
@@ -385,28 +389,33 @@ class EvalKernel {
 			const item: PendingRequest = {
 				req,
 				timeoutMs,
-				timer: setTimeout(() => {}, 0),
+				timer: null,
 				done: false,
 				resolve,
 				reject,
 			};
-			item.timer = setTimeout(() => {
-				if (item.done) return;
-				item.done = true;
-				if (this.current === item) {
-					this.current = null;
-					void this.killProc();
-					this.pump();
-				} else {
-					// 仍在队列中就超时：立即剔除，避免出队后在无超时保护下继续执行
-					const idx = this.queue.indexOf(item);
-					if (idx >= 0) this.queue.splice(idx, 1);
-				}
-				item.reject(new Error(`Execution timed out after ${Math.round(item.timeoutMs / 1000)}s`));
-			}, timeoutMs);
 			this.queue.push(item);
 			this.pump();
 		});
+	}
+
+	/** 真正开始发往内核执行时再启动超时计时，避免队列排队耗时吃掉执行超时。 */
+	private armExecutionTimer(item: PendingRequest): void {
+		if (item.done || item.timer) return;
+		item.timer = setTimeout(() => {
+			item.timer = null;
+			if (item.done) return;
+			item.done = true;
+			if (this.current === item) {
+				this.current = null;
+				void this.killProc();
+				this.pump();
+			} else {
+				const idx = this.queue.indexOf(item);
+				if (idx >= 0) this.queue.splice(idx, 1);
+			}
+			item.reject(new Error(`Execution timed out after ${Math.round(item.timeoutMs / 1000)}s`));
+		}, item.timeoutMs);
 	}
 
 	private pumping = false;
@@ -429,21 +438,37 @@ class EvalKernel {
 	}
 
 	private async pumpNext(): Promise<void> {
+		const head = this.queue.find((q) => !q.done);
+		if (!head || this.closed) return;
+		const spawnTimeoutMs = Math.max(head.timeoutMs, 35_000);
+		let spawnTimer: ReturnType<typeof setTimeout> | null = null;
 		try {
-			await this.ensureSpawned();
+			await Promise.race([
+				this.ensureSpawned(),
+				new Promise<never>((_, reject) => {
+					spawnTimer = setTimeout(
+						() => reject(new Error(`Eval kernel startup timed out after ${Math.round(spawnTimeoutMs / 1000)}s`)),
+						spawnTimeoutMs,
+					);
+					spawnTimer.unref?.();
+				}),
+			]);
 		} catch (err) {
 			const item = this.queue.shift();
 			if (item) {
 				this.settle(item, { ok: false, stdout: "", stderr: "", result: null, error: (err as Error).message });
 			}
 			return;
+		} finally {
+			if (spawnTimer) clearTimeout(spawnTimer);
 		}
 		let item: PendingRequest | undefined;
 		while ((item = this.queue.shift())) {
 			if (!item.done) break;
 		}
-		if (!item) return;
+		if (!item || this.closed) return;
 		this.current = item;
+		this.armExecutionTimer(item);
 		try {
 			this.proc!.stdin.write(toAsciiJson(item.req) + "\n");
 		} catch (err) {
@@ -462,7 +487,10 @@ class EvalKernel {
 	private settle(item: PendingRequest, res: EvalWorkerResult): void {
 		if (item.done) return;
 		item.done = true;
-		clearTimeout(item.timer);
+		if (item.timer) {
+			clearTimeout(item.timer);
+			item.timer = null;
+		}
 		item.resolve(res);
 	}
 

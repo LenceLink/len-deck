@@ -1320,13 +1320,20 @@ export function createChunkedTransferReceiver(config: { root: string; dataDir: s
 				}
 
 				session.status = "applied";
-				await persistState(session);
+				try {
+					await persistState(session);
+				} catch (e) {
+					report.cleanupError = (e as Error).message;
+					transferStreamLog.warn("transfer_stream_apply_persist_failed", { transferId, err: e });
+				}
 
 				try {
 					await checkChain(session.dir);
 					await rm(session.dir, { recursive: true, force: true });
 				} catch (e) {
-					report.cleanupError = (e as Error).message;
+					report.cleanupError = report.cleanupError
+						? `${report.cleanupError}; ${(e as Error).message}`
+						: (e as Error).message;
 					transferStreamLog.warn("transfer_stream_apply_cleanup_failed", { transferId, err: e });
 				} finally {
 					totalStagedBytes = Math.max(0, totalStagedBytes - session.reservedBytes);

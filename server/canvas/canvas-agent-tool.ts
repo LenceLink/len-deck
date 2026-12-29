@@ -879,7 +879,18 @@ export function makeCanvasTool(host: CanvasToolHost, lang?: () => ServerLang): T
 						);
 					}
 					if (action === "review_node") {
-						const decision = p.decision === "reject" ? "reject" : "approve";
+						if (p.decision !== "approve" && p.decision !== "reject") {
+							return text(
+								pick(
+									getLang(),
+									'review_node 需要有效的 decision（"approve" 或 "reject"）。',
+									'review_node requires a valid decision ("approve" or "reject").',
+									"canvas.invalidDecision",
+								),
+								{ ok: false },
+							);
+						}
+						const decision = p.decision;
 						canvasRuntime.reviewNode(graphId, nodeId, decision, typeof p.comment === "string" ? p.comment : undefined);
 						return text(
 							pick(

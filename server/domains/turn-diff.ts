@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { promisify } from "node:util";
 import type { UiTurnDiff, UiTurnDiffFile } from "../protocol.js";
+import { createLogger } from "../logger.js";
 import { buildUnifiedPatch } from "../unified-patch.js";
 import {
 	extractTargetPath,
@@ -16,6 +17,7 @@ import {
 } from "../turn-diff-utils.js";
 
 const execFileAsync = promisify(execFile);
+const turnDiffLog = createLogger("turn-diff");
 
 const GIT_TIMEOUT_MS = 4500;
 const GIT_MAX_BUFFER = 16 * 1024 * 1024;
@@ -426,7 +428,12 @@ async function computeTurnDiff(
 						isGit: true,
 					});
 				}
-			} catch {}
+			} catch (err) {
+				turnDiffLog.warn("turn_diff.git_diff_failed", {
+					gitRoot: state.gitRoot,
+					err: err instanceof Error ? err.message : String(err),
+				});
+			}
 		}
 	}
 

@@ -1038,7 +1038,7 @@ export class DshClientSession implements DispatchSession {
 		} catch (err) {
 			if (signal.aborted) return;
 			const msg = (err as Error)?.message ?? String(err);
-			await runtime.toolsCallResult(id, msg, true);
+			await runtime.toolsCallResult(id, msg, true).catch(() => {});
 		}
 	}
 
@@ -4730,7 +4730,11 @@ export class DshClientSession implements DispatchSession {
 			streamingMessage: conv.isStreaming && conv.messages.length ? conv.messages[conv.messages.length - 1] : null,
 			stats: {
 				totalMessages: conv.messages.length,
-				tokens: { input: 0, output: 0, total: 0 },
+				tokens: {
+					input: conv.tokens?.input ?? 0,
+					output: conv.tokens?.output ?? 0,
+					total: (conv.tokens?.input ?? 0) + (conv.tokens?.output ?? 0),
+				},
 				cost: 0,
 			},
 		};

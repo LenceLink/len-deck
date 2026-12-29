@@ -139,8 +139,8 @@ function readTail(path: string, lines: number): string {
 	const fd = openSync(path, "r");
 	try {
 		const buffer = Buffer.allocUnsafe(window);
-		readSync(fd, buffer, 0, window, size - window);
-		const text = buffer.toString("utf8");
+		const n = readSync(fd, buffer, 0, window, size - window);
+		const text = buffer.subarray(0, n).toString("utf8");
 		const all = text.split(/\r?\n/);
 		return all.slice(-lines).join("\n").trimEnd();
 	} finally {
@@ -153,11 +153,14 @@ function readFrom(path: string, offset: number): { text: string; next: number } 
 	const size = statSync(path).size;
 	if (size <= offset) return { text: "", next: offset };
 	const start = Math.max(offset, size - READ_WINDOW);
+	const omitted = start - offset;
 	const fd = openSync(path, "r");
 	try {
 		const buffer = Buffer.allocUnsafe(size - start);
-		readSync(fd, buffer, 0, size - start, start);
-		return { text: buffer.toString("utf8"), next: size };
+		const n = readSync(fd, buffer, 0, size - start, start);
+		const body = buffer.subarray(0, n).toString("utf8");
+		const text = omitted > 0 ? `[... omitted ${omitted} bytes of earlier output ...]\n${body}` : body;
+		return { text, next: start + n };
 	} finally {
 		closeSync(fd);
 	}

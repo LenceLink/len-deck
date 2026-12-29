@@ -623,7 +623,9 @@ export function createDeviceFileSync(config: {
 						report.rejected.push({ path: file.path, reason });
 					}
 				}
-				if (!report.rejected.length) {
+				// 仅在存在非用户主动 skip 的真实错误时保留暂存供重试；全部为成功或显式 skip 时立即释放暂存配额
+				const hasRealRejection = report.rejected.some((item) => item.reason !== "Skipped by decision");
+				if (!hasRealRejection) {
 					try {
 						await drop(id);
 					} catch (e) {

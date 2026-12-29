@@ -1018,17 +1018,33 @@ export async function installDeviceTransfers(options: Options) {
 					return { ...view(r), status: "failed", error: "Transfer scope changed" };
 				}
 			});
-			for (const row of rows.filter((r) => !r.job && !r.applyStarted).slice(-10)) {
+			const probeRows = rows.filter((r) => !r.job && !r.applyStarted).slice(-10);
+			// 单设备中继命令通道硬限 4 路并发（relay.ts createCommandChannel），按目标设备分组并限每设备最多 2 路并发，
+			// 既保留跨设备并行探测加速，又不挤占正常用户操作的命令槽位。
+			const rowsByDevice = new Map<string, Receipt[]>();
+			for (const row of probeRows) {
+				const devKey = row.targetDeviceId || row.targetBotId;
+				const bucket = rowsByDevice.get(devKey);
+				if (bucket) bucket.push(row);
+				else rowsByDevice.set(devKey, [row]);
+			}
+			const probeOne = async (row: Receipt) => {
 				try {
 					const status = await rpc(row, "transfer_status", {}, AbortSignal.timeout(3000));
-					Object.assign(
-						transfers.find((t) => t.transferId === row.id)!,
-						transferSummary(status),
-					);
+					const target = transfers.find((t) => t.transferId === row.id);
+					if (target) Object.assign(target, transferSummary(status));
 				} catch (error) {
 					transferLog.debug("transfer_status_probe_failed", { transferId: row.id, err: error });
 				}
-			}
+			};
+			await Promise.allSettled(
+				Array.from(rowsByDevice.values(), async (deviceRows) => {
+					const concurrency = 2;
+					for (let i = 0; i < deviceRows.length; i += concurrency) {
+						await Promise.allSettled(deviceRows.slice(i, i + concurrency).map(probeOne));
+					}
+				}),
+			);
 			res.json({ transfers });
 		} catch (error) {
 			responseError(res, error);

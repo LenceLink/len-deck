@@ -126,7 +126,11 @@ function parseWorkspacePath(workspaceUrisRaw: string | undefined): string[] {
 							uri: u.slice(0, 200),
 							error: error instanceof Error ? error.message : String(error),
 						});
-						return decodeURIComponent(u.slice("file://".length));
+						try {
+							return decodeURIComponent(u.slice("file://".length));
+						} catch {
+							return u.slice("file://".length);
+						}
 					}
 				}
 				return u;
@@ -191,7 +195,12 @@ export function syncAgyCliSessions(
 	const now = Date.now();
 	const prev = lastSyncAt.get(cacheKey) ?? 0;
 	if (now - prev < SYNC_TTL_MS) return false;
+	lastSyncAt.delete(cacheKey);
 	lastSyncAt.set(cacheKey, now);
+	if (lastSyncAt.size > 512) {
+		const oldest = lastSyncAt.keys().next().value;
+		if (oldest) lastSyncAt.delete(oldest);
+	}
 	const dbPaths = getAgyCliDataDirs()
 		.map((dir) => join(dir, "conversation_summaries.db"))
 		.filter((p) => existsSync(p));

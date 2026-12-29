@@ -72,6 +72,7 @@ interface Entry {
 	executor: BackgroundExecutor;
 	state: BackgroundExecutorState;
 	runId: string;
+	starting?: boolean;
 	startedAt?: number;
 	lastError?: string;
 	restarts: number;
@@ -145,11 +146,13 @@ export class BackgroundExecutorRegistry {
 			]);
 			if (timer) clearTimeout(timer);
 			if (outcome.timedOut) {
-				// 失效旧 runId，防止超时后迟到完成的 start() 覆盖已标记的失败态。
+				// 失效旧 runId 并尝试停止已超时启动实例，防止迟到完成覆盖失败态或泄漏孤儿连接。
 				entry.runId = randomUUID();
+				entry.starting = false;
 				entry.state = "failed";
 				entry.lastError = `boot start timed out after ${this.startTimeoutMs}ms`;
 				this.log("error", `background executor "${entry.executor.id}" boot timed out after ${this.startTimeoutMs}ms`);
+				void Promise.resolve(entry.executor.stop?.()).catch(() => {});
 				failed.push(entry.executor.id);
 				continue;
 			}
@@ -167,7 +170,7 @@ export class BackgroundExecutorRegistry {
 	async probe(): Promise<void> {
 		const at = this.now();
 		for (const entry of this.entries.values()) {
-			if (entry.state === "stopped") continue;
+			if (entry.state === "stopped" || entry.starting) continue;
 			const health = this.readHealth(entry);
 			entry.health = health;
 			entry.healthCheckedAt = at;
@@ -185,13 +188,26 @@ export class BackgroundExecutorRegistry {
 			// start() 里可能有网络/token 请求且未必带超时：一个挂起的执行者不能拖死本轮
 			// 其余执行者的健康检查与重启（60s 后下一轮 probe 也会叠在同一个 await 上）。
 			// 超时只放弃等待，runStart 自身在后台继续跑完。
-			await Promise.race([
-				this.runStart(entry, "restart"),
-				new Promise<void>((resolve) => {
-					const timer = setTimeout(resolve, this.restartTimeoutMs);
-					timer.unref?.();
+			let restartTimer: ReturnType<typeof setTimeout> | null = null;
+			const restartOutcome = await Promise.race([
+				this.runStart(entry, "restart").then((ok) => ({ timedOut: false as const, ok })),
+				new Promise<{ timedOut: true; ok: false }>((resolve) => {
+					restartTimer = setTimeout(() => resolve({ timedOut: true, ok: false }), this.restartTimeoutMs);
+					restartTimer.unref?.();
 				}),
 			]);
+			if (restartTimer) clearTimeout(restartTimer);
+			if (restartOutcome.timedOut) {
+				entry.runId = randomUUID();
+				entry.starting = false;
+				entry.state = "failed";
+				entry.lastError = `restart timed out after ${this.restartTimeoutMs}ms`;
+				this.log(
+					"error",
+					`background executor "${entry.executor.id}" restart timed out after ${this.restartTimeoutMs}ms`,
+				);
+				void Promise.resolve(entry.executor.stop?.()).catch(() => {});
+			}
 		}
 	}
 
@@ -219,6 +235,8 @@ export class BackgroundExecutorRegistry {
 		this.stopProbing();
 		for (const entry of this.entries.values()) {
 			if (entry.state === "pending") continue;
+			entry.runId = randomUUID();
+			entry.starting = false;
 			entry.state = "stopped";
 			const stop = entry.executor.stop;
 			if (!stop) continue;
@@ -304,6 +322,7 @@ export class BackgroundExecutorRegistry {
 		const id = entry.executor.id;
 		entry.runId = randomUUID();
 		const runId = entry.runId;
+		entry.starting = true;
 		entry.state = "running";
 		entry.startedAt = this.now();
 		entry.lastError = undefined;
@@ -311,12 +330,19 @@ export class BackgroundExecutorRegistry {
 		entry.healthCheckedAt = undefined;
 		try {
 			await entry.executor.start();
-			// start() 期间被 stop/dispose 抢占：不要把它标成健康。
-			if (entry.runId !== runId) return false;
+			// start() 期间被 stop/dispose/超时抢占：仅在没有新一次启动接管时回收迟到实例，避免误杀 probe 刚拉起的新实例。
+			if (entry.runId !== runId) {
+				if (!entry.starting && entry.state !== "running") {
+					void Promise.resolve(entry.executor.stop?.()).catch(() => {});
+				}
+				return false;
+			}
+			entry.starting = false;
 			if (reason === "restart") this.log("info", `background executor "${id}" restarted`);
 			return true;
 		} catch (err) {
 			if (entry.runId !== runId) return false;
+			entry.starting = false;
 			entry.state = "failed";
 			entry.lastError = errText(err);
 			this.log("error", `background executor "${id}" ${reason} failed: ${entry.lastError}`);

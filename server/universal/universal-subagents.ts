@@ -527,6 +527,7 @@ export async function steerSubagent(host: UniversalSubagentsHost, convId: string
 		timestamp: Date.now(),
 	});
 	conv.updatedAt = Date.now();
+	if (!conv.isEphemeral) host.store.queueWrite(conv.cwd || host.cwd, conv);
 	host.flushSnapshot();
 }
 
@@ -543,19 +544,21 @@ export async function handoffSubagent(
 		throw new Error(`Target subagent ${toRunId} not found`);
 	}
 
+	const now = Date.now();
 	if (fromConv) {
 		fromConv.subagentHandoffTo = fromConv.subagentHandoffTo ? [...fromConv.subagentHandoffTo, toRunId] : [toRunId];
+		fromConv.updatedAt = now;
+		if (!fromConv.isEphemeral) host.store.queueWrite(fromConv.cwd || host.cwd, fromConv);
 	}
 	toConv.subagentHandoffFrom = toConv.subagentHandoffFrom ? [...toConv.subagentHandoffFrom, fromRunId] : [fromRunId];
 
 	const record: SubagentHandoffRecord = {
 		fromRunId,
 		toRunId,
-		timestamp: Date.now(),
+		timestamp: now,
 	};
 	host.subagentHandoffs = recordSubagentHandoff(host.subagentHandoffs, record, 50);
 
-	const now = Date.now();
 	const fromType = fromConv?.subagentType ?? "peer";
 	toConv.messages.push({
 		id: `handoff-${now}-${randomUUID().slice(0, 6)}`,
@@ -564,5 +567,6 @@ export async function handoffSubagent(
 		timestamp: now,
 	});
 	toConv.updatedAt = now;
+	if (!toConv.isEphemeral) host.store.queueWrite(toConv.cwd || host.cwd, toConv);
 	host.flushSnapshot();
 }

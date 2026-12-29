@@ -21,6 +21,21 @@ interface ParkedDriverEntry {
 }
 
 const idleDriverPool = new Map<string, ParkedDriverEntry>();
+const MAX_IDLE_POOL_SIZE = 16;
+const IDLE_DRIVER_MAX_AGE_MS = 30 * 60_000;
+
+/** 统一释放驱动：同步与异步 reject 均捕获并记 warn 日志，避免 unhandledRejection。 */
+function disposeDriverSafely(driver: BaseAgentDriver, poolKey: string, stage: string): void {
+	void Promise.resolve()
+		.then(() => driver.dispose())
+		.catch((error) => {
+			poolLog.warn(`pool.${stage}.dispose_failed`, {
+				poolKey,
+				driverId: driver.id,
+				error: error instanceof Error ? error.message : String(error),
+			});
+		});
+}
 
 /** 仅允许支持进程存活与活跃回合查询的 `agy-acp` / `qoder-acp` / `cursor-acp` 常驻驱动进入全局闲置池 */
 function isPoolableDriver(driver: BaseAgentDriver | null | undefined): boolean {
@@ -43,11 +58,16 @@ export function buildIdleDriverPoolKey(engine: string, slotKey: string): string 
 export function parkIdleDriver(poolKey: string, driver: BaseAgentDriver): boolean {
 	if (!poolKey || !isPoolableDriver(driver)) return false;
 
-	// 清理已死亡的残留条目
+	const now = Date.now();
+	// 清理已死亡或超时闲置的残留条目
 	for (const [k, entry] of idleDriverPool) {
 		if (!isPoolableDriver(entry.driver)) {
 			idleDriverPool.delete(k);
 			poolLog.debug("pool.park.drop_dead_entry", { poolKey: k, driverId: entry.driver.id });
+		} else if (now - entry.parkedAt > IDLE_DRIVER_MAX_AGE_MS && entry.driver !== driver) {
+			idleDriverPool.delete(k);
+			poolLog.debug("pool.park.evict_expired", { poolKey: k, driverId: entry.driver.id });
+			disposeDriverSafely(entry.driver, k, "park");
 		}
 	}
 
@@ -59,22 +79,26 @@ export function parkIdleDriver(poolKey: string, driver: BaseAgentDriver): boolea
 			oldDriverId: existing.driver.id,
 			newDriverId: driver.id,
 		});
-		try {
-			void existing.driver.dispose();
-		} catch (error) {
-			poolLog.warn("pool.park.dispose_failed", {
-				poolKey,
-				driverId: existing.driver.id,
-				error: error instanceof Error ? error.message : String(error),
-			});
-		}
+		disposeDriverSafely(existing.driver, poolKey, "park");
 	}
 
+	idleDriverPool.delete(poolKey);
 	idleDriverPool.set(poolKey, {
 		key: poolKey,
 		driver,
-		parkedAt: Date.now(),
+		parkedAt: now,
 	});
+	// 容量封顶：按最久未活跃顺序淘汰多余池内进程，避免频繁切目录导致常驻进程数线性增长
+	while (idleDriverPool.size > MAX_IDLE_POOL_SIZE) {
+		const oldestKey = idleDriverPool.keys().next().value;
+		if (!oldestKey || oldestKey === poolKey) break;
+		const victim = idleDriverPool.get(oldestKey);
+		idleDriverPool.delete(oldestKey);
+		if (victim) {
+			poolLog.debug("pool.park.evict_lru", { poolKey: oldestKey, driverId: victim.driver.id });
+			disposeDriverSafely(victim.driver, oldestKey, "park");
+		}
+	}
 	poolLog.debug("pool.park.ok", { poolKey, driverId: driver.id, poolSize: idleDriverPool.size });
 	return true;
 }
@@ -87,17 +111,9 @@ export function checkoutIdleDriver(poolKey: string): BaseAgentDriver | null {
 	const entry = idleDriverPool.get(poolKey);
 	if (!entry) return null;
 	idleDriverPool.delete(poolKey);
-	if (!isPoolableDriver(entry.driver)) {
+	if (!isPoolableDriver(entry.driver) || Date.now() - entry.parkedAt > IDLE_DRIVER_MAX_AGE_MS) {
 		poolLog.warn("pool.checkout.stale_entry", { poolKey, driverId: entry.driver.id });
-		try {
-			void entry.driver.dispose();
-		} catch (error) {
-			poolLog.warn("pool.checkout.dispose_failed", {
-				poolKey,
-				driverId: entry.driver.id,
-				error: error instanceof Error ? error.message : String(error),
-			});
-		}
+		disposeDriverSafely(entry.driver, poolKey, "checkout");
 		return null;
 	}
 	return entry.driver;
@@ -108,15 +124,7 @@ export function disposeAllIdleDrivers(): void {
 	const entries = Array.from(idleDriverPool.values());
 	idleDriverPool.clear();
 	for (const entry of entries) {
-		try {
-			void entry.driver.dispose();
-		} catch (error) {
-			poolLog.warn("pool.dispose_all.dispose_failed", {
-				poolKey: entry.key,
-				driverId: entry.driver.id,
-				error: error instanceof Error ? error.message : String(error),
-			});
-		}
+		disposeDriverSafely(entry.driver, entry.key, "dispose_all");
 	}
 	poolLog.debug("pool.dispose_all", { count: entries.length });
 }

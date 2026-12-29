@@ -402,11 +402,14 @@ export class UnifiedSessionIndex {
 			}
 		}
 
-		for (const [k, existing] of this.entries) {
-			if (existing.engine === engine && existing.cwdKey === cwdKey && !nextKeys.has(k)) {
-				if (existing.unread) unreadChanged = true;
-				this.deleteEntryByKey(k);
-				changed = true;
+		// 仅在全量拉取（!hasMore）时清理不在本次列表中的旧条目，避免分页刷新误删存量会话索引与未读/置顶状态。
+		if (!hasMore) {
+			for (const [k, existing] of this.entries) {
+				if (existing.engine === engine && existing.cwdKey === cwdKey && !nextKeys.has(k)) {
+					if (existing.unread) unreadChanged = true;
+					this.deleteEntryByKey(k);
+					changed = true;
+				}
 			}
 		}
 

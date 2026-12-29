@@ -110,6 +110,16 @@ export function createEngineFacade(runtime: EngineRuntime): EngineService {
 			}
 			return false;
 		},
+		tryAttachStreamingSession(viewerId, sessionFile, send, sessionId) {
+			// 跨端流式观战：先查当前客户端引擎，再查其余已激活引擎
+			const primary = ensureEngine(resolveClientEngine(viewerId));
+			if (primary.tryAttachStreamingSession?.(viewerId, sessionFile, send, sessionId)) return true;
+			for (const s of activeEngines()) {
+				if (s === primary) continue;
+				if (s.tryAttachStreamingSession?.(viewerId, sessionFile, send, sessionId)) return true;
+			}
+			return false;
+		},
 		closeSharedConversation(viewerId) {
 			for (const s of activeEngines()) {
 				s.closeSharedConversation?.(viewerId);

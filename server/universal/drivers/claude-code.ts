@@ -528,12 +528,12 @@ export class ClaudeCodeDriver extends BaseAgentDriver {
 				cleanup();
 				if (code !== 0 && code !== null) claudeLog.warn("driver_process_exit", { code, aborted: this.aborted });
 				else claudeLog.info("driver_process_exit", { code, aborted: this.aborted });
-				this.activeStdin = null;
-				this.pendingRequestId = null;
 				if (mySeq !== this.turnSeq) {
 					resolve();
 					return;
 				}
+				this.activeStdin = null;
+				this.pendingRequestId = null;
 				if (this.activeProcess === proc) {
 					this.activeProcess = null;
 					this.activeStop = null;
@@ -793,6 +793,13 @@ export class ClaudeCodeDriver extends BaseAgentDriver {
 	async abort(): Promise<void> {
 		this.turnSeq++;
 		this.aborted = true;
+		// 递增 turnSeq 后旧进程 close 回调会直接返回，因此须同步清理旧审批 ID 与 stdin 句柄避免残留误写
+		this.pendingRequestId = null;
+		const stdin = this.activeStdin;
+		this.activeStdin = null;
+		try {
+			stdin?.end();
+		} catch {}
 		const proc = this.activeProcess;
 		if (proc) {
 			const pid = proc.pid;

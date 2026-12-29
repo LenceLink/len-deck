@@ -50,7 +50,7 @@ export function handleSessionLifecycleMessage(
 			}
 			// 工作区绑定一律入队（顺序 = 到达顺序）：先切目录再建会话、或 client 直接声明 cwd，
 			// 都保证 newChat() 读到的是目标工作区。声明了 cwd 却切不过去就不建会话（#872）。
-			void runWorkspaceCommand(cs, async () => {
+			void runWorkspaceCommand(cs, async (signal) => {
 				if (msg.type === "new_chat") {
 					const target = (msg.cwd ?? "").trim();
 					if (target && normalizePathKey(target) !== normalizePathKey(cs.cwd)) {
@@ -59,6 +59,7 @@ export function handleSessionLifecycleMessage(
 						} catch {
 							// 失败由下面的核验统一报：能切就是好，切不过去就不建会话、给出回执
 						}
+						if (signal.aborted) return;
 						if (normalizePathKey(target) !== normalizePathKey(cs.cwd)) {
 							send?.({
 								type: "notice",
@@ -70,6 +71,7 @@ export function handleSessionLifecycleMessage(
 						}
 					}
 				}
+				if (signal.aborted) return;
 				const pending =
 					msg.type === "new_cli_chat"
 						? cs.newCliChat?.(msg.config, msg.cwd, acknowledge)
@@ -297,7 +299,7 @@ export function handleSessionLifecycleMessage(
 				clientId &&
 				sharedSend &&
 				(msg.path || msg.sessionId) &&
-				daemon?.tryAttachStreamingSession?.(clientId, msg.path, sharedSend, msg.sessionId)
+				daemon?.tryAttachStreamingSession?.(clientId, msg.path ?? "", sharedSend, msg.sessionId)
 			) {
 				return true;
 			}

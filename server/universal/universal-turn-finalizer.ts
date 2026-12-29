@@ -121,7 +121,8 @@ export function finalizeUniversalTurn(
 		}
 	}
 	// 正常结束时，steeringQueue 中所有尚未收到 user_message_chunk 落气泡的条目（含已提交但刚好撞上本轮结束未被消费的插话）
-	// 一律按原序转入 followUp 队列自动续跑，避免静默丢失；停止或异常结束时，已提交条目落为孤儿 user 气泡，不自动重跑。
+	// 一律按原序转入 followUp 队列自动续跑，避免静默丢失；异常结束时保留未提交条目进 followUp 队列；
+	// 用户手动停止（aborted）时未提交条目由前端 handleAbort 回填输入框草稿，不再塞入 followUp 队列。
 	const pendingUncommittedSteers = !opts?.aborted
 		? opts?.errorMessage
 			? turn.steeringQueue.filter((item) => !item.committed)

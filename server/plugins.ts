@@ -4,6 +4,7 @@ import { ensurePluginAsset, getPluginAssetStatus } from "./plugin-assets.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { ttsService } from "./tts-service.js";
 import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { readBoundedBuffer, readBoundedText } from "./bounded-fs.js";
 import { cpSync, existsSync, lstatSync, readFileSync, readdirSync, watch as fsWatch } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -1454,8 +1455,10 @@ export class PluginManager {
 			}
 			// 先确保内置插件物化完成再采样前后双签名，避免首次物化写入磁盘导致 sigBefore !== sigAfter 而白白多扫一轮
 			await this.syncBuiltinPlugins();
+			if (generation !== this.lifecycleGeneration) return [];
 			const verBefore = this.snapshotCacheVersion;
 			const sigBefore = await this.computePluginsDirSignature(generation);
+			if (generation !== this.lifecycleGeneration) return [];
 			const list = await this.loadGeneration(generation, () => currentLang, scope);
 			if (generation === this.lifecycleGeneration && verBefore === this.snapshotCacheVersion && sigBefore !== null) {
 				const sigAfter = await this.computePluginsDirSignature(generation);
@@ -1641,7 +1644,7 @@ export class PluginManager {
 	): Promise<UiPluginInfo[]> {
 		const startedAt = Date.now();
 		const l = lang?.() ?? "en";
-		const found = await this.scan(lang);
+		const found = await this.scan(lang, generation);
 		if (generation !== this.lifecycleGeneration) return [];
 		const byId = new Map(found.map((f) => [f.id, f]));
 		const scannedIds = new Set(byId.keys());
@@ -1947,9 +1950,10 @@ export class PluginManager {
 		}
 	}
 
-	private async scan(lang?: () => ServerLang): Promise<UiPluginInfo[]> {
-		const generation = this.lifecycleGeneration;
+	private async scan(lang?: () => ServerLang, expectedGeneration = this.lifecycleGeneration): Promise<UiPluginInfo[]> {
+		const generation = expectedGeneration;
 		await this.syncBuiltinPlugins();
+		if (generation !== this.lifecycleGeneration) return [];
 		const l = lang?.() ?? "en";
 		let names: string[];
 		try {
@@ -2549,17 +2553,19 @@ export class PluginManager {
 				const ents = await readdir(abs, { withFileTypes: true });
 				return ents.slice(0, 2000).map((e) => ({ name: e.name, type: e.isDirectory() ? "dir" : "file" }) as const);
 			},
-			read: async (absPath: string) => {
+			read: async (absPath: string, maxBytes?: number) => {
 				const abs = allowAbs(absPath);
 				await assertRealInsideGrant(abs);
-				return readFile(abs);
+				const rawCap = Number(maxBytes);
+				const cap = Math.max(1024, Math.min(Number.isFinite(rawCap) ? rawCap : 32 * 1024 * 1024, 64 * 1024 * 1024));
+				return readBoundedBuffer(abs, cap);
 			},
 			readText: async (absPath: string, maxBytes?: number) => {
 				const abs = allowAbs(absPath);
 				await assertRealInsideGrant(abs);
-				const buf = await readFile(abs);
-				const cap = Math.max(1024, Math.min(Number(maxBytes ?? 2 * 1024 * 1024), 8 * 1024 * 1024));
-				return buf.subarray(0, cap).toString("utf8");
+				const rawCap = Number(maxBytes);
+				const cap = Math.max(1024, Math.min(Number.isFinite(rawCap) ? rawCap : 2 * 1024 * 1024, 8 * 1024 * 1024));
+				return readBoundedText(abs, cap);
 			},
 			write: async (absPath: string, data: string | Uint8Array) => {
 				const abs = allowAbs(absPath);

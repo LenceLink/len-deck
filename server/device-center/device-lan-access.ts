@@ -35,6 +35,7 @@ interface Access {
 	grantExpires: number;
 	renewing?: Promise<void>;
 	openingDesktop?: boolean;
+	desktopToken?: string;
 	recovering?: Promise<{ url: string; transport: "lan" | "p2p" | "hub"; relayed?: boolean }>;
 	expires: number;
 	touched: number;
@@ -309,8 +310,20 @@ export function createDeviceLanAccess(options: { allowLoopback?: boolean } = {})
 					}
 					const grant = await fallback.options.renew();
 					if (!live(path.token!, fallback)) throw new Error("Device access expired");
+					const prevDesktopToken = fallback.desktopToken;
+					// 若已占满 16 槽位且存在上一次的旧桌面会话，先腾出一个槽位再建新会话
+					if (prevDesktopToken && sessions.size >= 16) {
+						dispose(prevDesktopToken);
+						fallback.desktopToken = undefined;
+					}
 					const opened = await open(grant, { ...fallback.options, desktop: true });
-					if (!opened || !live(path.token!, fallback)) throw new Error("Device access unavailable");
+					if (!opened) throw new Error("Device access unavailable");
+					if (!live(path.token!, fallback)) {
+						dispose(opened.token);
+						throw new Error("Device access unavailable");
+					}
+					if (prevDesktopToken && prevDesktopToken !== opened.token) dispose(prevDesktopToken);
+					fallback.desktopToken = opened.token;
 					const url = new URL((fallback.options.basePath ?? "/") + opened.url.slice(1), fallback.origin).href;
 					res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ url }));
 				} catch {
@@ -592,6 +605,7 @@ export function createDeviceLanAccess(options: { allowLoopback?: boolean } = {})
 			streams: new Set(),
 		});
 		return {
+			token,
 			url: `/device-lan/${accessOptions.deviceId}/__open?ticket=${ticket}`,
 			transport: direct!.transport,
 			relayed: direct!.relayed,

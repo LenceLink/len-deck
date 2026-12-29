@@ -152,7 +152,7 @@ export function registerSetupAndAuthRoutes(app: Express, deps: SetupAuthRouteDep
 		});
 	});
 
-	app.post("/api/setup/save", setupGate, async (req, res) => {
+	app.post("/api/setup/save", setupGate, express.json({ limit: "64kb" }), async (req, res) => {
 		const result = await saveSetupConfig(
 			req.body,
 			loadServerFileConfig(dataDir),

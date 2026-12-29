@@ -26,6 +26,7 @@ const storeLog = createLogger("universal-store");
 
 interface SummaryCacheEntry {
 	mtimeMs: number;
+	ino: number;
 	size: number;
 	conv: UniversalConversation;
 }
@@ -37,9 +38,9 @@ interface PersistedSummaryIndex {
 
 interface SharedStoreCache {
 	baseDir: string;
-	fileCache: Map<string, { mtimeMs: number; size: number; conv: UniversalConversation }>;
+	fileCache: Map<string, { mtimeMs: number; ino: number; size: number; conv: UniversalConversation }>;
 	fileCacheBytes: number;
-	driverSessionIdCache: Map<string, { mtimeMs: number; size: number; driverSessionId: string | null }>;
+	driverSessionIdCache: Map<string, { mtimeMs: number; ino: number; size: number; driverSessionId: string | null }>;
 	/** 全局 driverSessionId 扫描结果缓存（按 baseDir 共享，写/删立即失效，附短 TTL 兜底外部变更） */
 	globalDriverSessionIdsCache: { ids: Set<string>; expiresAt: number } | null;
 	/** 全局 driverSessionId 缓存代际号：写/删/重置时递增，防止并发旧扫描回写污染新缓存 */
@@ -152,6 +153,7 @@ function hydrateSummaryCacheFromDisk(cache: SharedStoreCache): void {
 				!item ||
 				typeof item !== "object" ||
 				typeof item.mtimeMs !== "number" ||
+				typeof item.ino !== "number" ||
 				typeof item.size !== "number" ||
 				!item.conv ||
 				typeof item.conv !== "object" ||
@@ -162,12 +164,17 @@ function hydrateSummaryCacheFromDisk(cache: SharedStoreCache): void {
 			const full = fromRelPosixKey(cache.baseDir, relKey);
 			if (!full) continue;
 			const summary = toConversationSummary(item.conv);
-			cache.summaryCache.set(full, { mtimeMs: item.mtimeMs, size: item.size, conv: summary });
+			cache.summaryCache.set(full, { mtimeMs: item.mtimeMs, ino: item.ino, size: item.size, conv: summary });
 			const baseName = relKey.slice(relKey.lastIndexOf("/") + 1);
 			if (!baseName.startsWith("agy-")) {
 				const dsid =
 					typeof summary.driverSessionId === "string" && summary.driverSessionId ? summary.driverSessionId : null;
-				cache.driverSessionIdCache.set(full, { mtimeMs: item.mtimeMs, size: item.size, driverSessionId: dsid });
+				cache.driverSessionIdCache.set(full, {
+					mtimeMs: item.mtimeMs,
+					ino: item.ino,
+					size: item.size,
+					driverSessionId: dsid,
+				});
 			}
 			loaded += 1;
 		}
@@ -231,6 +238,7 @@ function putSummaryCache(cache: SharedStoreCache, full: string, entry: SummaryCa
 	if (
 		existing &&
 		existing.mtimeMs === entry.mtimeMs &&
+		existing.ino === entry.ino &&
 		existing.size === entry.size &&
 		existing.conv.updatedAt === entry.conv.updatedAt
 	) {
@@ -245,7 +253,12 @@ function putSummaryCache(cache: SharedStoreCache, full: string, entry: SummaryCa
 	if (!baseName.startsWith("agy-")) {
 		const dsid =
 			typeof entry.conv.driverSessionId === "string" && entry.conv.driverSessionId ? entry.conv.driverSessionId : null;
-		cache.driverSessionIdCache.set(full, { mtimeMs: entry.mtimeMs, size: entry.size, driverSessionId: dsid });
+		cache.driverSessionIdCache.set(full, {
+			mtimeMs: entry.mtimeMs,
+			ino: entry.ino,
+			size: entry.size,
+			driverSessionId: dsid,
+		});
 	}
 	scheduleSummaryIndexFlush(cache);
 }
@@ -442,7 +455,10 @@ export class UniversalSessionStore {
 		this.sharedCache.fileCacheBytes = Math.max(0, this.sharedCache.fileCacheBytes - existing.size);
 	}
 
-	private cachePut(file: string, entry: { mtimeMs: number; size: number; conv: UniversalConversation }): void {
+	private cachePut(
+		file: string,
+		entry: { mtimeMs: number; ino: number; size: number; conv: UniversalConversation },
+	): void {
 		this.sharedCache.driverSessionIdCache.delete(file);
 		const existing = this.sharedCache.fileCache.get(file);
 		if (existing) {
@@ -454,6 +470,7 @@ export class UniversalSessionStore {
 		// 写入完整文件缓存时同步刷新轻量摘要与持久化索引，避免紧随其后的列目录或重启冷启动重新解析
 		putSummaryCache(this.sharedCache, file, {
 			mtimeMs: entry.mtimeMs,
+			ino: entry.ino,
 			size: entry.size,
 			conv: toConversationSummary(entry.conv),
 		});
@@ -487,7 +504,7 @@ export class UniversalSessionStore {
 			return null;
 		}
 		const cached = this.sharedCache.fileCache.get(full);
-		if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
+		if (cached && cached.mtimeMs === st.mtimeMs && cached.ino === st.ino && cached.size === st.size) {
 			// 命中时刷新 LRU 顺序
 			this.sharedCache.fileCache.delete(full);
 			this.sharedCache.fileCache.set(full, cached);
@@ -510,7 +527,7 @@ export class UniversalSessionStore {
 			const messagesChanged = externalized || normalized;
 			const data = messagesChanged ? { ...rawData, messages: normalizedMessages } : rawData;
 			if (!opts?.skipCacheWrite) {
-				this.cachePut(full, { mtimeMs: st.mtimeMs, size: st.size, conv: data });
+				this.cachePut(full, { mtimeMs: st.mtimeMs, ino: st.ino, size: st.size, conv: data });
 				if (messagesChanged) {
 					void this.enqueueWrite(full, data).catch(() => {});
 				}
@@ -542,7 +559,7 @@ export class UniversalSessionStore {
 			return null;
 		}
 		const cached = this.sharedCache.fileCache.get(full);
-		if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
+		if (cached && cached.mtimeMs === st.mtimeMs && cached.ino === st.ino && cached.size === st.size) {
 			// 命中时刷新 LRU 顺序
 			this.sharedCache.fileCache.delete(full);
 			this.sharedCache.fileCache.set(full, cached);
@@ -565,7 +582,7 @@ export class UniversalSessionStore {
 			const messagesChanged = externalized || normalized;
 			const data = messagesChanged ? { ...rawData, messages: normalizedMessages } : rawData;
 			if (!opts?.skipCacheWrite) {
-				this.cachePut(full, { mtimeMs: st.mtimeMs, size: st.size, conv: data });
+				this.cachePut(full, { mtimeMs: st.mtimeMs, ino: st.ino, size: st.size, conv: data });
 				if (messagesChanged) {
 					void this.enqueueWrite(full, data).catch(() => {});
 				}
@@ -739,7 +756,7 @@ export class UniversalSessionStore {
 			return null;
 		}
 		const cached = this.sharedCache.summaryCache.get(full);
-		if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
+		if (cached && cached.mtimeMs === st.mtimeMs && cached.ino === st.ino && cached.size === st.size) {
 			if (!opts?.ignoreEngineFilter && !this.matchesEngine(cached.conv.engine, cached.conv.id)) return null;
 			return { ...withoutExternalWorking(cached.conv), messages: [] };
 		}
@@ -750,7 +767,7 @@ export class UniversalSessionStore {
 				return null;
 			}
 			const summary = toConversationSummary(data);
-			putSummaryCache(this.sharedCache, full, { mtimeMs: st.mtimeMs, size: st.size, conv: summary });
+			putSummaryCache(this.sharedCache, full, { mtimeMs: st.mtimeMs, ino: st.ino, size: st.size, conv: summary });
 			if (!opts?.ignoreEngineFilter && !this.matchesEngine(summary.engine, summary.id)) return null;
 			return { ...summary, messages: [] };
 		} catch (error) {
@@ -776,7 +793,7 @@ export class UniversalSessionStore {
 			return null;
 		}
 		const cached = this.sharedCache.summaryCache.get(full);
-		if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
+		if (cached && cached.mtimeMs === st.mtimeMs && cached.ino === st.ino && cached.size === st.size) {
 			if (!opts?.ignoreEngineFilter && !this.matchesEngine(cached.conv.engine, cached.conv.id)) return null;
 			return { ...withoutExternalWorking(cached.conv), messages: [] };
 		}
@@ -787,7 +804,7 @@ export class UniversalSessionStore {
 				return null;
 			}
 			const summary = toConversationSummary(data);
-			putSummaryCache(this.sharedCache, full, { mtimeMs: st.mtimeMs, size: st.size, conv: summary });
+			putSummaryCache(this.sharedCache, full, { mtimeMs: st.mtimeMs, ino: st.ino, size: st.size, conv: summary });
 			if (!opts?.ignoreEngineFilter && !this.matchesEngine(summary.engine, summary.id)) return null;
 			return { ...summary, messages: [] };
 		} catch (error) {
@@ -833,7 +850,7 @@ export class UniversalSessionStore {
 				try {
 					const st = await stat(full);
 					const cached = this.sharedCache.summaryCache.get(full);
-					if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
+					if (cached && cached.mtimeMs === st.mtimeMs && cached.ino === st.ino && cached.size === st.size) {
 						results.push({ dirName, conv: { ...cached.conv, messages: [] } });
 						continue;
 					}
@@ -844,7 +861,7 @@ export class UniversalSessionStore {
 						continue;
 					}
 					const summary = toConversationSummary(data);
-					putSummaryCache(this.sharedCache, full, { mtimeMs: st.mtimeMs, size: st.size, conv: summary });
+					putSummaryCache(this.sharedCache, full, { mtimeMs: st.mtimeMs, ino: st.ino, size: st.size, conv: summary });
 					results.push({ dirName, conv: { ...summary, messages: [] } });
 				} catch (error) {
 					deleteSummaryCache(this.sharedCache, full);
@@ -895,15 +912,21 @@ export class UniversalSessionStore {
 						continue;
 					}
 					const meta = this.sharedCache.driverSessionIdCache.get(full);
-					if (meta && meta.mtimeMs === st.mtimeMs && meta.size === st.size) {
+					if (meta && meta.mtimeMs === st.mtimeMs && meta.ino === st.ino && meta.size === st.size) {
 						if (meta.driverSessionId) ids.add(meta.driverSessionId);
 						continue;
 					}
 					const summaryCached = this.sharedCache.summaryCache.get(full);
-					if (summaryCached && summaryCached.mtimeMs === st.mtimeMs && summaryCached.size === st.size) {
+					if (
+						summaryCached &&
+						summaryCached.mtimeMs === st.mtimeMs &&
+						summaryCached.ino === st.ino &&
+						summaryCached.size === st.size
+					) {
 						const dsid = summaryCached.conv.driverSessionId ?? null;
 						this.sharedCache.driverSessionIdCache.set(full, {
 							mtimeMs: st.mtimeMs,
+							ino: st.ino,
 							size: st.size,
 							driverSessionId: dsid,
 						});
@@ -911,10 +934,16 @@ export class UniversalSessionStore {
 						continue;
 					}
 					const fileCached = this.sharedCache.fileCache.get(full);
-					if (fileCached && fileCached.mtimeMs === st.mtimeMs && fileCached.size === st.size) {
+					if (
+						fileCached &&
+						fileCached.mtimeMs === st.mtimeMs &&
+						fileCached.ino === st.ino &&
+						fileCached.size === st.size
+					) {
 						const dsid = fileCached.conv.driverSessionId ?? null;
 						this.sharedCache.driverSessionIdCache.set(full, {
 							mtimeMs: st.mtimeMs,
+							ino: st.ino,
 							size: st.size,
 							driverSessionId: dsid,
 						});
@@ -927,6 +956,7 @@ export class UniversalSessionStore {
 							typeof data?.driverSessionId === "string" && data.driverSessionId ? data.driverSessionId : null;
 						this.sharedCache.driverSessionIdCache.set(full, {
 							mtimeMs: st.mtimeMs,
+							ino: st.ino,
 							size: st.size,
 							driverSessionId: dsid,
 						});
@@ -978,15 +1008,21 @@ export class UniversalSessionStore {
 					continue;
 				}
 				const meta = this.sharedCache.driverSessionIdCache.get(full);
-				if (meta && meta.mtimeMs === st.mtimeMs && meta.size === st.size) {
+				if (meta && meta.mtimeMs === st.mtimeMs && meta.ino === st.ino && meta.size === st.size) {
 					if (meta.driverSessionId) ids.add(meta.driverSessionId);
 					continue;
 				}
 				const summaryCached = this.sharedCache.summaryCache.get(full);
-				if (summaryCached && summaryCached.mtimeMs === st.mtimeMs && summaryCached.size === st.size) {
+				if (
+					summaryCached &&
+					summaryCached.mtimeMs === st.mtimeMs &&
+					summaryCached.ino === st.ino &&
+					summaryCached.size === st.size
+				) {
 					const dsid = summaryCached.conv.driverSessionId ?? null;
 					this.sharedCache.driverSessionIdCache.set(full, {
 						mtimeMs: st.mtimeMs,
+						ino: st.ino,
 						size: st.size,
 						driverSessionId: dsid,
 					});
@@ -994,10 +1030,16 @@ export class UniversalSessionStore {
 					continue;
 				}
 				const fileCached = this.sharedCache.fileCache.get(full);
-				if (fileCached && fileCached.mtimeMs === st.mtimeMs && fileCached.size === st.size) {
+				if (
+					fileCached &&
+					fileCached.mtimeMs === st.mtimeMs &&
+					fileCached.ino === st.ino &&
+					fileCached.size === st.size
+				) {
 					const dsid = fileCached.conv.driverSessionId ?? null;
 					this.sharedCache.driverSessionIdCache.set(full, {
 						mtimeMs: st.mtimeMs,
+						ino: st.ino,
 						size: st.size,
 						driverSessionId: dsid,
 					});
@@ -1009,6 +1051,7 @@ export class UniversalSessionStore {
 					const dsid = typeof data?.driverSessionId === "string" && data.driverSessionId ? data.driverSessionId : null;
 					this.sharedCache.driverSessionIdCache.set(full, {
 						mtimeMs: st.mtimeMs,
+						ino: st.ino,
 						size: st.size,
 						driverSessionId: dsid,
 					});
@@ -1100,7 +1143,7 @@ export class UniversalSessionStore {
 		await writeJsonAtomic(file, snapshot);
 		try {
 			const st = statSync(file);
-			this.cachePut(file, { mtimeMs: st.mtimeMs, size: st.size, conv: snapshot });
+			this.cachePut(file, { mtimeMs: st.mtimeMs, ino: st.ino, size: st.size, conv: snapshot });
 			this.invalidateGlobalDriverSessionIdsCache();
 		} catch {
 			this.cacheDelete(file);

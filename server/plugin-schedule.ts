@@ -122,19 +122,62 @@ export function nextCronFire(parts: CronParts, fromMs: number): number | null {
 	const dowRestricted = !isFull(parts.dow, 0, 6);
 	const domSet = new Set(parts.dom);
 	const dowSet = new Set(parts.dow);
-	let t = Math.floor(Number(fromMs) / 60000) * 60000 + 60000;
-	const limit = t + 366 * 24 * 60 * 60000;
-	for (; t <= limit; t += 60000) {
-		const d = new Date(t);
-		if (!monthSet.has(d.getMonth() + 1)) continue;
+	const startMs = Math.floor(Number(fromMs) / 60000) * 60000 + 60000;
+	if (!Number.isFinite(startMs)) return null;
+	const limitMs = startMs + 366 * 24 * 60 * 60000;
+	let d = new Date(startMs);
+	// 按月→日→时→分分层跳跃，永不命中组合（如 2 月 31 日）也在数百步内结束，不阻塞事件循环；
+	// 跳跃跨过夏令时回拨（timezoneOffset 增大导致本地小时重复）时退化为逐分钟推进，避免漏掉第二个重复小时。
+	const advanceOrFallbackOnDst = (curMs: number, prevOffset: number) => {
+		if (d.getTime() <= curMs || d.getTimezoneOffset() > prevOffset) {
+			d = new Date(curMs + 60000);
+		}
+	};
+	for (let iter = 0; iter < 20_000; iter++) {
+		const curMs = d.getTime();
+		if (curMs > limitMs) return null;
+		const prevOffset = d.getTimezoneOffset();
+		const month = d.getMonth() + 1;
+		if (!monthSet.has(month)) {
+			d.setMonth(d.getMonth() + 1, 1);
+			d.setHours(0, 0, 0, 0);
+			advanceOrFallbackOnDst(curMs, prevOffset);
+			continue;
+		}
 		const domHit = domSet.has(d.getDate());
 		const dowHit = dowSet.has(d.getDay());
 		const dayHit =
 			domRestricted && dowRestricted ? domHit || dowHit : domRestricted ? domHit : dowRestricted ? dowHit : true;
-		if (!dayHit) continue;
-		if (!hourSet.has(d.getHours())) continue;
-		if (!minuteSet.has(d.getMinutes())) continue;
-		return t;
+		if (!dayHit) {
+			d.setDate(d.getDate() + 1);
+			d.setHours(0, 0, 0, 0);
+			advanceOrFallbackOnDst(curMs, prevOffset);
+			continue;
+		}
+		const hour = d.getHours();
+		if (!hourSet.has(hour)) {
+			const nextHour = parts.hour.find((h) => h > hour);
+			if (nextHour !== undefined) {
+				d.setHours(nextHour, 0, 0, 0);
+			} else {
+				d.setDate(d.getDate() + 1);
+				d.setHours(0, 0, 0, 0);
+			}
+			advanceOrFallbackOnDst(curMs, prevOffset);
+			continue;
+		}
+		const minute = d.getMinutes();
+		if (!minuteSet.has(minute)) {
+			const nextMinute = parts.minute.find((m) => m > minute);
+			if (nextMinute !== undefined) {
+				d.setMinutes(nextMinute, 0, 0);
+			} else {
+				d.setHours(d.getHours() + 1, 0, 0, 0);
+			}
+			advanceOrFallbackOnDst(curMs, prevOffset);
+			continue;
+		}
+		return curMs;
 	}
 	return null;
 }

@@ -336,7 +336,9 @@ export class LspClient {
 	private diagnosticsCache = new Map<string, LspDiagnostic[]>();
 	private openFiles = new Set<string>();
 	private docVersions = new Map<string, number>();
-	private buffer = Buffer.alloc(0);
+	private bufferChunks: Buffer[] = [];
+	private bufferedBytes = 0;
+	private expectedFrameBytes: number | null = null;
 	private idleTimer: NodeJS.Timeout | null = null;
 	private initialized = false;
 	private isShuttingDown = false;
@@ -352,7 +354,9 @@ export class LspClient {
 
 	async start(): Promise<void> {
 		this.touch();
-		this.buffer = Buffer.alloc(0);
+		this.bufferChunks = [];
+		this.bufferedBytes = 0;
+		this.expectedFrameBytes = null;
 		const isWin = process.platform === "win32";
 		// `.cmd` / `.bat` 包装器交给单源经 `cmd.exe /d /s /c` 起（windowsShell），其余直启。
 		const spawned = spawnChildPiped({
@@ -464,19 +468,30 @@ export class LspClient {
 	}
 
 	private handleData(chunk: Buffer): void {
-		this.buffer = Buffer.concat([this.buffer, chunk]);
-		if (this.buffer.length > MAX_LSP_BUFFER_BYTES) {
+		if (chunk.length > 0) {
+			this.bufferChunks.push(chunk);
+			this.bufferedBytes += chunk.length;
+		}
+		if (this.bufferedBytes > MAX_LSP_BUFFER_BYTES) {
 			this.dropOversizedOutput(`unterminated message exceeded ${MAX_LSP_BUFFER_BYTES} bytes`);
 			return;
 		}
-		while (true) {
-			const headerEnd = this.buffer.indexOf("\r\n\r\n");
+		// 大帧分片到达期间直接累积 chunk，避免每收到一个分片就整块 Buffer.concat（O(n²)）
+		if (this.expectedFrameBytes !== null && this.bufferedBytes < this.expectedFrameBytes) {
+			return;
+		}
+		let buf =
+			this.bufferChunks.length === 1 ? this.bufferChunks[0]! : Buffer.concat(this.bufferChunks, this.bufferedBytes);
+		let offset = 0;
+		this.expectedFrameBytes = null;
+		while (offset < buf.length) {
+			const headerEnd = buf.indexOf("\r\n\r\n", offset);
 			if (headerEnd === -1) break;
 
-			const header = this.buffer.slice(0, headerEnd).toString("utf8");
+			const header = buf.subarray(offset, headerEnd).toString("utf8");
 			const lenMatch = header.match(/Content-Length:\s*(\d+)/i);
 			if (!lenMatch) {
-				this.buffer = this.buffer.slice(headerEnd + 4);
+				offset = headerEnd + 4;
 				continue;
 			}
 
@@ -486,10 +501,14 @@ export class LspClient {
 				return;
 			}
 			const bodyStart = headerEnd + 4;
-			if (this.buffer.length < bodyStart + length) break;
+			const frameEnd = bodyStart + length;
+			if (buf.length < frameEnd) {
+				this.expectedFrameBytes = frameEnd - offset;
+				break;
+			}
 
-			const bodyBuf = this.buffer.slice(bodyStart, bodyStart + length);
-			this.buffer = this.buffer.slice(bodyStart + length);
+			const bodyBuf = buf.subarray(bodyStart, frameEnd);
+			offset = frameEnd;
 
 			try {
 				const msg = JSON.parse(bodyBuf.toString("utf8"));
@@ -502,6 +521,14 @@ export class LspClient {
 				});
 			}
 		}
+		if (offset >= buf.length) {
+			this.bufferChunks = [];
+			this.bufferedBytes = 0;
+		} else {
+			const remaining = offset === 0 ? buf : Buffer.from(buf.subarray(offset));
+			this.bufferChunks = [remaining];
+			this.bufferedBytes = remaining.length;
+		}
 	}
 
 	/**
@@ -510,7 +537,9 @@ export class LspClient {
 	private dropOversizedOutput(reason: string): void {
 		console.warn(`[LSP] Dropping language server ${this.binPath}: ${reason}`);
 		log.error("lsp.output_oversized", { bin: this.binPath, lang: this.langKey, projectCwd: this.projectCwd, reason });
-		this.buffer = Buffer.alloc(0);
+		this.bufferChunks = [];
+		this.bufferedBytes = 0;
+		this.expectedFrameBytes = null;
 		this.rejectAllPending(new Error(`Language server output exceeded the buffer limit (${reason})`));
 		this.stopLanguageServer();
 		this.proc = null;

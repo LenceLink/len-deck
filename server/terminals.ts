@@ -1459,7 +1459,8 @@ export class TerminalManager {
 				const remotePath = match[4];
 				abs = homedir();
 				shell = process.platform === "win32" ? "ssh.exe" : "ssh";
-				args = ["-t", "-p", port, `${username}@${host}`, `cd "${remotePath}" && exec bash -l || exec sh`];
+				const quotedRemotePath = `'${remotePath.replace(/'/g, "'\\''")}'`;
+				args = ["-t", "-p", port, `${username}@${host}`, `cd ${quotedRemotePath} && exec bash -l || exec sh`];
 			} else {
 				if (!abs) abs = homedir();
 				else if (!isAbsolute(abs)) abs = resolve(abs);
@@ -1672,7 +1673,8 @@ export class TerminalManager {
 
 	private appendOutput(entry: TermEntry, data: string): void {
 		entry.output += data;
-		if (entry.output.length > MAX_OUTPUT) {
+		// 滞后裁剪（留 256KB 余量），避免缓冲满载后每个小 chunk 都触发整段 2MB 字符串复制
+		if (entry.output.length > MAX_OUTPUT + 262_144) {
 			const drop = entry.output.length - MAX_OUTPUT;
 			entry.output = entry.output.slice(drop);
 			entry.outputOffset += drop;

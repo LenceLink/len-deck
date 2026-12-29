@@ -6,7 +6,9 @@ const MOBILE_ORIGINS = new Set(["capacitor://localhost", "https://localhost"]);
 const METHODS = new Set(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"]);
 const HEADERS = new Set(["authorization", "content-type", "x-pi-token", "x-requested-with"]);
 
-type MobileRequest = Pick<IncomingMessage, "headers" | "url">;
+type MobileRequest = Pick<IncomingMessage, "headers" | "url"> & {
+	socket?: { remoteAddress?: string };
+};
 export interface MobileOriginOptions {
 	tokenConfigured: () => boolean;
 	/** Receives only explicit credentials: cookies must never authorize a mobile request. */
@@ -20,6 +22,7 @@ export function isMobileOrigin(origin: unknown): origin is string {
 function explicitCredentials(request: MobileRequest): MobileRequest {
 	return {
 		url: request.url,
+		socket: request.socket,
 		headers: {
 			authorization: request.headers.authorization,
 			"x-pi-token": request.headers["x-pi-token"],

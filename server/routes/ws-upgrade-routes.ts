@@ -86,7 +86,10 @@ export function makeWsUpgradeHandler(
 				return;
 			}
 			const target = createConnection(proxyHit.port, proxyHit.host);
+			let tornDown = false;
 			const tearDown = (): void => {
+				if (tornDown) return;
+				tornDown = true;
 				try {
 					socket.destroy();
 				} catch {}
@@ -103,7 +106,9 @@ export function makeWsUpgradeHandler(
 				});
 				tearDown();
 			});
+			target.on("close", tearDown);
 			socket.on("error", tearDown);
+			socket.on("close", tearDown);
 			target.setTimeout(10000, () => {
 				wsLog.warn("ws_proxy_upstream_error", {
 					prefix: proxyHit.prefix,

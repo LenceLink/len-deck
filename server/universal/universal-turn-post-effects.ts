@@ -199,7 +199,7 @@ export function scheduleDefaultPostTurnUsageRefresh(host: DriverHookHost, params
 	};
 	const retryDelays = [350, 1000, 2500];
 	const scheduleCbRefresh = (attempt: number) => {
-		setTimeout(() => {
+		const timer = setTimeout(() => {
 			void (async () => {
 				if (host.disposed || host.isConvStreaming(conv.id)) return;
 				await prefetchBiliCacheSamples(sid, true);
@@ -286,6 +286,7 @@ export function scheduleDefaultPostTurnUsageRefresh(host: DriverHookHost, params
 				});
 			});
 		}, retryDelays[attempt]);
+		timer.unref?.();
 	};
 	scheduleCbRefresh(0);
 }

@@ -342,6 +342,7 @@ export class TaskRecoveryManager {
 
 	private outbox: Map<string, TaskOutboxEntry> = new Map();
 	private activeLeases: Map<string, ActiveTaskLease> = new Map();
+	private trackedAttempts: Set<string> = new Set();
 	private otherHubOutbox: TaskOutboxEntry[] = [];
 	private otherHubLeases: ActiveTaskLease[] = [];
 	private haltedOrphans: ActiveTaskLease[] = [];
@@ -767,6 +768,7 @@ export class TaskRecoveryManager {
 			await this.writeStateToDisk(state);
 
 			this.activeLeases.set(key, record);
+			this.noteTrackedAttempt(key);
 			return structuredClone(record);
 		});
 	}
@@ -1046,6 +1048,7 @@ export class TaskRecoveryManager {
 
 			this.outbox.set(entry.id, entry);
 			this.activeLeases.delete(key);
+			this.noteTrackedAttempt(key);
 
 			return structuredClone(entry);
 		});
@@ -1053,6 +1056,25 @@ export class TaskRecoveryManager {
 
 	getPendingOutbox(): TaskOutboxEntry[] {
 		return structuredClone(Array.from(this.outbox.values()));
+	}
+
+	private noteTrackedAttempt(key: string): void {
+		this.trackedAttempts.add(key);
+		if (this.trackedAttempts.size > 2048) {
+			const oldest = this.trackedAttempts.values().next().value;
+			if (oldest) this.trackedAttempts.delete(oldest);
+		}
+	}
+
+	/** 判断该次尝试是否曾由 recovery 接管（启动/入箱/确认），用于区分前置拒绝与已落箱任务。 */
+	wasTracked(taskId: string, attemptId: string): boolean {
+		const key = this.leaseKey(taskId, attemptId);
+		return (
+			this.activeLeases.has(key) ||
+			this.outbox.has(key) ||
+			this.trackedAttempts.has(key) ||
+			this.quarantine.some((item) => this.matchesHub(item.outcome.hubUrl) && item.outcome.id === key)
+		);
 	}
 
 	getPendingOutboxEntry(taskId: string, attemptId: string): TaskOutboxEntry | undefined {

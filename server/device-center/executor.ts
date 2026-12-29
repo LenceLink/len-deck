@@ -224,6 +224,14 @@ export function createDeviceTaskExecutor(options: DeviceTaskExecutorOptions) {
 				memoryBlock: options.memoryBlock,
 			});
 			attempted.add(key);
+			// 有界淘汰最老记录，避免长周期服务中模块级 Set 无界增长
+			if (attempted.size > 4096) {
+				let drop = 1024;
+				for (const oldKey of attempted) {
+					attempted.delete(oldKey);
+					if (--drop <= 0) break;
+				}
+			}
 			const lock = { origin: origin.origin, botId: task.botId, root };
 			busyExecutions.add(lock);
 			return new Promise<string>((resolveRun, rejectRun) => {

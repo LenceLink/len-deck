@@ -789,6 +789,7 @@ export function createBotMemory(options: BotMemoryOptions) {
 				const bytes = Buffer.byteLength(entry.text, "utf8");
 				scopeBytes.set(entry.scope, (scopeBytes.get(entry.scope) ?? 0) + (count > 0 ? 1 : 0) + bytes);
 			}
+			const existingIds = new Set(entries.map((entry) => entry.id));
 			let totalActive = active.length;
 			for (const item of raw.slice(0, MEMORY_TOTAL_MAX_ENTRIES)) {
 				const candidate = item as Partial<MemoryEntry> | null;
@@ -848,8 +849,14 @@ export function createBotMemory(options: BotMemoryOptions) {
 						}
 						residentBytes += size;
 					}
+					const rawCandidateId = typeof candidate.id === "string" ? candidate.id.trim() : "";
+					const safeId =
+						rawCandidateId && /^[A-Za-z0-9_-]{1,64}$/.test(rawCandidateId) && !existingIds.has(rawCandidateId)
+							? rawCandidateId
+							: randomUUID();
+					existingIds.add(safeId);
 					entries.push({
-						id: typeof candidate.id === "string" && candidate.id ? candidate.id : randomUUID(),
+						id: safeId,
 						scope,
 						text,
 						kind,

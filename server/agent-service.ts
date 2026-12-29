@@ -12609,6 +12609,8 @@ export class ClientSession implements DispatchSession {
 				return undefined;
 			}
 		})();
+		let oldDisposed = false;
+		const sessionBaseDir = resolveWorkspaceSessionDir(this.stateStore?.dataDir, conv.cwd);
 		try {
 			conv.unsubscribe?.();
 			conv.unsubscribe = undefined;
@@ -12617,6 +12619,7 @@ export class ClientSession implements DispatchSession {
 			conv.pendingPluginRunId = undefined;
 			disposeEvalSession(conv.id);
 			await expectedRuntime.dispose();
+			oldDisposed = true;
 			if (!current()) return;
 			this.releaseConversationClaims(conv);
 			let healedCount = 0;
@@ -12626,7 +12629,6 @@ export class ClientSession implements DispatchSession {
 					if (n > 0) healedCount = n;
 				} catch {}
 			}
-			const sessionBaseDir = resolveWorkspaceSessionDir(this.stateStore?.dataDir, conv.cwd);
 			const opened = await this.openManagerAndRuntime(
 				() => {
 					if (ownFile && existsSync(ownFile)) {
@@ -12689,11 +12691,73 @@ export class ClientSession implements DispatchSession {
 			void this.pushSlashCommands();
 		} catch (err) {
 			agentLog.error("conversation_force_reset_failed", { convId: conv.id, err });
+			let recovered = false;
+			// 旧 runtime 已退役但新 runtime 未就绪（或新 runtime bindSession 失败）时，绝不能留在已 dispose 或半绑定状态
+			const convStillOwned = () => !this.disposed && this.convs.get(conv.id) === conv;
+			if (oldDisposed && convStillOwned()) {
+				// 若主路径已替换成新 runtime 但 bindSession 失败，先释放该半绑定 runtime
+				if (conv.runtime !== expectedRuntime) {
+					await conv.runtime.dispose().catch(() => {});
+				}
+				let fallbackRuntime: AgentSessionRuntime | null = null;
+				try {
+					fallbackRuntime = await createAgentSessionRuntime(
+						this.makeRuntimeFactory(
+							conv.terminals,
+							conv.subagentTemplate,
+							conv.id,
+							undefined,
+							undefined,
+							conv.isSubagent && this.subagentAtDepthLimit(this.parentExecutionKey(conv)),
+						),
+						{
+							cwd: sessionBaseDir,
+							agentDir: this.agentDir,
+							sessionManager: SessionManager.inMemory(sessionBaseDir),
+						},
+					);
+					if (convStillOwned()) {
+						conv.runtime = fallbackRuntime;
+						conv.isEphemeral = true;
+						conv.transcriptBlocked = false;
+						await this.bindSession(conv);
+						recovered = true;
+					} else {
+						await fallbackRuntime.dispose().catch(() => {});
+					}
+				} catch (fallbackErr) {
+					agentLog.error("conversation_force_reset_fallback_failed", { convId: conv.id, err: fallbackErr });
+					if (fallbackRuntime) {
+						await fallbackRuntime.dispose().catch(() => {});
+					}
+					if (convStillOwned()) {
+						// 切换到其他存活非子代理会话（若存在），再走完整 removeConversation 清理所有资源/观察者/终端
+						const nextId =
+							[...this.convs.values()].find((c) => c.id !== conv.id && !c.isSubagent)?.id ??
+							[...this.convs.keys()].find((id) => id !== conv.id);
+						if (this.activeId === conv.id) {
+							this.activeId = nextId ?? "";
+						}
+						this.removeConversation(conv.id, true);
+						if (!this.activeId && !this.disposed) {
+							this.convs.delete(conv.id);
+							try {
+								await this.newChat(undefined, true);
+							} catch {}
+						}
+					}
+				}
+				this.emitConversations();
+			}
 			this.emit({
 				type: "notice",
 				level: "error",
-				text: `强制中断失败：${(err as Error).message}`,
-				textEn: `Force-stop failed: ${(err as Error).message}`,
+				text: recovered
+					? `强制中断后无法重开原会话，已切回临时安全会话：${(err as Error).message}`
+					: `强制中断失败：${(err as Error).message}`,
+				textEn: recovered
+					? `Force-stop could not reopen the original session; switched to a temporary safe session: ${(err as Error).message}`
+					: `Force-stop failed: ${(err as Error).message}`,
 			});
 		}
 	}
@@ -14653,8 +14717,10 @@ export class ClientSession implements DispatchSession {
 				...(hasMore ? { hasMore: true } : {}),
 				...(total === undefined ? {} : { total }),
 			});
-		} catch {
-			this.emit({ type: "sessions", sessions: [], cwd });
+		} catch (err) {
+			// 列目录或解析失败时标记 hasMore: true，防止 unified-sessions 将瞬态错误空列表误判为全量同步而清空存量索引与未读/置顶状态
+			agentLog.warn("push_sessions_failed", { cwd, err });
+			this.emit({ type: "sessions", sessions: [], cwd, hasMore: true });
 		}
 	}
 
@@ -14669,8 +14735,9 @@ export class ClientSession implements DispatchSession {
 				...(hasMore ? { hasMore: true } : {}),
 				...(total === undefined ? {} : { total }),
 			});
-		} catch {
-			this.emit({ type: "sessions", sessions: [], cwd: targetCwd });
+		} catch (err) {
+			agentLog.warn("push_sessions_for_cwd_failed", { cwd: targetCwd, err });
+			this.emit({ type: "sessions", sessions: [], cwd: targetCwd, hasMore: true });
 		}
 	}
 
@@ -17188,7 +17255,7 @@ export class ClientSession implements DispatchSession {
 			if (conv === this.peekActive()) this.notifyPluginModelChange();
 			agentLog.info("model_switch", { convId: conv.id, modelId });
 		} catch (err) {
-			agentLog.warn("model_switch_failed", { convId: conv.id, modelId, err });
+			agentLog.warn("model_switch_failed", { convId: conv?.id, modelId, err });
 			this.emit({
 				type: "notice",
 				level: "error",

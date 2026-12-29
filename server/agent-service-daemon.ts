@@ -1655,12 +1655,20 @@ export class AgentService implements EngineService {
 							} catch {}
 						}
 					}
+					let createFailed = false;
 					const creating = ClientSession.create(clientId, cwd, this.stateStore, {
 						...createOpts,
 						onNotificationEvent: (event) => this.onNotificationEvent?.(event),
-					}).finally(() => {
-						this.pending.delete(clientId);
-					});
+					})
+						.catch((err) => {
+							createFailed = true;
+							throw err;
+						})
+						.finally(() => {
+							this.pending.delete(clientId);
+							// 与 pending.delete 同处 finally，避免 catch→finally 微任务窗口内新 detach 重写 pendingDetaches 残留泄漏
+							if (createFailed && !this.clients.has(clientId)) this.pendingDetaches.delete(clientId);
+						});
 					this.pending.set(clientId, creating);
 					cs = await creating;
 					this.clients.set(clientId, cs);

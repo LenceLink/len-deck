@@ -72,16 +72,31 @@ export function createAccountAuth(store: DeviceHubStore, publicUrl: string) {
 
 export class HubRateLimiter {
 	private entries = new Map<string, { count: number; expiresAt: number }>();
+	private lastSweepAt = 0;
 	constructor(
 		private limit: number,
 		private windowMs: number,
 	) {}
+	private sweepIfNeeded(now: number, force = false): boolean {
+		const interval = Math.min(Math.max(1000, Math.floor(this.windowMs / 2)), 10_000);
+		if (!force && now - this.lastSweepAt < interval) return false;
+		this.lastSweepAt = now;
+		for (const [id, entry] of this.entries) if (entry.expiresAt <= now) this.entries.delete(id);
+		return true;
+	}
 	allow(key: string): boolean {
 		const now = Date.now();
-		for (const [id, entry] of this.entries) if (entry.expiresAt <= now) this.entries.delete(id);
+		const swept = this.sweepIfNeeded(now);
 		let entry = this.entries.get(key);
+		if (entry && entry.expiresAt <= now) {
+			this.entries.delete(key);
+			entry = undefined;
+		}
 		if (!entry) {
-			if (this.entries.size >= 10000) return false;
+			if (this.entries.size >= 10000) {
+				if (!swept) this.sweepIfNeeded(now, true);
+				if (this.entries.size >= 10000) return false;
+			}
 			entry = { count: 0, expiresAt: now + this.windowMs };
 			this.entries.set(key, entry);
 		}

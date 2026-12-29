@@ -243,12 +243,15 @@ export class McpClient {
 			mcpLog.debug("mcp_stderr", { name: this.name, chunk: sanitizeStderrChunk(d.toString().trimEnd()) }),
 		);
 		child.on("error", (err) => {
+			if (this.child !== child) return;
 			// spawn 失败不会有 exit 事件：留着 child 会让后续调用误以为「进程还在」，一路等到超时
 			mcpLog.error("mcp_spawn_failed", { name: this.name, error: err.message.slice(0, 500) });
-			if (this.child === child) this.child = null;
+			this.child = null;
 			this.rejectAll(new Error(this.launchFailure(command, err.message)));
 		});
 		child.on("exit", (code, sig) => {
+			// 旧子进程延迟退出不得误伤重启后的新连接与在途请求
+			if (this.child !== child) return;
 			this.child = null;
 			this.buffer = "";
 			if (!this.shuttingDown) {
@@ -257,7 +260,10 @@ export class McpClient {
 			}
 		});
 		child.stdout.setEncoding("utf8");
-		child.stdout.on("data", (chunk: string) => this.onData(chunk));
+		child.stdout.on("data", (chunk: string) => {
+			if (this.child !== child) return;
+			this.onData(chunk);
+		});
 		this.startedCount++;
 
 		try {

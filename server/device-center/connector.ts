@@ -691,7 +691,8 @@ export function createDeviceConnector(options: DeviceConnectorOptions) {
 						if (status !== "running" && options.recovery) {
 							const item = options.recovery.getPendingOutboxEntry(task.id, task.attemptId);
 							if (item) return sendOutboxEntry(activeWs, item);
-							return;
+							// 已被 recovery 接管且 outbox 已出清时抑制重复发送；recordTaskStart 前的准入/契约/排队拒绝则直发终态，避免 Hub 悬挂超时
+							if (options.recovery.wasTracked?.(task.id, task.attemptId)) return;
 						}
 						if (controller.signal.aborted) return;
 						sendFrame(activeWs, {

@@ -140,7 +140,7 @@ export function tryAttachStreamingSession<C extends SharedClient>(
 	send: (m: ServerMessage) => void,
 	sessionId?: string,
 ): boolean {
-	const rawFile = sessionFile.trim();
+	const rawFile = (sessionFile ?? "").trim();
 	const rawSid = sessionId?.trim() ?? "";
 	const target = rawFile || rawSid;
 	if (!target) return false;

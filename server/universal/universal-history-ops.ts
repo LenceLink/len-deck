@@ -223,12 +223,22 @@ export async function rollbackSession(
 		targetConv = host.activeConv;
 	}
 
-	if (
-		targetConv.id === host.activeConvId &&
-		(host.isConvStreamingLocal(targetConv.id) || Boolean(host.findStreamingPeer?.(host.cwd, targetConv.id)))
-	) {
-		await host.abort();
-		targetConv = host.activeConv;
+	const targetStreaming =
+		host.isConvStreamingLocal(targetConv.id) || Boolean(host.findStreamingPeer?.(host.cwd, targetConv.id));
+	if (targetStreaming) {
+		if (targetConv.id === host.activeConvId) {
+			await host.abort();
+			targetConv = host.activeConv;
+		} else {
+			// 非当前激活会话正在后台流式生成时，不可静默截断（后台轮次结束写回会覆盖回滚结果）
+			host.emitNotice(
+				"warning",
+				"该对话正在后台生成中，请先切入并停止后再回滚",
+				"Conversation is streaming in background; switch to it and stop before rolling back",
+			);
+			host.flushSnapshot(true);
+			return;
+		}
 	}
 
 	const idx = targetConv.messages.findIndex((m) => m.id === messageId);

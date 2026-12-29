@@ -734,7 +734,11 @@ export class CodebuddyAcpDriver extends AcpAgentDriver {
 				state.sink.onTextDelta(recovery.text);
 			}
 			this.finishActiveTurnExternally({ stopReason: "end_turn" });
-		} catch {
+		} catch (err) {
+			log.debug("codebuddy.reconcile_failed", {
+				sessionId: state.sessionId || this.sessionId,
+				err: err instanceof Error ? err.message : String(err),
+			});
 		} finally {
 			state.recoveryInFlight = false;
 		}

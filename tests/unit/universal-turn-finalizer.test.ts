@@ -297,6 +297,51 @@ describe("finalizeUniversalTurn 回合收尾", () => {
 		clearTimeoutSpy.mockRestore();
 	});
 
+	it("aborted 结束时未提交插话不写入 followUp 队列（避免与前端草稿重复及下轮自动续跑）", () => {
+		const driver = new MockAgentDriver("/tmp/universal-finalizer");
+		const conv = makeConv();
+		const streamMsg: UiMessage = {
+			id: "a-aborted-uncommitted",
+			role: "assistant",
+			content: [{ type: "text", text: "部分回复" }],
+			timestamp: Date.now() - 400,
+		};
+		const turn = makeTurn(conv, driver, {
+			streamingMessage: streamMsg,
+			streamingText: "部分回复",
+			steeringQueue: [
+				{
+					id: "steer-committed",
+					text: "已提交插话",
+					createdAt: Date.now() - 200,
+					committed: true,
+					timer: null,
+				},
+				{
+					id: "steer-uncommitted",
+					text: "未提交插话",
+					createdAt: Date.now() - 50,
+					committed: false,
+					timer: null,
+				},
+			],
+		});
+		const host = makeFinalizerHost(conv, turn, driver);
+		host.streamingMessage = streamMsg;
+
+		finalizeUniversalTurn(host, undefined, undefined, { aborted: true, stopReason: "aborted" });
+
+		// 已提交插话落为孤儿气泡
+		expect(
+			conv.messages.some(
+				(m) => m.role === "user" && m.content?.[0]?.type === "text" && m.content[0].text === "已提交插话",
+			),
+		).toBe(true);
+		// 未提交插话由前端 handleAbort 回填输入框草稿，不得塞入 followUp 队列，避免双份重复与下轮自动发送
+		expect(host.unshiftFollowUpQueue).not.toHaveBeenCalled();
+		expect(host.prompt).not.toHaveBeenCalled();
+	});
+
 	it("异常结束：写入 errorMessage 并保留已提交插话", () => {
 		const driver = new MockAgentDriver("/tmp/universal-finalizer");
 		const conv = makeConv();

@@ -596,12 +596,25 @@ export function createWsHelloDispatch(
 				})
 				.catch((err: unknown) => {
 					clearTimeout(slowTimer);
+					const disposeBroker = (): void => {
+						try {
+							ctx.broker?.dispose();
+						} catch {}
+						ctx.broker = null;
+					};
 					if (ctx.closed) {
 						service.detach(cid, ctx.send);
+						disposeBroker();
+						ctx.clientId = null;
+						ctx.abortOnDisconnectMs = null;
+						ctx.attachDone = false;
+						pending.clear();
+						return;
 					}
 					if (err instanceof QuiesceRejectedError) {
 						helloLog.warn("ws_hello_quiesced", { clientId: cid });
 						ctx.closed = true;
+						disposeBroker();
 						if (ws.readyState === WebSocket.OPEN) {
 							try {
 								ws.close(4403, "quiesced");
@@ -627,7 +640,7 @@ export function createWsHelloDispatch(
 					// attach 失败时重置连接会话绑定，允许客户端重发 hello 重试，避免 clientId 残留导致后续命令永久滞留
 					ctx.clientId = null;
 					ctx.abortOnDisconnectMs = null;
-					ctx.broker = null;
+					disposeBroker();
 					ctx.attachDone = false;
 					pending.clear();
 					ctx.send({

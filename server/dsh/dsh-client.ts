@@ -339,6 +339,7 @@ export class DshRuntime {
 			this.stderrTail = (this.stderrTail + chunk).slice(-4000);
 		});
 		spawned.on("error", (err) => {
+			if (this.proc !== spawned) return;
 			log.error("dsh.runtime_spawn_error", { cwd: this.cwd, model: this.model, error: err.message });
 			this.failPending(
 				new DshTransportError(bilingual(`runtime failed to start: ${err.message}`, `runtime 启动失败: ${err.message}`)),
@@ -744,8 +745,10 @@ export class DshRuntime {
 		this.disposed = true;
 		this.closed = true;
 		const proc = this.proc;
+		const stopProc = this.stopProc;
 		if (!proc || proc.exitCode !== null) {
 			this.proc = null;
+			this.stopProc = null;
 			return;
 		}
 		try {
@@ -754,25 +757,25 @@ export class DshRuntime {
 		try {
 			proc.stdin.end();
 		} catch {}
-		await new Promise<void>((r) => {
-			const t = setTimeout(r, 1500);
-			proc.once("exit", () => {
-				clearTimeout(t);
-				r();
-			});
-		});
+		await this._waitExit(proc, 1500);
 		if (proc.exitCode === null) {
-			try {
-				proc.kill("SIGTERM");
-			} catch {}
-			await this._waitExit(proc, 1500);
-		}
-		if (proc.exitCode === null) {
-			try {
-				proc.kill("SIGKILL");
-			} catch {}
+			if (stopProc) {
+				// 优先通过 stopProc 终止整棵进程树（SIGTERM -> SIGKILL），避免孤儿孙进程残留
+				await stopProc().catch(() => {});
+			} else {
+				try {
+					proc.kill("SIGTERM");
+				} catch {}
+				await this._waitExit(proc, 1500);
+				if (proc.exitCode === null) {
+					try {
+						proc.kill("SIGKILL");
+					} catch {}
+				}
+			}
 		}
 		this.proc = null;
+		this.stopProc = null;
 	}
 
 	private _waitExit(proc: ChildProcess, ms: number): Promise<void> {

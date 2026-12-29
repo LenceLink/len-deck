@@ -926,6 +926,10 @@ export class CanvasOrchestrator {
 		if ([...this.activeExecutions.values()].some((e) => e.graphId === graph.id))
 			throw new CanvasRuntimeError("Canvas graph already running", "error.graphRunning");
 		validateCanvasTopology(graph);
+		const roots = graph.nodes.filter((n) => !graph.edges.some((e) => e.targetNodeId === n.id && !isCanvasBackedge(e)));
+		if (graph.nodes.length > 0 && roots.length === 0) {
+			throw new CanvasRuntimeError("Canvas graph has no entry node (cycle detected)", "error.forwardCycle");
+		}
 		for (const key of this.feedbackArtifacts.keys())
 			if (key.startsWith(`${graph.id}:`)) this.feedbackArtifacts.delete(key);
 		this.graphGenerations.set(graph.id, (this.graphGenerations.get(graph.id) ?? 0) + 1);
@@ -957,7 +961,6 @@ export class CanvasOrchestrator {
 		this.setRunMaterials(graph.id, materials);
 		this.queueRuntimeSave(graph);
 		this.broadcastCanvasRuntime(graph);
-		const roots = graph.nodes.filter((n) => !graph.edges.some((e) => e.targetNodeId === n.id && !isCanvasBackedge(e)));
 		const generation = this.graphGenerations.get(graph.id);
 		await Promise.all(roots.map((n) => this.runNode(graph, n.id, initialPrompt, runBase, true)));
 		if (this.graphGenerations.get(graph.id) !== generation || this.runningGraphs.get(graph.id) !== graph) return;

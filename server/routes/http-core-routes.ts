@@ -10,7 +10,7 @@
  * 但真正被读取发生在请求到达时，故此处只捕获闭包、不提前求值。
  */
 import type { IncomingMessage } from "node:http";
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import express, { type Express, type Request, type Response } from "express";
 import { mobileCors } from "../mobile-origin.js";
@@ -96,7 +96,7 @@ export function registerHttpCoreRoutes(app: Express, ctx: HttpCoreCtx): { tokenO
 	// 3) 移动端 CORS。
 	app.use(mobileCors(ctx.mobileOriginOptions));
 
-	// 4) 请求体解析：superagent webhook 需保留原始字节用于签名校验，其余走默认 JSON。
+	// 4) 请求体解析：鉴权前仅对 superagent webhook 保留 1mb 原始字节验签；10mb 通用 JSON 解析延后到鉴权之后，避免未认证请求分配大内存。
 	const superagentWebhookPaths = new Set(["/api/superagent/webhooks/github", "/api/superagent/webhooks/feishu"]);
 	const isSuperagentWebhook = (req: { method?: string; url?: string }) =>
 		req.method === "POST" && superagentWebhookPaths.has((req.url ?? "").split("?")[0]);
@@ -107,17 +107,12 @@ export function registerHttpCoreRoutes(app: Express, ctx: HttpCoreCtx): { tokenO
 			if (isSuperagentWebhook(req)) (req as IncomingMessage & { rawBody: Buffer }).rawBody = Buffer.from(buffer);
 		},
 	});
-	const isChatUpload = (req: { method?: string; path?: string; url?: string }) => {
-		const normalizedPath = (req.path ?? (req.url ?? "").split("?")[0] ?? "").replace(/\/+$/, "");
-		return req.method === "POST" && normalizedPath === "/api/chat-upload";
-	};
-	const defaultJson = express.json({ limit: "10mb" });
 	app.use((req, res, next) => {
-		if (isChatUpload(req)) {
+		if (!isSuperagentWebhook(req)) {
 			next();
 			return;
 		}
-		(isSuperagentWebhook(req) ? webhookJson : defaultJson)(req, res, next);
+		webhookJson(req, res, next);
 	});
 
 	// 5) Setup 引导页 / 口令表单登录 / 全局鉴权中间件（必须在核心业务路由之前）。
@@ -135,6 +130,20 @@ export function registerHttpCoreRoutes(app: Express, ctx: HttpCoreCtx): { tokenO
 		isSelfAuthenticatedWebhook: ctx.isSelfAuthenticatedWebhook,
 		findProxyHit: ctx.findProxyHit,
 		handleSuperagentWebhook: ctx.handleSuperagentWebhook,
+	});
+
+	// 5.5) 已认证路由与自鉴权 webhook 的默认 JSON 请求体解析（chat-upload 走流式原始字节跳过）。
+	const isChatUpload = (req: { method?: string; path?: string; url?: string }) => {
+		const normalizedPath = (req.path ?? (req.url ?? "").split("?")[0] ?? "").replace(/\/+$/, "");
+		return req.method === "POST" && normalizedPath === "/api/chat-upload";
+	};
+	const defaultJson = express.json({ limit: "10mb" });
+	app.use((req, res, next) => {
+		if (isChatUpload(req) || isSuperagentWebhook(req)) {
+			next();
+			return;
+		}
+		defaultJson(req, res, next);
 	});
 
 	// 6) 核心业务路由（全部位于鉴权中间件之后）。
@@ -180,17 +189,45 @@ export function registerHttpCoreRoutes(app: Express, ctx: HttpCoreCtx): { tokenO
 	return { tokenOk };
 }
 
+const devNoCacheMemo = new Map<
+	string,
+	{ mtimeMs: number; ctimeMs: number; size: number; ino: number; value: boolean | undefined }
+>();
+
 /**
  * 静态前端资源：读取 dev 免缓存开关（从客户端状态全局设置块里取）。
+ * 按文件 stat 元数据做轻量缓存，避免每次 SPA 请求重复同步读盘与 JSON.parse。
  * 单独暴露供 index.ts 传给 registerWebDistRoutes。
  */
 export function readDevNoCacheSetting(dataDir: string): boolean | undefined {
+	const filePath = join(dataDir, "client-state.json");
 	try {
-		const raw = readFileSync(join(dataDir, "client-state.json"), "utf8");
+		const st = statSync(filePath);
+		const cached = devNoCacheMemo.get(filePath);
+		if (
+			cached &&
+			cached.mtimeMs === st.mtimeMs &&
+			cached.ctimeMs === st.ctimeMs &&
+			cached.size === st.size &&
+			cached.ino === st.ino
+		) {
+			return cached.value;
+		}
+		const raw = readFileSync(filePath, "utf8");
 		const all = JSON.parse(raw) as Record<string, { settings?: { devNoCache?: unknown } }>;
 		const v = all["__settings__"]?.settings?.devNoCache;
-		return typeof v === "boolean" ? v : undefined;
+		const value = typeof v === "boolean" ? v : undefined;
+		if (devNoCacheMemo.size > 32) devNoCacheMemo.clear();
+		devNoCacheMemo.set(filePath, {
+			mtimeMs: st.mtimeMs,
+			ctimeMs: st.ctimeMs,
+			size: st.size,
+			ino: st.ino,
+			value,
+		});
+		return value;
 	} catch {
+		devNoCacheMemo.delete(filePath);
 		return undefined;
 	}
 }
