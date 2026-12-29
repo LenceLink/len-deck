@@ -118,14 +118,22 @@ export async function createBrowserPeerGateway(
 						: isTunnelHttpAllowed(value.path, value.method, accessMode)
 					: safePath(value.path, value.kind === "ws" ? "WS" : value.method, accessScope);
 			if (!pathAllowed) {
-				// 隧道只读 HTTP 请求返回标准 403 JSON 完整帧序列，避免浏览器仅见到无语义的网络断开
-				if (accessScope === "tunnel" && accessMode === "readonly" && value.kind === "http") {
+				// 隧道 HTTP 请求被权限或隔离边界拦截时，统一返回标准 403 JSON 完整帧序列，
+				// 与中继层行为保持一致，避免浏览器仅见到无语义断流并误触发健康检查
+				if (accessScope === "tunnel" && value.kind === "http") {
 					started = true;
 					kind = "http";
 					readonlyBlockedHttp = true;
 					clearTimeout(timer);
-					const bodyBuf = Buffer.from(READONLY_HTTP_ERROR_BODY);
-					// 设置兜底超时并在写完结束帧后半关闭，防止恶意/滞留连接长期占用 32 个并发槽
+					const bodyBuf = Buffer.from(
+						accessMode === "readonly"
+							? READONLY_HTTP_ERROR_BODY
+							: JSON.stringify({
+									error: "tunnel_path_forbidden",
+									message: "此接口不允许在远程访问隧道中调用",
+								}),
+					);
+					// 设置兜底超时并在写完结束帧后半关闭，防止恶意/滞留连接长期占用并发槽
 					socket.setTimeout(5_000, stop);
 					void (async () => {
 						await json({

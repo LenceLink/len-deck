@@ -273,8 +273,10 @@ function peerParent(
 		signalUrl = config.signal,
 		routeReportUrl = config.routeReport || "",
 		readonlySuffix = config.accessMode === "readonly" ? " · 只读旁观 / Read-only" : "";
-	let lastReportedRoute = "",
+	// 中继侧注册 capability 时初始默认即记为 "hub"，避免首屏初始态白耗 5s 限频配额而吞掉秒级 P2P 升级上报
+	let lastReportedRoute = "hub",
 		lastRouteReportAt = 0;
+	let routeReportTimer: number | undefined;
 	let pc: any,
 		bootstrap: any,
 		key = "",
@@ -322,21 +324,33 @@ function peerParent(
 		const message = { type: "device-access-transport", transport, route: mode, relayed: mode === "turn" };
 		frame?.contentWindow?.postMessage(message, "*");
 		if (win.parent !== win) win.parent.postMessage(message, "*");
-		// 向中继节流上报当前传输线路（供本机「远程访问」面板实时展示公网中转/局域网/P2P直连）
+		// 向中继节流上报当前传输线路（leading + trailing 补报，防止 5s 冷却期内秒级升级的 lan/p2p 被静默丢弃）
 		if (routeReportUrl) {
-			const reported = mode === "peer" ? "p2p" : mode;
-			const now = Date.now();
-			if (reported !== lastReportedRoute && now - lastRouteReportAt >= 5000) {
-				lastReportedRoute = reported;
+			const sendRouteReport = () => {
+				routeReportTimer = undefined;
+				const current = mode === "peer" ? "p2p" : mode;
+				if (current === lastReportedRoute) return;
+				const now = Date.now();
+				const waitMs = 5000 - (now - lastRouteReportAt);
+				if (lastRouteReportAt > 0 && waitMs > 0) {
+					routeReportTimer = win.setTimeout(sendRouteReport, waitMs + 20);
+					return;
+				}
+				lastReportedRoute = current;
 				lastRouteReportAt = now;
 				void nativeFetch(routeReportUrl, {
 					method: "POST",
 					credentials: "omit",
 					cache: "no-store",
 					headers: { "content-type": "application/json" },
-					body: JSON.stringify({ route: reported }),
+					body: JSON.stringify({ route: current }),
 				}).catch(() => {});
+			};
+			if (routeReportTimer !== undefined) {
+				win.clearTimeout(routeReportTimer);
+				routeReportTimer = undefined;
 			}
+			sendRouteReport();
 		}
 	};
 	const fallback = () => {
@@ -344,6 +358,10 @@ function peerParent(
 		closing = true;
 		stopMonitoring?.();
 		win.clearTimeout(disconnectTimer);
+		if (routeReportTimer !== undefined) {
+			win.clearTimeout(routeReportTimer);
+			routeReportTimer = undefined;
+		}
 		failed = true;
 		const wasActive = active;
 		active = false;

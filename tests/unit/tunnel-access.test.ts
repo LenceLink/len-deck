@@ -743,4 +743,80 @@ describe("Road 2C：端到端中继与 P2P 网关双层只读纵深防御", () =
 		expect(String(receivedWsMsgs[0]?.clientId)).toMatch(/^ro-[a-f0-9]{20}$/);
 		expect(receivedWsMsgs[0]?.resumeClientId).toBeUndefined();
 	});
+
+	it("P2P 网关层：full 模式隧道访问被屏蔽的 /api/remote-access/* 返回标准 HTTP 403 JSON 而非断开流", async () => {
+		const backend = createServer((_req, res) => {
+			res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ ok: true }));
+		});
+		await new Promise<void>((resolve) => backend.listen(0, "127.0.0.1", () => resolve()));
+		cleanups.push(async () => {
+			await new Promise<void>((resolve) => backend.close(() => resolve()));
+		});
+		const backendPort = (backend.address() as AddressInfo).port;
+		const lan = createDeviceLanServer({ localOrigin: `http://127.0.0.1:${backendPort}` });
+		cleanups.push(() => lan.close());
+		const grant = await lan.issueGrant({ loopbackOnly: true });
+		expect(grant).toBeTruthy();
+		const connection = await probeDeviceTunnel(grant!, grant!.port, { timeoutMs: 3000 });
+		expect(connection).toBeTruthy();
+		cleanups.push(() => connection!.close());
+
+		const gateway = await createBrowserPeerGateway(connection!, {
+			scope: "tunnel",
+			accessMode: "full",
+		});
+		cleanups.push(() => gateway.close());
+
+		function encodeFrame(type: number, payload: Buffer = Buffer.alloc(0)): Buffer {
+			const header = Buffer.allocUnsafe(5);
+			header[0] = type;
+			header.writeUInt32BE(payload.length, 1);
+			return Buffer.concat([header, payload]);
+		}
+
+		const frames: Array<{ type: number; data: Buffer }> = [];
+		const socket = createConnection({ host: "127.0.0.1", port: gateway.port });
+		await new Promise<void>((resolve, reject) => {
+			socket.once("connect", () => resolve());
+			socket.once("error", reject);
+		});
+		cleanups.push(() => {
+			socket.destroy();
+		});
+		let buf: Buffer = Buffer.alloc(0);
+		socket.on("data", (chunk: Buffer) => {
+			buf = Buffer.concat([buf, chunk]);
+			while (buf.length >= 5) {
+				const type = buf[0];
+				const len = buf.readUInt32BE(1);
+				if (buf.length < 5 + len) break;
+				frames.push({ type, data: buf.subarray(5, 5 + len) });
+				buf = buf.subarray(5 + len);
+			}
+		});
+		socket.write(
+			encodeFrame(
+				0,
+				Buffer.from(
+					JSON.stringify({
+						key: gateway.key,
+						kind: "http",
+						method: "GET",
+						path: "/api/remote-access/status",
+						headers: {},
+					}),
+				),
+			),
+		);
+		socket.write(encodeFrame(3));
+
+		const start = Date.now();
+		while (!frames.some((f) => f.type === 3) && Date.now() - start < 5000) {
+			await new Promise((r) => setTimeout(r, 15));
+		}
+		const head = JSON.parse(frames.find((f) => f.type === 1)!.data.toString("utf8")) as { status: number };
+		const body = Buffer.concat(frames.filter((f) => f.type === 2).map((f) => f.data)).toString("utf8");
+		expect(head.status).toBe(403);
+		expect(JSON.parse(body)).toMatchObject({ error: "tunnel_path_forbidden" });
+	});
 });

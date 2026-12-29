@@ -62,7 +62,8 @@ export const RELAY_LIMITS = {
 	chunk: 32 * 1024,
 	queue: 4 * 1024 * 1024,
 	body: 64 * 1024 * 1024,
-	streams: 32,
+	// HTTP/2 浏览器首屏并行拉取 JS/CSS/字体/API 可超 40 个并发流，放宽至 128 避免静态资源 503
+	streams: 128,
 	cancellations: 16,
 	steerings: 16,
 	devices: 128,
