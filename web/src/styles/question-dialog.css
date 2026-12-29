@@ -10,8 +10,12 @@
 	max-height: max(80px, min(40vh, 320px, calc(var(--vv-height, 100dvh) * 0.4 - 90px)));
 }
 .question-queue:has(.question-queue-dialog) {
-	/* 选中问卷本身是主交互区，允许略高但仍受可视视口约束 */
-	max-height: max(120px, min(55vh, 420px, calc(var(--vv-height, 100dvh) * 0.55 - 110px)));
+	/* 选中问卷本身是主交互区：正常屏给足高度，矮视口（软键盘态）按剩余可视高度线性收敛 */
+	max-height: max(140px, min(520px, 60vh, calc(var(--vv-height, 100dvh) - 280px)));
+	max-height: max(140px, min(520px, 60dvh, calc(var(--vv-height, 100dvh) - 280px)));
+}
+.question-queue:has(.question-queue-dialog) .question-queue-list {
+	max-height: min(110px, 16dvh, max(44px, calc(var(--vv-height, 100dvh) * 0.25 - 60px)));
 }
 .question-queue-list {
 	flex: 0 1 auto;
@@ -94,10 +98,19 @@
 	gap: 4px;
 }
 .question-queue-dialog {
+	flex: 0 1 auto;
+	display: flex;
+	flex-direction: column;
 	min-width: 0;
 	max-width: 100%;
 	min-height: 0;
-	overflow-y: auto;
+	overflow: hidden;
+}
+.question-queue-dialog > .dialog-inline {
+	flex: 0 1 auto;
+	min-height: 0;
+	/* 高度统一由外层 .question-queue → .question-queue-dialog 传导，消除双层滚动与底栏被裁切 */
+	max-height: none;
 }
 @media (max-width: 600px) {
 	/* 无标题行的条目（审批）：窄屏改为纵向排列，动作行置顶右对齐。 */
@@ -339,6 +352,10 @@
 	flex-direction: column;
 	gap: 8px;
 	padding: 2px 2px 6px;
+}
+.dialog-scroll-body > .set-section,
+.dialog-scroll-body > .question-auto-submit {
+	flex-shrink: 0;
 }
 
 .dialog-footer {
@@ -752,6 +769,14 @@
 	padding: 8px 12px 10px;
 	border-top: 1px solid var(--border-soft);
 	border-radius: 0 0 9px 9px;
+}
+.dialog-footer .dialog-nav {
+	position: static;
+	margin: 0;
+	padding: 0;
+	border-top: none;
+	border-radius: 0;
+	background: transparent;
 }
 
 .dialog-inline .question-head,

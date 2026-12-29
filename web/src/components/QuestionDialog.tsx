@@ -79,6 +79,7 @@ export function QuestionDialog({
 	);
 	const [now, setNow] = useState(Date.now);
 	const submittedRef = useRef(false);
+	const scrollBodyRef = useRef<HTMLDivElement>(null);
 	const [queuedNotice, setQueuedNotice] = useState(false);
 
 	useEffect(() => {
@@ -166,6 +167,9 @@ export function QuestionDialog({
 		return () => clearTimeout(id);
 	}, [question.id, question.questions.length, total, owner]);
 	const currentStep = Math.min(step, Math.max(0, total - 1));
+	useEffect(() => {
+		if (scrollBodyRef.current) scrollBodyRef.current.scrollTop = 0;
+	}, [question.id, currentStep]);
 	const q = visibleQuestions[currentStep];
 	if (!q) {
 		return (
@@ -386,122 +390,126 @@ export function QuestionDialog({
 			</div>
 			{!collapsed && (
 				<>
-					{total > 1 && (
-						<div className="question-step-pills" role="tablist">
-							{visibleQuestions.map((qq, i) => {
-								const isCurrent = i === currentStep;
-								const isDone = answered(qq.id);
-								const pillLabel = qq.header || `${t("modelQuestion")} ${i + 1}`;
-								return (
-									<button
-										key={qq.id}
-										type="button"
-										className={`question-step-pill${isCurrent ? " active" : ""}${isDone ? " done" : ""}`}
-										onClick={() => setStep(i)}
-										title={pillLabel}
-										aria-selected={isCurrent}
-									>
-										<span className="question-step-pill-idx">{isDone && !isCurrent ? "✓" : i + 1}</span>
-										<span className="question-step-pill-label">{pillLabel}</span>
-									</button>
-								);
-							})}
-						</div>
-					)}
-					<div className="set-section" key={q.id}>
-						<div className="set-section-title">{q.header ?? `${t("modelQuestion")} ${currentStep + 1}`}</div>
-						<div className="question-head">
-							<Markdown text={q.question} rawHtml />
-						</div>
-						{q.detail && (
-							<div className="set-hint">
-								<Markdown text={q.detail} rawHtml />
-							</div>
-						)}
-						{effectiveOptions.length > 0 && (
-							<div className="set-list">
-								{effectiveOptions.map((o, optIdx) => {
-									const active = (selections[q.id] ?? []).includes(o.label);
-									const isRecommended = o.recommended ?? (optIdx === 0 && effectiveOptions.length > 1);
-									const keyNum = optIdx < 9 ? optIdx + 1 : undefined;
+					<div className="dialog-scroll-body" ref={scrollBodyRef}>
+						{total > 1 && (
+							<div className="question-step-pills" role="tablist">
+								{visibleQuestions.map((qq, i) => {
+									const isCurrent = i === currentStep;
+									const isDone = answered(qq.id);
+									const pillLabel = qq.header || `${t("modelQuestion")} ${i + 1}`;
 									return (
-										<QuestionOption
-											key={o.label}
-											label={o.label}
-											description={o.description}
-											mark={q.multiSelect ? (active ? "☑ " : "☐ ") : active ? "● " : "○ "}
-											active={active}
-											keyNumber={keyNum}
-											recommended={isRecommended}
-											onPick={() => onOptionClick(q.id, o.label, !!q.multiSelect)}
-										/>
+										<button
+											key={qq.id}
+											type="button"
+											className={`question-step-pill${isCurrent ? " active" : ""}${isDone ? " done" : ""}`}
+											onClick={() => setStep(i)}
+											title={pillLabel}
+											aria-selected={isCurrent}
+										>
+											<span className="question-step-pill-idx">{isDone && !isCurrent ? "✓" : i + 1}</span>
+											<span className="question-step-pill-label">{pillLabel}</span>
+										</button>
 									);
 								})}
 							</div>
 						)}
-						{previews.length > 0 && (
-							<div className="question-preview">
-								<div className="question-preview-label">{t("optionPreview")}</div>
-								{previews.map((p, i) => (
-									<div className="question-preview-body" key={i}>
-										<Markdown text={p} rawHtml />
-									</div>
-								))}
+						<div className="set-section" key={q.id}>
+							<div className="set-section-title">{q.header ?? `${t("modelQuestion")} ${currentStep + 1}`}</div>
+							<div className="question-head">
+								<Markdown text={q.question} rawHtml />
 							</div>
-						)}
-						<input
-							className="set-prompt-input question-custom"
-							placeholder={t("modelQuestionCustom")}
-							value={customs[q.id] ?? ""}
-							onChange={(e) => setCustoms((prev) => ({ ...prev, [q.id]: e.target.value }))}
-							onCompositionEnd={imeGuard.onCompositionEnd}
-							onKeyDown={(e) => {
-								if (imeGuard.isImeKey(e.nativeEvent)) return;
-								if (e.key === "Enter") {
-									e.preventDefault();
-									if (answered(q.id)) onNext();
-								}
-							}}
-						/>
+							{q.detail && (
+								<div className="set-hint">
+									<Markdown text={q.detail} rawHtml />
+								</div>
+							)}
+							{effectiveOptions.length > 0 && (
+								<div className="set-list">
+									{effectiveOptions.map((o, optIdx) => {
+										const active = (selections[q.id] ?? []).includes(o.label);
+										const isRecommended = o.recommended ?? (optIdx === 0 && effectiveOptions.length > 1);
+										const keyNum = optIdx < 9 ? optIdx + 1 : undefined;
+										return (
+											<QuestionOption
+												key={o.label}
+												label={o.label}
+												description={o.description}
+												mark={q.multiSelect ? (active ? "☑ " : "☐ ") : active ? "● " : "○ "}
+												active={active}
+												keyNumber={keyNum}
+												recommended={isRecommended}
+												onPick={() => onOptionClick(q.id, o.label, !!q.multiSelect)}
+											/>
+										);
+									})}
+								</div>
+							)}
+							{previews.length > 0 && (
+								<div className="question-preview">
+									<div className="question-preview-label">{t("optionPreview")}</div>
+									{previews.map((p, i) => (
+										<div className="question-preview-body" key={i}>
+											<Markdown text={p} rawHtml />
+										</div>
+									))}
+								</div>
+							)}
+							<input
+								className="set-prompt-input question-custom"
+								placeholder={t("modelQuestionCustom")}
+								value={customs[q.id] ?? ""}
+								onChange={(e) => setCustoms((prev) => ({ ...prev, [q.id]: e.target.value }))}
+								onCompositionEnd={imeGuard.onCompositionEnd}
+								onKeyDown={(e) => {
+									if (imeGuard.isImeKey(e.nativeEvent)) return;
+									if (e.key === "Enter") {
+										e.preventDefault();
+										if (answered(q.id)) onNext();
+									}
+								}}
+							/>
+						</div>
+						<label className="question-auto-submit">
+							<input
+								type="checkbox"
+								checked={autoSubmitLast}
+								onChange={(e) => {
+									const enabled = e.target.checked;
+									setAutoSubmitLast(enabled);
+									try {
+										localStorage.setItem("pi-web:question-auto-submit-last", enabled ? "1" : "0");
+									} catch {}
+								}}
+							/>
+							<span>{t("questionAutoSubmitLast")}</span>
+							{autoSubmitLast && currentStep === total - 1 && !q.multiSelect && effectiveOptions.length > 0 && (
+								<span className="question-auto-submit-hint">{t("questionPickSubmits")}</span>
+							)}
+						</label>
 					</div>
-					<label className="question-auto-submit">
-						<input
-							type="checkbox"
-							checked={autoSubmitLast}
-							onChange={(e) => {
-								const enabled = e.target.checked;
-								setAutoSubmitLast(enabled);
-								try {
-									localStorage.setItem("pi-web:question-auto-submit-last", enabled ? "1" : "0");
-								} catch {}
-							}}
-						/>
-						<span>{t("questionAutoSubmitLast")}</span>
-						{autoSubmitLast && currentStep === total - 1 && !q.multiSelect && effectiveOptions.length > 0 && (
-							<span className="question-auto-submit-hint">{t("questionPickSubmits")}</span>
-						)}
-					</label>
-					<div className="dialog-nav">
-						<button
-							type="button"
-							className={`dialog-dismiss-inline${hasRejectNote ? " reject-note" : ""}`}
-							onClick={() => cancel(hasRejectNote ? rejectReason : undefined)}
-							title={hasRejectNote ? t("modelQuestionRejectWithNoteTip") : t("cancel")}
-						>
-							{hasRejectNote ? t("modelQuestionRejectWithNote") : t("cancel")}
-						</button>
-						<div className="dialog-nav-right">
+					<div className="dialog-footer">
+						<div className="dialog-nav">
 							<button
 								type="button"
-								className="dialog-prev"
-								disabled={currentStep === 0}
-								onClick={() => setStep(currentStep - 1)}
+								className={`dialog-dismiss-inline${hasRejectNote ? " reject-note" : ""}`}
+								onClick={() => cancel(hasRejectNote ? rejectReason : undefined)}
+								title={hasRejectNote ? t("modelQuestionRejectWithNoteTip") : t("cancel")}
 							>
-								{t("previous")}
+								{hasRejectNote ? t("modelQuestionRejectWithNote") : t("cancel")}
 							</button>
-							<button type="button" className="dialog-submit" disabled={!answered(q.id)} onClick={onNext}>
-								{currentStep === total - 1 ? t("modelQuestionSubmit") : t("next")}
-							</button>
+							<div className="dialog-nav-right">
+								<button
+									type="button"
+									className="dialog-prev"
+									disabled={currentStep === 0}
+									onClick={() => setStep(currentStep - 1)}
+								>
+									{t("previous")}
+								</button>
+								<button type="button" className="dialog-submit" disabled={!answered(q.id)} onClick={onNext}>
+									{currentStep === total - 1 ? t("modelQuestionSubmit") : t("next")}
+								</button>
+							</div>
 						</div>
 					</div>
 				</>
