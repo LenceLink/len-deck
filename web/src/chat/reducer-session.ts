@@ -52,12 +52,20 @@ function markUnfinishedPluginJobsFailed(jobs: ChatState["pluginJobs"]): ChatStat
 export function reduceSessionAction(state: ChatState, action: Action): ChatState | null {
 	switch (action.type) {
 		case "status": {
+			if (action.silentSwitch) {
+				return {
+					...state,
+					status: action.status,
+					transportSwitching: action.status !== "open",
+				};
+			}
 			// WS 断开或 onWake 直接发起新连接（可能吞掉旧 WS 的 onclose）时，统一标记仍在途的乐观消息
 			const shouldMarkDisconnected =
 				action.status === "closed" || (action.status === "connecting" && state.status !== "closed");
 			return {
 				...state,
 				status: action.status,
+				transportSwitching: false,
 				ready: action.status === "open" ? state.ready : false,
 				terminals: action.status === "closed" ? [] : state.terminals,
 				hostMetrics: action.status === "closed" ? null : state.hostMetrics,
@@ -105,6 +113,7 @@ export function reduceSessionAction(state: ChatState, action: Action): ChatState
 				managed: action.managed === true,
 				tabs: action.tabs,
 				ready: true,
+				transportSwitching: false,
 				...(action.engines ? { engines: action.engines } : {}),
 				...resetStateForEngineSwitch(state, action.engine),
 				...(typeof action.latencyMs === "number" && state.latencyMs == null ? { latencyMs: action.latencyMs } : {}),

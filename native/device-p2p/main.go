@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/pion/ice/v4"
 	"github.com/pion/webrtc/v4"
 )
 
@@ -233,8 +234,14 @@ func (h *helper) start(c command) error {
 	settings.SetICETimeouts(8*time.Second, 15*time.Second, 2*time.Second)
 	settings.SetSTUNGatherTimeout(1500 * time.Millisecond)
 	if c.Loopback {
+		// 回环测试模式显式关闭 mDNS，避免绑定 224.0.0.251:5353 多播套接字产生环境依赖与噪音。
+		settings.SetICEMulticastDNSMode(ice.MulticastDNSModeDisabled)
 		settings.SetIncludeLoopbackCandidate(true)
 		settings.SetIPFilter(func(ip net.IP) bool { return ip.IsLoopback() })
+	} else {
+		// 常规模式显式开启 QueryOnly：支持解析浏览器发出的 .local mDNS 候选以提升同局域网直连率，
+		// 同时本端继续直接下发真实局域网 IP host 候选，避免浏览器侧反查本机 mDNS 失败。
+		settings.SetICEMulticastDNSMode(ice.MulticastDNSModeQueryOnly)
 	}
 	servers := []webrtc.ICEServer{}
 	for _, url := range c.STUN {

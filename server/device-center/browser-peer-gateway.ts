@@ -4,7 +4,17 @@ import type { ClientRequest } from "node:http";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { once } from "node:events";
 import { WebSocket } from "ws";
-import { cleanHeaders, RELAY_LIMITS, safePath, type RelayAccessScope, WS_MESSAGE_BYTES } from "./relay.js";
+import { RELAY_LIMITS, WS_MESSAGE_BYTES } from "./relay.js";
+import { cleanHeaders, safePath, type RelayAccessScope } from "./relay-path.js";
+import {
+	createReadonlyVisitorClientId,
+	inspectReadonlyWsClientMessage,
+	isTunnelHttpAllowed,
+	isTunnelWsPathAllowed,
+	READONLY_HTTP_ERROR_BODY,
+	READONLY_WS_REFUSAL_NOTICE,
+	type TunnelAccessMode,
+} from "./tunnel-access.js";
 import { desktopDownloadLimit } from "./desktop-files-protocol.js";
 import type { DeviceLanConnection } from "./device-lan.js";
 
@@ -12,9 +22,10 @@ import type { DeviceLanConnection } from "./device-lan.js";
 // The PSK and local pi credential stay in the device process, never in the browser.
 export async function createBrowserPeerGateway(
 	connection: DeviceLanConnection,
-	options: { scope?: RelayAccessScope } = {},
+	options: { scope?: RelayAccessScope; accessMode?: TunnelAccessMode } = {},
 ) {
 	const accessScope: RelayAccessScope = options.scope ?? "account";
+	const accessMode: TunnelAccessMode = accessScope === "tunnel" ? (options.accessMode ?? "full") : "full";
 	const key = randomBytes(32).toString("hex");
 	const sockets = new Set<Socket>();
 	let closed = false;
@@ -30,6 +41,9 @@ export async function createBrowserPeerGateway(
 			bytes = 0,
 			stopped = false;
 		let request: ClientRequest | undefined, ws: WebSocket | undefined;
+		let wsSending: Promise<void> = Promise.resolve();
+		const readonlyClientId = accessMode === "readonly" ? createReadonlyVisitorClientId() : "";
+		let readonlyBlockedHttp = false;
 		let chunks: Buffer[] = [],
 			messageBytes = 0,
 			unacked = 0,
@@ -91,13 +105,42 @@ export async function createBrowserPeerGateway(
 				typeof value.path !== "string" ||
 				value.path.length > 8192 ||
 				value.path.includes("#") ||
-				!safePath(value.path, value.kind === "ws" ? "WS" : value.method, accessScope) ||
 				value.path.startsWith("/__") ||
 				!value.headers ||
 				typeof value.headers !== "object" ||
 				Array.isArray(value.headers)
 			)
 				throw new Error("Unauthorized browser peer request");
+			const pathAllowed =
+				accessScope === "tunnel"
+					? value.kind === "ws"
+						? isTunnelWsPathAllowed(value.path, accessMode)
+						: isTunnelHttpAllowed(value.path, value.method, accessMode)
+					: safePath(value.path, value.kind === "ws" ? "WS" : value.method, accessScope);
+			if (!pathAllowed) {
+				// 隧道只读 HTTP 请求返回标准 403 JSON 完整帧序列，避免浏览器仅见到无语义的网络断开
+				if (accessScope === "tunnel" && accessMode === "readonly" && value.kind === "http") {
+					started = true;
+					kind = "http";
+					readonlyBlockedHttp = true;
+					clearTimeout(timer);
+					const bodyBuf = Buffer.from(READONLY_HTTP_ERROR_BODY);
+					void (async () => {
+						await json({
+							kind: "response",
+							status: 403,
+							headers: {
+								"content-type": "application/json; charset=utf-8",
+								"cache-control": "no-store",
+							},
+						});
+						await write(2, bodyBuf);
+						await write(3);
+					})().catch(stop);
+					return;
+				}
+				throw new Error("Unauthorized browser peer request");
+			}
 			started = true;
 			kind = value.kind;
 			clearTimeout(timer);
@@ -149,14 +192,13 @@ export async function createBrowserPeerGateway(
 					socket.setTimeout(0);
 					void json({ kind: "open" }).catch(stop);
 				});
-				let sending = Promise.resolve(),
-					queued = 0;
+				let queued = 0;
 				ws.on("message", (raw, binary) => {
 					const data = Array.isArray(raw) ? Buffer.concat(raw) : Buffer.from(raw as Buffer);
 					queued += data.length;
 					if (queued > 2 * maxPayload) return stop();
 					ws!.pause();
-					sending = sending
+					wsSending = wsSending
 						.then(async () => {
 							for (let offset = 0; offset < data.length; offset += 32768)
 								await write(2, data.subarray(offset, offset + 32768));
@@ -167,7 +209,7 @@ export async function createBrowserPeerGateway(
 						.catch(stop);
 				});
 				ws.on("close", (code) => {
-					void sending.then(() => json({ kind: "close", code })).catch(stop);
+					void wsSending.then(() => json({ kind: "close", code })).catch(stop);
 				});
 			}
 		};
@@ -188,6 +230,7 @@ export async function createBrowserPeerGateway(
 				if (kind === "http") {
 					bytes += data.length;
 					if (bytes > inputLimit) throw new Error("Browser peer body too large");
+					if (readonlyBlockedHttp) return;
 					if (!request!.write(data)) {
 						socket.pause();
 						request!.once("drain", () => socket.resume());
@@ -201,7 +244,7 @@ export async function createBrowserPeerGateway(
 			}
 			if (type === 3 && kind === "http" && !ended && !data.length) {
 				ended = true;
-				request!.end();
+				if (!readonlyBlockedHttp) request!.end();
 				return;
 			}
 			if (
@@ -212,9 +255,39 @@ export async function createBrowserPeerGateway(
 				ws?.readyState === WebSocket.OPEN
 			) {
 				if (ws.bufferedAmount + messageBytes > RELAY_LIMITS.queue) throw new Error("Browser peer queue full");
-				ws.send(Buffer.concat(chunks), { binary: data[0] === 49 });
+				const payload = Buffer.concat(chunks);
+				const isBinary = data[0] === 49;
 				chunks = [];
 				messageBytes = 0;
+				// 隧道只读旁观模式：严格按单源白名单裁定客户端上行消息，禁止二进制帧与写指令，并隔离改写 hello
+				if (accessMode === "readonly") {
+					if (isBinary) {
+						const noticeBuf = Buffer.from(READONLY_WS_REFUSAL_NOTICE);
+						wsSending = wsSending
+							.then(async () => {
+								await write(2, noticeBuf);
+								await write(4, Buffer.from("0"));
+							})
+							.catch(stop);
+						return;
+					}
+					const inspected = inspectReadonlyWsClientMessage(payload.toString("utf8"), readonlyClientId);
+					if (!inspected.allowed) {
+						if (!inspected.silent) {
+							const noticeBuf = Buffer.from(READONLY_WS_REFUSAL_NOTICE);
+							wsSending = wsSending
+								.then(async () => {
+									await write(2, noticeBuf);
+									await write(4, Buffer.from("0"));
+								})
+								.catch(stop);
+						}
+						return;
+					}
+					ws.send(inspected.text, { binary: false });
+					return;
+				}
+				ws.send(payload, { binary: isBinary });
 				return;
 			}
 			throw new Error("Invalid browser peer record");

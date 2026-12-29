@@ -10,7 +10,8 @@ import { toUnpackedPath } from "../asar-paths.js";
 import { createLogger } from "../logger.js";
 import { probeDeviceTunnel, type DeviceLanConnection, type createDeviceLanServer } from "./device-lan.js";
 import { createBrowserPeerGateway } from "./browser-peer-gateway.js";
-import type { RelayAccessScope } from "./relay.js";
+import type { RelayAccessScope } from "./relay-path.js";
+import type { TunnelAccessMode } from "./tunnel-access.js";
 import {
 	DEVICE_P2P_TIMEOUT_MS,
 	DEVICE_P2P_GATHER_TIMEOUT_MS,
@@ -116,12 +117,13 @@ export interface BrowserP2POpenEnvelope {
 	tunnelLinkId?: string;
 	maxLifetimeMs?: number;
 	scope?: RelayAccessScope;
+	accessMode?: TunnelAccessMode;
 }
 
 /**
  * 解包 device_browser_p2p 请求载荷：
  * - 向下兼容旧版裸 { version: 1, sdp }；
- * - 支持新版嵌套信封 { op: "open", signal: { version: 1, sdp }, tunnelLinkId?, maxLifetimeMs?, scope? }；
+ * - 支持新版嵌套信封 { op: "open", signal: { version: 1, sdp }, tunnelLinkId?, maxLifetimeMs?, scope?, accessMode? }；
  * 两种格式均强制通过 validDeviceP2PSignal 的 2 键硬校验。
  */
 export function unpackBrowserP2PRequest(value: unknown): {
@@ -129,6 +131,7 @@ export function unpackBrowserP2PRequest(value: unknown): {
 	tunnelLinkId?: string;
 	maxLifetimeMs?: number;
 	scope?: RelayAccessScope;
+	accessMode?: TunnelAccessMode;
 } | null {
 	if (!value || typeof value !== "object" || Array.isArray(value)) return null;
 	if (Reflect.get(value, "op") === "open") {
@@ -142,7 +145,10 @@ export function unpackBrowserP2PRequest(value: unknown): {
 			typeof rawLifetime === "number" && Number.isFinite(rawLifetime) && rawLifetime > 0 ? rawLifetime : undefined;
 		const rawScope = Reflect.get(value, "scope");
 		const scope: RelayAccessScope | undefined = rawScope === "tunnel" || rawScope === "account" ? rawScope : undefined;
-		return { signal: rawSignal, tunnelLinkId, maxLifetimeMs, scope };
+		const rawAccessMode = Reflect.get(value, "accessMode");
+		const accessMode: TunnelAccessMode | undefined =
+			rawAccessMode === "full" || rawAccessMode === "readonly" ? rawAccessMode : undefined;
+		return { signal: rawSignal, tunnelLinkId, maxLifetimeMs, scope, accessMode };
 	}
 	if (!validDeviceP2PSignal(value)) return null;
 	return { signal: value };
@@ -204,7 +210,12 @@ export function createDeviceBrowserP2PTarget(
 				connection.agent.maxSockets = 32;
 				const effectiveScope: RelayAccessScope =
 					options.forceScope ?? parsed.scope ?? options.defaultScope ?? "account";
-				gateway = await createBrowserPeerGateway(connection, { scope: effectiveScope });
+				const effectiveAccessMode: TunnelAccessMode =
+					effectiveScope === "tunnel" ? (parsed.accessMode ?? "full") : "full";
+				gateway = await createBrowserPeerGateway(connection, {
+					scope: effectiveScope,
+					accessMode: effectiveAccessMode,
+				});
 				if (!valid()) {
 					stop();
 					return null;

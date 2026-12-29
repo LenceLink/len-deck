@@ -26,6 +26,8 @@ import {
 	isRemoteAccessEntitlementRestricted,
 	isRemoteAccessForbiddenError,
 	isRemoteAccessLinkPausedExpired,
+	remoteAccessAccessModeLabelKey,
+	remoteAccessAccessModeTone,
 	remoteAccessConnectionLabelKey,
 	remoteAccessConnectionTone,
 	remoteAccessErrorMessage,
@@ -38,6 +40,7 @@ import {
 	updateRemoteAccessConfig,
 	type RemoteAccessStatus,
 	type RemoteAccessTunnelLinkView,
+	type TunnelAccessMode,
 	type TunnelPasscodeMode,
 } from "../remote-access";
 
@@ -90,6 +93,7 @@ export function RemoteAccessPopover({ anchor, onClose }: RemoteAccessPopoverProp
 	const [busy, setBusy] = useState("");
 	const [showAdvanced, setShowAdvanced] = useState(false);
 	const [mode, setMode] = useState<"fixed" | "temporary">("fixed");
+	const [accessMode, setAccessMode] = useState<TunnelAccessMode>("full");
 	const [ttlMs, setTtlMs] = useState<number>(DEFAULT_TTL_MS);
 	const [passcodeMode, setPasscodeMode] = useState<TunnelPasscodeMode>("random");
 	const [passcode, setPasscode] = useState("");
@@ -99,6 +103,7 @@ export function RemoteAccessPopover({ anchor, onClose }: RemoteAccessPopoverProp
 	const [qrError, setQrError] = useState(false);
 	const [confirmRotateId, setConfirmRotateId] = useState<string | null>(null);
 	const [tempTtlMs, setTempTtlMs] = useState<number>(DEFAULT_TTL_MS);
+	const [tempAccessMode, setTempAccessMode] = useState<TunnelAccessMode>("full");
 	const [tempPasscodeMode, setTempPasscodeMode] = useState<TunnelPasscodeMode>("random");
 	const [tempPasscode, setTempPasscode] = useState("");
 	const [showRelaySettings, setShowRelaySettings] = useState(false);
@@ -232,7 +237,7 @@ export function RemoteAccessPopover({ anchor, onClose }: RemoteAccessPopoverProp
 
 	const handleEnable = () =>
 		runAction("enable", async () => {
-			const body: Parameters<typeof enableRemoteAccess>[0] = { mode, passcodeMode };
+			const body: Parameters<typeof enableRemoteAccess>[0] = { mode, accessMode, passcodeMode };
 			if (mode === "temporary") body.ttlMs = ttlMs;
 			if (passcodeMode === "custom") {
 				const trimmedPasscode = passcode.trim();
@@ -270,6 +275,7 @@ export function RemoteAccessPopover({ anchor, onClose }: RemoteAccessPopoverProp
 			const trimmed = tempPasscode.trim();
 			const next = await createRemoteAccessLink({
 				mode: "temporary",
+				accessMode: tempAccessMode,
 				ttlMs: tempTtlMs,
 				passcodeMode: tempPasscodeMode,
 				...(tempPasscodeMode === "custom" && trimmed ? { passcode: trimmed } : {}),
@@ -330,6 +336,9 @@ export function RemoteAccessPopover({ anchor, onClose }: RemoteAccessPopoverProp
 			<span className="ra-badge ra-tone-muted">
 				{link.mode === "fixed" ? t("remoteAccessLinkFixed") : t("remoteAccessLinkTemporary")}
 			</span>
+			<span className={`ra-badge ra-tone-${remoteAccessAccessModeTone(link.accessMode)}`}>
+				{t(remoteAccessAccessModeLabelKey(link.accessMode))}
+			</span>
 			<span className="ra-badge ra-tone-muted">
 				{link.hasPasscode ? t("remoteAccessPasscodeRequired") : t("remoteAccessPasscodeNone")}
 			</span>
@@ -382,6 +391,13 @@ export function RemoteAccessPopover({ anchor, onClose }: RemoteAccessPopoverProp
 						<select value={mode} onChange={(e) => setMode(e.target.value as "fixed" | "temporary")}>
 							<option value="fixed">{t("remoteAccessModeFixed")}</option>
 							<option value="temporary">{t("remoteAccessModeTemporary")}</option>
+						</select>
+					</label>
+					<label className="ra-field">
+						<span>{t("remoteAccessAccessModeLabel")}</span>
+						<select value={accessMode} onChange={(e) => setAccessMode(e.target.value as TunnelAccessMode)}>
+							<option value="full">{t("remoteAccessAccessModeFull")}</option>
+							<option value="readonly">{t("remoteAccessAccessModeReadonly")}</option>
 						</select>
 					</label>
 					{mode === "temporary" ? (
@@ -626,6 +642,13 @@ export function RemoteAccessPopover({ anchor, onClose }: RemoteAccessPopoverProp
 										{t(option.key)}
 									</option>
 								))}
+							</select>
+						</label>
+						<label className="ra-field">
+							<span>{t("remoteAccessAccessModeLabel")}</span>
+							<select value={tempAccessMode} onChange={(e) => setTempAccessMode(e.target.value as TunnelAccessMode)}>
+								<option value="full">{t("remoteAccessAccessModeFull")}</option>
+								<option value="readonly">{t("remoteAccessAccessModeReadonly")}</option>
 							</select>
 						</label>
 						<label className="ra-field">

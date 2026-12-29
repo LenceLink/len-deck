@@ -18,8 +18,13 @@ export function ConnBarItem({ entry, chat, onContextMenu }: TelemetryLeafProps) 
 	const latencyMs = storeLatencyMs ?? chat.latencyMs;
 	const custom = entry.labelExplicit ? entry.label : "";
 	const withName = (value: string) => (custom ? `${custom} ${value}` : value);
-	const connClass = chat.ready ? "ok" : chat.status === "closed" ? "error" : "busy";
-	const connLabel = chat.ready ? t("connected") : chat.status === "closed" ? t("reconnecting") : t("connecting");
+	const connClass = chat.ready || chat.transportSwitching ? "ok" : chat.status === "closed" ? "error" : "busy";
+	const connLabel =
+		chat.ready || chat.transportSwitching
+			? t("connected")
+			: chat.status === "closed"
+				? t("reconnecting")
+				: t("connecting");
 	const hasLatency = chat.ready && typeof latencyMs === "number" && Number.isFinite(latencyMs) && latencyMs >= 0;
 	const latencyVal = hasLatency ? Math.round(latencyMs as number) : null;
 	const latencyText = latencyVal !== null ? `${latencyVal}ms` : null;

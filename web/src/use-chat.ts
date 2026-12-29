@@ -83,6 +83,8 @@ export function useChat() {
 	const bridgeRef = useRef(makeTerminalBridge());
 	const retryRef = useRef(0);
 	const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+	const silentSwitchRef = useRef(false);
+	const silentSwitchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const aliveRef = useRef(true);
 	const lastBeatRef = useRef(0);
 	const noticeId = useRef(0);
@@ -508,10 +510,29 @@ export function useChat() {
 
 	setAppSend(send);
 
-	const connect = useCallback(() => {
+	const connect = useCallback((options?: { silentSwitch?: boolean }) => {
 		if (!aliveRef.current) return;
-		// 统一处理连接状态变更：closed 清空宿主指标与延迟，非 open 只清延迟；断线/重连时在事件层清理外部 loading 缓存（保持 reducer 纯函数）
-		const setConnStatus = (status: "connecting" | "open" | "closed") => {
+		const isTransportSwitchClose = (ev?: CloseEvent): boolean => {
+			const code = typeof ev?.code === "number" ? ev.code : 0;
+			if (code === 4100 || code === 4101) return true;
+			if (typeof window !== "undefined") {
+				const until = Number((window as { __piTransportSwitchingUntil?: number }).__piTransportSwitchingUntil || 0);
+				if (Number.isFinite(until) && until > Date.now()) return true;
+			}
+			return false;
+		};
+		const clearSilentSwitchTimer = () => {
+			if (silentSwitchTimerRef.current) {
+				clearTimeout(silentSwitchTimerRef.current);
+				silentSwitchTimerRef.current = null;
+			}
+		};
+		// 统一处理连接状态变更：静默切流期间保留 UI 态与遥测缓存；常规断线清空宿主指标与外部 loading 缓存（保持 reducer 纯函数）
+		const setConnStatus = (status: "connecting" | "open" | "closed", silentSwitch = false) => {
+			if (silentSwitch) {
+				dispatch({ type: "status", status, silentSwitch: true });
+				return;
+			}
 			const prevStatus = chatApi.current.chat.status;
 			const shouldMarkDisconnected = status === "closed" || (status === "connecting" && prevStatus !== "closed");
 			dispatch({ type: "status", status });
@@ -525,7 +546,12 @@ export function useChat() {
 				abortPendingRemoteSsh();
 			}
 		};
-		setConnStatus("connecting");
+		const silent = options?.silentSwitch === true && silentSwitchRef.current;
+		if (!silent) {
+			silentSwitchRef.current = false;
+			clearSilentSwitchTimer();
+		}
+		setConnStatus("connecting", silent);
 		const targetUrl = wsUrl();
 		const preWin = window as unknown as {
 			__piPreWs?: { url: string; ws: WebSocket; open: boolean; closed: boolean; msgs: MessageEvent[] };
@@ -554,7 +580,9 @@ export function useChat() {
 
 		ws.onopen = () => {
 			if (wsRef.current !== ws) return;
-			setConnStatus("open");
+			silentSwitchRef.current = false;
+			clearSilentSwitchTimer();
+			setConnStatus("open", false);
 			lastBeatRef.current = Date.now();
 			helloSentAt = performance.now();
 			const cid = getClientId();
@@ -614,12 +642,46 @@ export function useChat() {
 			});
 		};
 
-		ws.onclose = () => {
+		ws.onclose = (ev) => {
 			if (wsRef.current !== ws) return;
 			wsRef.current = null;
 			bridgeRef.current.clear();
 			if (!aliveRef.current) return;
-			setConnStatus("closed");
+			// 中转↔P2P 热切：识别 4100/4101 关闭码或窗口期内主动切流，免红灯闪烁并零延迟切到新传输通道
+			if (isTransportSwitchClose(ev) && !silentSwitchRef.current) {
+				silentSwitchRef.current = true;
+				clearSilentSwitchTimer();
+				setConnStatus("connecting", true);
+				silentSwitchTimerRef.current = setTimeout(() => {
+					silentSwitchTimerRef.current = null;
+					if (!aliveRef.current || !silentSwitchRef.current) return;
+					silentSwitchRef.current = false;
+					const current = wsRef.current;
+					if (!current || current.readyState === WS_CLOSED || current.readyState === WS_CLOSING) {
+						setConnStatus("closed", false);
+						if (!timerRef.current) {
+							timerRef.current = setTimeout(() => {
+								timerRef.current = null;
+								connect();
+							}, 1000);
+						}
+					} else {
+						setConnStatus("connecting", false);
+					}
+				}, 3500);
+				if (timerRef.current) {
+					clearTimeout(timerRef.current);
+					timerRef.current = null;
+				}
+				timerRef.current = setTimeout(() => {
+					timerRef.current = null;
+					connect({ silentSwitch: true });
+				}, 20);
+				return;
+			}
+			silentSwitchRef.current = false;
+			clearSilentSwitchTimer();
+			setConnStatus("closed", false);
 			const delay = Math.min(1000 * 2 ** retryRef.current, 10_000);
 			retryRef.current += 1;
 			timerRef.current = setTimeout(() => {
@@ -700,7 +762,12 @@ export function useChat() {
 
 		return () => {
 			aliveRef.current = false;
+			silentSwitchRef.current = false;
 			clearInterval(watchdog);
+			if (silentSwitchTimerRef.current) {
+				clearTimeout(silentSwitchTimerRef.current);
+				silentSwitchTimerRef.current = null;
+			}
 			if (timerRef.current) {
 				clearTimeout(timerRef.current);
 				timerRef.current = null;

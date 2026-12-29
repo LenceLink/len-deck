@@ -35,7 +35,11 @@ function peerSocketClass(open: any) {
 						data: typeof data === "string" || this.binaryType === "arraybuffer" ? data : new win.Blob([data]),
 					});
 				else if (kind === "close")
-					event = new win.CloseEvent(kind, { code: data?.code || 1006, wasClean: data?.code === 1000 });
+					event = new win.CloseEvent(kind, {
+						code: data?.code || 1006,
+						reason: typeof data?.reason === "string" ? data.reason : "",
+						wasClean: data?.code === 1000 || data?.code === 4100 || data?.code === 4101,
+					});
 				else event = new win.Event(kind);
 				this.dispatchEvent(event);
 				(this as any)["on" + kind]?.call(this, event);
@@ -188,17 +192,87 @@ export function watchBrowserPeerRoute(pc: any, report: (route: "lan" | "p2p" | "
 	};
 }
 
+/**
+ * 两阶段 ICE 候选收集早停（完全自包含，便于 .toString() 注入包装页与单元测试直接复用）：
+ * - 收到 complete 立即结束；
+ * - 收到首个 srflx 候选后仅宽限 400ms 即提前发出 Offer，避免慢 STUN 拖满全量超时；
+ * - 无 srflx 但已有 host 候选（含 .local）时，在 4500ms 早停加速纯内网直连（同时保留公网慢 STUN 足够空间）；
+ * - 总兜底上限 6500ms，结束时清理所有监听与定时器。
+ */
+export function gatherIceCandidatesWithEarlyStop(
+	pc: any,
+	win: any,
+	options?: { srflxGraceMs?: number; hostOnlyMs?: number; maxWaitMs?: number },
+): Promise<{ reason: "complete" | "srflx_grace" | "host_fallback" | "timeout"; hasHost: boolean; hasSrflx: boolean }> {
+	const srflxGraceMs = options?.srflxGraceMs ?? 400;
+	const hostOnlyMs = options?.hostOnlyMs ?? 4500;
+	const maxWaitMs = options?.maxWaitMs ?? 6500;
+	return new Promise((resolve) => {
+		if (pc.iceGatheringState === "complete") {
+			resolve({ reason: "complete", hasHost: true, hasSrflx: false });
+			return;
+		}
+		let settled = false;
+		let hasHost = false;
+		let hasSrflx = false;
+		let srflxTimer: any;
+		let hostTimer: any;
+		let maxTimer: any;
+		const finish = (reason: "complete" | "srflx_grace" | "host_fallback" | "timeout") => {
+			if (settled) return;
+			settled = true;
+			win.clearTimeout(srflxTimer);
+			win.clearTimeout(hostTimer);
+			win.clearTimeout(maxTimer);
+			pc.removeEventListener?.("icecandidate", onCandidate);
+			pc.removeEventListener?.("icegatheringstatechange", onStateChange);
+			resolve({ reason, hasHost, hasSrflx });
+		};
+		const onCandidate = (event: any) => {
+			const cand = event?.candidate;
+			if (!cand) {
+				finish("complete");
+				return;
+			}
+			const raw = String(cand.candidate || "");
+			const type = cand.type || (/\btyp\s+([a-z]+)/i.exec(raw)?.[1] || "").toLowerCase();
+			if (type === "host") {
+				hasHost = true;
+				if (!hostTimer && !hasSrflx) {
+					hostTimer = win.setTimeout(() => {
+						if (!hasSrflx && hasHost) finish("host_fallback");
+					}, hostOnlyMs);
+				}
+			} else if (type === "srflx") {
+				hasSrflx = true;
+				win.clearTimeout(hostTimer);
+				if (!srflxTimer) {
+					srflxTimer = win.setTimeout(() => finish("srflx_grace"), srflxGraceMs);
+				}
+			}
+		};
+		const onStateChange = () => {
+			if (pc.iceGatheringState === "complete") finish("complete");
+		};
+		pc.addEventListener?.("icecandidate", onCandidate);
+		pc.addEventListener?.("icegatheringstatechange", onStateChange);
+		maxTimer = win.setTimeout(() => finish("timeout"), maxWaitMs);
+	});
+}
+
 function peerParent(
-	config: { base: string; signal: string; routeReport?: string },
+	config: { base: string; signal: string; routeReport?: string; accessMode?: "full" | "readonly" },
 	SocketClass: typeof peerSocketClass,
 	watchRoute: typeof watchBrowserPeerRoute,
+	gatherIce: typeof gatherIceCandidatesWithEarlyStop,
 ) {
 	const win = Reflect.get(globalThis, "window") as any;
 	const nativeFetch = win.fetch.bind(win),
 		NativeSocket = win.WebSocket;
 	const base = new URL(config.base, win.location.href),
 		signalUrl = config.signal,
-		routeReportUrl = config.routeReport || "";
+		routeReportUrl = config.routeReport || "",
+		readonlySuffix = config.accessMode === "readonly" ? " · 只读旁观 / Read-only" : "";
 	let lastReportedRoute = "",
 		lastRouteReportAt = 0;
 	let pc: any,
@@ -216,7 +290,7 @@ function peerParent(
 	const badge = win.document.createElement("div");
 	badge.id = "browser-route";
 	badge.setAttribute("role", "status");
-	badge.textContent = "服务器中转（后台尝试直连…）/ Hub relay (trying direct in background…)";
+	badge.textContent = "服务器中转（后台尝试直连…）/ Hub relay (trying direct in background…)" + readonlySuffix;
 	win.document.body.prepend(badge);
 	const encoder = new TextEncoder(),
 		decoder = new TextDecoder();
@@ -234,15 +308,16 @@ function peerParent(
 	};
 	const announce = () => {
 		win.__piBrowserTransport = mode;
-		badge.textContent = (
-			{
-				lan: "局域网直连 / LAN direct",
-				p2p: "P2P 直连 / P2P direct",
-				peer: "设备已连接（线路未确认）/ Peer connected (route unconfirmed)",
-				turn: "TURN 中转 / TURN relay",
-				hub: "服务器中转 / Hub relay",
-			} as any
-		)[mode];
+		badge.textContent =
+			(
+				{
+					lan: "局域网直连 / LAN direct",
+					p2p: "P2P 直连 / P2P direct",
+					peer: "设备已连接（线路未确认）/ Peer connected (route unconfirmed)",
+					turn: "TURN 中转 / TURN relay",
+					hub: "服务器中转 / Hub relay",
+				} as any
+			)[mode] + readonlySuffix;
 		const transport = mode === "turn" || mode === "peer" ? "p2p" : mode;
 		const message = { type: "device-access-transport", transport, route: mode, relayed: mode === "turn" };
 		frame?.contentWindow?.postMessage(message, "*");
@@ -676,7 +751,7 @@ function peerParent(
 				}, 8000);
 		};
 		await pc.setLocalDescription(await pc.createOffer());
-		await waitState(() => pc.iceGatheringState === "complete", 7000).catch(() => {});
+		await gatherIce(pc, win);
 		const response = await nativeFetch(signalUrl, {
 			method: "POST",
 			credentials: "omit",
@@ -855,6 +930,7 @@ function peerChild(basePath: string, SocketClass: typeof peerSocketClass) {
 		(url: string, protocols: any, event: any) =>
 			new Promise((resolve) => {
 				let socket: any;
+				let isDirect = false;
 				const port = connect({ kind: "ws", url, protocols }, (data: any) => {
 					if (data.type === "fallback") {
 						port.close();
@@ -866,19 +942,42 @@ function peerChild(basePath: string, SocketClass: typeof peerSocketClass) {
 						socket.onerror = () => event("error");
 						socket.onclose = (e: any) => {
 							relaySockets.delete(socket);
-							event("close", { code: e.code });
+							if (migratingSockets.has(socket)) {
+								migratingSockets.delete(socket);
+								event("close", { code: 4100, reason: "transport-switch" });
+								return;
+							}
+							event("close", { code: e.code, reason: e.reason || "" });
 						};
 						resolve({ send: (value: any) => socket.send(value), close: () => socket.close() });
-						if (upgraded) socket.close();
-					} else if (data.type === "direct")
+						if (upgraded) {
+							migratingSockets.add(socket);
+							socket.close();
+						}
+					} else if (data.type === "direct") {
+						isDirect = true;
+						directPorts.add(port);
 						resolve({
 							send: (value: any) => port.postMessage({ type: "send", data: value }),
 							close: () => {
 								port.postMessage({ type: "close" });
 							},
 						});
-					else if (data.type === "message") event("message", data.data);
+					} else if (data.type === "message") event("message", data.data);
 					else if (["open", "close", "error"].includes(data.type)) {
+						if (data.type === "close") {
+							directPorts.delete(port);
+							if (
+								isDirect &&
+								(migratingDirectPorts.has(port) ||
+									(typeof win.__piTransportSwitchingUntil === "number" && Date.now() < win.__piTransportSwitchingUntil))
+							) {
+								migratingDirectPorts.delete(port);
+								event("close", { code: 4101, reason: "transport-fallback" });
+								port.close();
+								return;
+							}
+						}
 						event(data.type, data);
 						if (data.type === "close") port.close();
 					}
@@ -886,6 +985,9 @@ function peerChild(basePath: string, SocketClass: typeof peerSocketClass) {
 			}),
 	);
 	const relaySockets = new Set<any>();
+	const directPorts = new Set<any>();
+	const migratingSockets = new WeakSet<any>();
+	const migratingDirectPorts = new WeakSet<any>();
 	let upgraded = false;
 	win.WebSocket = class extends NativeSocket {
 		constructor(url: string, protocols: any) {
@@ -899,10 +1001,24 @@ function peerChild(basePath: string, SocketClass: typeof peerSocketClass) {
 		if (event.source !== win.parent) return;
 		const type = event.data && event.data.type;
 		if (type !== "device-p2p-upgraded" && type !== "device-p2p-lost") return;
-		upgraded = type === "device-p2p-upgraded";
+		const nextUpgraded = type === "device-p2p-upgraded";
+		const until = Date.now() + 5000;
+		win.__piTransportSwitchingUntil = until;
+		try {
+			win.dispatchEvent(
+				new win.CustomEvent("pi-transport-switching", {
+					detail: { reason: nextUpgraded ? "p2p-upgrade" : "p2p-fallback", until },
+				}),
+			);
+		} catch {}
+		upgraded = nextUpgraded;
 		for (const frame of desktopFrames()) frame.contentWindow?.postMessage({ type }, "*");
-		if (!upgraded) return;
+		if (!upgraded) {
+			for (const port of directPorts) migratingDirectPorts.add(port);
+			return;
+		}
 		for (const socket of relaySockets) {
+			migratingSockets.add(socket);
 			try {
 				socket.close();
 			} catch {}
@@ -911,8 +1027,13 @@ function peerChild(basePath: string, SocketClass: typeof peerSocketClass) {
 	});
 }
 
-export function browserPeerParentScript(base: string, signal: string, routeReport?: string) {
-	return `{const __name=(value)=>value;(${peerParent.toString()})(${JSON.stringify({ base, signal, ...(routeReport ? { routeReport } : {}) })},${peerSocketClass.toString()},${watchBrowserPeerRoute.toString()});}`;
+export function browserPeerParentScript(
+	base: string,
+	signal: string,
+	routeReport?: string,
+	accessMode?: "full" | "readonly",
+) {
+	return `{const __name=(value)=>value;(${peerParent.toString()})(${JSON.stringify({ base, signal, ...(routeReport ? { routeReport } : {}), ...(accessMode ? { accessMode } : {}) })},${peerSocketClass.toString()},${watchBrowserPeerRoute.toString()},${gatherIceCandidatesWithEarlyStop.toString()});}`;
 }
 export function browserPeerChildScript(base: string) {
 	return `{const __name=(value)=>value;(${peerChild.toString()})(${JSON.stringify(base)},${peerSocketClass.toString()});}`;

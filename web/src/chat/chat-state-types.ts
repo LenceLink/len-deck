@@ -171,6 +171,8 @@ export interface DshEngineState {
 export interface ChatState {
 	status: ConnStatus;
 	ready: boolean;
+	/** 中转↔P2P 静默热切中：保持界面连接状态与终端/遥测缓存不闪烁，超时自动回退常规断线重连。 */
+	transportSwitching?: boolean;
 	/** 每次成功握手 +1（重连 / 服务重启）：侧栏据此判断需要重新拉取历史会话（#1041）。 */
 	connectionEpoch?: number;
 	state: UiState | null;

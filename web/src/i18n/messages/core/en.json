@@ -4333,5 +4333,8 @@
 	"remoteAccessPasscodeNone": "No passcode",
 	"remoteAccessSessionsCount": "${active}/${max} active",
 	"remoteAccessLinkFixed": "Fixed",
-	"remoteAccessLinkTemporary": "Temporary"
+	"remoteAccessLinkTemporary": "Temporary",
+	"remoteAccessAccessModeLabel": "Access level",
+	"remoteAccessAccessModeFull": "Full control",
+	"remoteAccessAccessModeReadonly": "Read-only"
 }

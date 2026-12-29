@@ -22,6 +22,8 @@ import {
 	isRemoteAccessEntitlementRestricted,
 	isRemoteAccessForbiddenError,
 	isRemoteAccessLinkPausedExpired,
+	remoteAccessAccessModeLabelKey,
+	remoteAccessAccessModeTone,
 	remoteAccessConnectionLabelKey,
 	remoteAccessConnectionTone,
 	remoteAccessErrorMessage,
@@ -87,6 +89,7 @@ describe("远程访问 API 封装（全部走 requestJson）", () => {
 
 		const body = {
 			mode: "temporary" as const,
+			accessMode: "readonly" as const,
 			ttlMs: 7_200_000,
 			passcode: "1234",
 			maxConcurrent: 3,
@@ -98,6 +101,11 @@ describe("远程访问 API 封装（全部走 requestJson）", () => {
 			method: "POST",
 			body,
 		});
+		expect(remoteAccessAccessModeLabelKey("readonly")).toBe("remoteAccessAccessModeReadonly");
+		expect(remoteAccessAccessModeLabelKey("full")).toBe("remoteAccessAccessModeFull");
+		expect(remoteAccessAccessModeLabelKey(undefined)).toBe("remoteAccessAccessModeFull");
+		expect(remoteAccessAccessModeTone("readonly")).toBe("warn");
+		expect(remoteAccessAccessModeTone("full")).toBe("muted");
 	});
 
 	it("POST /api/remote-access/disable", async () => {

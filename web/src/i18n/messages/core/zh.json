@@ -4333,5 +4333,8 @@
 	"remoteAccessPasscodeNone": "无需口令",
 	"remoteAccessSessionsCount": "${active}/${max} 活跃",
 	"remoteAccessLinkFixed": "固定",
-	"remoteAccessLinkTemporary": "临时"
+	"remoteAccessLinkTemporary": "临时",
+	"remoteAccessAccessModeLabel": "访问权限",
+	"remoteAccessAccessModeFull": "完整控制",
+	"remoteAccessAccessModeReadonly": "只读旁观"
 }

@@ -5,6 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { createLogger } from "../logger.js";
 import { armDelay } from "../plugin-schedule.js";
 import { hashPassword, HubFailureRateLimiter, verifyPassword } from "./hub-auth.js";
+import { normalizeTunnelAccessMode, type TunnelAccessMode } from "./tunnel-access.js";
 import {
 	AllowAllEntitlementGate,
 	type TunnelEntitlementDecision,
@@ -44,6 +45,8 @@ export interface TunnelLinkRecord {
 	ownerScope: string;
 	/** 生命周期模式：follow_entitlement（固定专属链接）或 fixed_duration（临时分享链接） */
 	ttlMode: TunnelLinkTtlMode;
+	/** 权限档位：full（完整控制）或 readonly（只读旁观） */
+	accessMode: TunnelAccessMode;
 	/** 仅 fixed_duration 时生效的固定截止时间戳（ms） */
 	fixedExpiresAt?: number;
 	/** 口令加盐哈希（scrypt），免口令时为 undefined */
@@ -64,6 +67,7 @@ export interface TunnelLinkPublicView {
 	id: string;
 	deviceId: string;
 	ttlMode: TunnelLinkTtlMode;
+	accessMode: TunnelAccessMode;
 	status: TunnelLinkStatus;
 	hasPasscode: boolean;
 	maxSessions: number;
@@ -81,6 +85,7 @@ export interface CreateTunnelLinkInput {
 	ownerScope: string;
 	deviceId: string;
 	ttlMode?: TunnelLinkTtlMode;
+	accessMode?: TunnelAccessMode;
 	ttlMs?: number;
 	/** 口令模式：random（生成 6 位随机访问码）/ custom（使用 passcode）/ none（免口令）；不传时兼容由 passcode 决定 */
 	passcodeMode?: TunnelPasscodeMode;
@@ -112,6 +117,7 @@ export interface TunnelInspectResult {
 	state: "ready" | "paused_expired" | "paused_by_owner" | "revoked" | "offline" | "not_found";
 	linkId?: string;
 	deviceId?: string;
+	accessMode?: TunnelAccessMode;
 	requiresPasscode?: boolean;
 	expiresAt?: number;
 }
@@ -122,6 +128,7 @@ export type TunnelRedeemResult =
 			linkId: string;
 			deviceId: string;
 			ownerScope: string;
+			accessMode: TunnelAccessMode;
 			/** 在同步临界区内预占的 capability token（防并发 TOCTOU 突破 maxSessions） */
 			capabilityToken: string;
 			capabilityExpiresAt: number;
@@ -142,6 +149,7 @@ export type TunnelRedeemResult =
 				| "rate_limited"
 				| "session_limit";
 			message: string;
+			accessMode?: TunnelAccessMode;
 			retryAfterMs?: number;
 	  };
 
@@ -164,6 +172,7 @@ interface SqlRow {
 	device_id: string;
 	owner_scope: string;
 	ttl_mode: string;
+	access_mode?: string | null;
 	fixed_expires_at: number | null;
 	passcode_hash: string | null;
 	max_sessions: number;
@@ -246,6 +255,7 @@ export class TunnelLinkManager {
 				device_id TEXT NOT NULL,
 				owner_scope TEXT NOT NULL,
 				ttl_mode TEXT NOT NULL,
+				access_mode TEXT NOT NULL DEFAULT 'full',
 				fixed_expires_at INTEGER,
 				passcode_hash TEXT,
 				max_sessions INTEGER NOT NULL,
@@ -263,6 +273,11 @@ export class TunnelLinkManager {
 				last_seen_at INTEGER NOT NULL
 			);
 		`);
+		// 幂等列迁移：兼容 Phase 1 已建数据库无 access_mode 列的情况
+		const columns = this.db.prepare("PRAGMA table_info(tunnel_links)").all() as Array<{ name?: string }>;
+		if (!columns.some((col) => col.name === "access_mode")) {
+			this.db.exec("ALTER TABLE tunnel_links ADD COLUMN access_mode TEXT NOT NULL DEFAULT 'full';");
+		}
 		this.loadFromDb();
 		this.scheduleCleanup(this.now() + ARCHIVE_CLEANUP_INTERVAL_MS);
 	}
@@ -311,6 +326,7 @@ export class TunnelLinkManager {
 				deviceId: row.device_id,
 				ownerScope: row.owner_scope,
 				ttlMode: row.ttl_mode === "fixed_duration" ? "fixed_duration" : "follow_entitlement",
+				accessMode: normalizeTunnelAccessMode(row.access_mode),
 				fixedExpiresAt: row.fixed_expires_at ?? undefined,
 				passcodeHash: row.passcode_hash ?? undefined,
 				maxSessions: row.max_sessions,
@@ -339,9 +355,9 @@ export class TunnelLinkManager {
 		this.db
 			.prepare(
 				`INSERT INTO tunnel_links (
-					id, token_hash, device_id, owner_scope, ttl_mode, fixed_expires_at,
+					id, token_hash, device_id, owner_scope, ttl_mode, access_mode, fixed_expires_at,
 					passcode_hash, max_sessions, status, created_at, paused_at, revoked_at
-				) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			)
 			.run(
 				record.id,
@@ -349,6 +365,7 @@ export class TunnelLinkManager {
 				record.deviceId,
 				record.ownerScope,
 				record.ttlMode,
+				record.accessMode,
 				record.fixedExpiresAt ?? null,
 				record.passcodeHash ?? null,
 				record.maxSessions,
@@ -467,6 +484,7 @@ export class TunnelLinkManager {
 			id: record.id,
 			deviceId: record.deviceId,
 			ttlMode: record.ttlMode,
+			accessMode: record.accessMode,
 			status: this.effectiveStatus(record, now),
 			hasPasscode: Boolean(record.passcodeHash),
 			maxSessions: record.maxSessions,
@@ -588,6 +606,7 @@ export class TunnelLinkManager {
 
 		const token = generateLinkToken();
 		const passcodeHash = normalizedPasscode ? await hashPassword(normalizedPasscode) : undefined;
+		const accessMode = normalizeTunnelAccessMode(input.accessMode);
 		const effectiveTtlMs =
 			ttlMode === "fixed_duration"
 				? Math.max(60_000, Math.min(requestedTtlMs, decision.limits.maxLinkTtlMs))
@@ -598,6 +617,7 @@ export class TunnelLinkManager {
 			deviceId: input.deviceId,
 			ownerScope: input.ownerScope,
 			ttlMode,
+			accessMode,
 			fixedExpiresAt: effectiveTtlMs !== undefined ? now + effectiveTtlMs : undefined,
 			passcodeHash,
 			maxSessions,
@@ -630,6 +650,7 @@ export class TunnelLinkManager {
 		ownerScope: string;
 		deviceId: string;
 		linkId: string;
+		accessMode?: TunnelAccessMode;
 		passcodeMode?: TunnelPasscodeMode;
 		passcode?: string | null;
 		maxSessions?: number;
@@ -690,6 +711,7 @@ export class TunnelLinkManager {
 			deviceId: oldRecord.deviceId,
 			ownerScope: oldRecord.ownerScope,
 			ttlMode: oldRecord.ttlMode,
+			accessMode: input.accessMode ? normalizeTunnelAccessMode(input.accessMode) : oldRecord.accessMode,
 			fixedExpiresAt:
 				oldRecord.ttlMode === "fixed_duration"
 					? now + Math.min(remainingFixedMs, decision.limits.maxLinkTtlMs)
@@ -840,6 +862,7 @@ export class TunnelLinkManager {
 			state: "ready",
 			linkId: record.id,
 			deviceId: record.deviceId,
+			accessMode: record.accessMode,
 			requiresPasscode: Boolean(record.passcodeHash),
 			expiresAt: record.fixedExpiresAt ?? decision.expiresAt,
 		};
@@ -903,12 +926,19 @@ export class TunnelLinkManager {
 					status: 429,
 					reason: "rate_limited",
 					message: `口令错误次数过多，请 ${Math.ceil(waitMs / 1000)} 秒后重试`,
+					accessMode: record.accessMode,
 					retryAfterMs: waitMs,
 				};
 			}
 			const candidate = typeof input.passcode === "string" ? input.passcode.trim() : "";
 			if (!candidate) {
-				return { ok: false, status: 401, reason: "passcode_required", message: "请输入访问口令" };
+				return {
+					ok: false,
+					status: 401,
+					reason: "passcode_required",
+					message: "请输入访问口令",
+					accessMode: record.accessMode,
+				};
 			}
 			const matched = await verifyPassword(candidate, record.passcodeHash);
 			if (!matched) {
@@ -920,10 +950,17 @@ export class TunnelLinkManager {
 						status: 429,
 						reason: "rate_limited",
 						message: `口令错误次数过多，请 ${Math.ceil(fail.retryAfterMs / 1000)} 秒后重试`,
+						accessMode: record.accessMode,
 						retryAfterMs: fail.retryAfterMs,
 					};
 				}
-				return { ok: false, status: 401, reason: "passcode_invalid", message: "访问口令不正确，请重试" };
+				return {
+					ok: false,
+					status: 401,
+					reason: "passcode_invalid",
+					message: "访问口令不正确，请重试",
+					accessMode: record.accessMode,
+				};
 			}
 			this.passcodeLimiter.clear(rateKey);
 		}
@@ -973,6 +1010,7 @@ export class TunnelLinkManager {
 			linkId: record.id,
 			deviceId: record.deviceId,
 			ownerScope: record.ownerScope,
+			accessMode: record.accessMode,
 			capabilityToken,
 			capabilityExpiresAt,
 			maxP2PLifetimeMs,

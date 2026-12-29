@@ -68,7 +68,7 @@ import type {
 } from "./chat-state-types";
 
 export type Action =
-	| { type: "status"; status: ConnStatus }
+	| { type: "status"; status: ConnStatus; silentSwitch?: boolean }
 	| { type: "snapshot"; state: UiState; engineChrome?: EngineChromeSnapshot }
 	| { type: "snapshot_delta"; msg: Extract<ServerMessage, { type: "snapshot_delta" }> }
 	| { type: "earlier_messages"; msg: Extract<ServerMessage, { type: "earlier_messages" }> }

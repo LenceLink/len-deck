@@ -10,10 +10,13 @@ export type TunnelRouteKind = "unknown" | "relay" | "lan" | "p2p" | "turn";
 export type TunnelConnectionState = "disabled" | "connecting" | "connected" | "reconnecting" | "error";
 
 export type TunnelPasscodeMode = "random" | "custom" | "none";
+/** 访客链接权限档位：full 为完整控制，readonly 为只读旁观（中继与 P2P 网关双层强制校验）。 */
+export type TunnelAccessMode = "full" | "readonly";
 
 export interface RemoteAccessTunnelLinkView {
 	id: string;
 	mode: "fixed" | "temporary";
+	accessMode?: TunnelAccessMode;
 	url?: string;
 	passcode?: string;
 	hasPasscode: boolean;
@@ -49,6 +52,7 @@ export interface RemoteAccessStatus {
 
 export interface CreateRemoteAccessLinkOptions {
 	mode?: "fixed" | "temporary";
+	accessMode?: TunnelAccessMode;
 	ttlMs?: number;
 	passcodeMode?: TunnelPasscodeMode;
 	passcode?: string;
@@ -56,6 +60,7 @@ export interface CreateRemoteAccessLinkOptions {
 }
 
 export interface RotateRemoteAccessLinkOptions {
+	accessMode?: TunnelAccessMode;
 	passcodeMode?: TunnelPasscodeMode;
 	passcode?: string;
 	maxConcurrent?: number;
@@ -64,6 +69,7 @@ export interface RotateRemoteAccessLinkOptions {
 
 export interface EnableRemoteAccessOptions {
 	mode?: "fixed" | "temporary";
+	accessMode?: TunnelAccessMode;
 	ttlMs?: number;
 	passcodeMode?: TunnelPasscodeMode;
 	passcode?: string;
@@ -255,6 +261,18 @@ export function remoteAccessRouteTone(route: TunnelRouteKind): "ok" | "accent" |
 		default:
 			return "muted";
 	}
+}
+
+/** 链接权限档位文案 key（缺省按完整控制显示，兼容旧版数据）。 */
+export function remoteAccessAccessModeLabelKey(
+	mode?: TunnelAccessMode,
+): "remoteAccessAccessModeReadonly" | "remoteAccessAccessModeFull" {
+	return mode === "readonly" ? "remoteAccessAccessModeReadonly" : "remoteAccessAccessModeFull";
+}
+
+/** 链接权限档位徽章色调：只读使用醒目的 warn，完整控制使用 muted。 */
+export function remoteAccessAccessModeTone(mode?: TunnelAccessMode): "warn" | "muted" {
+	return mode === "readonly" ? "warn" : "muted";
 }
 
 /** 链接状态对应的文案 key。 */

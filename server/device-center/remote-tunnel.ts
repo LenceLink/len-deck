@@ -11,6 +11,7 @@ import {
 	type TunnelEntitlementSummary,
 } from "./tunnel-entitlement.js";
 import type { TunnelLinkPublicView, TunnelPasscodeMode } from "./tunnel-links.js";
+import { normalizeTunnelAccessMode, parseTunnelAccessMode, type TunnelAccessMode } from "./tunnel-access.js";
 
 const log = createLogger("remote-tunnel");
 
@@ -20,6 +21,8 @@ export type TunnelConnectionState = "disabled" | "connecting" | "connected" | "r
 export interface RemoteAccessTunnelLinkView {
 	id: string;
 	mode: "fixed" | "temporary";
+	/** 权限档位：full（完整控制）或 readonly（只读旁观） */
+	accessMode: TunnelAccessMode;
 	/** 明文访问链接（仅本机受鉴权接口返回；绝不从无依据处伪造） */
 	url?: string;
 	/** 本机展示/复制用访问口令（仅本机受鉴权接口返回，随机/自定义口令时存在，绝不落日志） */
@@ -57,6 +60,7 @@ export interface RemoteAccessStatus {
 
 export interface EnableRemoteAccessOptions {
 	mode?: "fixed" | "temporary";
+	accessMode?: TunnelAccessMode;
 	ttlMs?: number;
 	passcodeMode?: TunnelPasscodeMode;
 	passcode?: string;
@@ -66,6 +70,7 @@ export interface EnableRemoteAccessOptions {
 
 export interface CreateRemoteAccessLinkOptions {
 	mode?: "fixed" | "temporary";
+	accessMode?: TunnelAccessMode;
 	ttlMs?: number;
 	passcodeMode?: TunnelPasscodeMode;
 	passcode?: string;
@@ -73,6 +78,7 @@ export interface CreateRemoteAccessLinkOptions {
 }
 
 export interface RotateRemoteAccessLinkOptions {
+	accessMode?: TunnelAccessMode;
 	passcodeMode?: TunnelPasscodeMode;
 	passcode?: string;
 	maxConcurrent?: number;
@@ -83,6 +89,7 @@ interface PersistedFixedLink {
 	id: string;
 	token: string;
 	url: string;
+	accessMode?: TunnelAccessMode;
 	passcode?: string;
 	hasPasscode: boolean;
 	maxConcurrent: number;
@@ -169,6 +176,7 @@ function projectLinkView(item: TunnelLinkPublicView, url?: string, passcode?: st
 	return {
 		id: item.id,
 		mode,
+		accessMode: normalizeTunnelAccessMode(item.accessMode),
 		...(url ? { url } : {}),
 		...(item.hasPasscode && passcode ? { passcode } : {}),
 		hasPasscode: item.hasPasscode,
@@ -246,10 +254,12 @@ function parsePersistedFixedLink(raw: unknown): PersistedFixedLink | undefined |
 		return null;
 	}
 	if (obj.passcode !== undefined && typeof obj.passcode !== "string") return null;
+	if (obj.accessMode !== undefined && obj.accessMode !== "full" && obj.accessMode !== "readonly") return null;
 	return {
 		id: obj.id,
 		token: obj.token,
 		url: obj.url,
+		...(obj.accessMode ? { accessMode: obj.accessMode } : {}),
 		...(typeof obj.passcode === "string" && obj.passcode ? { passcode: obj.passcode } : {}),
 		hasPasscode: obj.hasPasscode,
 		maxConcurrent: obj.maxConcurrent,
@@ -720,6 +730,7 @@ export function createRemoteTunnelManager(options: RemoteTunnelManagerOptions) {
 			// 调用 create（reuseFixed: true）：若已有固定链（含 paused_by_owner）中继会自动恢复/复用，避免重开丢原链接
 			const created = await createLinkOnConnector(active, cfg, {
 				mode: "fixed",
+				accessMode: input.accessMode,
 				passcodeMode: input.passcodeMode,
 				passcode: input.passcode,
 				maxConcurrent: input.maxConcurrent,
@@ -730,6 +741,7 @@ export function createRemoteTunnelManager(options: RemoteTunnelManagerOptions) {
 		} else {
 			const created = await createLinkOnConnector(active, cfg, {
 				mode: "temporary",
+				accessMode: input.accessMode,
 				ttlMs: input.ttlMs,
 				passcodeMode: input.passcodeMode,
 				passcode: input.passcode,
@@ -761,6 +773,7 @@ export function createRemoteTunnelManager(options: RemoteTunnelManagerOptions) {
 		try {
 			created = await active.sendTunnelRpc<RemoteRpcCreateResult>("create", {
 				ttlMode: isFixed ? "follow_entitlement" : "fixed_duration",
+				accessMode: normalizeTunnelAccessMode(input.accessMode),
 				...(input.ttlMs !== undefined ? { ttlMs: input.ttlMs } : {}),
 				passcodeMode: effectivePasscodeMode,
 				...(effectivePasscodeMode === "custom" ? { passcode: trimmedPasscode } : {}),
@@ -788,6 +801,7 @@ export function createRemoteTunnelManager(options: RemoteTunnelManagerOptions) {
 						id: created.link.id,
 						token: created.token,
 						url: created.url,
+						accessMode: normalizeTunnelAccessMode(created.link.accessMode),
 						...(resolvedPasscode ? { passcode: resolvedPasscode } : {}),
 						hasPasscode: created.link.hasPasscode,
 						maxConcurrent: created.link.maxSessions,
@@ -801,15 +815,18 @@ export function createRemoteTunnelManager(options: RemoteTunnelManagerOptions) {
 					effectivePasscodeMode === "none"
 						? undefined
 						: (resolvedPasscode ?? (created.link.hasPasscode ? cfg.fixedLink.passcode : undefined));
+				const nextAccessMode = normalizeTunnelAccessMode(created.link.accessMode);
 				if (
 					cfg.fixedLink.hasPasscode !== created.link.hasPasscode ||
 					cfg.fixedLink.passcode !== finalPasscode ||
-					cfg.fixedLink.maxConcurrent !== created.link.maxSessions
+					cfg.fixedLink.maxConcurrent !== created.link.maxSessions ||
+					normalizeTunnelAccessMode(cfg.fixedLink.accessMode) !== nextAccessMode
 				) {
 					nextCfg = {
 						...cfg,
 						fixedLink: {
 							...cfg.fixedLink,
+							accessMode: nextAccessMode,
 							hasPasscode: created.link.hasPasscode,
 							maxConcurrent: created.link.maxSessions,
 							...(finalPasscode ? { passcode: finalPasscode } : { passcode: undefined }),
@@ -895,6 +912,7 @@ export function createRemoteTunnelManager(options: RemoteTunnelManagerOptions) {
 		try {
 			rotated = await connector.sendTunnelRpc<RemoteRpcCreateResult>("rotate", {
 				linkId: id,
+				...(input.accessMode !== undefined ? { accessMode: input.accessMode } : {}),
 				...(input.passcodeMode !== undefined ? { passcodeMode: input.passcodeMode } : {}),
 				...(input.passcode !== undefined ? { passcode: input.passcode } : {}),
 				...(input.maxConcurrent !== undefined ? { maxSessions: input.maxConcurrent } : {}),
@@ -928,6 +946,7 @@ export function createRemoteTunnelManager(options: RemoteTunnelManagerOptions) {
 					id: rotated.link.id,
 					token: rotated.token,
 					url: rotated.url,
+					accessMode: normalizeTunnelAccessMode(rotated.link.accessMode),
 					...(inheritedPasscode ? { passcode: inheritedPasscode } : {}),
 					hasPasscode: rotated.link.hasPasscode,
 					maxConcurrent: rotated.link.maxSessions,
@@ -1093,18 +1112,29 @@ export function installRemoteAccessRoutes(app: Express, options: InstallRemoteAc
 	const parsePasscodeMode = (raw: unknown): TunnelPasscodeMode | undefined =>
 		raw === "random" || raw === "custom" || raw === "none" ? raw : undefined;
 
+	const requireAccessMode = (raw: unknown, allowUndefined = true): TunnelAccessMode | undefined => {
+		if (allowUndefined && raw === undefined) return undefined;
+		const parsed = parseTunnelAccessMode(raw);
+		if (!parsed)
+			throw new RemoteTunnelError(400, "invalid_access_mode", "Invalid accessMode (expected full or readonly)");
+		return parsed;
+	};
+
 	app.post("/api/remote-access/enable", async (req, res) => {
 		if (!requireAuth(req, res, true)) return;
 		try {
 			const body = (req.body && typeof req.body === "object" ? req.body : {}) as Record<string, unknown>;
 			const mode = body.mode === "temporary" ? "temporary" : body.mode === "fixed" ? "fixed" : undefined;
+			const accessMode = requireAccessMode(body.accessMode);
 			const ttlMs = typeof body.ttlMs === "number" && Number.isFinite(body.ttlMs) ? body.ttlMs : undefined;
 			const passcodeMode = parsePasscodeMode(body.passcodeMode);
 			const passcode = typeof body.passcode === "string" ? body.passcode : undefined;
 			const maxConcurrent =
 				typeof body.maxConcurrent === "number" && Number.isFinite(body.maxConcurrent) ? body.maxConcurrent : undefined;
 			const relayUrl = typeof body.relayUrl === "string" ? body.relayUrl : undefined;
-			res.json(await options.manager.enable({ mode, ttlMs, passcodeMode, passcode, maxConcurrent, relayUrl }));
+			res.json(
+				await options.manager.enable({ mode, accessMode, ttlMs, passcodeMode, passcode, maxConcurrent, relayUrl }),
+			);
 		} catch (error) {
 			sendRouteError(res, error);
 		}
@@ -1124,12 +1154,15 @@ export function installRemoteAccessRoutes(app: Express, options: InstallRemoteAc
 		try {
 			const body = (req.body && typeof req.body === "object" ? req.body : {}) as Record<string, unknown>;
 			const mode = body.mode === "fixed" ? "fixed" : "temporary";
+			const accessMode = requireAccessMode(body.accessMode);
 			const ttlMs = typeof body.ttlMs === "number" && Number.isFinite(body.ttlMs) ? body.ttlMs : undefined;
 			const passcodeMode = parsePasscodeMode(body.passcodeMode);
 			const passcode = typeof body.passcode === "string" ? body.passcode : undefined;
 			const maxConcurrent =
 				typeof body.maxConcurrent === "number" && Number.isFinite(body.maxConcurrent) ? body.maxConcurrent : undefined;
-			res.status(201).json(await options.manager.createLink({ mode, ttlMs, passcodeMode, passcode, maxConcurrent }));
+			res
+				.status(201)
+				.json(await options.manager.createLink({ mode, accessMode, ttlMs, passcodeMode, passcode, maxConcurrent }));
 		} catch (error) {
 			sendRouteError(res, error);
 		}
@@ -1139,6 +1172,7 @@ export function installRemoteAccessRoutes(app: Express, options: InstallRemoteAc
 		if (!requireAuth(req, res, true)) return;
 		try {
 			const body = (req.body && typeof req.body === "object" ? req.body : {}) as Record<string, unknown>;
+			const accessMode = requireAccessMode(body.accessMode);
 			const passcodeMode = parsePasscodeMode(body.passcodeMode);
 			const passcode = typeof body.passcode === "string" ? body.passcode : undefined;
 			const maxConcurrent =
@@ -1146,6 +1180,7 @@ export function installRemoteAccessRoutes(app: Express, options: InstallRemoteAc
 			const ttlMs = typeof body.ttlMs === "number" && Number.isFinite(body.ttlMs) ? body.ttlMs : undefined;
 			res.json(
 				await options.manager.rotateLink(String(req.params.id ?? ""), {
+					accessMode,
 					passcodeMode,
 					passcode,
 					maxConcurrent,
