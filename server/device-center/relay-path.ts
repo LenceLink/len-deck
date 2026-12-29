@@ -43,8 +43,10 @@ export function normalizeRelayPath(path: unknown): string | null {
 			if (next === decoded) break;
 			decoded = next;
 		}
-		if (/%|[\\\x00-\x20]/.test(decoded)) return null;
-		return new URL(decoded, "http://local").pathname.toLowerCase();
+		if (/%|[\\\x00-\x20]/.test(decoded) || !decoded.startsWith("/") || decoded.startsWith("//")) return null;
+		const parsed = new URL(decoded, "http://local");
+		if (parsed.origin !== "http://local") return null;
+		return parsed.pathname.toLowerCase();
 	} catch {
 		return null;
 	}

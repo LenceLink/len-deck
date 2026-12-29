@@ -84,6 +84,7 @@ export function useChat() {
 	const retryRef = useRef(0);
 	const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const silentSwitchRef = useRef(false);
+	const silentSwitchAttemptsRef = useRef(0);
 	const silentSwitchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const aliveRef = useRef(true);
 	const lastBeatRef = useRef(0);
@@ -512,9 +513,11 @@ export function useChat() {
 
 	const connect = useCallback((options?: { silentSwitch?: boolean }) => {
 		if (!aliveRef.current) return;
-		const isTransportSwitchClose = (ev?: CloseEvent): boolean => {
+		const isExplicitSwitchCode = (ev?: CloseEvent): boolean => {
 			const code = typeof ev?.code === "number" ? ev.code : 0;
-			if (code === 4100 || code === 4101) return true;
+			return code === 4100 || code === 4101;
+		};
+		const isTransportSwitchWindow = (): boolean => {
 			if (typeof window !== "undefined") {
 				const until = Number((window as { __piTransportSwitchingUntil?: number }).__piTransportSwitchingUntil || 0);
 				if (Number.isFinite(until) && until > Date.now()) return true;
@@ -581,6 +584,7 @@ export function useChat() {
 		ws.onopen = () => {
 			if (wsRef.current !== ws) return;
 			silentSwitchRef.current = false;
+			silentSwitchAttemptsRef.current = 0;
 			clearSilentSwitchTimer();
 			setConnStatus("open", false);
 			lastBeatRef.current = Date.now();
@@ -647,15 +651,22 @@ export function useChat() {
 			wsRef.current = null;
 			bridgeRef.current.clear();
 			if (!aliveRef.current) return;
-			// 中转↔P2P 热切：识别 4100/4101 关闭码或窗口期内主动切流，免红灯闪烁并零延迟切到新传输通道
-			if (isTransportSwitchClose(ev) && !silentSwitchRef.current) {
+			// 中转↔P2P 热切：4100/4101 明确切流码允许有界连续静默切换（最多 3 次防死循环），
+			// 非标准关闭码仅在首次且处于切流窗口期内兜底静默，避免快速二次切流误闪红灯或普通断网久等
+			const explicitSwitch = isExplicitSwitchCode(ev);
+			const canSilentSwitch = explicitSwitch
+				? silentSwitchAttemptsRef.current < 3
+				: isTransportSwitchWindow() && !silentSwitchRef.current;
+			if (canSilentSwitch) {
 				silentSwitchRef.current = true;
+				silentSwitchAttemptsRef.current += 1;
 				clearSilentSwitchTimer();
 				setConnStatus("connecting", true);
 				silentSwitchTimerRef.current = setTimeout(() => {
 					silentSwitchTimerRef.current = null;
 					if (!aliveRef.current || !silentSwitchRef.current) return;
 					silentSwitchRef.current = false;
+					silentSwitchAttemptsRef.current = 0;
 					const current = wsRef.current;
 					if (!current || current.readyState === WS_CLOSED || current.readyState === WS_CLOSING) {
 						setConnStatus("closed", false);
@@ -680,6 +691,7 @@ export function useChat() {
 				return;
 			}
 			silentSwitchRef.current = false;
+			silentSwitchAttemptsRef.current = 0;
 			clearSilentSwitchTimer();
 			setConnStatus("closed", false);
 			const delay = Math.min(1000 * 2 ** retryRef.current, 10_000);

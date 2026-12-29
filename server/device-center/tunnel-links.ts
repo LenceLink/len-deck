@@ -380,11 +380,12 @@ export class TunnelLinkManager {
 		this.db
 			.prepare(
 				`UPDATE tunnel_links
-				 SET fixed_expires_at = ?, passcode_hash = ?, max_sessions = ?,
+				 SET access_mode = ?, fixed_expires_at = ?, passcode_hash = ?, max_sessions = ?,
 				     status = ?, paused_at = ?, revoked_at = ?
 				 WHERE id = ?`,
 			)
 			.run(
+				record.accessMode,
 				record.fixedExpiresAt ?? null,
 				record.passcodeHash ?? null,
 				record.maxSessions,
@@ -570,6 +571,10 @@ export class TunnelLinkManager {
 					returnedPasscode = generatedPasscode ?? generateRandomPasscode();
 					nextPasscodeHash = await hashPassword(returnedPasscode);
 				}
+				const prevAccessMode = existing.accessMode;
+				if (input.accessMode !== undefined) {
+					existing.accessMode = normalizeTunnelAccessMode(input.accessMode);
+				}
 				existing.passcodeHash = nextPasscodeHash;
 				// 复用固定链时，未显式传入 maxSessions 保留既有并发上限，仅按当前权益上限夹紧
 				existing.maxSessions =
@@ -579,7 +584,15 @@ export class TunnelLinkManager {
 				existing.status = "active";
 				existing.pausedAt = undefined;
 				this.updateRecordSql(existing);
-				tunnelLog.info("tunnel_link_resumed", { linkId: existing.id, deviceId: existing.deviceId });
+				// 固定链权限档位变更（尤其是 full → readonly 收紧）时，立即吊销既有活跃能力，防止旧权限会话残留
+				if (prevAccessMode !== existing.accessMode) {
+					this.clearCapabilitiesForRecord(existing, "access_mode_changed");
+				}
+				tunnelLog.info("tunnel_link_resumed", {
+					linkId: existing.id,
+					deviceId: existing.deviceId,
+					accessMode: existing.accessMode,
+				});
 				return {
 					ok: true,
 					link: this.toPublicView(existing, now),

@@ -11,6 +11,7 @@ import { WebSocket, WebSocketServer } from "ws";
 import {
 	createReadonlyVisitorClientId,
 	inspectReadonlyWsClientMessage,
+	isSafeReadonlyRelativePath,
 	isTunnelHttpAllowed,
 	isTunnelWsPathAllowed,
 	parseTunnelAccessMode,
@@ -69,10 +70,54 @@ describe("Road 2C：单源只读权限判定与路径防绕过", () => {
 		expect(isTunnelHttpAllowed("/api/./remote-access/status", "GET", "readonly")).toBe(false);
 		expect(isTunnelHttpAllowed("/api/device-center/devices", "GET", "readonly")).toBe(false);
 		expect(isTunnelHttpAllowed("/api/setup", "GET", "readonly")).toBe(false);
+		// 解码后产生 // authority 的绕过必须 fail-closed
+		expect(normalizeRelayPath("/%2fapi/remote-access")).toBeNull();
+		expect(isTunnelHttpAllowed("/%2fapi/remote-access", "GET", "readonly")).toBe(false);
+
+		// 只读模式文件下载/预览/宿主机日志纵深边界：拦截绝对路径、穿越、敏感凭据与伪造 clientId
+		expect(isTunnelHttpAllowed("/api/file?path=src/index.ts", "GET", "readonly")).toBe(true);
+		expect(isTunnelHttpAllowed("/api/file?path=/root/.pi/agent/auth.json", "GET", "readonly")).toBe(false);
+		expect(isTunnelHttpAllowed("/api/file?path=%2Froot%2F.pi-web%2Fremote-tunnel.json", "GET", "readonly")).toBe(false);
+		expect(isTunnelHttpAllowed("/api/file?path=../../etc/passwd", "GET", "readonly")).toBe(false);
+		expect(isTunnelHttpAllowed("/api/file?path=.env", "GET", "readonly")).toBe(false);
+		expect(isTunnelHttpAllowed("/api/file?path=src/index.ts&clientId=owner-1", "GET", "readonly")).toBe(false);
+		expect(isTunnelHttpAllowed("/api/office-media?path=/etc/passwd&media=image1.png", "GET", "readonly")).toBe(false);
+		expect(isTunnelHttpAllowed("/api/office-media?path=docs/deck.pptx&media=image1.png", "GET", "readonly")).toBe(true);
+		expect(isTunnelHttpAllowed("/api/preview/docs/demo.html", "GET", "readonly")).toBe(true);
+		expect(isTunnelHttpAllowed("/api/preview/__abs__/root/.pi/agent/auth.json", "GET", "readonly")).toBe(false);
+		expect(isTunnelHttpAllowed("/api/preview/docs/demo.html?clientId=owner-1", "GET", "readonly")).toBe(false);
+		expect(isTunnelHttpAllowed("/api/bg-task-log?taskId=a/task-1", "GET", "readonly")).toBe(false);
 
 		// full 允许普通业务写接口，但仍屏蔽管理接口
 		expect(isTunnelHttpAllowed("/api/upload", "POST", "full")).toBe(true);
 		expect(isTunnelHttpAllowed("/api/remote-access/enable", "POST", "full")).toBe(false);
+	});
+
+	it("isSafeReadonlyRelativePath 严格收敛只读路径边界，阻断绝对路径、穿越与凭据文件", () => {
+		expect(isSafeReadonlyRelativePath("README.md")).toBe(true);
+		expect(isSafeReadonlyRelativePath("src/app/index.ts")).toBe(true);
+		expect(isSafeReadonlyRelativePath("", { allowEmpty: true })).toBe(true);
+		expect(isSafeReadonlyRelativePath("", { allowEmpty: false })).toBe(false);
+		for (const bad of [
+			"/etc/passwd",
+			"/root/.pi/agent/auth.json",
+			"%2Froot%2F.pi%2Fagent%2Fauth.json",
+			"~/secret.txt",
+			"C:\\Users\\admin\\auth.json",
+			"\\\\server\\share\\a.txt",
+			"__machine__",
+			"file:///etc/passwd",
+			"../outside.txt",
+			"src/../../etc/passwd",
+			".ssh/id_rsa",
+			"config/.env",
+			"config/.env.production",
+			"certs/server.key",
+			"remote-tunnel.json",
+			".pi-web/remote-tunnel.json",
+		]) {
+			expect(isSafeReadonlyRelativePath(bad), `path=${bad} 必须拒绝`).toBe(false);
+		}
 	});
 
 	it("WS 路径判定在 readonly 下仅放行主聊天通道，屏蔽终端/桌面/CLI 并防绕过", () => {
@@ -102,6 +147,26 @@ describe("Road 2C：单源只读权限判定与路径防绕过", () => {
 		expect(inspectReadonlyWsClientMessage(JSON.stringify({ type: "read_file", path: "README.md" }), cid).allowed).toBe(
 			true,
 		);
+		expect(inspectReadonlyWsClientMessage(JSON.stringify({ type: "list_files", path: "src" }), cid).allowed).toBe(true);
+		expect(inspectReadonlyWsClientMessage(JSON.stringify({ type: "list_files" }), cid).allowed).toBe(true);
+
+		// 只读 WS read_file / list_files / search_files / complete_path 越界与凭据路径全部拦截
+		for (const badMsg of [
+			{ type: "read_file", path: "/root/.pi/agent/auth.json" },
+			{ type: "read_file", path: "/root/.pi-web/remote-tunnel.json" },
+			{ type: "read_file", path: "../../etc/passwd" },
+			{ type: "read_file", path: ".env" },
+			{ type: "list_files", path: "/root" },
+			{ type: "list_files", path: "__machine__" },
+			{ type: "search_files", reqId: 1, query: "key", scope: "/root/.pi" },
+			{ type: "scm_filediff", reqId: 1, path: "../secret.key" },
+			{ type: "complete_path", path: "/root/" },
+			{ type: "engine_rule_read", scope: "global", name: "a.md" },
+		]) {
+			const res = inspectReadonlyWsClientMessage(JSON.stringify(badMsg), cid);
+			expect(res.allowed, `msg=${JSON.stringify(badMsg)} 必须拦截`).toBe(false);
+			if (!res.allowed) expect(res.silent).toBe(false);
+		}
 
 		// hello 强制重写 clientId，剥离 resumeClientId / locale / abortOnDisconnectMs
 		const helloRes = inspectReadonlyWsClientMessage(
@@ -219,6 +284,86 @@ describe("Road 2C：单源只读权限判定与路径防绕过", () => {
 		const afterList = mgr2.listDeviceLinks("managed:key1", "t-device1");
 		const ro = afterList.find((item) => item.accessMode === "readonly");
 		expect(ro).toBeTruthy();
+	});
+
+	it("固定链复用变更 accessMode（full ↔ readonly）时持久化落库并吊销旧会话能力，未传时保持原档位", async () => {
+		const dir = makeTempDir("len-tunnel-reuse-mode-");
+		const dbPath = join(dir, "tunnel.sqlite");
+		const revokedCaps: Array<{ caps: string[]; reason: string }> = [];
+		const mgr1 = new TunnelLinkManager({
+			dbPath,
+			entitlementGate: new AllowAllEntitlementGate(),
+			onRevokeCapabilities: (_linkId, _deviceId, caps, reason) => revokedCaps.push({ caps, reason }),
+		});
+
+		// 1) 创建 full 固定链并兑换一个活跃会话能力
+		const created = await mgr1.createLink({
+			ownerScope: "managed:key-reuse",
+			deviceId: "t-device-reuse",
+			ttlMode: "follow_entitlement",
+			accessMode: "full",
+			passcodeMode: "none",
+		});
+		expect(created.ok).toBe(true);
+		if (!created.ok) return;
+		const redeemed = await mgr1.verifyRedeem({
+			linkToken: created.token!,
+			remoteIp: "127.0.0.1",
+			isDeviceOnline: () => true,
+		});
+		expect(redeemed.ok).toBe(true);
+		if (!redeemed.ok) return;
+		const cap1 = "cap-reuse-test-1";
+		expect(mgr1.registerCapability(redeemed.linkId, cap1)).toBe(true);
+		expect(mgr1.isCapabilityActiveSync(cap1)).toBe(true);
+
+		// 2) 复用同一固定链并收紧为 readonly：应更新 accessMode、落库并立即吊销旧 full capability
+		const tightened = await mgr1.createLink({
+			ownerScope: "managed:key-reuse",
+			deviceId: "t-device-reuse",
+			ttlMode: "follow_entitlement",
+			accessMode: "readonly",
+			passcodeMode: "none",
+			reuseFixed: true,
+		});
+		expect(tightened.ok).toBe(true);
+		if (!tightened.ok) return;
+		expect(tightened.reused).toBe(true);
+		expect(tightened.link.id).toBe(created.link.id);
+		expect(tightened.link.accessMode).toBe("readonly");
+		expect(mgr1.isCapabilityActiveSync(cap1)).toBe(false);
+		expect(revokedCaps.some((r) => r.caps.includes(cap1) && r.reason === "access_mode_changed")).toBe(true);
+
+		// 3) 再次复用且不传 accessMode：必须保留 readonly，不被覆盖回 full
+		const preserved = await mgr1.createLink({
+			ownerScope: "managed:key-reuse",
+			deviceId: "t-device-reuse",
+			ttlMode: "follow_entitlement",
+			passcodeMode: "none",
+			reuseFixed: true,
+		});
+		expect(preserved.ok).toBe(true);
+		if (preserved.ok) expect(preserved.link.accessMode).toBe("readonly");
+		mgr1.close();
+
+		// 4) 重开 SQLite 验证 readonly 已落库，再切回 full 并重开验证落库
+		const mgr2 = new TunnelLinkManager({ dbPath, entitlementGate: new AllowAllEntitlementGate() });
+		expect(mgr2.getLinkById(created.link.id)?.accessMode).toBe("readonly");
+		const restored = await mgr2.createLink({
+			ownerScope: "managed:key-reuse",
+			deviceId: "t-device-reuse",
+			ttlMode: "follow_entitlement",
+			accessMode: "full",
+			passcodeMode: "none",
+			reuseFixed: true,
+		});
+		expect(restored.ok).toBe(true);
+		if (restored.ok) expect(restored.link.accessMode).toBe("full");
+		mgr2.close();
+
+		const mgr3 = new TunnelLinkManager({ dbPath, entitlementGate: new AllowAllEntitlementGate() });
+		cleanups.push(() => mgr3.close());
+		expect(mgr3.getLinkById(created.link.id)?.accessMode).toBe("full");
 	});
 });
 

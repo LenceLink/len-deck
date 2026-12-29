@@ -773,7 +773,7 @@ export function createRemoteTunnelManager(options: RemoteTunnelManagerOptions) {
 		try {
 			created = await active.sendTunnelRpc<RemoteRpcCreateResult>("create", {
 				ttlMode: isFixed ? "follow_entitlement" : "fixed_duration",
-				accessMode: normalizeTunnelAccessMode(input.accessMode),
+				...(input.accessMode !== undefined ? { accessMode: normalizeTunnelAccessMode(input.accessMode) } : {}),
 				...(input.ttlMs !== undefined ? { ttlMs: input.ttlMs } : {}),
 				passcodeMode: effectivePasscodeMode,
 				...(effectivePasscodeMode === "custom" ? { passcode: trimmedPasscode } : {}),

@@ -132,13 +132,15 @@ describe("Road 2A：浏览器 ICE 收集早停与父脚本语法自洽", () => {
 
 	it("browserPeerParentScript 与 browserPeerChildScript 注入脚本语法合法且包含早停/热切/只读支持", () => {
 		const parentScript = browserPeerParentScript(
+			"https://link.lence.top/device/t-1/__relay/abc/",
 			"https://link.lence.top/device/t-1/__relay/abc/__browser_p2p",
 			"https://link.lence.top/device/t-1/__relay/abc/__tunnel_route",
 			"readonly",
 		);
 		expect(() => new Function(parentScript)).not.toThrow();
 		expect(parentScript).toContain("gatherIceCandidatesWithEarlyStop");
-		expect(parentScript).toContain("readonly");
+		expect(parentScript).toContain('"accessMode":"readonly"');
+		expect(parentScript).toContain("只读旁观");
 
 		const frameScript = browserPeerChildScript("/device/t-1/__relay/abc/");
 		expect(() => new Function(frameScript)).not.toThrow();

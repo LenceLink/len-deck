@@ -131,6 +131,10 @@ export function RemoteAccessPopover({ anchor, onClose }: RemoteAccessPopoverProp
 				if (cancelled) return;
 				setStatus(next);
 				setRelayInput(next.relayUrl ?? "");
+				const existingFixed = next.links.find((l) => l.mode === "fixed" && l.status !== "revoked");
+				if (existingFixed?.accessMode) {
+					setAccessMode(existingFixed.accessMode);
+				}
 				setForbidden(false);
 				setError("");
 			} catch (err) {

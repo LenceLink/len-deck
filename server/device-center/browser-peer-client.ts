@@ -1002,7 +1002,8 @@ function peerChild(basePath: string, SocketClass: typeof peerSocketClass) {
 		const type = event.data && event.data.type;
 		if (type !== "device-p2p-upgraded" && type !== "device-p2p-lost") return;
 		const nextUpgraded = type === "device-p2p-upgraded";
-		const until = Date.now() + 5000;
+		// 切流静默窗口收敛至 2000ms，兼顾重连耗时并尽量避免把普通断网误判为切流
+		const until = Date.now() + 2000;
 		win.__piTransportSwitchingUntil = until;
 		try {
 			win.dispatchEvent(

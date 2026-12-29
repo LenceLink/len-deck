@@ -13,14 +13,67 @@ export type TunnelAccessMode = "full" | "readonly";
 /** HTTP 只读允许方法集合（严禁 POST/PUT/PATCH/DELETE）。 */
 const READONLY_HTTP_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
-/** 只读模式下额外禁止的远程桌面与交互类路径前缀。 */
+/** 只读模式下额外禁止的远程桌面、宿主机日志与交互类路径前缀。 */
 const READONLY_BLOCKED_PREFIXES = [
 	"/desktop",
 	"/desktop-preview",
 	"/desktop-ws",
 	"/desktop-clipboard-ws",
 	"/api/device-desktop",
+	"/api/bg-task-log",
+	"/api/logs",
 ];
+
+/** 只读模式下禁止读取的敏感目录名（任意路径层级命中即拒绝，不区分大小写）。 */
+const READONLY_SENSITIVE_DIR_SEGMENTS = new Set([".ssh", ".gnupg", ".aws", ".kube", ".pi", ".pi-web"]);
+
+/** 只读模式下禁止读取的高危凭据/密钥文件名（不区分大小写）。 */
+const READONLY_SENSITIVE_FILE_PATTERN =
+	/^(remote-tunnel\.json|auth\.json|provider-keys\.json|models\.json|credentials(?:\.[^/]+)?|\.env(?:\.[^/]+)?|\.netrc|\.npmrc|\.pypirc|id_(?:rsa|ed25519|ecdsa|dsa)(?:\.[^/]+)?|.*\.(?:pem|key|p12|pfx|jks|keystore))$/i;
+
+/**
+ * 校验只读访客传入的文件/目录路径是否为工作区内的安全相对路径（fail-closed）：
+ * - 拒绝绝对路径（Unix `/`、`~`、Windows `C:\`、UNC `\\`、`__machine__`、`file:`）；
+ * - 拒绝控制字符、残余 `%`、任意 `..` 路径穿越段；
+ * - 拒绝已知凭据/私钥/隧道配置文件与敏感隐藏目录。
+ */
+export function isSafeReadonlyRelativePath(raw: unknown, options: { allowEmpty?: boolean } = {}): raw is string {
+	if (typeof raw !== "string") return false;
+	const trimmed = raw.trim();
+	if (!trimmed) return options.allowEmpty === true;
+	let decoded = trimmed;
+	try {
+		for (let i = 0; i < 4; i++) {
+			const next = decodeURIComponent(decoded);
+			if (next === decoded) break;
+			decoded = next;
+		}
+	} catch {
+		return false;
+	}
+	if (/[\x00-\x1f]/.test(decoded)) return false;
+	// 拒绝任意绝对路径、主目录展开、Windows 盘符、UNC 路径、机器根与协议前缀
+	if (
+		decoded === "__machine__" ||
+		decoded.startsWith("/") ||
+		decoded.startsWith("\\") ||
+		decoded.startsWith("~") ||
+		/^[a-zA-Z]:/.test(decoded) ||
+		/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(decoded)
+	) {
+		return false;
+	}
+	const segments = decoded.split(/[\\/]+/).filter((seg) => seg.length > 0 && seg !== ".");
+	if (segments.length === 0) return options.allowEmpty === true;
+	for (let i = 0; i < segments.length; i++) {
+		const seg = segments[i]!;
+		const lower = seg.toLowerCase();
+		if (seg === ".." || lower === "__abs__" || lower === "__machine__") return false;
+		if (READONLY_SENSITIVE_DIR_SEGMENTS.has(lower)) return false;
+		if (READONLY_SENSITIVE_FILE_PATTERN.test(seg)) return false;
+	}
+	return true;
+}
 
 /**
  * 只读模式下放行的纯查询 WS 客户端消息白名单（fail-closed）。
@@ -28,7 +81,7 @@ const READONLY_BLOCKED_PREFIXES = [
  * 刻意排除：
  * - 任何写入/执行/修改类消息（prompt / terminal_* / run_command / write_file / set_* / save_* / delete_* / abort* 等）
  * - 含副作用的查询（switch_session / switch_conversation / set_locale / scm_commitmsg / list_models / get_settings / preset_catalog）
- * - 含敏感凭据/授权流的消息（list_provider_keys / list_provider_oauth_flows / remote_ssh_*）
+ * - 含敏感凭据/授权流或可能枚举宿主机全局目录的消息（complete_path / engine_rule_* / list_projects / list_provider_* / remote_ssh_*）
  */
 const READONLY_WS_ALLOWED_TYPES = new Set<string>([
 	"hello",
@@ -48,24 +101,18 @@ const READONLY_WS_ALLOWED_TYPES = new Set<string>([
 	"get_tool_info",
 	"get_tool_prompt",
 	"list_sessions",
-	"list_projects",
 	"list_files",
 	"read_file",
-	"list_models_config",
-	"list_providers",
 	"canvas_list",
 	"canvas_load",
 	"canvas_cards",
 	"canvas_get_log",
 	"extension_inventory",
-	"engine_rules_list",
-	"engine_rule_read",
 	"dsh_patches_list",
 	"dsh_preset_list",
 	"schedule_list",
 	"get_compacted_messages",
 	"get_turn_diff",
-	"complete_path",
 	"diff_sandbox",
 ]);
 
@@ -122,7 +169,7 @@ export function createReadonlyVisitorClientId(): string {
 	return `ro-${randomBytes(10).toString("hex")}`;
 }
 
-/** 校验隧道 HTTP 请求路径与方法是否被当前权限档位允许（内含防绕过解码归一化）。 */
+/** 校验隧道 HTTP 请求路径与方法是否被当前权限档位允许（内含防绕过解码归一化与只读文件边界收敛）。 */
 export function isTunnelHttpAllowed(path: unknown, method: string, accessMode: TunnelAccessMode): path is string {
 	const upperMethod = String(method || "GET").toUpperCase();
 	if (!safePath(path, upperMethod, "tunnel")) return false;
@@ -130,7 +177,36 @@ export function isTunnelHttpAllowed(path: unknown, method: string, accessMode: T
 	if (!READONLY_HTTP_METHODS.has(upperMethod)) return false;
 	const normalized = normalizeRelayPath(path);
 	if (!normalized) return false;
-	return !READONLY_BLOCKED_PREFIXES.some((prefix) => normalized === prefix || normalized.startsWith(prefix + "/"));
+	if (READONLY_BLOCKED_PREFIXES.some((prefix) => normalized === prefix || normalized.startsWith(prefix + "/"))) {
+		return false;
+	}
+	// 只读文件下载/Office 媒体预览：严禁绝对路径、敏感文件以及伪造 clientId 越界到机主其他工作区
+	if (normalized === "/api/file" || normalized === "/api/office-media") {
+		try {
+			const parsed = new URL(path, "http://local");
+			if (parsed.searchParams.has("clientId") && parsed.searchParams.get("clientId")?.trim()) {
+				return false;
+			}
+			const rawTarget = parsed.searchParams.get("path");
+			if (!isSafeReadonlyRelativePath(rawTarget, { allowEmpty: false })) return false;
+		} catch {
+			return false;
+		}
+	}
+	// 只读沙箱预览：严禁 __abs__ 绝对路径模式、敏感路径与伪造 clientId
+	if (normalized === "/api/preview" || normalized.startsWith("/api/preview/")) {
+		try {
+			const parsed = new URL(path, "http://local");
+			if (parsed.searchParams.has("clientId") && parsed.searchParams.get("clientId")?.trim()) {
+				return false;
+			}
+		} catch {
+			return false;
+		}
+		const previewRel = normalized.slice("/api/preview/".length);
+		if (!isSafeReadonlyRelativePath(previewRel, { allowEmpty: false })) return false;
+	}
+	return true;
 }
 
 /** 校验隧道 WebSocket 升级路径是否被当前权限档位允许（内含防绕过解码归一化）。 */
@@ -192,6 +268,20 @@ export function inspectReadonlyWsClientMessage(rawText: string, isolatedClientId
 	}
 
 	if (READONLY_WS_ALLOWED_TYPES.has(msgType)) {
+		// 对所有携带文件/目录路径的只读查询强制收口为工作区内安全相对路径，彻底阻断绝对路径/敏感凭据读取
+		if (msgType === "read_file" || msgType === "scm_filediff") {
+			if (!isSafeReadonlyRelativePath(record.path, { allowEmpty: false })) {
+				return { allowed: false, silent: false, msgType };
+			}
+		} else if (msgType === "list_files" || msgType === "diff_sandbox") {
+			if (record.path !== undefined && !isSafeReadonlyRelativePath(record.path, { allowEmpty: true })) {
+				return { allowed: false, silent: false, msgType };
+			}
+		} else if (msgType === "search_files") {
+			if (record.scope !== undefined && !isSafeReadonlyRelativePath(record.scope, { allowEmpty: true })) {
+				return { allowed: false, silent: false, msgType };
+			}
+		}
 		return { allowed: true, text: rawText };
 	}
 

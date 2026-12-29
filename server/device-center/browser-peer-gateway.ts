@@ -125,6 +125,8 @@ export async function createBrowserPeerGateway(
 					readonlyBlockedHttp = true;
 					clearTimeout(timer);
 					const bodyBuf = Buffer.from(READONLY_HTTP_ERROR_BODY);
+					// 设置兜底超时并在写完结束帧后半关闭，防止恶意/滞留连接长期占用 32 个并发槽
+					socket.setTimeout(5_000, stop);
 					void (async () => {
 						await json({
 							kind: "response",
@@ -136,6 +138,7 @@ export async function createBrowserPeerGateway(
 						});
 						await write(2, bodyBuf);
 						await write(3);
+						socket.end();
 					})().catch(stop);
 					return;
 				}

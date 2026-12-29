@@ -2053,7 +2053,9 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 											ownerScope,
 											deviceId: device,
 											ttlMode: payload.ttlMode === "fixed_duration" ? "fixed_duration" : "follow_entitlement",
-											accessMode: normalizeTunnelAccessMode(payload.accessMode),
+											...(payload.accessMode === "full" || payload.accessMode === "readonly"
+												? { accessMode: payload.accessMode }
+												: {}),
 											ttlMs: typeof payload.ttlMs === "number" ? payload.ttlMs : undefined,
 											passcodeMode,
 											passcode: typeof payload.passcode === "string" ? payload.passcode : undefined,
