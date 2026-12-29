@@ -114,15 +114,16 @@ HTTPS 提供浏览器 WebCodecs、剪贴板等安全上下文；P2P 能否建立
 
 不带子命令的 `pi-web-ui hub` 保留前台运行方式，可配置以下环境变量；源码目录也可以运行 `node bin/pi-device-hub.mjs`。
 
-| 环境变量                           | 说明                                                                    |
-| ---------------------------------- | ----------------------------------------------------------------------- |
-| `PI_DEVICE_HUB_PUBLIC_URL`         | 中心的 HTTP 或 HTTPS origin，如 `http://203.0.113.10:50001`，不可含路径 |
-| `PI_DEVICE_HUB_PATH_ACCESS`        | 默认开启；`0` 恢复旧版独立域名/端口模式                                 |
-| `PI_DEVICE_HUB_DEVICE_DOMAIN`      | 兼容旧版独立设备域配置；默认通过 Hub 单端口路径访问设备                 |
-| `PI_DEVICE_HUB_HOST`               | 默认 `127.0.0.1`                                                        |
-| `PI_DEVICE_HUB_PORT`               | 默认 `8790`                                                             |
-| `PI_DEVICE_HUB_DATA_DIR`           | 默认 `~/.pi-device-hub`，必须独立于客户端数据目录                       |
-| `PI_DEVICE_HUB_ALLOW_REGISTRATION` | `1` 开放注册，默认关闭；首次创建账号时开启，完成后重启关闭              |
+| 环境变量                           | 说明                                                                        |
+| ---------------------------------- | --------------------------------------------------------------------------- |
+| `PI_DEVICE_HUB_PUBLIC_URL`         | 中心的 HTTP 或 HTTPS origin，如 `http://203.0.113.10:50001`，不可含路径     |
+| `PI_DEVICE_HUB_PATH_ACCESS`        | 默认开启；`0` 恢复旧版独立域名/端口模式                                     |
+| `PI_DEVICE_HUB_DEVICE_DOMAIN`      | 兼容旧版独立设备域配置；默认通过 Hub 单端口路径访问设备                     |
+| `PI_DEVICE_HUB_HOST`               | 默认 `127.0.0.1`                                                            |
+| `PI_DEVICE_HUB_PORT`               | 默认 `8790`                                                                 |
+| `PI_DEVICE_HUB_DATA_DIR`           | 默认 `~/.pi-device-hub`，必须独立于客户端数据目录                           |
+| `PI_DEVICE_HUB_ALLOW_REGISTRATION` | `1` 开放注册，默认关闭；首次创建账号时开启，完成后重启关闭                  |
+| `PI_DEVICE_HUB_MANAGED_TUNNEL`     | `1` 启用一键远程访问托管中继（`/tunnel-connect` 与 `/t/<token>`），默认关闭 |
 
 ### Hub 在线升级
 

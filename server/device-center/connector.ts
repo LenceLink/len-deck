@@ -36,6 +36,14 @@ export interface DeviceConnectorOptions {
 	credential: string;
 	localOrigin: string;
 	localAuthToken?: string;
+	/** 连接模式：默认普通设备中心；`managed-tunnel` 连接 `/tunnel-connect` 并强制 tunnel 作用域隔离 */
+	mode?: "device" | "managed-tunnel";
+	/** `managed-tunnel` 模式下的本机 clientKeyId（随 `x-len-client-key` 请求头发送） */
+	clientKeyId?: string;
+	/** `managed-tunnel` 模式下收到中继推送的 `tunnel_*` 控制帧回调 */
+	onTunnelMessage?: (frame: Record<string, unknown>) => void;
+	/** 握手被中继拒绝（如 401/403 权益受限）时的结构化错误回调 */
+	onConnectError?: (info: { statusCode?: number; errorCode?: string; message?: string }) => void;
 	onTask?: (
 		task: any,
 		signal?: AbortSignal,
@@ -70,12 +78,33 @@ export function createDeviceConnector(options: DeviceConnectorOptions) {
 		(options.localAuthToken && /[\r\n]/.test(options.localAuthToken))
 	)
 		throw new Error("Invalid device credentials");
-	const endpoint = new URL("/device-connect", hub);
+	const isManagedTunnel = options.mode === "managed-tunnel";
+	const accessScope = isManagedTunnel ? "tunnel" : "account";
+	if (isManagedTunnel && (!options.clientKeyId || /[\r\n]/.test(options.clientKeyId))) {
+		throw new Error("Invalid managed tunnel clientKeyId");
+	}
+	const endpoint = new URL(isManagedTunnel ? "/tunnel-connect" : "/device-connect", hub);
 	endpoint.protocol = hub.protocol === "https:" || hub.protocol === "wss:" ? "wss:" : "ws:";
-	endpoint.searchParams.set("deviceId", options.deviceId);
+	if (!isManagedTunnel) endpoint.searchParams.set("deviceId", options.deviceId);
 	const deviceLan = createDeviceLanServer({ localOrigin: local.origin, localAuthToken: options.localAuthToken });
 	const deviceP2P = createDeviceP2PTarget(deviceLan);
-	const browserP2P = createDeviceBrowserP2PTarget(deviceLan);
+	const browserP2P = createDeviceBrowserP2PTarget(deviceLan, isManagedTunnel ? { forceScope: "tunnel" } : undefined);
+	let tunnelRpcSeq = 0;
+	const pendingTunnelRpcs = new Map<
+		string,
+		{
+			resolve: (value: unknown) => void;
+			reject: (error: Error) => void;
+			timer: NodeJS.Timeout;
+		}
+	>();
+	function rejectPendingTunnelRpcs(reason: string) {
+		for (const [id, entry] of pendingTunnelRpcs) {
+			pendingTunnelRpcs.delete(id);
+			clearTimeout(entry.timer);
+			entry.reject(new Error(reason));
+		}
+	}
 	let closed = false;
 	let tasksDisabled = false;
 	const waitingForHumanTaskIds = new Set<string>();
@@ -216,13 +245,42 @@ export function createDeviceConnector(options: DeviceConnectorOptions) {
 	}
 	function connect() {
 		if (closed) return;
+		const connectHeaders: Record<string, string> = {
+			authorization: `Bearer ${options.credential}`,
+		};
+		if (isManagedTunnel && options.clientKeyId) {
+			connectHeaders["x-len-client-key"] = options.clientKeyId;
+		}
 		const ws = new WebSocket(endpoint, {
-			headers: { authorization: `Bearer ${options.credential}` },
+			headers: connectHeaders,
 			maxPayload: RELAY_LIMITS.frame,
 			perMessageDeflate: false,
 			handshakeTimeout: 10_000,
 		});
 		socket = ws;
+		ws.on("unexpected-response", (_req, res) => {
+			const chunks: Buffer[] = [];
+			res.on("data", (chunk) => {
+				if (chunks.reduce((sum, item) => sum + item.length, 0) < 4096) chunks.push(Buffer.from(chunk));
+			});
+			res.on("end", () => {
+				let errorCode: string | undefined;
+				let message: string | undefined;
+				try {
+					const parsed = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>;
+					if (typeof parsed.error === "string") errorCode = parsed.error;
+					if (typeof parsed.message === "string") message = parsed.message;
+				} catch {}
+				try {
+					options.onConnectError?.({
+						statusCode: res.statusCode,
+						errorCode,
+						message: message || `HTTP ${res.statusCode ?? 0}`,
+					});
+				} catch {}
+				ws.terminate();
+			});
+		});
 		const rpc = createCommandChannel(ws, async (action, payload, signal) => {
 			if (action === "device_browser_p2p") {
 				const result = await browserP2P.accept(payload, signal);
@@ -231,6 +289,9 @@ export function createDeviceConnector(options: DeviceConnectorOptions) {
 					return null;
 				}
 				return result;
+			}
+			if (isManagedTunnel) {
+				throw new Error("Command unavailable in managed tunnel mode");
 			}
 			if (action === "device_p2p") {
 				const result = await deviceP2P.accept(payload, signal);
@@ -329,6 +390,55 @@ export function createDeviceConnector(options: DeviceConnectorOptions) {
 			try {
 				const frame = parseFrame(Buffer.from(raw as Buffer));
 				if (rpc.handle(frame)) return;
+				if (isManagedTunnel && frame.type === "tunnel_rpc_result") {
+					const rpcId = typeof frame.id === "string" ? frame.id : "";
+					const pending = pendingTunnelRpcs.get(rpcId);
+					if (pending) {
+						pendingTunnelRpcs.delete(rpcId);
+						clearTimeout(pending.timer);
+						if (frame.ok === true) {
+							pending.resolve(frame.data);
+						} else {
+							const msg =
+								typeof frame.message === "string" && frame.message
+									? frame.message
+									: typeof frame.error === "string" && frame.error
+										? frame.error
+										: "Tunnel RPC failed";
+							const err = new Error(msg) as Error & {
+								code?: string;
+							};
+							if (typeof frame.error === "string" && frame.error) err.code = frame.error;
+							pending.reject(err);
+						}
+					}
+					return;
+				}
+				if (
+					isManagedTunnel &&
+					(frame.type === "tunnel_ready" ||
+						frame.type === "tunnel_route_update" ||
+						frame.type === "tunnel_link_revoked" ||
+						frame.type === "tunnel_entitlement_changed")
+				) {
+					if (frame.type === "tunnel_link_revoked") {
+						const linkId = typeof frame.linkId === "string" ? frame.linkId : "";
+						if (frame.all === true) browserP2P.revokeAll();
+						else if (linkId) {
+							browserP2P.revokeTunnelLink(linkId);
+						}
+					} else if (frame.type === "tunnel_entitlement_changed" && frame.status !== "active") {
+						// 权益到期/停用双保险：立刻切断本机所有直连 P2P DataChannel 会话
+						browserP2P.revokeAll();
+					}
+					try {
+						options.onTunnelMessage?.(frame);
+					} catch {}
+					return;
+				}
+				if (isManagedTunnel && typeof frame.type === "string" && frame.type.startsWith("task_")) {
+					return;
+				}
 				if (frame.type === "task_claim_result") {
 					if (typeof frame.taskId === "string" && typeof frame.attemptId === "string" && frame.accepted === false) {
 						const task = runningTasks.get(frame.taskId);
@@ -730,7 +840,7 @@ export function createDeviceConnector(options: DeviceConnectorOptions) {
 					if (
 						streams.has(id) ||
 						streams.size >= RELAY_LIMITS.streams ||
-						!safePath(frame.path, frame.type === "ws_open" ? "WS" : String(frame.method))
+						!safePath(frame.path, frame.type === "ws_open" ? "WS" : String(frame.method), accessScope)
 					)
 						throw new Error("Invalid request");
 					const timer = setTimeout(() => {
@@ -871,6 +981,7 @@ export function createDeviceConnector(options: DeviceConnectorOptions) {
 			deviceLan.close();
 			deviceP2P.reset();
 			browserP2P.reset();
+			rejectPendingTunnelRpcs("Tunnel disconnected");
 			stopTasks(false);
 			for (const id of streams.keys()) dispose(id);
 			if (!closed) {
@@ -926,11 +1037,44 @@ export function createDeviceConnector(options: DeviceConnectorOptions) {
 	connect();
 	return {
 		isOnline: () => socket?.readyState === WebSocket.OPEN,
+		sendTunnelRpc<T = unknown>(action: string, payload?: unknown, timeoutMs = 15_000): Promise<T> {
+			if (!isManagedTunnel) return Promise.reject(new Error("Tunnel RPC is only available in managed tunnel mode"));
+			const activeWs = socket;
+			if (closed || !activeWs || activeWs.readyState !== WebSocket.OPEN) {
+				return Promise.reject(new Error("Tunnel is not connected"));
+			}
+			const id = `trpc_${++tunnelRpcSeq}_${Date.now().toString(36)}`;
+			return new Promise<T>((resolve, reject) => {
+				const timer = setTimeout(
+					() => {
+						pendingTunnelRpcs.delete(id);
+						reject(new Error("Tunnel RPC timed out"));
+					},
+					Math.max(500, timeoutMs),
+				);
+				timer.unref();
+				pendingTunnelRpcs.set(id, {
+					resolve: (value) => resolve(value as T),
+					reject,
+					timer,
+				});
+				if (!sendFrame(activeWs, { type: "tunnel_rpc", id, action, payload })) {
+					pendingTunnelRpcs.delete(id);
+					clearTimeout(timer);
+					reject(new Error("Failed to send tunnel RPC frame"));
+				}
+			});
+		},
+		revokeBrowserP2P(tunnelLinkId?: string) {
+			if (tunnelLinkId) browserP2P.revokeTunnelLink(tunnelLinkId);
+			else browserP2P.revokeAll();
+		},
 		close() {
 			closed = true;
 			deviceLan.close();
 			deviceP2P.reset();
 			browserP2P.reset();
+			rejectPendingTunnelRpcs("Tunnel closed");
 			reportAbort.abort();
 			stopTasks(true);
 			clearInterval(heartbeat);

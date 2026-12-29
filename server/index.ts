@@ -103,6 +103,7 @@ import { createLocalBotRegistry } from "./device-center/bots.js";
 import { setDeviceCollabService } from "./device-center/collab-tool.js";
 import { createDeviceDesktop } from "./device-center/desktop.js";
 import { createDeviceLanAccess } from "./device-center/device-lan-access.js";
+import { createRemoteTunnelManager, installRemoteAccessRoutes } from "./device-center/remote-tunnel.js";
 import { isSelfAuthenticatedWebhook } from "./device-center/hub-webhooks.js";
 
 import { SchedulerStore } from "./scheduler-tasks.js";
@@ -532,6 +533,16 @@ app.get("/api/health", (_req, res) => {
 // 其余核心路由（原生 CLI 发现 / 文件传输 / 文件预览 / 主题与插件静态资源）已在
 // registerHttpCoreRoutes（routes/http-core-routes.ts）内统一挂载。
 const deviceDesktop = createDeviceDesktop({ app, dataDir: DATA_DIR, authorize: (req) => !AUTH_TOKEN || tokenOk(req) });
+const remoteTunnel = createRemoteTunnelManager({
+	dataDir: DATA_DIR,
+	localOrigin: `http://127.0.0.1:${PORT}`,
+	localAuthToken: AUTH_TOKEN,
+});
+installRemoteAccessRoutes(app, {
+	manager: remoteTunnel,
+	authorize: (req) => !AUTH_TOKEN || tokenOk(req),
+	allowOrigins: ALLOW_ORIGINS,
+});
 const deviceBots = await createLocalBotRegistry(DATA_DIR);
 const deviceBotDrafts = createBotDraftStore(DATA_DIR);
 const deviceCenter = await installLocalDeviceCenter({
@@ -1078,6 +1089,8 @@ httpServer.listen(PORT, HOST, () => {
 		.startAll()
 		.then(() => backgroundExecutors.probe())
 		.catch((err) => console.warn(`[background] start failed: ${(err as Error).message}`));
+	// 若本机持久化开启了一键远程访问，启动后异步重连托管中继，不阻断主服务监听。
+	void remoteTunnel.startIfEnabled();
 	// 服务启动后自动在后台继续重启前正在运行中的全引擎会话（按原 clientId 挂载，原客户端重连无缝接回）。
 	void scheduleBackgroundRestartResume({
 		stateStore: sharedStateStore,
@@ -1156,6 +1169,7 @@ async function shutdown(signal: "SIGINT" | "SIGTERM" = "SIGINT"): Promise<void> 
 			stopRuntimeHealthMonitor = null;
 		});
 		await runStage("device_center", () => deviceCenter.close());
+		await runStage("remote_tunnel", () => remoteTunnel.close());
 		await runStage("device_desktop", () => deviceDesktop.close());
 		await runStage("control_server", () => stopControl());
 		await runStage("scheduler", () => scheduler.stop());
