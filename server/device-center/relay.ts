@@ -20,10 +20,21 @@ import {
 	nativeResourceContentType,
 	parseDevicePath,
 	portalHeaders,
+	renderTunnelLandingPage,
+	renderTunnelUnavailablePage,
 	wrapperHtml,
 } from "./path-portal.js";
-import { nativeOrigin, type NativeOrigin } from "./hub-auth.js";
+import { HubRateLimiter, nativeOrigin, type NativeOrigin } from "./hub-auth.js";
 import type { NativeCapabilityRequest } from "./hub-mobile.js";
+import {
+	AllowAllEntitlementGate,
+	deriveManagedDeviceId,
+	isValidManagedClientKey,
+	managedOwnerScope,
+	type TunnelEntitlementDecision,
+	type TunnelEntitlementGate,
+} from "./tunnel-entitlement.js";
+import { TUNNEL_ROUTE_KINDS, type TunnelLinkManager, type TunnelRouteKind } from "./tunnel-links.js";
 
 const relayLog = createLogger("device-relay");
 
@@ -132,7 +143,10 @@ export function cleanHeaders(headers: Record<string, unknown>): Record<string, s
 			result[key.toLowerCase()] = value;
 	return result;
 }
-export function safePath(path: unknown, method = "GET"): path is string {
+/** 中继访问作用域：account 为已登录设备中心账号，tunnel 为单设备穿透访客（禁止横向访问与枚举其他设备）。 */
+export type RelayAccessScope = "account" | "tunnel";
+
+export function safePath(path: unknown, method = "GET", scope: RelayAccessScope = "account"): path is string {
 	if (typeof path !== "string" || !path.startsWith("/") || path.startsWith("//") || /[\r\n\\]/.test(path)) return false;
 	try {
 		let decoded = path.split("?")[0];
@@ -144,7 +158,11 @@ export function safePath(path: unknown, method = "GET"): path is string {
 		if (/%|[\\\x00-\x20]/.test(decoded)) return false;
 		const normalized = new URL(decoded, "http://local").pathname.toLowerCase();
 		if (normalized === "/api/device-desktop/local" || normalized.startsWith("/api/device-desktop/local/")) return false;
+		// 严禁任何远端代理（含账号远控与穿透访客）反控本机远程访问开关与链接配置
+		if (normalized === "/api/remote-access" || normalized.startsWith("/api/remote-access/")) return false;
 		if (normalized === "/api/device-center" || normalized.startsWith("/api/device-center/")) {
+			// 穿透访客作用域彻底禁止访问设备中心接口，防横向枚举机主其他设备、群组与 Bot
+			if (scope === "tunnel") return false;
 			if (method === "GET") {
 				return /^\/api\/device-center\/(chat-status|devices|bots|rooms(?:\/[^/]+(?:\/(?:events|interactions|conversations(?:\/[^/]+)?))?)?)$/.test(
 					normalized,
@@ -571,6 +589,12 @@ export interface DeviceRelayOptions {
 	) => Promise<boolean> | boolean;
 	onTaskDisconnect?: (deviceId: string, taskId: string, attemptId: string) => void | Promise<void>;
 	onDeviceConnect?: (deviceId: string) => void | Promise<void>;
+	/** 开启统一托管隧道中继模式（启用 /tunnel-connect 与 /t/<token> 公开链接入口） */
+	managedTunnel?: boolean;
+	/** 托管隧道链接管理器单源（托管模式下必传） */
+	tunnelLinks?: TunnelLinkManager;
+	/** 托管隧道权益门禁（默认 AllowAllEntitlementGate） */
+	entitlementGate?: TunnelEntitlementGate;
 }
 export interface RelayTaskBinding {
 	attemptId: string;
@@ -600,11 +624,16 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 		throw new Error("publicUrl must be an HTTP(S) root origin");
 	const interactionAcks = new Map<string, { ws: WebSocket; finish: (ok: boolean) => void }>();
 	const deviceGenerations = new Map<string, number>();
+	const tunnelLinks = options.tunnelLinks;
+	const entitlementGate = options.entitlementGate ?? new AllowAllEntitlementGate();
+	const tunnelConnectLimiter = new HubRateLimiter(30, 60_000);
 	const devices = new Map<
 		string,
 		{
 			generation: number;
 			ws: WebSocket;
+			managedOwnerScope?: string;
+			lastEntitlement?: TunnelEntitlementDecision;
 			streams: Map<
 				string,
 				{
@@ -614,6 +643,7 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 					bytes: number;
 					responseLimit?: number;
 					timer: NodeJS.Timeout;
+					cleanupCap?: () => void;
 				}
 			>;
 			tasks: Map<string, RelayTaskBinding>;
@@ -647,12 +677,57 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 			deviceId: string;
 			accountId: string;
 			expiresAt: number;
+			scope?: RelayAccessScope;
+			tunnelLinkId?: string;
+			/** 同步内存态 O(1) 授权断言，热路径禁 await 查库 */
+			isGrantActive?: () => boolean;
+			lastRouteReportAt?: number;
 			nativeOrigin?: NativeOrigin;
 			isSessionActive?: () => boolean;
 			browserSession?: string;
 			browserPending?: boolean;
 		}
 	>();
+	/** 按 capability 追踪全部活跃 HTTP 流与浏览器 WS，撤销单条链接时精准秒踢不误伤同设备其他链接。 */
+	const capabilityStreams = new Map<string, Set<() => void>>();
+	function revokeCapabilityToken(token: string) {
+		const grant = capabilities.get(token);
+		capabilities.delete(token);
+		if (grant?.scope === "tunnel") {
+			tunnelLinks?.unregisterCapability(token);
+		}
+		const closers = capabilityStreams.get(token);
+		if (closers) {
+			capabilityStreams.delete(token);
+			for (const close of Array.from(closers)) {
+				try {
+					close();
+				} catch {
+					// 单个流关闭失败不阻断其余活跃连接清理
+				}
+			}
+		}
+	}
+	function revokeTunnelCapabilities(deviceId: string, linkId: string, tokens: string[]) {
+		for (const token of tokens) revokeCapabilityToken(token);
+		// 同步兜底清扫仍在 capabilities 中归属该 linkId 的条目
+		for (const [token, grant] of Array.from(capabilities)) {
+			if (grant.tunnelLinkId === linkId) revokeCapabilityToken(token);
+		}
+		const entry = devices.get(deviceId);
+		if (entry && entry.ws.readyState === WebSocket.OPEN) {
+			sendFrame(entry.ws, { type: "tunnel_link_revoked", linkId });
+		}
+	}
+	function pushTunnelRoutes(deviceId: string) {
+		if (!tunnelLinks) return;
+		const entry = devices.get(deviceId);
+		if (!entry?.managedOwnerScope || entry.ws.readyState !== WebSocket.OPEN) return;
+		sendFrame(entry.ws, {
+			type: "tunnel_route_update",
+			links: tunnelLinks.listDeviceLinks(entry.managedOwnerScope, deviceId),
+		});
+	}
 	const nativeSockets = new Map<WebSocket, () => Promise<boolean>>();
 	const pathRequest = (req: IncomingMessage) => {
 		if (req.headers.host?.toLowerCase() !== hub.host.toLowerCase()) return null;
@@ -665,12 +740,14 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 	async function pathAuthorized(req: IncomingMessage, id: string, websocket = false) {
 		const path = pathRequest(req);
 		const grant = path?.token ? capabilities.get(path.token) : undefined;
+		const scope: RelayAccessScope = grant?.scope ?? "account";
 		if (
 			!grant ||
 			grant.deviceId !== id ||
 			grant.expiresAt <= Date.now() ||
+			grant.isGrantActive?.() === false ||
 			!path?.path ||
-			(websocket && !safePath(path.path, "WS"))
+			(websocket && !safePath(path.path, "WS", scope))
 		)
 			return false;
 		if (!grant.nativeOrigin)
@@ -755,6 +832,7 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 		entry.tasks.clear();
 		for (const stream of entry.streams.values()) {
 			clearTimeout(stream.timer);
+			stream.cleanupCap?.();
 			stream.res?.destroy();
 			stream.ws?.terminate();
 		}
@@ -774,16 +852,49 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 			ws?: WebSocket;
 			portal?: ReturnType<typeof createPortalResponse>;
 			responseLimit?: number;
+			capabilityToken?: string;
 		},
 	) {
-		const timer = setTimeout(() => {
+		let cleaned = false;
+		let cleanupCap: (() => void) | undefined;
+		const closeStream = () => {
+			if (cleaned) return;
+			cleaned = true;
+			clearTimeout(timer);
+			cleanupCap?.();
+			if (entry.streams.delete(id)) {
+				entry.messages.discard(id);
+				sendFrame(entry.ws, { type: stream.ws ? "ws_close" : "cancel", id });
+			}
 			stream.res?.destroy();
 			stream.ws?.terminate();
-			entry.streams.delete(id);
-			sendFrame(entry.ws, { type: "cancel", id });
-		}, 30 * 60_000);
+		};
+		if (stream.capabilityToken) {
+			const token = stream.capabilityToken;
+			let bucket = capabilityStreams.get(token);
+			if (!bucket) {
+				bucket = new Set();
+				capabilityStreams.set(token, bucket);
+			}
+			bucket.add(closeStream);
+			cleanupCap = () => {
+				const set = capabilityStreams.get(token);
+				if (!set) return;
+				set.delete(closeStream);
+				if (set.size === 0) capabilityStreams.delete(token);
+			};
+		}
+		const timer = setTimeout(closeStream, 30 * 60_000);
 		timer.unref();
-		const item = { ...stream, bytes: 0, timer };
+		const item = {
+			res: stream.res,
+			ws: stream.ws,
+			portal: stream.portal,
+			responseLimit: stream.responseLimit,
+			bytes: 0,
+			timer,
+			cleanupCap,
+		};
 		entry.streams.set(id, item);
 		return item;
 	}
@@ -936,7 +1047,235 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 			else res.destroy();
 		}
 	}
+	function sendTunnelWrapper(res: ServerResponse, id: string, linkId: string, capabilityExpiresAt: number) {
+		if (closed || !devices.has(id) || !tunnelLinks) {
+			const page = renderTunnelUnavailablePage({
+				title: "目标设备不在线",
+				message: "目标设备当前未连接到中继服务器，请确认设备已开启远程访问后重试。",
+			});
+			res
+				.writeHead(503, {
+					"content-type": "text/html; charset=utf-8",
+					"content-security-policy": page.csp,
+					"cache-control": "no-store",
+					"referrer-policy": "no-referrer",
+					"x-content-type-options": "nosniff",
+				})
+				.end(page.html);
+			return;
+		}
+		if (capabilities.size >= RELAY_LIMITS.sessions) {
+			res.writeHead(503).end();
+			return;
+		}
+		const token = randomBytes(32).toString("hex");
+		capabilities.set(token, {
+			deviceId: id,
+			accountId: "",
+			expiresAt: capabilityExpiresAt,
+			scope: "tunnel",
+			tunnelLinkId: linkId,
+			isGrantActive: () => tunnelLinks.isCapabilityActiveSync(token),
+		});
+		tunnelLinks.registerCapability(linkId, token);
+		pushTunnelRoutes(id);
+		const label = deviceLabel(options.getDeviceName?.(id), options.getDeviceRemark?.(id), "Remote LenDeck");
+		const wrapper = wrapperHtml(
+			capabilityBase(id, token),
+			"",
+			undefined,
+			label,
+			JSON.stringify(["tunnel", linkId]),
+			undefined,
+			"hub",
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			hub.origin + capabilityBase(id, token) + "__browser_p2p",
+			{
+				tunnelVisitor: true,
+				routeReportPath: hub.origin + capabilityBase(id, token) + "__tunnel_route",
+			},
+		);
+		res
+			.writeHead(200, {
+				"content-type": "text/html; charset=utf-8",
+				"content-security-policy": wrapper.csp,
+				"cache-control": "no-store",
+				"referrer-policy": "no-referrer",
+				"x-content-type-options": "nosniff",
+			})
+			.end(wrapper.html);
+	}
+	function extractRemoteIp(req: IncomingMessage): string {
+		const forwarded = req.headers["x-forwarded-for"];
+		const raw = typeof forwarded === "string" ? forwarded.split(",")[0]?.trim() : undefined;
+		if (raw && raw.length <= 64 && /^[a-fA-F0-9:.]+$/.test(raw)) return raw;
+		return req.socket.remoteAddress || "unknown";
+	}
+	function sendTunnelPage(res: ServerResponse, status: number, page: { html: string; csp: string }) {
+		res
+			.writeHead(status, {
+				"content-type": "text/html; charset=utf-8",
+				"content-security-policy": page.csp,
+				"cache-control": "no-store",
+				"referrer-policy": "no-referrer",
+				"x-content-type-options": "nosniff",
+			})
+			.end(page.html);
+	}
+	async function handleTunnelPublicRequest(req: IncomingMessage, res: ServerResponse, token: string) {
+		if (!tunnelLinks) {
+			res.writeHead(404).end();
+			return;
+		}
+		const actionPath = `/t/${token}`;
+		if (req.method === "GET" || req.method === "HEAD") {
+			const inspected = await tunnelLinks.inspectToken(
+				token,
+				(devId) => devices.get(devId)?.ws.readyState === WebSocket.OPEN,
+			);
+			if (inspected.state === "not_found" || inspected.state === "revoked") {
+				sendTunnelPage(
+					res,
+					inspected.state === "not_found" ? 404 : 410,
+					renderTunnelUnavailablePage({
+						title: "链接已失效",
+						message: "该远程访问链接不存在或已被设备端撤销/重新生成，请向设备端获取最新链接。",
+					}),
+				);
+				return;
+			}
+			if (inspected.state === "paused_expired") {
+				sendTunnelPage(
+					res,
+					403,
+					renderTunnelUnavailablePage({
+						title: "远程访问权益已到期",
+						message: "该设备的远程访问权益已到期，原专属链接已保留；续费激活后本链接将自动恢复使用。",
+					}),
+				);
+				return;
+			}
+			if (inspected.state === "paused_by_owner") {
+				sendTunnelPage(
+					res,
+					403,
+					renderTunnelUnavailablePage({
+						title: "远程访问已暂停",
+						message: "设备端已手动暂停共享，开启后可使用原链接继续访问。",
+					}),
+				);
+				return;
+			}
+			if (inspected.state === "offline") {
+				sendTunnelPage(
+					res,
+					503,
+					renderTunnelUnavailablePage({
+						title: "目标设备不在线",
+						message: "目标设备当前未连接到托管中继，请确认设备处于开机联网状态后刷新页面。",
+					}),
+				);
+				return;
+			}
+			sendTunnelPage(
+				res,
+				200,
+				renderTunnelLandingPage({
+					actionPath,
+					requiresPasscode: inspected.requiresPasscode === true,
+				}),
+			);
+			return;
+		}
+		if (req.method !== "POST") {
+			res.writeHead(405, { allow: "GET, POST" }).end();
+			return;
+		}
+		// 仅读取最多 4KB 表单/JSON 体，避免慢速大包 DoS
+		let bodyText = "";
+		try {
+			const chunks: Buffer[] = [];
+			let size = 0;
+			for await (const chunk of req) {
+				const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+				size += buf.length;
+				if (size > 4096) {
+					res.writeHead(413).end();
+					return;
+				}
+				chunks.push(buf);
+			}
+			bodyText = Buffer.concat(chunks).toString("utf8");
+		} catch {
+			res.writeHead(400).end();
+			return;
+		}
+		let passcode: string | undefined;
+		const contentType = (req.headers["content-type"] || "").split(";")[0].trim().toLowerCase();
+		if (contentType === "application/json") {
+			try {
+				const parsed = JSON.parse(bodyText) as Record<string, unknown>;
+				if (typeof parsed?.passcode === "string") passcode = parsed.passcode;
+			} catch {
+				res.writeHead(400).end();
+				return;
+			}
+		} else {
+			const params = new URLSearchParams(bodyText);
+			passcode = params.get("passcode") ?? undefined;
+		}
+		const redeemed = await tunnelLinks.verifyRedeem({
+			linkToken: token,
+			passcode,
+			remoteIp: extractRemoteIp(req),
+			isDeviceOnline: (devId) => devices.get(devId)?.ws.readyState === WebSocket.OPEN,
+		});
+		if (!redeemed.ok) {
+			if (
+				redeemed.reason === "passcode_required" ||
+				redeemed.reason === "passcode_invalid" ||
+				redeemed.reason === "rate_limited"
+			) {
+				sendTunnelPage(
+					res,
+					redeemed.status,
+					renderTunnelLandingPage({
+						actionPath,
+						requiresPasscode: true,
+						errorMessage: redeemed.message,
+					}),
+				);
+				return;
+			}
+			sendTunnelPage(
+				res,
+				redeemed.status,
+				renderTunnelUnavailablePage({
+					title: redeemed.reason === "paused_expired" ? "远程访问权益已到期" : "无法打开远程设备",
+					message: redeemed.message,
+				}),
+			);
+			return;
+		}
+		relayLog.info("tunnel_link_redeemed", { linkId: redeemed.linkId, deviceId: redeemed.deviceId });
+		sendTunnelWrapper(res, redeemed.deviceId, redeemed.linkId, redeemed.capabilityExpiresAt);
+	}
 	function handleRequest(req: IncomingMessage, res: ServerResponse): boolean {
+		if (tunnelLinks && req.headers.host?.toLowerCase() === hub.host.toLowerCase()) {
+			const pathname = (req.url || "").split("?")[0];
+			const match = /^\/t\/([A-Za-z0-9_-]{16,128})\/?$/.exec(pathname);
+			if (match) {
+				void handleTunnelPublicRequest(req, res, match[1]).catch((error) => {
+					relayLog.warn("tunnel_public_request_failed", { err: error });
+					if (!res.headersSent) res.writeHead(500).end();
+					else res.destroy();
+				});
+				return true;
+			}
+		}
 		const id = deviceId(req);
 		if (!id) {
 			if (domain && req.headers.host?.toLowerCase().endsWith(`.${domain}`)) {
@@ -1010,6 +1349,14 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 			const generation = revision,
 				grant = capabilities.get(path.token!),
 				entry = devices.get(id);
+			const isTunnel = grant?.scope === "tunnel";
+			let tunnelRuntime: Awaited<ReturnType<TunnelLinkManager["checkRuntimeForCapability"]>> | undefined;
+			if (isTunnel && grant && tunnelLinks) {
+				tunnelRuntime = await tunnelLinks.checkRuntimeForCapability(path.token!);
+			}
+			const accessAllowed = isTunnel
+				? Boolean(grant?.isGrantActive?.() !== false && tunnelRuntime?.allowed)
+				: Boolean(grant && (await options.ownsDevice(grant.accountId, id)));
 			if (
 				!["POST", "OPTIONS"].includes(req.method || "") ||
 				![hub.origin, "null"].includes(req.headers.origin || "") ||
@@ -1018,7 +1365,7 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 				grant.deviceId !== id ||
 				grant.expiresAt <= Date.now() ||
 				!entry ||
-				!(await options.ownsDevice(grant.accountId, id)) ||
+				!accessAllowed ||
 				closed ||
 				revision !== generation ||
 				capabilities.get(path.token!) !== grant ||
@@ -1056,6 +1403,7 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 				revision === generation &&
 				capabilities.get(path.token!) === grant &&
 				grant.expiresAt > Date.now() &&
+				grant.isGrantActive?.() !== false &&
 				devices.get(id) === entry;
 			try {
 				const chunks: Buffer[] = [];
@@ -1082,11 +1430,19 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 					res.writeHead(204).end();
 					return true;
 				}
-				const answer: any = await entry.rpc.call(
-					"device_browser_p2p",
-					{ version: 1, sdp: value.sdp },
-					{ signal: deadline },
-				);
+				// 隧道访客采用嵌套信封携带 tunnelLinkId / maxLifetimeMs / scope="tunnel"，同时保留 2 键信令校验
+				const rpcPayload = isTunnel
+					? {
+							op: "open",
+							signal: { version: 1, sdp: value.sdp },
+							tunnelLinkId: grant.tunnelLinkId,
+							...(tunnelRuntime?.maxP2PLifetimeMs !== undefined
+								? { maxLifetimeMs: tunnelRuntime.maxP2PLifetimeMs }
+								: {}),
+							scope: "tunnel" as const,
+						}
+					: { version: 1, sdp: value.sdp };
+				const answer: any = await entry.rpc.call("device_browser_p2p", rpcPayload, { signal: deadline });
 				if (
 					!answer ||
 					answer.version !== 1 ||
@@ -1125,12 +1481,68 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 			}
 			return true;
 		}
+		if (path?.path === "/__tunnel_route") {
+			const grant = path.token ? capabilities.get(path.token) : undefined;
+			if (
+				!tunnelLinks ||
+				req.method !== "POST" ||
+				![hub.origin, "null"].includes(req.headers.origin || "") ||
+				!grant ||
+				grant.scope !== "tunnel" ||
+				grant.deviceId !== id ||
+				grant.expiresAt <= Date.now() ||
+				grant.isGrantActive?.() === false
+			) {
+				res.writeHead(403).end();
+				return true;
+			}
+			const now = Date.now();
+			if (grant.lastRouteReportAt && now - grant.lastRouteReportAt < 5000) {
+				res.writeHead(429).end();
+				return true;
+			}
+			let bodyText = "";
+			try {
+				const chunks: Buffer[] = [];
+				let size = 0;
+				for await (const part of req) {
+					const buf = Buffer.isBuffer(part) ? part : Buffer.from(part);
+					size += buf.length;
+					if (size > 512) {
+						res.writeHead(413).end();
+						return true;
+					}
+					chunks.push(buf);
+				}
+				bodyText = Buffer.concat(chunks).toString("utf8");
+			} catch {
+				res.writeHead(400).end();
+				return true;
+			}
+			let parsedRoute: unknown;
+			try {
+				parsedRoute = (JSON.parse(bodyText) as { route?: unknown })?.route;
+			} catch {
+				res.writeHead(400).end();
+				return true;
+			}
+			if (typeof parsedRoute !== "string" || !TUNNEL_ROUTE_KINDS.has(parsedRoute as TunnelRouteKind)) {
+				res.writeHead(400).end();
+				return true;
+			}
+			grant.lastRouteReportAt = now;
+			tunnelLinks.updateCapabilityRoute(path.token!, parsedRoute as TunnelRouteKind);
+			pushTunnelRoutes(id);
+			res.writeHead(204).end();
+			return true;
+		}
 		if (path?.path === "/__desktop_devices") {
 			const generation = revision,
 				grant = capabilities.get(path.token!);
 			if (
 				req.method !== "GET" ||
 				!grant ||
+				grant.scope === "tunnel" ||
 				grant.nativeOrigin ||
 				!(await pathAuthorized(req, id)) ||
 				!(await options.ownsDevice(grant.accountId, id))
@@ -1172,6 +1584,7 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 			if (
 				req.method !== "GET" ||
 				!grant ||
+				grant.scope === "tunnel" ||
 				grant.nativeOrigin ||
 				!/^[a-z0-9][a-z0-9-]{0,62}$/.test(target) ||
 				!(await pathAuthorized(req, id)) ||
@@ -1201,6 +1614,7 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 				req.method !== "POST" ||
 				req.headers.origin !== hub.origin ||
 				!grant ||
+				grant.scope === "tunnel" ||
 				grant.nativeOrigin ||
 				grant.deviceId !== id ||
 				grant.expiresAt <= Date.now() ||
@@ -1229,7 +1643,9 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 			res.writeHead(403).end();
 			return true;
 		}
-		const requestNativeOrigin = path?.token ? capabilities.get(path.token)?.nativeOrigin : undefined;
+		const requestGrant = path?.token ? capabilities.get(path.token) : undefined;
+		const requestNativeOrigin = requestGrant?.nativeOrigin;
+		const requestScope: RelayAccessScope = requestGrant?.scope ?? "account";
 		if (path && req.method === "OPTIONS") {
 			res.writeHead(204, portalHeaders(hub, capabilityBase(id, path.token!), requestNativeOrigin)).end();
 			return true;
@@ -1244,6 +1660,7 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 		const forwardPath = path ? path.path! : req.url;
 		if (
 			path &&
+			requestScope !== "tunnel" &&
 			req.method === "GET" &&
 			["/api/device-center/chat-status", "/api/device-center/status"].includes(forwardPath?.split("?")[0] ?? "")
 		) {
@@ -1256,8 +1673,8 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 			res.writeHead(503).end();
 			return true;
 		}
-		if (!safePath(forwardPath, req.method)) {
-			res.writeHead(400).end();
+		if (!safePath(forwardPath, req.method, requestScope)) {
+			res.writeHead(requestScope === "tunnel" ? 403 : 400).end();
 			return true;
 		}
 		const rewriteHtml = !!path && ["/", "/desktop", "/desktop-preview"].includes(path.path!.split("?")[0]);
@@ -1265,6 +1682,7 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 		addStream(entry, streamId, {
 			res,
 			responseLimit: desktopDownloadLimit(forwardPath, req.method),
+			capabilityToken: path?.token,
 			...(path
 				? {
 						portal: createPortalResponse(
@@ -1316,12 +1734,14 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 		if (id) {
 			const path = pathRequest(req);
 			const entry = devices.get(id);
+			const wsGrant = path?.token ? capabilities.get(path.token) : undefined;
+			const wsScope: RelayAccessScope = wsGrant?.scope ?? "account";
 			if (
 				!entry ||
 				!(path ? await pathAuthorized(req, id, true) : authorized(req, id, true)) ||
 				devices.get(id) !== entry ||
 				entry.streams.size >= RELAY_LIMITS.streams ||
-				!safePath(path ? path.path : req.url, "WS")
+				!safePath(path ? path.path : req.url, "WS", wsScope)
 			) {
 				socket.destroy();
 				return;
@@ -1332,7 +1752,7 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 					ws.once("close", () => nativeSockets.delete(ws));
 				}
 				const streamId = randomBytes(12).toString("hex");
-				addStream(entry, streamId, { ws });
+				addStream(entry, streamId, { ws, capabilityToken: path?.token });
 				ws.pause();
 				sendFrame(entry.ws, {
 					type: "ws_open",
@@ -1349,6 +1769,7 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 					const item = entry.streams.get(streamId);
 					if (item) {
 						clearTimeout(item.timer);
+						item.cleanupCap?.();
 						entry.messages.discard(streamId);
 						entry.streams.delete(streamId);
 						sendFrame(entry.ws, { type: "ws_close", id: streamId });
@@ -1365,40 +1786,106 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 			socket.destroy();
 			return;
 		}
-		if (url.pathname !== "/device-connect") return;
-		const device = url.searchParams.get("deviceId") || "";
-		const credential = req.headers.authorization?.match(/^Bearer (\S+)$/)?.[1];
+		const isManagedTunnelConnect = Boolean(options.managedTunnel && tunnelLinks && url.pathname === "/tunnel-connect");
+		if (url.pathname !== "/device-connect" && !isManagedTunnelConnect) return;
 		if (authenticating >= RELAY_LIMITS.devices) {
 			socket.destroy();
 			return;
 		}
 		authenticating++;
 		const generation = revision;
+		let device = "";
+		let managedScope: string | undefined;
+		let managedEntitlement: TunnelEntitlementDecision | undefined;
+		const rejectUpgradeJson = (status: number, body: Record<string, unknown>) => {
+			if (socket.destroyed) return;
+			const payload = JSON.stringify(body);
+			const text =
+				status === 429
+					? "Too Many Requests"
+					: status === 403
+						? "Forbidden"
+						: status === 400
+							? "Bad Request"
+							: "Unauthorized";
+			socket.end(
+				`HTTP/1.1 ${status} ${text}\r\nContent-Type: application/json\r\nContent-Length: ${Buffer.byteLength(payload)}\r\nConnection: close\r\n\r\n${payload}`,
+			);
+		};
 		try {
-			if (
-				closed ||
-				(req.headers.host !== hub.host && !legacyHosts.has(req.headers.host ?? "")) ||
-				req.headers.origin ||
-				!/^[a-z0-9][a-z0-9-]{0,62}$/.test(device) ||
-				!credential ||
-				credential.length > 4096 ||
-				!(await options.authenticateDevice(device, credential)) ||
-				(devices.size >= RELAY_LIMITS.devices && !devices.has(device)) ||
-				socket.destroyed ||
-				generation !== revision ||
-				closed
-			) {
-				// 握手/鉴权拒绝：只记录设备 ID 与布尔原因，绝不记录凭据。
-				relayLog.warn("relay_connect_rejected", {
-					deviceId: /^[a-z0-9][a-z0-9-]{0,62}$/.test(device) ? device : undefined,
-					hostOk: req.headers.host === hub.host || legacyHosts.has(req.headers.host ?? ""),
-					originPresent: !!req.headers.origin,
-					hasCredential: !!credential,
-					closed,
-					generationChanged: generation !== revision,
+			const hostOk = req.headers.host === hub.host || legacyHosts.has(req.headers.host ?? "");
+			if (isManagedTunnelConnect) {
+				const remoteIp = extractRemoteIp(req);
+				if (!tunnelConnectLimiter.allow(remoteIp)) {
+					rejectUpgradeJson(429, { error: "quota_exceeded", message: "连接过于频繁，请稍后重试" });
+					return;
+				}
+				const clientKeyHeader = req.headers["x-len-client-key"];
+				const clientKeyId = Array.isArray(clientKeyHeader) ? clientKeyHeader[0] : clientKeyHeader;
+				const tokenHeader = req.headers["x-len-entitlement-token"];
+				const licenseToken = Array.isArray(tokenHeader) ? tokenHeader[0] : tokenHeader;
+				if (closed || !hostOk || req.headers.origin || !isValidManagedClientKey(clientKeyId)) {
+					rejectUpgradeJson(400, { error: "activation_required", message: "无效的隧道客户端标识" });
+					return;
+				}
+				const decision = await entitlementGate.checkConnect({
+					clientKeyId,
+					licenseToken: typeof licenseToken === "string" && licenseToken.length <= 1024 ? licenseToken : undefined,
+					remoteAddress: remoteIp,
 				});
-				socket.destroy();
-				return;
+				if (!decision.allowed) {
+					relayLog.warn("tunnel_connect_entitlement_rejected", {
+						clientKeyPrefix: clientKeyId.slice(0, 8),
+						reason: decision.reason,
+					});
+					rejectUpgradeJson(403, {
+						error: decision.reason,
+						message: "当前远程访问权益未激活或已到期",
+						...(decision.expiresAt !== undefined ? { expiresAt: decision.expiresAt } : {}),
+					});
+					return;
+				}
+				device = deriveManagedDeviceId(clientKeyId);
+				managedScope = managedOwnerScope(clientKeyId);
+				managedEntitlement = decision;
+				tunnelLinks!.updateOwnerEntitlementCache(managedScope, decision);
+				if (
+					(devices.size >= RELAY_LIMITS.devices && !devices.has(device)) ||
+					socket.destroyed ||
+					generation !== revision ||
+					closed
+				) {
+					rejectUpgradeJson(503, { error: "quota_exceeded", message: "中继节点连接容量已满，请稍后重试" });
+					return;
+				}
+			} else {
+				device = url.searchParams.get("deviceId") || "";
+				const credential = req.headers.authorization?.match(/^Bearer (\S+)$/)?.[1];
+				if (
+					closed ||
+					!hostOk ||
+					req.headers.origin ||
+					!/^[a-z0-9][a-z0-9-]{0,62}$/.test(device) ||
+					!credential ||
+					credential.length > 4096 ||
+					!(await options.authenticateDevice(device, credential)) ||
+					(devices.size >= RELAY_LIMITS.devices && !devices.has(device)) ||
+					socket.destroyed ||
+					generation !== revision ||
+					closed
+				) {
+					// 握手/鉴权拒绝：只记录设备 ID 与布尔原因，绝不记录凭据。
+					relayLog.warn("relay_connect_rejected", {
+						deviceId: /^[a-z0-9][a-z0-9-]{0,62}$/.test(device) ? device : undefined,
+						hostOk,
+						originPresent: !!req.headers.origin,
+						hasCredential: !!credential,
+						closed,
+						generationChanged: generation !== revision,
+					});
+					socket.destroy();
+					return;
+				}
 			}
 			wss.handleUpgrade(req, socket, head, (ws) => {
 				const old = devices.get(device);
@@ -1415,6 +1902,8 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 				const entry = {
 					generation: gen,
 					ws,
+					managedOwnerScope: managedScope,
+					lastEntitlement: managedEntitlement,
 					streams: new Map(),
 					tasks: new Map<string, RelayTaskBinding>(),
 					cancellations: new Map<string, { taskId: string; attemptId: string; finish: (stopped: boolean) => void }>(),
@@ -1424,12 +1913,168 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 				};
 				devices.set(device, entry);
 				alive.add(ws);
+				if (managedScope && tunnelLinks) {
+					sendFrame(ws, {
+						type: "tunnel_ready",
+						deviceId: device,
+						publicUrl: hub.origin,
+						entitlement: managedEntitlement,
+						links: tunnelLinks.listDeviceLinks(managedScope, device),
+					});
+				}
 				ws.on("pong", () => alive.add(ws));
 				ws.on("message", (raw) => {
 					try {
 						if (devices.get(device) !== entry) return;
 						const frame = parseFrame(Buffer.from(raw as Buffer));
 						if (entry.rpc.handle(frame)) return;
+						// 托管隧道客户端向中继发起的链接控制 RPC（create / rotate / revoke / list / stop）
+						if (frame.type === "tunnel_rpc" && entry.managedOwnerScope && tunnelLinks) {
+							const reqId = typeof frame.id === "string" && frame.id.length <= 128 ? frame.id : "";
+							const action = typeof frame.action === "string" ? frame.action : "";
+							const payload =
+								frame.payload && typeof frame.payload === "object" && !Array.isArray(frame.payload)
+									? (frame.payload as Record<string, unknown>)
+									: {};
+							if (!reqId) return;
+							const ownerScope = entry.managedOwnerScope;
+							void (async () => {
+								try {
+									if (action === "create") {
+										const created = await tunnelLinks.createLink({
+											ownerScope,
+											deviceId: device,
+											ttlMode: payload.ttlMode === "fixed_duration" ? "fixed_duration" : "follow_entitlement",
+											ttlMs: typeof payload.ttlMs === "number" ? payload.ttlMs : undefined,
+											passcode: typeof payload.passcode === "string" ? payload.passcode : undefined,
+											maxSessions: typeof payload.maxSessions === "number" ? payload.maxSessions : undefined,
+											reuseFixed: payload.reuseFixed !== false,
+										});
+										if (devices.get(device) !== entry) return;
+										if (!created.ok) {
+											sendFrame(ws, {
+												type: "tunnel_rpc_result",
+												id: reqId,
+												ok: false,
+												error: created.error,
+												message: created.message,
+												...(created.expiresAt !== undefined ? { expiresAt: created.expiresAt } : {}),
+											});
+											return;
+										}
+										entry.lastEntitlement = created.entitlement;
+										sendFrame(ws, {
+											type: "tunnel_rpc_result",
+											id: reqId,
+											ok: true,
+											data: {
+												link: created.link,
+												...(created.token ? { token: created.token, url: `${hub.origin}/t/${created.token}` } : {}),
+												reused: created.reused,
+												entitlement: created.entitlement,
+											},
+										});
+										return;
+									}
+									if (action === "rotate") {
+										const linkId = typeof payload.linkId === "string" ? payload.linkId : "";
+										const rotated = await tunnelLinks.rotateLink({
+											ownerScope,
+											deviceId: device,
+											linkId,
+											passcode:
+												payload.passcode === null || typeof payload.passcode === "string"
+													? (payload.passcode as string | null)
+													: undefined,
+											maxSessions: typeof payload.maxSessions === "number" ? payload.maxSessions : undefined,
+											ttlMs: typeof payload.ttlMs === "number" ? payload.ttlMs : undefined,
+										});
+										if (devices.get(device) !== entry) return;
+										if (!rotated.ok) {
+											sendFrame(ws, {
+												type: "tunnel_rpc_result",
+												id: reqId,
+												ok: false,
+												error: rotated.error,
+												message: rotated.message,
+												...(rotated.expiresAt !== undefined ? { expiresAt: rotated.expiresAt } : {}),
+											});
+											return;
+										}
+										entry.lastEntitlement = rotated.entitlement;
+										sendFrame(ws, {
+											type: "tunnel_rpc_result",
+											id: reqId,
+											ok: true,
+											data: {
+												link: rotated.link,
+												...(rotated.token ? { token: rotated.token, url: `${hub.origin}/t/${rotated.token}` } : {}),
+												entitlement: rotated.entitlement,
+											},
+										});
+										return;
+									}
+									if (action === "revoke") {
+										const linkId = typeof payload.linkId === "string" ? payload.linkId : "";
+										const result = tunnelLinks.revokeLink(ownerScope, device, linkId);
+										if (devices.get(device) !== entry) return;
+										sendFrame(ws, {
+											type: "tunnel_rpc_result",
+											id: reqId,
+											ok: result.ok,
+											data: { linkId, revoked: result.ok },
+											...(result.ok ? {} : { error: "not_found", message: "指定的链接不存在" }),
+										});
+										return;
+									}
+									if (action === "stop") {
+										const stopped = tunnelLinks.pauseAllForDevice(ownerScope, device, "owner_stop");
+										if (devices.get(device) !== entry) return;
+										sendFrame(ws, {
+											type: "tunnel_rpc_result",
+											id: reqId,
+											ok: true,
+											data: {
+												pausedLinkIds: stopped.pausedLinkIds,
+												revokedCount: stopped.revokedCapabilities.length,
+											},
+										});
+										return;
+									}
+									if (action === "list") {
+										sendFrame(ws, {
+											type: "tunnel_rpc_result",
+											id: reqId,
+											ok: true,
+											data: {
+												links: tunnelLinks.listDeviceLinks(ownerScope, device),
+												entitlement: entry.lastEntitlement,
+											},
+										});
+										return;
+									}
+									sendFrame(ws, {
+										type: "tunnel_rpc_result",
+										id: reqId,
+										ok: false,
+										error: "invalid_input",
+										message: `Unsupported tunnel action: ${action}`,
+									});
+								} catch (error) {
+									relayLog.error("tunnel_rpc_failed", { deviceId: device, action, err: error });
+									if (devices.get(device) === entry && ws.readyState === WebSocket.OPEN) {
+										sendFrame(ws, {
+											type: "tunnel_rpc_result",
+											id: reqId,
+											ok: false,
+											error: "internal_error",
+											message: "中继处理隧道请求失败",
+										});
+									}
+								}
+							})();
+							return;
+						}
 						if (frame.type === "task_cancelled") {
 							const pending = typeof frame.id === "string" ? entry.cancellations.get(frame.id) : undefined;
 							if (!pending) return;
@@ -1716,6 +2361,7 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 							else item.res?.end();
 							item.ws?.terminate();
 							clearTimeout(item.timer);
+							item.cleanupCap?.();
 							entry.streams.delete(frame.id);
 						} else if (frame.type === "ws_ready") {
 							item.ws?.resume();
@@ -1753,8 +2399,10 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 		void upgrade(req, socket, head);
 	};
 	options.server.on("upgrade", upgradeListener);
+	let heartbeatTick = 0;
 	const heartbeat = setInterval(() => {
 		const now = Date.now();
+		heartbeatTick++;
 		for (const [ws, valid] of nativeSockets)
 			void valid().then(
 				(ok) => {
@@ -1768,8 +2416,30 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 					ws.terminate();
 				},
 			);
-		for (const map of [tickets, sessions, capabilities])
-			for (const [key, value] of map) if (value.expiresAt <= now) map.delete(key);
+		for (const map of [tickets, sessions]) for (const [key, value] of map) if (value.expiresAt <= now) map.delete(key);
+		for (const [key, value] of Array.from(capabilities)) {
+			if (value.expiresAt <= now || value.isGrantActive?.() === false) revokeCapabilityToken(key);
+		}
+		// 每 60 秒（4 次心跳）执行一次活跃权益巡检，到期设备即刻收到失效通知并断开连接
+		if (tunnelLinks && heartbeatTick % 4 === 0) {
+			void tunnelLinks
+				.sweepActiveEntitlements()
+				.then((expiredList) => {
+					for (const item of expiredList) {
+						const entry = devices.get(item.deviceId);
+						if (!entry || entry.ws.readyState !== WebSocket.OPEN) continue;
+						sendFrame(entry.ws, {
+							type: "tunnel_entitlement_changed",
+							status: "expired",
+							reason: item.reason,
+						});
+						entry.ws.close(4003, "entitlement_expired");
+					}
+				})
+				.catch((error) => {
+					relayLog.warn("tunnel_entitlement_sweep_failed", { err: error });
+				});
+		}
 		for (const [deviceId, entry] of devices) {
 			if (!alive.has(entry.ws)) {
 				relayLog.warn("relay_heartbeat_timeout", { deviceId, generation: entry.generation });
@@ -1920,10 +2590,15 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 			}
 			return true;
 		},
+		revokeCapability: revokeCapabilityToken,
+		revokeTunnelLink: revokeTunnelCapabilities,
+		pushTunnelRoutes,
 		revoke(id: string) {
 			revision++;
-			for (const map of [tickets, sessions, capabilities])
-				for (const [key, value] of map) if (value.deviceId === id) map.delete(key);
+			for (const map of [tickets, sessions]) for (const [key, value] of map) if (value.deviceId === id) map.delete(key);
+			for (const [key, value] of Array.from(capabilities)) {
+				if (value.deviceId === id) revokeCapabilityToken(key);
+			}
 			const entry = devices.get(id);
 			if (entry) {
 				drop(id, entry, { isRevoke: true });
@@ -1940,7 +2615,8 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 			}
 			tickets.clear();
 			sessions.clear();
-			capabilities.clear();
+			for (const key of Array.from(capabilities.keys())) revokeCapabilityToken(key);
+			capabilityStreams.clear();
 			wss.close();
 			browserWss.close();
 		},

@@ -10,6 +10,7 @@ import { toUnpackedPath } from "../asar-paths.js";
 import { createLogger } from "../logger.js";
 import { probeDeviceTunnel, type DeviceLanConnection, type createDeviceLanServer } from "./device-lan.js";
 import { createBrowserPeerGateway } from "./browser-peer-gateway.js";
+import type { RelayAccessScope } from "./relay.js";
 import {
 	DEVICE_P2P_TIMEOUT_MS,
 	DEVICE_P2P_GATHER_TIMEOUT_MS,
@@ -106,9 +107,54 @@ export async function deviceP2PAvailable() {
 	return !!(await binaryPath()) && running.size < 16;
 }
 
+/** 浏览器 P2P 单次会话硬上限（30 分钟）；天然低于 6 小时，永不触发 24.8 天定时器溢出。 */
+const BROWSER_P2P_SESSION_MAX_MS = 30 * 60_000;
+
+export interface BrowserP2POpenEnvelope {
+	op: "open";
+	signal: DeviceP2PSignal;
+	tunnelLinkId?: string;
+	maxLifetimeMs?: number;
+	scope?: RelayAccessScope;
+}
+
+/**
+ * 解包 device_browser_p2p 请求载荷：
+ * - 向下兼容旧版裸 { version: 1, sdp }；
+ * - 支持新版嵌套信封 { op: "open", signal: { version: 1, sdp }, tunnelLinkId?, maxLifetimeMs?, scope? }；
+ * 两种格式均强制通过 validDeviceP2PSignal 的 2 键硬校验。
+ */
+export function unpackBrowserP2PRequest(value: unknown): {
+	signal: DeviceP2PSignal;
+	tunnelLinkId?: string;
+	maxLifetimeMs?: number;
+	scope?: RelayAccessScope;
+} | null {
+	if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+	if (Reflect.get(value, "op") === "open") {
+		const rawSignal = Reflect.get(value, "signal");
+		if (!validDeviceP2PSignal(rawSignal)) return null;
+		const rawLinkId = Reflect.get(value, "tunnelLinkId");
+		const tunnelLinkId =
+			typeof rawLinkId === "string" && rawLinkId.length > 0 && rawLinkId.length <= 128 ? rawLinkId : undefined;
+		const rawLifetime = Reflect.get(value, "maxLifetimeMs");
+		const maxLifetimeMs =
+			typeof rawLifetime === "number" && Number.isFinite(rawLifetime) && rawLifetime > 0 ? rawLifetime : undefined;
+		const rawScope = Reflect.get(value, "scope");
+		const scope: RelayAccessScope | undefined = rawScope === "tunnel" || rawScope === "account" ? rawScope : undefined;
+		return { signal: rawSignal, tunnelLinkId, maxLifetimeMs, scope };
+	}
+	if (!validDeviceP2PSignal(value)) return null;
+	return { signal: value };
+}
+
 /** Browser peers use DTLS plus an expiring gateway key; native PSK sessions are unchanged. */
-export function createDeviceBrowserP2PTarget(lan: ReturnType<typeof createDeviceLanServer>) {
+export function createDeviceBrowserP2PTarget(
+	lan: ReturnType<typeof createDeviceLanServer>,
+	options: { defaultScope?: RelayAccessScope; forceScope?: RelayAccessScope } = {},
+) {
 	const sessions = new Map<string, () => void>();
+	const tunnelSessions = new Map<string, Set<() => void>>();
 	let generation = 0,
 		pending = 0;
 	return {
@@ -118,7 +164,8 @@ export function createDeviceBrowserP2PTarget(lan: ReturnType<typeof createDevice
 				if (typeof id === "string") sessions.get(id)?.();
 				return null;
 			}
-			if (!validDeviceP2PSignal(value) || signal.aborted || sessions.size + pending >= 8) return null;
+			const parsed = unpackBrowserP2PRequest(value);
+			if (!parsed || signal.aborted || sessions.size + pending >= 8) return null;
 			pending++;
 			const captured = generation;
 			let grant: Awaited<ReturnType<typeof lan.issueGrant>>,
@@ -130,6 +177,11 @@ export function createDeviceBrowserP2PTarget(lan: ReturnType<typeof createDevice
 				stopped = true;
 				clearTimeout(timer);
 				if (gateway) sessions.delete(gateway.key);
+				if (parsed.tunnelLinkId) {
+					const bucket = tunnelSessions.get(parsed.tunnelLinkId);
+					bucket?.delete(stop);
+					if (bucket && bucket.size === 0) tunnelSessions.delete(parsed.tunnelLinkId);
+				}
 				gateway?.close();
 				helper?.close();
 				if (grant) lan.revoke(grant.identity);
@@ -150,7 +202,9 @@ export function createDeviceBrowserP2PTarget(lan: ReturnType<typeof createDevice
 					return null;
 				}
 				connection.agent.maxSockets = 32;
-				gateway = await createBrowserPeerGateway(connection);
+				const effectiveScope: RelayAccessScope =
+					options.forceScope ?? parsed.scope ?? options.defaultScope ?? "account";
+				gateway = await createBrowserPeerGateway(connection, { scope: effectiveScope });
 				if (!valid()) {
 					stop();
 					return null;
@@ -161,17 +215,36 @@ export function createDeviceBrowserP2PTarget(lan: ReturnType<typeof createDevice
 					stop();
 					return null;
 				}
-				helper.send({ type: "start", role: "target", port: gateway.port, sdp: value.sdp, ...config });
+				helper.send({ type: "start", role: "target", port: gateway.port, sdp: parsed.signal.sdp, ...config });
 				const answer = await helper.wait("sdp", AbortSignal.any([signal, AbortSignal.timeout(8000)]));
 				if (!valid()) {
 					stop();
 					return null;
 				}
 				sessions.set(gateway.key, stop);
-				timer = setTimeout(stop, Math.max(1, grant.expiresAt - Date.now()));
+				if (parsed.tunnelLinkId) {
+					let bucket = tunnelSessions.get(parsed.tunnelLinkId);
+					if (!bucket) {
+						bucket = new Set();
+						tunnelSessions.set(parsed.tunnelLinkId, bucket);
+					}
+					bucket.add(stop);
+				}
+				// 单调相对超时：夹紧在 min(grant剩余, 30分钟, 中继下发的maxLifetimeMs)，到期必断且绝不溢出
+				const grantRemaining = Math.max(1, grant.expiresAt - Date.now());
+				let effectiveLifetimeMs = Math.min(grantRemaining, BROWSER_P2P_SESSION_MAX_MS);
+				if (parsed.maxLifetimeMs !== undefined) {
+					effectiveLifetimeMs = Math.max(1000, Math.min(effectiveLifetimeMs, parsed.maxLifetimeMs));
+				}
+				timer = setTimeout(stop, effectiveLifetimeMs);
 				timer.unref();
 				void helper.wait("ready", AbortSignal.timeout(25000)).catch(stop);
-				return { version: 1, signal: { version: 1, sdp: answer.sdp }, key: gateway.key, expiresAt: grant.expiresAt };
+				return {
+					version: 1,
+					signal: { version: 1, sdp: answer.sdp },
+					key: gateway.key,
+					expiresAt: Date.now() + effectiveLifetimeMs,
+				};
 			} catch {
 				stop();
 				return null;
@@ -179,10 +252,27 @@ export function createDeviceBrowserP2PTarget(lan: ReturnType<typeof createDevice
 				pending--;
 			}
 		},
+		/** 按 tunnelLinkId 秒杀归属该链接的全部 P2P 会话与 Pion 助手，不误伤其他有效链接。 */
+		revokeTunnelLink(linkId: string): number {
+			const bucket = tunnelSessions.get(linkId);
+			if (!bucket) return 0;
+			const list = Array.from(bucket);
+			for (const stop of list) stop();
+			return list.length;
+		},
+		/** 停止共享或权益到期时，立即销毁全部 P2P 会话。 */
+		revokeAll(): number {
+			const count = sessions.size;
+			for (const stop of Array.from(sessions.values())) stop();
+			sessions.clear();
+			tunnelSessions.clear();
+			return count;
+		},
 		reset() {
 			generation++;
-			for (const stop of sessions.values()) stop();
+			for (const stop of Array.from(sessions.values())) stop();
 			sessions.clear();
+			tunnelSessions.clear();
 		},
 	};
 }

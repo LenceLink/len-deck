@@ -10,6 +10,8 @@ import { randomUUID } from "node:crypto";
 import { getPkgRoot } from "../pkg-info.js";
 import { readFile } from "node:fs/promises";
 import { createHubUpgradeManager } from "./hub-upgrade.js";
+import { AllowAllEntitlementGate, type TunnelEntitlementGate } from "./tunnel-entitlement.js";
+import { TunnelLinkManager } from "./tunnel-links.js";
 
 export async function startDeviceHub(env: NodeJS.ProcessEnv = process.env) {
 	const pkgRoot = env.PI_DEVICE_HUB_PACKAGE_ROOT ?? getPkgRoot();
@@ -18,10 +20,22 @@ export async function startDeviceHub(env: NodeJS.ProcessEnv = process.env) {
 	const legacyOrigins = JSON.parse(env.PI_DEVICE_HUB_LEGACY_ORIGINS || "[]") as string[];
 	const deviceDomain = env.PI_DEVICE_HUB_DEVICE_DOMAIN || undefined;
 	const pathAccess = env.PI_DEVICE_HUB_PATH_ACCESS !== "0";
+	const managedTunnel = env.PI_DEVICE_HUB_MANAGED_TUNNEL === "1";
 	if (!publicUrl) throw new Error("Set PI_DEVICE_HUB_PUBLIC_URL; see docs/device-center.md");
 	const port = Number(env.PI_DEVICE_HUB_PORT ?? 8790);
 	if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Invalid hub port");
 	const dataDir = resolve(env.PI_DEVICE_HUB_DATA_DIR ?? join(homedir(), ".pi-device-hub"));
+	// 托管中继独立轻量模式：不启账号/群组/Bot，只提供 /tunnel-connect、/t/<token>、中转与 /__browser_p2p
+	if (managedTunnel) {
+		return await startManagedTunnelRelay({
+			publicUrl,
+			legacyOrigins,
+			port,
+			host: env.PI_DEVICE_HUB_HOST ?? "127.0.0.1",
+			dataDir,
+			version,
+		});
+	}
 	const portalPorts = parsePortalPorts(env.PI_DEVICE_HUB_PORTAL_PORTS);
 	if (
 		portalPorts.includes(port) ||
@@ -160,6 +174,93 @@ export async function startDeviceHub(env: NodeJS.ProcessEnv = process.env) {
 			relay?.close();
 			await closePortals();
 			await hub.close();
+		},
+	};
+}
+
+export interface ManagedTunnelRelayOptions {
+	publicUrl: string;
+	legacyOrigins?: string[];
+	port: number;
+	host?: string;
+	dataDir: string;
+	version?: string;
+	entitlementGate?: TunnelEntitlementGate;
+}
+
+/**
+ * 启动独立轻量托管中继节点（PI_DEVICE_HUB_MANAGED_TUNNEL=1）。
+ * 仅提供 /tunnel-connect、/t/<token>、单端口中转与 /__browser_p2p 信令，不耦合账号与群组业务。
+ */
+export async function startManagedTunnelRelay(options: ManagedTunnelRelayOptions) {
+	const entitlementGate = options.entitlementGate ?? new AllowAllEntitlementGate();
+	let relay: ReturnType<typeof createDeviceRelay> | undefined;
+	const tunnelLinks = new TunnelLinkManager({
+		dataDir: options.dataDir,
+		entitlementGate,
+		onRevokeCapabilities: (linkId, deviceId, caps) => {
+			relay?.revokeTunnelLink(deviceId, linkId, caps);
+		},
+		onRoutesChanged: (deviceId) => {
+			relay?.pushTunnelRoutes(deviceId);
+		},
+	});
+	const server = createServer((req, res) => {
+		const pathname = (req.url || "/").split("?")[0];
+		if (req.method === "GET" && pathname === "/api/health") {
+			res
+				.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" })
+				.end(JSON.stringify({ ok: true, mode: "managed-tunnel", version: options.version ?? "unknown" }));
+			return;
+		}
+		if (relay?.handleRequest(req, res)) return;
+		if (req.method === "GET" && pathname === "/") {
+			res
+				.writeHead(200, {
+					"content-type": "text/plain; charset=utf-8",
+					"cache-control": "no-store",
+					"x-content-type-options": "nosniff",
+				})
+				.end("LenDeck Managed Tunnel Relay");
+			return;
+		}
+		res.writeHead(404).end();
+	});
+	relay = createDeviceRelay({
+		server,
+		publicUrl: options.publicUrl,
+		legacyOrigins: options.legacyOrigins,
+		pathAccess: true,
+		managedTunnel: true,
+		tunnelLinks,
+		entitlementGate,
+		authenticateDevice: () => false,
+		getAccount: () => null,
+		ownsDevice: () => false,
+	});
+	await new Promise<void>((done, reject) => {
+		server.once("error", reject);
+		server.listen(options.port, options.host ?? "127.0.0.1", () => {
+			server.off("error", reject);
+			done();
+		});
+	});
+	const address = server.address();
+	const actualPort = typeof address === "object" && address ? address.port : options.port;
+	console.log(`[tunnel-relay] ${options.publicUrl} (listen ${options.host ?? "127.0.0.1"}:${actualPort})`);
+	return {
+		server,
+		relay,
+		tunnelLinks,
+		port: actualPort,
+		async close() {
+			relay?.close();
+			tunnelLinks.close();
+			await new Promise<void>((done) => {
+				server.closeAllConnections();
+				if (!server.listening) return done();
+				server.close(() => done());
+			});
 		},
 	};
 }

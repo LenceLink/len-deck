@@ -189,7 +189,7 @@ export function watchBrowserPeerRoute(pc: any, report: (route: "lan" | "p2p" | "
 }
 
 function peerParent(
-	config: { base: string; signal: string },
+	config: { base: string; signal: string; routeReport?: string },
 	SocketClass: typeof peerSocketClass,
 	watchRoute: typeof watchBrowserPeerRoute,
 ) {
@@ -197,7 +197,10 @@ function peerParent(
 	const nativeFetch = win.fetch.bind(win),
 		NativeSocket = win.WebSocket;
 	const base = new URL(config.base, win.location.href),
-		signalUrl = config.signal;
+		signalUrl = config.signal,
+		routeReportUrl = config.routeReport || "";
+	let lastReportedRoute = "",
+		lastRouteReportAt = 0;
 	let pc: any,
 		bootstrap: any,
 		key = "",
@@ -244,6 +247,22 @@ function peerParent(
 		const message = { type: "device-access-transport", transport, route: mode, relayed: mode === "turn" };
 		frame?.contentWindow?.postMessage(message, "*");
 		if (win.parent !== win) win.parent.postMessage(message, "*");
+		// 向中继节流上报当前传输线路（供本机「远程访问」面板实时展示公网中转/局域网/P2P直连）
+		if (routeReportUrl) {
+			const reported = mode === "peer" ? "p2p" : mode;
+			const now = Date.now();
+			if (reported !== lastReportedRoute && now - lastRouteReportAt >= 5000) {
+				lastReportedRoute = reported;
+				lastRouteReportAt = now;
+				void nativeFetch(routeReportUrl, {
+					method: "POST",
+					credentials: "omit",
+					cache: "no-store",
+					headers: { "content-type": "application/json" },
+					body: JSON.stringify({ route: reported }),
+				}).catch(() => {});
+			}
+		}
 	};
 	const fallback = () => {
 		if (closing) return;
@@ -892,8 +911,8 @@ function peerChild(basePath: string, SocketClass: typeof peerSocketClass) {
 	});
 }
 
-export function browserPeerParentScript(base: string, signal: string) {
-	return `{const __name=(value)=>value;(${peerParent.toString()})(${JSON.stringify({ base, signal })},${peerSocketClass.toString()},${watchBrowserPeerRoute.toString()});}`;
+export function browserPeerParentScript(base: string, signal: string, routeReport?: string) {
+	return `{const __name=(value)=>value;(${peerParent.toString()})(${JSON.stringify({ base, signal, ...(routeReport ? { routeReport } : {}) })},${peerSocketClass.toString()},${watchBrowserPeerRoute.toString()});}`;
 }
 export function browserPeerChildScript(base: string) {
 	return `{const __name=(value)=>value;(${peerChild.toString()})(${JSON.stringify(base)},${peerSocketClass.toString()});}`;

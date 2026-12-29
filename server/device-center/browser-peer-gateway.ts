@@ -4,13 +4,17 @@ import type { ClientRequest } from "node:http";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { once } from "node:events";
 import { WebSocket } from "ws";
-import { cleanHeaders, RELAY_LIMITS, safePath, WS_MESSAGE_BYTES } from "./relay.js";
+import { cleanHeaders, RELAY_LIMITS, safePath, type RelayAccessScope, WS_MESSAGE_BYTES } from "./relay.js";
 import { desktopDownloadLimit } from "./desktop-files-protocol.js";
 import type { DeviceLanConnection } from "./device-lan.js";
 
 // Each ordered DataChannel is bridged by the existing helper to one loopback TCP stream.
 // The PSK and local pi credential stay in the device process, never in the browser.
-export async function createBrowserPeerGateway(connection: DeviceLanConnection) {
+export async function createBrowserPeerGateway(
+	connection: DeviceLanConnection,
+	options: { scope?: RelayAccessScope } = {},
+) {
+	const accessScope: RelayAccessScope = options.scope ?? "account";
 	const key = randomBytes(32).toString("hex");
 	const sockets = new Set<Socket>();
 	let closed = false;
@@ -87,7 +91,7 @@ export async function createBrowserPeerGateway(connection: DeviceLanConnection) 
 				typeof value.path !== "string" ||
 				value.path.length > 8192 ||
 				value.path.includes("#") ||
-				!safePath(value.path, value.kind === "ws" ? "WS" : value.method) ||
+				!safePath(value.path, value.kind === "ws" ? "WS" : value.method, accessScope) ||
 				value.path.startsWith("/__") ||
 				!value.headers ||
 				typeof value.headers !== "object" ||

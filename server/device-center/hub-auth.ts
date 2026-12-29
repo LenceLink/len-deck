@@ -88,3 +88,55 @@ export class HubRateLimiter {
 		return ++entry.count <= this.limit;
 	}
 }
+
+/**
+ * 仅记录失败尝试、成功即清零的有界固定窗口限速器。
+ * 供公网中继口令核验与未来激活码兑换复用，避免与本机 auth-throttle.ts 跨边界耦合。
+ */
+export class HubFailureRateLimiter {
+	private entries = new Map<string, { count: number; resetAt: number }>();
+	constructor(
+		private maxFailures = 8,
+		private windowMs = 60_000,
+		private maxBuckets = 2048,
+	) {}
+
+	private sweep(now: number): void {
+		for (const [key, entry] of this.entries) {
+			if (entry.resetAt <= now) this.entries.delete(key);
+		}
+	}
+
+	/** 返回 0 表示放行；返回正数表示还需等待的毫秒数。 */
+	check(key: string, now = Date.now()): number {
+		const entry = this.entries.get(key);
+		if (!entry) return 0;
+		if (entry.resetAt <= now) {
+			this.entries.delete(key);
+			return 0;
+		}
+		return entry.count >= this.maxFailures ? Math.max(1, entry.resetAt - now) : 0;
+	}
+
+	/** 记一次失败尝试；达到桶容量上限时拒绝继续放行（fail-closed）。 */
+	recordFailure(key: string, now = Date.now()): { blocked: boolean; retryAfterMs: number } {
+		this.sweep(now);
+		const existing = this.entries.get(key);
+		if (existing && existing.resetAt > now) {
+			existing.count += 1;
+			const blocked = existing.count >= this.maxFailures;
+			return { blocked, retryAfterMs: blocked ? Math.max(1, existing.resetAt - now) : 0 };
+		}
+		if (this.entries.size >= this.maxBuckets) {
+			return { blocked: true, retryAfterMs: this.windowMs };
+		}
+		this.entries.set(key, { count: 1, resetAt: now + this.windowMs });
+		const blocked = 1 >= this.maxFailures;
+		return { blocked, retryAfterMs: blocked ? this.windowMs : 0 };
+	}
+
+	/** 校验成功后立即清零对应桶。 */
+	clear(key: string): void {
+		this.entries.delete(key);
+	}
+}
