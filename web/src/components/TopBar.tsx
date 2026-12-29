@@ -19,6 +19,7 @@ import {
 	FiRefreshCw,
 	FiSettings,
 	FiLayers,
+	FiLink,
 	FiTerminal,
 } from "react-icons/fi";
 import {
@@ -133,6 +134,8 @@ interface TopBarProps {
 	/** 打开项目选择器：由 App 持有单实例，顶栏 / 停靠栏 / cwd chip 共用。 */
 	onOpenProjectPicker?: () => void;
 	isProjectPickerOpen?: boolean;
+	onOpenRemoteAccess?: (el: HTMLElement) => void;
+	isRemoteAccessOpen?: boolean;
 }
 
 export const TopBar = memo(function TopBar({
@@ -164,6 +167,8 @@ export const TopBar = memo(function TopBar({
 	onCreateCli: onCreateCliProp,
 	onOpenProjectPicker: onOpenProjectPickerProp,
 	isProjectPickerOpen = false,
+	onOpenRemoteAccess,
+	isRemoteAccessOpen = false,
 }: TopBarProps) {
 	const actions = useChatActions();
 	const onUiAction = onUiActionProp ?? actions?.onUiAction;
@@ -234,6 +239,7 @@ export const TopBar = memo(function TopBar({
 		"host:tasks",
 		"host:zen-mode",
 		"host:device-center",
+		"host:remote-access",
 		"host:settings",
 		"host:reload",
 		"host:language",
@@ -664,6 +670,20 @@ export const TopBar = memo(function TopBar({
 				<span className="chip-sub">{t("deviceCenter")}</span>
 			</button>
 		),
+		"host:remote-access": (
+			<button
+				type="button"
+				className={`chip remote-access-entry${isRemoteAccessOpen ? " active" : ""}`}
+				data-tip={t("remoteAccessTip")}
+				aria-label={t("remoteAccess")}
+				aria-haspopup="dialog"
+				aria-expanded={isRemoteAccessOpen}
+				onClick={(e) => onOpenRemoteAccess?.(e.currentTarget)}
+			>
+				<FiLink />
+				<span className="chip-sub">{t("remoteAccess")}</span>
+			</button>
+		),
 		"host:settings": (
 			<button type="button" className="chip" data-tip={t("settingsTitle")} onClick={() => onOpenSettings?.()}>
 				<FiSettings />
@@ -889,7 +909,14 @@ export const TopBar = memo(function TopBar({
 	};
 
 	const TABS_GATED_IDS = new Set(["host:search", "host:tasks", "host:settings", "host:plugins"]);
-	const OVERFLOW_AS_NODE_IDS = new Set(["host:language", "host:theme", "host:update", "host:browser", "host:engine"]);
+	const OVERFLOW_AS_NODE_IDS = new Set([
+		"host:language",
+		"host:theme",
+		"host:update",
+		"host:browser",
+		"host:engine",
+		"host:remote-access",
+	]);
 	const isTabGatedOff = (id: string) => TABS_GATED_IDS.has(id) && !tabOn(id.slice("host:".length));
 	const renderPluginEntry = (entry: UiSlotEntry): ReactNode => {
 		if (entry.kind === "view") {
@@ -972,6 +999,8 @@ export const TopBar = memo(function TopBar({
 					onOpenBgTasks={onOpenBgTasks}
 					onOpenProjectPicker={onOpenProjectPicker}
 					isProjectPickerOpen={isProjectPickerOpen}
+					onOpenRemoteAccess={onOpenRemoteAccess}
+					isRemoteAccessOpen={isRemoteAccessOpen}
 					onOpenPluginMenu={(el) =>
 						setPluginMenuAnchor((prev) => (prev?.el === el ? null : { rect: el.getBoundingClientRect(), el }))
 					}
@@ -1016,6 +1045,8 @@ export const TopBar = memo(function TopBar({
 				onViewChange={onViewChange}
 				onUiAction={onUiAction}
 				uiContextEntries={uiContextTopbar}
+				onOpenRemoteAccess={onOpenRemoteAccess}
+				isRemoteAccessOpen={isRemoteAccessOpen}
 			/>
 		);
 		if (node) flowItems.push({ id: b.id, entry: b, node });

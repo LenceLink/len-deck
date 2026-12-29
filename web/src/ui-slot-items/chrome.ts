@@ -226,6 +226,16 @@ export const BUILTIN_UI_ITEMS_CHROME: BuiltinUiItem[] = [
 		align: "end",
 	},
 	{
+		id: "host:remote-access",
+		slot: "topbar.primary",
+		labelKey: "remoteAccess",
+		icon: "link",
+		kind: "action",
+		order: 85,
+		group: "system",
+		align: "end",
+	},
+	{
 		id: "host:settings",
 		slot: "topbar.primary",
 		labelKey: "settingsTitle",

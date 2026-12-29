@@ -14,6 +14,8 @@ interface FooterBarProps {
 	onCreateCli?: (cwd?: string) => void;
 	onOpenGlobalSearch?: () => void;
 	onOpenBgTasks?: () => void;
+	onOpenRemoteAccess?: (el: HTMLElement) => void;
+	isRemoteAccessOpen?: boolean;
 }
 
 const FALLBACK_BOTTOMBAR: { id: string; align: "start" | "end" }[] = [
@@ -39,6 +41,8 @@ export function FooterBar({
 	onCreateCli,
 	onOpenGlobalSearch,
 	onOpenBgTasks,
+	onOpenRemoteAccess,
+	isRemoteAccessOpen,
 }: FooterBarProps) {
 	const workspaceRoots = useAppField("workspaceRoots");
 	const state = chat.state;
@@ -81,6 +85,8 @@ export function FooterBar({
 				onOpenBgTasks={onOpenBgTasks}
 				onOpenProjectPicker={() => setEditing(true)}
 				isProjectPickerOpen={editing}
+				onOpenRemoteAccess={onOpenRemoteAccess}
+				isRemoteAccessOpen={isRemoteAccessOpen}
 				onUiAction={onUiAction}
 			/>
 		);

@@ -54,6 +54,7 @@ import { useHasMessages } from "./messages-store";
 import { FooterBar } from "./components/FooterBar";
 
 import { SideDock } from "./components/SideDock";
+import { RemoteAccessPopover } from "./components/RemoteAccessPopover";
 import type { BarHostProps } from "./components/BarItem";
 import { Dialog } from "./components/Dialog";
 import { QuestionQueue } from "./components/QuestionQueue";
@@ -119,6 +120,11 @@ export function App() {
 	const t = useT();
 	const { locale } = useI18n();
 	const { chat, send, dismissNotice, pushNotice, terminal } = useChat();
+	const [remoteAccessAnchor, setRemoteAccessAnchor] = useState<HTMLElement | null>(null);
+	const toggleRemoteAccess = useCallback((el: HTMLElement) => {
+		setRemoteAccessAnchor((prev) => (prev === el ? null : el));
+	}, []);
+	const closeRemoteAccess = useCallback(() => setRemoteAccessAnchor(null), []);
 	const sharedReadOnly = chat.state?.readOnly === true || chat.state?.sharedConversation?.readOnly === true;
 	// 附着在另一端/后台会话上（共享视图）：可一键在 rw ↔ ro 之间切换
 	const sharedViewAttached = Boolean(chat.state?.sharedConversation);
@@ -796,6 +802,8 @@ export function App() {
 		onOpenSandboxModal: chatActions.onOpenSandboxModal,
 		onOpenProjectPicker: chatActions.onOpenProjectPicker,
 		onOpenSettings: chatActions.onOpenSettings,
+		onOpenRemoteAccess: toggleRemoteAccess,
+		isRemoteAccessOpen: remoteAccessAnchor !== null,
 		isProjectPickerOpen: modals.projectPickerOpen,
 		uiContextEntries: uiSlots["contextmenu.topbar"],
 		zenMode,
@@ -838,6 +846,8 @@ export function App() {
 				zenMode={zenMode}
 				onViewChange={handleViewChange}
 				isProjectPickerOpen={modals.projectPickerOpen}
+				onOpenRemoteAccess={toggleRemoteAccess}
+				isRemoteAccessOpen={remoteAccessAnchor !== null}
 				themes={themes}
 				theme={theme}
 				onThemeChange={switchTheme}
@@ -1733,7 +1743,10 @@ export function App() {
 				onViewChange={handleViewChange}
 				onOpenGlobalSearch={() => appModalActions.setGlobalSearchOpen(true)}
 				onOpenBgTasks={() => appModalActions.setBgTasksOpen(true)}
+				onOpenRemoteAccess={toggleRemoteAccess}
+				isRemoteAccessOpen={remoteAccessAnchor !== null}
 			/>
+			{remoteAccessAnchor ? <RemoteAccessPopover anchor={remoteAccessAnchor} onClose={closeRemoteAccess} /> : null}
 			{previewWindows.length > 0 && (
 				<Suspense fallback={null}>
 					{previewWindows.map((win) => {

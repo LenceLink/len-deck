@@ -31,6 +31,8 @@ export interface BarItemProps {
 	onOpenProjectPicker?: () => void;
 	onOpenPluginMenu?: (el: HTMLElement) => void;
 	isPluginMenuOpen?: boolean;
+	onOpenRemoteAccess?: (el: HTMLElement) => void;
+	isRemoteAccessOpen?: boolean;
 	isProjectPickerOpen?: boolean;
 	onUiAction?: (item: UiSlotEntry, value?: string) => void;
 	uiContextEntries?: UiSlotEntry[];

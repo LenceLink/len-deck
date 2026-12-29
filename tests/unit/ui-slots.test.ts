@@ -150,6 +150,7 @@ describe("buildUiSlots / 第 1 层：宿主默认", () => {
 			"host:zen-mode",
 			"host:device-center",
 			"host:language",
+			"host:remote-access",
 			"host:new-ephemeral-chat",
 			"host:update",
 			"host:brand",
@@ -208,7 +209,7 @@ describe("buildUiSlots / 第 1 层：宿主默认", () => {
 		expect(slots["modal.dialog"]).toEqual([]);
 	});
 
-	it("缺省收进「⋯」的 5 条 + 常驻的 20 条", () => {
+	it("缺省收进「⋯」的 5 条 + 常驻的 21 条", () => {
 		const slots = build([]);
 		const top = slots["topbar.primary"];
 		expect(top.filter((e) => e.hidden).map((e) => e.id)).toEqual([
@@ -233,6 +234,7 @@ describe("buildUiSlots / 第 1 层：宿主默认", () => {
 			"host:search",
 			"host:zen-mode",
 			"host:device-center",
+			"host:remote-access",
 			"host:new-ephemeral-chat",
 			"host:new-sandbox",
 			"host:canvas",

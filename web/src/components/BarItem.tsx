@@ -20,6 +20,7 @@ import {
 	FiGitBranch,
 	FiGithub,
 	FiLayers,
+	FiLink,
 	FiMenu,
 	FiPlus,
 	FiRefreshCw,
@@ -81,6 +82,8 @@ export function BarItem({
 	onOpenProjectPicker,
 	onOpenPluginMenu,
 	isPluginMenuOpen,
+	onOpenRemoteAccess,
+	isRemoteAccessOpen,
 	isProjectPickerOpen,
 	onUiAction,
 	uiContextEntries,
@@ -1057,6 +1060,14 @@ export function BarItem({
 			isActive = view === "devices";
 			onClick = () => onViewChange?.("devices");
 			break;
+		case "host:remote-access":
+			iconNode = <FiLink className="bar-item-icon" />;
+			labelText = named(t("remoteAccess"));
+			extraClasses = "chip remote-access-entry";
+			tipOverride = t("remoteAccessTip");
+			isActive = Boolean(isRemoteAccessOpen);
+			onClick = (e) => onOpenRemoteAccess?.(e.currentTarget);
+			break;
 		case "host:settings":
 			iconNode = <FiSettings className="bar-item-icon" />;
 			labelText = named(t("settings"));
@@ -1165,8 +1176,14 @@ export function BarItem({
 			type="button"
 			role={isTab ? "tab" : undefined}
 			aria-selected={isTab ? isActive : undefined}
-			aria-haspopup={id === "host:plugins" ? "menu" : undefined}
-			aria-expanded={id === "host:plugins" ? Boolean(isPluginMenuOpen) : undefined}
+			aria-haspopup={id === "host:plugins" ? "menu" : id === "host:remote-access" ? "dialog" : undefined}
+			aria-expanded={
+				id === "host:plugins"
+					? Boolean(isPluginMenuOpen)
+					: id === "host:remote-access"
+						? Boolean(isRemoteAccessOpen)
+						: undefined
+			}
 			className={combinedClass}
 			title={tip}
 			data-tip={tip}
