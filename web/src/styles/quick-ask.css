@@ -53,6 +53,13 @@
 		touch-action: none;
 		user-select: none;
 	}
+	/* 移动端避让底部输入区与动态高度的快捷短语/附件行，防止悬浮球遮挡芯片 */
+	@media (max-width: 768px) {
+		.quick-ask-launcher {
+			right: 14px;
+			bottom: calc(160px + var(--quick-row-h, 0px) + var(--safe-bottom, 0px));
+		}
+	}
 	.quick-ask-launcher.is-dragging {
 		cursor: grabbing;
 	}

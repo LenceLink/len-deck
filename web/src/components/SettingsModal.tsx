@@ -29,6 +29,7 @@ import {
 	FiSliders,
 	FiTarget,
 	FiTool,
+	FiUser,
 	FiUsers,
 	FiX,
 } from "react-icons/fi";
@@ -372,6 +373,7 @@ function LoadedSettingsModal({
 		railRef.current?.querySelector(".settings-tab.active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
 	}, [tab]);
 
+	const settingsZIndex = useOverlayZIndex();
 	const [inspectingSkill, setInspectingSkill] = useState<{ name: string; content?: string } | null>(null);
 	const skillInspectZIndex = useOverlayZIndex(Boolean(inspectingSkill));
 	const [inspectLoading, setInspectLoading] = useState(false);
@@ -578,7 +580,7 @@ function LoadedSettingsModal({
 				]
 			: []),
 		{ id: "quick-ask" as const, icon: <FiMessageCircle />, label: t("quickAskSettingsTitle") },
-		...(isPi ? [{ id: "bots" as const, icon: <FiCpu />, label: t("settingsBotsTitle") }] : []),
+		...(isPi ? [{ id: "bots" as const, icon: <FiUser />, label: t("settingsBotsTitle") }] : []),
 		{
 			id: "prompt-history",
 			icon: <FiRotateCcw />,
@@ -1141,7 +1143,11 @@ function LoadedSettingsModal({
 	}, []);
 
 	return (
-		<div className={`modal-backdrop${narrow ? " settings-mobile-backdrop" : ""}`} onClick={handleClose}>
+		<div
+			className={`modal-backdrop${narrow ? " settings-mobile-backdrop" : ""}`}
+			style={{ zIndex: settingsZIndex }}
+			onClick={handleClose}
+		>
 			<div
 				className={`modal settings-modal${narrow ? " is-mobile" : ""}${showMobileHome ? " is-mobile-home" : ""}`}
 				onClick={(e) => e.stopPropagation()}

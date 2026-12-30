@@ -174,6 +174,11 @@ describe("浮层层级的样式契约", () => {
 				pattern: /useOverlayZIndex\(/,
 				why: "审批是打断式浮层，必须盖住已打开的预览",
 			},
+			{
+				file: join(SRC_DIR, "components", "SettingsModal.tsx"),
+				pattern: /const settingsZIndex = useOverlayZIndex\(/,
+				why: "设置弹窗主遮罩必须接入叠栈，否则会被已打开的 100000+ 浮层压住",
+			},
 		];
 		for (const { file, pattern, why } of expectations) {
 			expect(pattern.test(readText(file)), `${file} 未接入叠栈：${why}`).toBe(true);

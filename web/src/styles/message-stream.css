@@ -1,15 +1,16 @@
 /* 消息流 / 工具卡：通知横幅、消息正文、Markdown、工具调用、diff、图片预览与压缩提示 */
 .notices {
 	position: fixed;
-
-	top: calc(58px + var(--safe-top) + var(--vv-offset-top, 0px));
-	left: 50%;
-	transform: translateX(-50%);
+	/* 桌面端置于右下角状态栏上方，避免压住居中弹窗顶栏、顶栏浮层标题与首页模板标题 */
+	right: 16px;
+	bottom: calc(36px + var(--safe-bottom, 0px));
+	left: auto;
+	transform: none;
 	z-index: var(--z-notice);
 	display: flex;
-	flex-direction: column;
+	flex-direction: column-reverse;
 	gap: 6px;
-	align-items: center;
+	align-items: flex-end;
 	pointer-events: none;
 }
 
@@ -19,7 +20,7 @@
 	display: flex;
 	align-items: center;
 	gap: 8px;
-	max-width: min(620px, 90vw);
+	max-width: min(460px, calc(100vw - 32px));
 	padding: 7px 10px 7px 12px;
 	border-radius: 9px;
 	border: 1px solid var(--border);
@@ -37,7 +38,7 @@
 @keyframes notice-in {
 	from {
 		opacity: 0;
-		transform: translateY(-6px);
+		transform: translateY(6px);
 	}
 	to {
 		opacity: 1;
