@@ -146,7 +146,7 @@ export interface StreamBaselineFrameClassification {
 	pureBaselineFastForward: boolean;
 }
 
-/** 判定长驻流单帧在首帧基线阶段的处理策略： - 完整基线（空历史 / 覆盖全部 totalLength / 无 totalLength 时包含首步 0）或命中本轮 clientMessageId → 基线就绪； - 命中本轮用户步 → 抑制到该步；RUNNING 帧按 waterline 或最后一条 USER_INPUT 兜底； - 非 RUNNING 迟到基线或基线未完整前的稀疏分片 → 整帧纯基线静默快进，绝不重放旧历史。 */
+/** 判定长驻流单帧在首帧基线阶段的处理策略： - 完整基线（空历史 / 覆盖全部 totalLength / 无 totalLength 时包含首步 0）或命中本轮 clientMessageId → 基线就绪； - 命中本轮用户步 → 抑制到该步；RUNNING 帧按 waterline 兜底（仅无 clientMessageId 时才允许按 lastUserStep 兜底）； - 未命中本轮 clientMessageId 且无 waterline 的迟到基线，或非 RUNNING 基线/稀疏分片 → 整帧纯基线静默快进，绝不重放旧历史。 */
 export function classifyStreamBaselineFrame(input: StreamBaselineFrameInput): StreamBaselineFrameClassification {
 	const { envelope, needsInitialBaseline } = input;
 	const passthrough: StreamBaselineFrameClassification = {
@@ -196,7 +196,9 @@ export function classifyStreamBaselineFrame(input: StreamBaselineFrameInput): St
 				result.suppressUpToStepIndex = localUserStep;
 			} else if ((isRunningFrame || input.sawRunning) && (input.baselineStepWaterline ?? -1) >= 0) {
 				result.suppressUpToStepIndex = input.baselineStepWaterline;
-			} else if ((isRunningFrame || input.sawRunning) && lastUserStep >= 0) {
+			} else if (!input.clientMessageId && (isRunningFrame || input.sawRunning) && lastUserStep >= 0) {
+				// 仅在调用方未提供 clientMessageId 时才允许按 lastUserStep 兜底；
+				// 有 clientMessageId 却未命中且无 waterline 时，基线帧尚不含本轮 USER_INPUT，禁止拿上一轮的 lastUserStep 当水位重放旧历史。
 				result.suppressUpToStepIndex = lastUserStep;
 			} else {
 				result.suppressInitialDeltas = true;

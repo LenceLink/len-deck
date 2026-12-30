@@ -114,6 +114,41 @@ describe("4.5a turn-normalizer", () => {
 		});
 	});
 
+	it("skips synthesizing duplicate toolResult when toolCallId already exists in existingMessages", () => {
+		const streamMsg: UiMessage = {
+			id: "a-2",
+			role: "assistant",
+			timestamp: 10,
+			content: [
+				{ type: "toolCall", id: "tc-old", name: "read_file", argumentsText: "{}" },
+				{ type: "toolCall", id: "tc-new-hang", name: "bash", argumentsText: "{}" },
+			],
+		};
+		const existing: UiMessage[] = [
+			{
+				id: "t-tc-old",
+				role: "toolResult",
+				toolCallId: "tc-old",
+				content: [{ type: "text", text: "previous turn output" }],
+				isError: false,
+				timestamp: 5,
+			},
+		];
+		const pending: UiMessage[] = [];
+
+		const count = reconcileHangingToolCallsOnTurnEnd(streamMsg, pending, {
+			existingMessages: existing,
+			now: 200,
+		});
+		expect(count).toBe(1);
+		expect(pending).toHaveLength(1);
+		expect(pending[0]).toMatchObject({
+			id: "t-tc-new-hang",
+			toolCallId: "tc-new-hang",
+			timestamp: 200,
+		});
+	});
+
 	it("matches turn receipts strictly across sessionId and requestId", () => {
 		expect(matchesTurnReceipt({ sessionId: "s1", requestId: "r1" }, { sessionId: "s1", requestId: "r1" })).toBe(true);
 		expect(matchesTurnReceipt({ sessionId: "s1", requestId: "r1" }, { sessionId: "s2", requestId: "r1" })).toBe(false);

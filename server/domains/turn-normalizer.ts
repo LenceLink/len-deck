@@ -231,6 +231,8 @@ export function reconcileHangingToolCallsOnTurnEnd(
 		errorMessage?: string;
 		fallbackText?: string;
 		now?: number;
+		/** 会话中已落盘/已存在的消息列表；若某 toolCallId 已有对应 toolResult，则不再重复合成 */
+		existingMessages?: readonly UiMessage[];
 	},
 ): number {
 	if (!streamMsg || !Array.isArray(streamMsg.content) || streamMsg.content.length === 0) return 0;
@@ -238,6 +240,13 @@ export function reconcileHangingToolCallsOnTurnEnd(
 	for (const r of pendingToolResults) {
 		if (r?.role === "toolResult" && r.toolCallId) {
 			resolvedIds.add(r.toolCallId);
+		}
+	}
+	if (opts?.existingMessages) {
+		for (const m of opts.existingMessages) {
+			if (m?.role === "toolResult" && m.toolCallId) {
+				resolvedIds.add(m.toolCallId);
+			}
 		}
 	}
 

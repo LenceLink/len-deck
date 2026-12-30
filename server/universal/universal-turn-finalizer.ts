@@ -314,6 +314,7 @@ export function finalizeUniversalTurn(
 			reconcileHangingToolCallsOnTurnEnd(streamMsg, turn.pendingToolResults, {
 				aborted: opts?.aborted,
 				errorMessage: opts?.errorMessage,
+				existingMessages: conv.messages,
 			});
 			// 错误分类单源（issue #978）：与 Pi / DSH 气泡同口径，原文保留在 errorMessage，分类投影写入 errorInfo。
 			if (typeof streamMsg.errorMessage === "string" && streamMsg.errorMessage.trim()) {

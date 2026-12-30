@@ -144,6 +144,22 @@ describe("pickWindowStart（条数 + 字符预算取更严者）", () => {
 		// total=14, windowSize=2 -> 原起点 12 (tr11)，往前 10 条仍是 tr1，不强行回退
 		expect(pickWindowStart(conv, { windowSize: 2, charBudget: 0 })).toBe(12);
 	});
+
+	it("窗口内全是 toolResult（零可见消息）时突破 10 条上限回退到配对 assistant 防止首屏全白", () => {
+		const results = Array.from({ length: 25 }, (_, i) => ({
+			id: `tr${i}`,
+			role: "toolResult",
+			content: [{ type: "text", text: "ok" }],
+		})) as unknown as UiMessage[];
+		const a1 = {
+			id: "a1",
+			role: "assistant",
+			content: [{ type: "toolCall", id: "tc1", name: "bash" }],
+		} as unknown as UiMessage;
+		const conv = [msg("u0"), a1, ...results];
+		// total=27, windowSize=10 -> 原起点 17..26 全是 toolResult，应回退到索引 1 (a1)
+		expect(pickWindowStart(conv, { windowSize: 10, charBudget: 0 })).toBe(1);
+	});
 });
 
 describe("computeWindowStart", () => {
@@ -467,5 +483,29 @@ describe("resolveClientMessageWindowConfig（移动端自适应收窄）", () =>
 		expect(d2.state.draft).toEqual(draft);
 		expect(d2.state.turnDiffs).toEqual(turnDiffs);
 		expect(d2.engineChrome).toEqual(engineChrome);
+	});
+
+	it("loadEarlier 遇到重复消息 ID 时按 (before, beforeId) 精确核对，不陷入 resyncRequired 死循环", () => {
+		const out: ServerMessage[] = [];
+		const tap = new MessageWindowTap((m) => out.push(m), { windowSize: 3, charBudget: 0, pageSize: 2 });
+		const full = [msg("m0"), msg("dup-id"), msg("m2"), msg("dup-id"), msg("m4"), msg("m5")];
+		tap.accept(snapshot("c1", full));
+		const first = out[0] as Extract<ServerMessage, { type: "snapshot" }>;
+		expect(first.state.historyStart).toBe(3);
+		expect(first.state.messages[0]?.id).toBe("dup-id");
+
+		// full[1] 与 full[3] 同名 "dup-id"，传 before=3, beforeId="dup-id" 应直接命中索引 3 正常翻页
+		const handled = tap.loadEarlier({
+			conversationId: "c1",
+			count: 2,
+			before: 3,
+			beforeId: "dup-id",
+			historyGeneration: first.state.historyGeneration,
+		});
+		expect(handled).toBe(true);
+		const page = out[1] as Extract<ServerMessage, { type: "earlier_messages" }>;
+		expect(page.resyncRequired).toBeUndefined();
+		expect(page.historyStart).toBe(1);
+		expect(page.messages.map((m) => m.id)).toEqual(["dup-id", "m2"]);
 	});
 });

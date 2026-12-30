@@ -138,6 +138,36 @@ describe("agy-native-stream 基线判定纯函数", () => {
 		expect(res.pureBaselineFastForward).toBe(true);
 		expect(res.suppressUpToStepIndex).toBeUndefined();
 	});
+
+	it("RUNNING 迟到基线有 clientMessageId 却未命中且无 waterline 时，绝不拿旧轮次 lastUserStep 当水位重放", () => {
+		const res = classifyStreamBaselineFrame({
+			envelope: frame({
+				status: "CASCADE_RUN_STATUS_RUNNING",
+				mainTrajectoryUpdate: {
+					stepsUpdate: {
+						indices: [0, 1, 2, 3],
+						steps: [
+							{ userInput: { clientMessageId: "cid-turn-1" } },
+							{},
+							{ userInput: { clientMessageId: "cid-turn-2" } },
+							{},
+						],
+						totalLength: 4,
+					},
+				},
+			}),
+			needsInitialBaseline: true,
+			dispatched: true,
+			clientMessageId: "cid-turn-3",
+			sawRunning: false,
+			baselineStepWaterline: -1,
+		});
+		expect(res.needsInitialBaseline).toBe(false);
+		expect(res.baselineReady).toBe(true);
+		expect(res.suppressInitialDeltas).toBe(true);
+		expect(res.pureBaselineFastForward).toBe(true);
+		expect(res.suppressUpToStepIndex).toBeUndefined();
+	});
 });
 
 describe("agy-native-stream 状态与错误分类", () => {

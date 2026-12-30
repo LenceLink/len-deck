@@ -113,10 +113,19 @@ export function pickWindowStart(
 			}
 		}
 	}
-	// 若起点恰好落在 toolResult 上，向前微调带入配对的 assistant(toolCall)，避免首屏顶部露出无头工具结果
+	// 若起点恰好落在 toolResult 上，向前微调带入配对的 assistant(toolCall)，避免首屏顶部露出无头工具结果；
+	// 窗口内已有可见消息时最多回退 MAX_TOOL_PAIR_BACKTRACK 条；若窗口内全是 toolResult（零可见消息），
+	// 则突破条数上限继续向前找到最近一条非 toolResult 消息，防止长工具链导致首屏全白。
 	if (start > 0 && messages[start]?.role === "toolResult") {
+		let hasVisibleInWindow = false;
+		for (let i = start; i < total; i++) {
+			if (messages[i]?.role !== "toolResult") {
+				hasVisibleInWindow = true;
+				break;
+			}
+		}
 		let back = start;
-		const floor = Math.max(0, start - MAX_TOOL_PAIR_BACKTRACK);
+		const floor = hasVisibleInWindow ? Math.max(0, start - MAX_TOOL_PAIR_BACKTRACK) : 0;
 		while (back > floor && messages[back]?.role === "toolResult") {
 			back--;
 		}
@@ -284,11 +293,21 @@ export class MessageWindowTap {
 		if (!entry || !convId) return false;
 
 		const total = entry.full.length;
-		const anchor = opts.beforeId === undefined ? undefined : entry.full.findIndex((m) => m.id === opts.beforeId);
+		const beforeInRange =
+			opts.before !== undefined && Number.isInteger(opts.before) && opts.before >= 0 && opts.before <= total;
+		let anchor: number | undefined;
+		if (opts.beforeId !== undefined) {
+			if (beforeInRange && entry.full[opts.before!]?.id === opts.beforeId) {
+				// 优先按 (before, beforeId) 精确核对，兼容历史会话存在重复消息 ID 时避免 findIndex 命中更早的同名条目
+				anchor = opts.before;
+			} else {
+				anchor = entry.full.findIndex((m) => m.id === opts.beforeId);
+			}
+		}
 		const invalid =
 			(opts.historyGeneration !== undefined && opts.historyGeneration !== entry.generation) ||
 			anchor === -1 ||
-			(opts.before !== undefined && (!Number.isInteger(opts.before) || opts.before < 0 || opts.before > total)) ||
+			(opts.before !== undefined && !beforeInRange) ||
 			(anchor !== undefined && opts.before !== undefined && anchor !== opts.before);
 		if (invalid) {
 			this.send({
