@@ -715,9 +715,11 @@ import {
 	extensionErrorLogPlan,
 	isAbortedTurnBoundaryError,
 } from "./extension-error-policy.js";
-let ephemeralCleanupScheduled = false;
-/** 进程级会话 ID 序号下界：确保不同 ClientSession 永不生成相同的 conversationId（阶段 1 全局唯一身份）。 */
-let globalConversationIdFloor = 0;
+import { allocateGlobalConversationSeq, claimEphemeralCleanupSchedule } from "./pi/pi-client-state.js";
+import { PiClientEvents } from "./pi/pi-client-events.js";
+import { PiHousekeeper } from "./pi/pi-housekeeper.js";
+import { getDefaultPiMcpProjects, PiMcpHost, setDefaultPiMcpProjects } from "./pi/pi-mcp-host.js";
+import { PiModelSettings } from "./pi/pi-model-settings.js";
 import { resolveCwdTarget } from "./process-utils.js";
 export { processTreeKillPlan, resolveCwdTarget } from "./process-utils.js";
 
@@ -725,7 +727,66 @@ import type { DispatchSession } from "./engine-service.js";
 /** 13 个文件/SCM 方法由 session-core 的 WorkspaceFilesHost 在原型上统一安装（见文件末尾）。 */
 export interface ClientSession extends WorkspaceFilesSessionApi {}
 export class ClientSession implements DispatchSession {
-	static mcpProjects: McpProjectRuntimeRegistry | null = null;
+	static get mcpProjects(): McpProjectRuntimeRegistry | null {
+		return getDefaultPiMcpProjects();
+	}
+	static set mcpProjects(v: McpProjectRuntimeRegistry | null) {
+		setDefaultPiMcpProjects(v);
+	}
+	private piEventsStore?: PiClientEvents;
+	private get piEvents(): PiClientEvents {
+		return (this.piEventsStore ??= new PiClientEvents({
+			isDisposed: () => this.disposed,
+			getSinks: () => this.sinks,
+			getPendingNotices: () => this.pendingNotices,
+			getExtensionErrorCounts: () => this.extensionErrorCounts,
+			getRetainFinishedConversations: () => Boolean(this.settingsSvc?.current.retainFinishedConversations),
+		}));
+	}
+	private piMcpStore?: PiMcpHost;
+	private get piMcp(): PiMcpHost {
+		return (this.piMcpStore ??= new PiMcpHost({
+			agentDir: this.agentDir,
+			dataDir: this.stateStore?.dataDir ?? "",
+			getCwd: () => this.cwd,
+			isDisposed: () => this.disposed,
+			emit: (msg) => this.emit(msg),
+			pushSettings: () => this.pushSettings(),
+			refreshPluginTools: () => this.refreshPluginTools(),
+			listConversationCwds: () => [...this.convs.values()].map((conv) => conv.cwd),
+		}));
+	}
+	private piHousekeeperStore?: PiHousekeeper;
+	private get piHousekeeper(): PiHousekeeper {
+		return (this.piHousekeeperStore ??= new PiHousekeeper());
+	}
+	private piModelSettingsStore?: PiModelSettings;
+	private get piModelSettings(): PiModelSettings {
+		return (this.piModelSettingsStore ??= new PiModelSettings({
+			agentDir: this.agentDir,
+			getClientId: () => this.clientId,
+			isBotExecution: () => Boolean(this.botExecution),
+			stateStore: this.stateStore,
+			modelAdmin: this.modelAdmin,
+			settingsSvc: this.settingsSvc,
+			markerSvc: this.markerSvc,
+			getCwd: () => this.cwd,
+			getActiveId: () => this.activeId,
+			getActiveConv: () => this.conv,
+			peekActiveConv: () => this.peekActive(),
+			getConversation: (id) => this.convs.get(id),
+			listConversations: () => this.convs.values(),
+			botOf: () => this.botOf(),
+			emit: (msg) => this.emit(msg),
+			flushSnapshot: () => this.flushSnapshot(),
+			pushSettings: () => this.pushSettings(),
+			pushSlashCommands: () => this.pushSlashCommands(),
+			refreshPluginTools: () => this.refreshPluginTools(),
+			notifyPluginModelChange: () => this.notifyPluginModelChange(),
+			applyToolGating: (session, preset) => this.applyToolGating(session, preset),
+			autoApprovePendingApprovals: (zh, en) => this.autoApprovePendingApprovals(zh, en),
+		}));
+	}
 	clientId: string;
 
 	updateClientId(newClientId: string): void {
@@ -3819,9 +3880,6 @@ export class ClientSession implements DispatchSession {
 	private gitWatchCwd: string | null = null;
 	private gitDirtyTimer: ReturnType<typeof setTimeout> | null = null;
 	private watchTimer: ReturnType<typeof setTimeout> | null = null;
-	private mcpInventoryWatchers: ReturnType<typeof watch>[] = [];
-	private mcpInventoryWatchKey: string | null = null;
-	private mcpInventoryDirtyTimer: ReturnType<typeof setTimeout> | null = null;
 
 	private readonly subagentTemplates: SubagentTemplatesStore;
 	private readonly approvalRules: ApprovalRulesStore;
@@ -4124,8 +4182,7 @@ export class ClientSession implements DispatchSession {
 		});
 		this.bg.start();
 		this.userTerminals = this.makeUserTerminalManager();
-		if (!ephemeralCleanupScheduled) {
-			ephemeralCleanupScheduled = true;
+		if (claimEphemeralCleanupSchedule()) {
 			const timer = setTimeout(() => {
 				cleanupOrphanedSessionDirs(this.agentDir);
 			}, 5000);
@@ -5220,9 +5277,7 @@ export class ClientSession implements DispatchSession {
 
 	private nextConversationId(): string {
 		// 全局唯一会话 ID：进程级单调下界 + 会话内 convSeq 推进，避免不同 ClientSession 同时生成 c1 撞车
-		let n = ++this.convSeq;
-		if (n <= globalConversationIdFloor) n = globalConversationIdFloor + 1;
-		globalConversationIdFloor = n;
+		const n = allocateGlobalConversationSeq(this.convSeq + 1);
 		this.convSeq = n;
 		return `c${n}`;
 	}
@@ -5710,57 +5765,14 @@ export class ClientSession implements DispatchSession {
 	}
 
 	private emit(msg: ServerMessage): void {
-		if (this.disposed) return;
-		// eslint-disable-next-line unicorn/no-useless-spread -- snapshot: handlers may unsubscribe mid-emit
-		for (const sink of [...this.sinks]) {
-			try {
-				sink(msg);
-			} catch (err) {
-				console.warn("[ClientSession] emit sink error:", err instanceof Error ? err.message : String(err));
-			}
-		}
+		this.piEvents.emit(msg);
 	}
 
 	private makeExtensionErrorReporter(
 		prefix?: { text: string; textEn: string },
 		conversationId?: string,
 	): (err: ExtensionError) => void {
-		// 计数挂在会话上（“同一扩展 · 钩子 · 报错”跨 bindSession / reload 仍然只报一次），
-		// 不挂在 reporter 实例上——否则每次重新 bind 就把计数清零，长会话照样反复打。
-		const countsKey = conversationId ?? "";
-		let counts = this.extensionErrorCounts.get(countsKey);
-		if (!counts) {
-			counts = new Map<string, number>();
-			this.extensionErrorCounts.set(countsKey, counts);
-		}
-		const buckets = counts;
-		return (err) => {
-			if (isAbortedTurnBoundaryError(err)) return;
-			const message = err?.error ?? String(err);
-			const where = [err?.extensionPath, err?.event].filter(Boolean).join(" · ");
-			const key = `${err?.extensionPath ?? ""}|${err?.event ?? ""}|${message}`;
-			const count = countExtensionError(buckets, key);
-			const plan = extensionErrorLogPlan(count);
-			if (plan.log) {
-				extensionLog.error("extension_error", {
-					convId: conversationId ?? "",
-					extensionPath: err?.extensionPath,
-					event: err?.event,
-					prefix: prefix?.text,
-					error: message,
-					count,
-					...(plan.withStack && err?.stack ? { stack: err.stack } : {}),
-				});
-			}
-			// 界面通知本来就只报一次；日志按数量级采样，两者都不随轮次增长。
-			if (count > 1) return;
-			this.emit({
-				type: "notice",
-				level: "error",
-				text: prefix ? `${prefix.text}扩展报错：${message}` : message,
-				textEn: prefix ? `${prefix.textEn} Extension error: ${message}` : message,
-			});
-		};
+		return this.piEvents.makeExtensionErrorReporter(prefix, conversationId);
 	}
 
 	async bindSession(target?: Conversation): Promise<void> {
@@ -7187,9 +7199,7 @@ export class ClientSession implements DispatchSession {
 	}
 
 	private pruneMessageCache(conv: Conversation, live: ReadonlySet<string>): void {
-		const cache = conv.uiMessageCache;
-		if (cache.size <= UI_MESSAGE_CACHE_CAP || cache.size <= live.size) return;
-		for (const key of cache.keys()) if (!live.has(key)) cache.delete(key);
+		this.piHousekeeper.pruneMessageCache(conv, live);
 	}
 
 	private buildLightState(
@@ -9422,105 +9432,20 @@ export class ClientSession implements DispatchSession {
 		this.stateStore.repointDeletedKeyInDefault(provider, keyName, active);
 	}
 
-	/** Restore per-project provider keys when entering a project. For each
-	 *  provider that has a saved key for `cwd`, activate it if it differs from
-	 *  the current global active. Silent + self-healing: a saved key deleted
-	 *  elsewhere is dropped without notifying (a noisy error here is what
-	 *  haunted project switches after a key deletion). */
 	private async restoreProjectProviderKeysForCwd(cwd: string): Promise<void> {
-		const saved = this.stateStore.getProjectProviderKeys(this.clientId, cwd);
-		if (!saved) return;
-		for (const [provider, keyName] of Object.entries(saved)) {
-			const cur = this.modelAdmin.getActiveKeyName(provider);
-			if (cur === keyName) continue;
-			if (!this.modelAdmin.hasProviderKey(provider, keyName)) {
-				this.stateStore.deleteProjectProviderKey(this.clientId, cwd, provider);
-				continue;
-			}
-			const ok = await this.modelAdmin.activateProviderKey(provider, keyName, { silent: true });
-			if (!ok) this.stateStore.deleteProjectProviderKey(this.clientId, cwd, provider);
-		}
+		return this.piModelSettings.restoreProjectProviderKeysForCwd(cwd);
 	}
 
-	/** When a model is set, ensure its provider's per-project key is restored.
-	 *  Silent + self-healing like the bulk restore above. Falls back to the
-	 *  GLOBAL default key when the project has no pin for this provider (new
-	 *  project following the global default model). */
 	private async restoreKeyForModel(modelId: string, cwd: string): Promise<void> {
-		const slash = modelId.indexOf("/");
-		if (slash <= 0) return;
-		const provider = modelId.slice(0, slash);
-		const projectPin = this.stateStore.getProjectProviderKey(this.clientId, cwd, provider);
-		if (projectPin) {
-			const cur = this.modelAdmin.getActiveKeyName(provider);
-			if (cur === projectPin) return;
-			if (!this.modelAdmin.hasProviderKey(provider, projectPin)) {
-				this.stateStore.deleteProjectProviderKey(this.clientId, cwd, provider);
-				return;
-			}
-			const ok = await this.modelAdmin.activateProviderKey(provider, projectPin, { silent: true });
-			if (!ok) this.stateStore.deleteProjectProviderKey(this.clientId, cwd, provider);
-			return;
-		}
-		// No project pin — follow the global default key (if any). No
-		// self-healing deletes here: the ref belongs to the global default,
-		const globalPin = this.stateStore.getDefaultProviderKey(provider);
-		if (!globalPin) return;
-		if (this.modelAdmin.getActiveKeyName(provider) === globalPin) return;
-		if (!this.modelAdmin.hasProviderKey(provider, globalPin)) return;
-		await this.modelAdmin.activateProviderKey(provider, globalPin, { silent: true });
+		return this.piModelSettings.restoreKeyForModel(modelId, cwd);
 	}
 
 	private rememberProjectModel(modelId: string): void {
-		const cwd = this.cwd;
-		this.stateStore.saveProjectModel(this.clientId, cwd, modelId, "pi");
-		const slash = modelId.indexOf("/");
-		if (slash <= 0) return;
-		const provider = modelId.slice(0, slash);
-		const active = this.modelAdmin.getActiveKeyName(provider);
-		if (active) this.stateStore.saveProjectProviderKey(this.clientId, cwd, provider, active);
+		this.piModelSettings.rememberProjectModel(modelId);
 	}
 
-	/** Restore the project's remembered model (and its provider's key) onto the
-	 *  ACTIVE conversation — but ONLY for a conversation the user hasn't really
-	 *  started (no messages yet). A conversation that already has content keeps its
-	 *  own per-session model: switching back to a RUNNING / completed chat must not
-	 *  silently overwrite its model with the project default. So a fresh chat in the
-	 *  project gets the remembered model; an in-progress one keeps what it had and
-	 *  the user switches via the picker. Silent on failure (model no longer in catalog).
-	 *  Fallback chain: project memory > GLOBAL default model > SDK default (no-op). */
 	private async restoreProjectModelForCwd(cwd: string): Promise<void> {
-		const savedModel =
-			this.stateStore.getProjectModel(this.clientId, cwd, "pi") ?? this.stateStore.getDefaultModel("pi");
-		if (!savedModel) return;
-		try {
-			if (this.conv.session.getSessionStats().totalMessages > 0) return;
-		} catch {
-			return;
-		}
-		try {
-			const mr = this.runtime.services.modelRuntime;
-			const slash = savedModel.indexOf("/");
-			if (slash <= 0 || slash === savedModel.length - 1) return;
-			const savedProvider = savedModel.slice(0, slash);
-			if (isProviderDisabled(savedProvider, this.agentDir)) return;
-			const model = mr.getModel(savedProvider, savedModel.slice(slash + 1));
-			if (!model) return;
-			const cur = this.session.model;
-			const curId = cur ? `${cur.provider}/${cur.id}` : null;
-			await this.restoreKeyForModel(savedModel, cwd);
-			if (curId === savedModel) {
-				const sm = this.session.settingsManager;
-				const targetThinking = sm.getModelThinkingLevel(model.provider, model.id) ?? sm.getDefaultThinkingLevel();
-				if (targetThinking && this.session.thinkingLevel !== targetThinking) {
-					try {
-						this.session.setThinkingLevel(targetThinking);
-					} catch {}
-				}
-				return;
-			}
-			await this.applySessionModel(this.session, model);
-		} catch {}
+		return this.piModelSettings.restoreProjectModelForCwd(cwd);
 	}
 
 	pushSettings(): void {
@@ -9532,147 +9457,38 @@ export class ClientSession implements DispatchSession {
 	}
 
 	applySessionOverrides(target?: Conversation): void {
-		const conv = target ?? this.conv;
-		if (!conv?.session) return;
-		try {
-			this.applyQueueModes(conv);
-			this.applyRetryOverrides();
-			this.applyCompactionOverrides();
-			this.applyCodemodeOverrides();
-			this.applyToolGating(conv.session, conv.agentPreset);
-		} catch {}
+		this.piModelSettings.applySessionOverrides(target);
 	}
 
 	applyQueueModes(target?: Conversation): void {
-		const conversations = new Set(this.convs.values());
-		if (target) conversations.add(target);
-		for (const conv of conversations) {
-			if (conv.session) applyQueueModesToSession(conv.session, this.settingsSvc.current);
-		}
+		this.piModelSettings.applyQueueModes(target);
 	}
 
 	applyRetryOverrides(): void {
-		const n = normalizeRetryMaxAttempts(this.settingsSvc.current.retryMaxAttempts);
-		for (const c of this.convs.values()) {
-			try {
-				c.session.settingsManager.applyOverrides({ retry: { maxRetries: n } });
-			} catch {}
-		}
+		this.piModelSettings.applyRetryOverrides();
 	}
 
 	applyCompactionOverrides(): void {
-		const s = this.settingsSvc.current;
-		for (const c of this.convs.values()) {
-			let reserve = DEFAULT_COMPACTION_RESERVE_TOKENS;
-			try {
-				const cw = contextWindowOf(c.session);
-				if (cw > 0) {
-					const cap = effectiveSoftCap(s.softCapTokens, s.softCapByModel, modelKeyOf(c.session));
-					let keepRecent = 0;
-					try {
-						keepRecent = c.session.settingsManager.getCompactionKeepRecentTokens(c.session.model) ?? 0;
-					} catch {
-						keepRecent = 0;
-					}
-					reserve = softCapReserveFor(cw, cap, keepRecent) ?? DEFAULT_COMPACTION_RESERVE_TOKENS;
-				}
-			} catch {}
-			try {
-				c.session.settingsManager.applyOverrides({ compaction: { reserveTokens: reserve } });
-			} catch {}
-		}
+		this.piModelSettings.applyCompactionOverrides();
 	}
 
-	private modelsThinkingCache: {
-		mtimeMs: number;
-		providers: Record<string, Record<string, unknown>>;
-	} | null = null;
-
-	/** 从 models.json（按 mtime 缓存）查询指定模型的 thinkingLevelMap */
-	private getThinkingLevelMapForModel(provider: string, modelId: string): Record<string, string | null> | undefined {
-		try {
-			const modelsPath = join(this.agentDir, "models.json");
-			const mtimeMs = existsSync(modelsPath) ? statSync(modelsPath).mtimeMs : -1;
-			if (!this.modelsThinkingCache || this.modelsThinkingCache.mtimeMs !== mtimeMs) {
-				const { providers } = readModelsJson(this.agentDir);
-				this.modelsThinkingCache = { mtimeMs, providers };
-			}
-			const providers = this.modelsThinkingCache.providers;
-			const pModels = (providers[provider] as { models?: unknown[] } | undefined)?.models;
-			if (Array.isArray(pModels)) {
-				const hit = pModels.find((m) => (m as { id?: string })?.id === modelId) as
-					{ thinkingLevelMap?: Record<string, string | null> } | undefined;
-				if (hit?.thinkingLevelMap) return hit.thinkingLevelMap;
-			}
-			for (const pConfig of Object.values(providers)) {
-				const list = (pConfig as { models?: unknown[] } | undefined)?.models;
-				if (Array.isArray(list)) {
-					const hit = list.find((m) => (m as { id?: string })?.id === modelId) as
-						{ thinkingLevelMap?: Record<string, string | null> } | undefined;
-					if (hit?.thinkingLevelMap) return hit.thinkingLevelMap;
-				}
-			}
-		} catch {}
-		return undefined;
-	}
-
-	/** 返回当前 Pi 会话模型的可用思考档位（API 下发优先，未下发走 SDK 默认） */
 	private getAvailableThinkingLevels(session: AgentSession): string[] {
-		const sdkLevels = session.getAvailableThinkingLevels();
-		const m = session.model;
-		if (!m) return sdkLevels;
-		const map = this.getThinkingLevelMapForModel(m.provider, m.id);
-		return resolvePiAvailableThinkingLevels(m, sdkLevels, map);
+		return this.piModelSettings.getAvailableThinkingLevels(session);
 	}
 
-	/**
-	 * 新建会话应使用的思考强度：按模型的全局记忆优先，其次全局默认档位，都没有则返回 undefined。
-	 * 只读 SettingsManager（全局 settings.json），刻意不读当前会话状态——
-	 * 否则「上一条会话在哪选的档位」会被继承进新会话，表现成思考强度随目录漂移。
-	 */
 	private newChatThinkingLevel(session: AgentSession): string | undefined {
-		try {
-			const sm = session.settingsManager;
-			const model = session.model;
-			const remembered =
-				(model ? sm.getModelThinkingLevel(model.provider, model.id) : undefined) ?? sm.getDefaultThinkingLevel();
-			if (!remembered) return undefined;
-			const available = this.getAvailableThinkingLevels(session);
-			return available.length > 0 ? clampThinkingLevelToAvailable(remembered, available) : remembered;
-		} catch {
-			return undefined;
-		}
+		return this.piModelSettings.newChatThinkingLevel(session);
 	}
 
 	private async applySessionModel(
 		session: AgentSession,
 		model: Parameters<AgentSession["setModel"]>[0],
 	): Promise<void> {
-		const bot = this.botOf();
-		if (bot) {
-			const fixed = bot.captureModel(undefined);
-			if (model.provider !== fixed.provider || model.id !== fixed.modelId)
-				throw new Error("这个智能体的模型由身份固定：请到设备中心改 Bot，或新开一条私聊。 / Bot model is fixed");
-		}
-		await session.setModel(model);
-		const available = this.getAvailableThinkingLevels(session);
-		if (available.length > 0 && !available.includes(session.thinkingLevel)) {
-			const aligned = clampThinkingLevelToAvailable(session.thinkingLevel, available);
-			session.setThinkingLevel(aligned as Parameters<AgentSession["setThinkingLevel"]>[0]);
-		}
-		this.applyCompactionOverrides();
+		return this.piModelSettings.applySessionModel(session, model);
 	}
 
 	applyCodemodeOverrides(): void {
-		const mode = this.settingsSvc.current.codemodeMode ?? "on";
-		const inlineBudget = this.settingsSvc.current.codemodeInlineBudget ?? 3000;
-		for (const c of this.convs.values()) {
-			try {
-				c.session.settingsManager.applyOverrides({
-					codemode: { mode, inlineBudget },
-				});
-			} catch {}
-		}
+		this.piModelSettings.applyCodemodeOverrides();
 	}
 
 	private getEffectiveContextTokens(conv: Conversation): number {
@@ -9739,15 +9555,7 @@ export class ClientSession implements DispatchSession {
 	}
 
 	activeSoftCap(contextWindow: number, session = this.session): number | null {
-		try {
-			const s = this.settingsSvc.current;
-			const cap = effectiveSoftCap(s.softCapTokens, s.softCapByModel, modelKeyOf(session));
-			if (!cap || cap < SOFT_CAP_MIN_TOKENS) return null;
-			if (contextWindow > 0 && cap >= contextWindow - SOFT_CAP_MIN_HEADROOM) return null;
-			return cap;
-		} catch {
-			return null;
-		}
+		return this.piModelSettings.activeSoftCap(contextWindow, session);
 	}
 
 	async reloadExtensions(): Promise<void> {
@@ -9834,57 +9642,11 @@ export class ClientSession implements DispatchSession {
 		minimalNewChat?: boolean;
 		preserveDraftAcrossConversations?: boolean;
 	}): Promise<void> {
-		if (this.botExecution) throw new Error("Bot settings are fixed");
-		const { disabledMarkers, quickPhrasesSeeded, ...rest } = partial as {
-			disabledMarkers?: string[];
-			quickPhrasesSeeded?: boolean;
-		} & typeof partial;
-		if (quickPhrasesSeeded) this.stateStore.markQuickPhrasesSeeded();
-		let markerChanged = false;
-		if (disabledMarkers !== undefined) {
-			this.markerSvc.setDisabledMarkers(disabledMarkers);
-			markerChanged = true;
-		}
-		await this.settingsSvc.set(rest as never);
-		if ((rest as { toolApprovalEnabled?: unknown }).toolApprovalEnabled === false) {
-			this.autoApprovePendingApprovals("审批已全局关闭", "Tool approval was disabled globally");
-		}
-		if ((rest as { disabledPluginTools?: unknown }).disabledPluginTools !== undefined) {
-			this.refreshPluginTools();
-			this.flushSnapshot();
-		}
-		if (markerChanged) {
-			this.pushSettings();
-			this.flushSnapshot();
-			if (!this.session.isStreaming) {
-				try {
-					await this.session.reload();
-					this.applySessionOverrides(this.conv);
-					await this.pushSlashCommands();
-					this.pushSettings();
-				} catch (err) {
-					console.error(`[settings] marker reload failed (conv ${this.activeId}):`, err);
-					this.emit({
-						type: "notice",
-						level: "error",
-						text: `设置应用失败：${(err as Error).message}`,
-						textEn: `Failed to apply settings: ${(err as Error).message}`,
-					});
-				}
-			}
-		}
+		return this.piModelSettings.setSettings(partial as Record<string, unknown>);
 	}
 
-	/**
-	 * 安装成功即启用：把插件从 `disabledPlugins` 里摘掉。设置是全局的，写一次所有客户端下次收到 settings 即生效。
-	 * 「更新」不走这里——用户主动禁用过的插件升级后应保持禁用。
-	 */
 	async enableInstalledPlugin(pluginId: string): Promise<boolean> {
-		if (this.botExecution) return false;
-		const next = enablePluginAfterInstall(this.settingsSvc.current.disabledPlugins, pluginId);
-		if (!next) return false;
-		await this.settingsSvc.set({ disabledPlugins: next });
-		return true;
+		return this.piModelSettings.enableInstalledPlugin(pluginId);
 	}
 
 	async savePreset(name: string, groups?: readonly string[]): Promise<void> {
@@ -9973,15 +9735,8 @@ export class ClientSession implements DispatchSession {
 		projectPath: string;
 		agyConfigPath: string;
 	} {
-		return listAllEnginesMcpServers({
-			agentDir: this.agentDir,
-			cwd,
-			dataDir: this.stateStore.dataDir,
-			bridge: ClientSession.mcpProjects?.getBridge(cwd),
-		});
+		return this.piMcp.listMcpServers(cwd);
 	}
-
-	private readonly mcpOAuthUi = new McpOAuthUi();
 
 	async handleMcpOAuth(
 		msg: Extract<
@@ -9989,267 +9744,39 @@ export class ClientSession implements DispatchSession {
 			{ type: "mcp_oauth_start" | "mcp_oauth_finish" | "mcp_oauth_status" | "mcp_oauth_cancel" }
 		>,
 	): Promise<void> {
-		const cwd = this.cwd;
-		await this.mcpOAuthUi.handle(msg, {
-			cwd,
-			agentDir: this.agentDir,
-			resolveServer: (name, scope) =>
-				this.listMcpServers(cwd).servers.find(
-					(server) => (server.engine ?? "pi") === "pi" && server.name === name && server.scope === scope,
-				)?.url,
-			reload: async (capturedCwd) => {
-				await ClientSession.mcpProjects?.reload(capturedCwd, "global");
-				if (!this.disposed) {
-					this.broadcastMcpServers();
-					this.pushSettings();
-				}
-			},
-			send: (message) => this.emit(message),
-		});
+		return this.piMcp.handleMcpOAuth(msg);
 	}
 
 	async saveMcpServer(server: UiMcpServer, prevName?: string, prevScope?: McpScope): Promise<void> {
-		const cwd = this.cwd;
-		const targetEngine: McpEngineId = server.engine ?? "pi";
-		const res = await saveEngineMcpServer({
-			engine: targetEngine,
-			agentDir: this.agentDir,
-			cwd,
-			dataDir: this.stateStore.dataDir,
-			server,
-			prevName,
-			prevScope,
-		});
-		if (!res.ok) {
-			this.emit({
-				type: "notice",
-				level: "error",
-				text: res.error || "保存 MCP 服务器失败",
-				textEn: res.error || "Failed to save MCP server",
-			});
-			return;
-		}
-		if (targetEngine === "pi") {
-			await ClientSession.mcpProjects?.reload(
-				cwd,
-				server.scope === "global" || prevScope === "global" ? "global" : "project",
-			);
-		}
-		this.broadcastMcpServers();
-		this.pushSettings();
+		return this.piMcp.saveMcpServer(server, prevName, prevScope);
 	}
 
 	async deleteMcpServer(name: string, scope: McpScope, engine?: McpEngineId): Promise<void> {
-		const cwd = this.cwd;
-		const targetEngine: McpEngineId = engine ?? "pi";
-		const res = await deleteEngineMcpServer({
-			engine: targetEngine,
-			agentDir: this.agentDir,
-			cwd,
-			dataDir: this.stateStore.dataDir,
-			name,
-			scope,
-		});
-		if (!res.ok) {
-			this.emit({
-				type: "notice",
-				level: "error",
-				text: res.error || "删除 MCP 服务器失败",
-				textEn: res.error || "Failed to delete MCP server",
-			});
-			return;
-		}
-		if (targetEngine === "pi") {
-			await ClientSession.mcpProjects?.reload(cwd, scope);
-		}
-		this.broadcastMcpServers();
-		this.pushSettings();
+		return this.piMcp.deleteMcpServer(name, scope, engine);
 	}
 
 	async toggleMcpServer(name: string, scope: McpScope, enabled: boolean, engine?: McpEngineId): Promise<void> {
-		const cwd = this.cwd;
-		const targetEngine: McpEngineId = engine ?? "pi";
-		const res = await toggleEngineMcpServer({
-			engine: targetEngine,
-			agentDir: this.agentDir,
-			cwd,
-			dataDir: this.stateStore.dataDir,
-			name,
-			scope,
-			enabled,
-		});
-		if (!res.ok) {
-			this.emit({
-				type: "notice",
-				level: "error",
-				text: res.error || "切换 MCP 服务器状态失败",
-				textEn: res.error || "Failed to toggle MCP server",
-			});
-			return;
-		}
-		if (targetEngine === "pi") {
-			await ClientSession.mcpProjects?.reload(cwd, scope);
-		}
-		this.broadcastMcpServers();
-		this.pushSettings();
+		return this.piMcp.toggleMcpServer(name, scope, enabled, engine);
 	}
 
 	async reloadMcp(engine?: McpEngineId): Promise<void> {
-		const cwd = this.cwd;
-		if ((engine ?? "pi") === "pi") {
-			await ClientSession.mcpProjects?.reload(cwd, "global");
-		}
-		this.broadcastMcpServers();
-		this.pushSettings();
-		this.emit({
-			type: "notice",
-			level: "info",
-			text: engine === "agy" ? "已刷新 agy MCP 配置" : "已重新加载所有 MCP 服务器",
-			textEn: engine === "agy" ? "Refreshed agy MCP config" : "Reloaded all MCP servers",
-		});
+		return this.piMcp.reloadMcp(engine);
 	}
 
 	broadcastMcpServers(): void {
-		const data = this.listMcpServers();
-		this.emit({
-			type: "mcp_servers",
-			servers: data.servers,
-			globalConfigPath: data.globalPath,
-			projectConfigPath: data.projectPath,
-			agyConfigPath: data.agyConfigPath,
-		});
-		// #885 自动刷新：MCP 配置增删改（经 save/delete/toggle/reload 或热加载）后通知前端重拉统一清单。
-		this.emit({ type: "extension_inventory_changed" });
+		this.piMcp.broadcastMcpServers();
 	}
 
-	/** #885 自动刷新：监听 global/project mcp.json（gitWatch 式防抖），变化发 extension_inventory_changed。只读，不触发 reload。 */
 	watchMcpInventory(): void {
-		try {
-			const globalPath = getGlobalMcpPath(this.agentDir, this.stateStore.dataDir);
-			const projectPath = getProjectMcpPath(this.cwd);
-			const key = `${globalPath}\n${projectPath}`;
-			if (this.mcpInventoryWatchKey === key && this.mcpInventoryWatchers.length > 0) return;
-			this.unwatchMcpInventory();
-			this.mcpInventoryWatchKey = key;
-			const dirs = new Set<string>();
-			try {
-				dirs.add(dirname(globalPath));
-			} catch {}
-			try {
-				dirs.add(dirname(projectPath));
-			} catch {}
-			for (const dir of dirs) {
-				try {
-					const w = watch(dir, { persistent: false }, (_event, filename) => {
-						if (typeof filename === "string" && filename !== "mcp.json") return;
-						if (this.disposed || this.mcpInventoryDirtyTimer) return;
-						this.mcpInventoryDirtyTimer = setTimeout(() => {
-							this.mcpInventoryDirtyTimer = null;
-							if (!this.disposed) this.emit({ type: "extension_inventory_changed" });
-						}, 600);
-					});
-					w.on("error", () => this.unwatchMcpInventory());
-					this.mcpInventoryWatchers.push(w);
-				} catch {}
-			}
-		} catch {
-			this.unwatchMcpInventory();
-		}
+		this.piMcp.watchMcpInventory();
 	}
 
 	unwatchMcpInventory(): void {
-		for (const w of this.mcpInventoryWatchers) {
-			try {
-				w.close();
-			} catch {}
-		}
-		this.mcpInventoryWatchers = [];
-		this.mcpInventoryWatchKey = null;
-		if (this.mcpInventoryDirtyTimer) {
-			clearTimeout(this.mcpInventoryDirtyTimer);
-			this.mcpInventoryDirtyTimer = null;
-		}
+		this.piMcp.unwatchMcpInventory();
 	}
 
 	private mcpManageToolHost(cwd: string): McpManageToolHost {
-		return {
-			listServers: () =>
-				listAllMcpServers({
-					agentDir: this.agentDir,
-					cwd,
-					dataDir: this.stateStore.dataDir,
-					bridge: ClientSession.mcpProjects?.getBridge(cwd),
-				}),
-			checkServer: (query: string) =>
-				checkMcpServer({
-					agentDir: this.agentDir,
-					cwd,
-					dataDir: this.stateStore.dataDir,
-					bridge: ClientSession.mcpProjects?.getBridge(cwd),
-					query,
-				}),
-			installServer: async (spec) => {
-				await ClientSession.mcpProjects?.prepare(cwd);
-				const res = await installMcpServer({
-					agentDir: this.agentDir,
-					cwd,
-					dataDir: this.stateStore.dataDir,
-					spec,
-				});
-				if (res.ok) {
-					await ClientSession.mcpProjects?.reload(cwd, res.scope ?? "project");
-					const server = listAllMcpServers({
-						agentDir: this.agentDir,
-						cwd,
-						dataDir: this.stateStore.dataDir,
-						bridge: ClientSession.mcpProjects?.getBridge(cwd),
-					}).servers.find((s) => s.name === res.name && s.scope === res.scope);
-					if (server) Object.assign(res, { server, status: server.status, tools: server.tools, error: server.error });
-					this.refreshPluginTools();
-					this.broadcastMcpServers();
-					this.pushSettings();
-				}
-				return res;
-			},
-			removeServer: async (name: string, scope?: McpScope) => {
-				const targetScope: McpScope =
-					scope ??
-					(checkMcpServer({
-						agentDir: this.agentDir,
-						cwd,
-						dataDir: this.stateStore.dataDir,
-						bridge: ClientSession.mcpProjects?.getBridge(cwd),
-						query: name,
-					}).server?.scope ||
-						"project");
-				const res = await deleteMcpServerFile({
-					agentDir: this.agentDir,
-					cwd,
-					dataDir: this.stateStore.dataDir,
-					name,
-					scope: targetScope,
-				});
-				if (res.ok) {
-					await ClientSession.mcpProjects?.reload(cwd, targetScope);
-					this.refreshPluginTools();
-					this.broadcastMcpServers();
-					this.pushSettings();
-				}
-				return res;
-			},
-			reloadServers: async () => {
-				await ClientSession.mcpProjects?.reload(cwd, "global");
-				this.refreshPluginTools();
-				this.broadcastMcpServers();
-				this.pushSettings();
-				return listAllMcpServers({
-					agentDir: this.agentDir,
-					cwd,
-					dataDir: this.stateStore.dataDir,
-					bridge: ClientSession.mcpProjects?.getBridge(cwd),
-				});
-			},
-		};
+		return this.piMcp.mcpManageToolHost(cwd);
 	}
 
 	async installSkill(
@@ -11124,7 +10651,7 @@ export class ClientSession implements DispatchSession {
 	}
 
 	mcpProjectCwds(): string[] {
-		return [...new Set([...this.convs.values()].map((conv) => conv.cwd))];
+		return this.piMcp.mcpProjectCwds();
 	}
 
 	refreshPluginTools(): void {
@@ -12437,7 +11964,7 @@ export class ClientSession implements DispatchSession {
 	}
 
 	emitNotice(level: "info" | "warning" | "error", text: string, textEn?: string): void {
-		this.emit({ type: "notice", level, text, textEn });
+		this.piEvents.emitNotice(level, text, textEn);
 	}
 
 	async killBackgroundServer(port: number | undefined, taskId?: string): Promise<boolean> {
@@ -13423,64 +12950,17 @@ export class ClientSession implements DispatchSession {
 	}
 
 	private emitCompactionInterruptedNotice(): void {
-		const notice: ServerMessage = {
-			type: "notice",
-			level: "warning",
-			text: "上次压缩上下文被服务端重启打断，未完成。可发送 /compact 重试。",
-			textEn:
-				"The last context compaction was interrupted by a server restart and did not finish. Send /compact to retry.",
-		};
-		if (this.sinks?.size === 0) this.pendingNotices.push(notice);
-		else this.emit(notice);
+		this.piEvents.emitCompactionInterruptedNotice();
 	}
 
 	private transcriptRepairNotices(
 		repair: SessionFileRepair,
 	): Array<{ type: "notice"; level: "warning"; text: string; textEn: string }> {
-		const out: Array<{ type: "notice"; level: "warning"; text: string; textEn: string }> = [];
-		if (repair.unparsableLines > 0) {
-			out.push({
-				type: "notice",
-				level: "warning",
-				text: `该对话记录里有 ${repair.unparsableLines} 行无法解析，已原样保留（未删除）；如后续打开异常，可用同目录 .bak 恢复。`,
-				textEn: `The transcript has ${repair.unparsableLines} unparsable line(s) left untouched (nothing deleted); restore the .bak next to it if the conversation misbehaves.`,
-			});
-		}
-		if (repair.interrupted) {
-			out.push({
-				type: "notice",
-				level: "warning",
-				text: "上次压缩上下文被服务端重启打断，未完成。可发送 /compact 重试。",
-				textEn:
-					"The last context compaction was interrupted by a server restart and did not finish. Send /compact to retry.",
-			});
-		}
-		if (repair.renamedIds > 0 || repair.rewiredParents > 0 || repair.cyclesBroken > 0) {
-			out.push({
-				type: "notice",
-				level: "warning",
-				text: `对话记录链损坏已自动修复（重复的压缩标记），原文件备份在 ${repair.backup ?? "同目录 .bak 文件"}。如内容异常可手动恢复。`,
-				textEn: `The conversation transcript had a corrupted parent chain (duplicate compaction markers) and was auto-repaired. The original file is backed up at ${repair.backup ?? "a .bak file next to it"}; restore it manually if anything looks off.`,
-			});
-		}
-		if (repair.reorderedBranches) {
-			out.push({
-				type: "notice",
-				level: "warning",
-				text: `对话活跃分支已纠偏（检测到陈旧元数据侧枝），已恢复包含完整记录的主分支，原文件备份在 ${repair.backup ?? "同目录 .bak 文件"}。`,
-				textEn: `The active conversation branch was restored to the complete main path (stale metadata branch corrected). Original transcript backed up at ${repair.backup ?? "a .bak file next to it"}.`,
-			});
-		}
-		return out;
+		return this.piEvents.buildTranscriptRepairNotices(repair);
 	}
 
 	private emitTranscriptRepairFailure(reason: string): void {
-		this.emit({
-			type: "notice",
-			level: "warning",
-			text: `对话记录修复未能完成：${reason}。原文件保持原样；可从同目录 .bak 或历史备份手动恢复。`,
-			textEn: `Transcript repair could not complete: ${reason}. The original file is untouched; restore it manually from the .bak next to it if needed.`,
-		});
+		this.piEvents.emitTranscriptRepairFailure(reason);
 	}
 
 	private async repairTranscriptFileBeforeOpen(filePath: string): Promise<SessionFileRepair | null> {
@@ -13630,37 +13110,11 @@ export class ClientSession implements DispatchSession {
 	}
 
 	private emitMaxOpenConversationsReached(targetPath: string): void {
-		const maxOpenConversations = getMaxOpenConversations();
-		this.emit({
-			type: "transition_progress",
-			kind: "session",
-			target: targetPath,
-			phase: "error",
-			progress: 100,
-			text: `当前项目运行的对话已达上限（${maxOpenConversations} 个）`,
-			textEn: `Max open conversations (${maxOpenConversations}) reached`,
-		});
-		const notice = this.maxOpenConversationsNotice(maxOpenConversations);
-		this.emit({
-			type: "notice",
-			level: "warning",
-			text: notice.text,
-			textEn: notice.textEn,
-		});
+		this.piEvents.emitMaxOpenConversationsReached(targetPath, getMaxOpenConversations());
 	}
 
 	private maxOpenConversationsNotice(limit: number): { text: string; textEn: string } {
-		const retain = Boolean(this.settingsSvc?.current.retainFinishedConversations);
-		if (retain) {
-			return {
-				text: `当前项目运行的对话已达上限（${limit} 个），请先在「运行的对话」中点击 ✕ 移出不需要的对话（钉住的对话需先取消钉住）`,
-				textEn: `This project already has the max open conversations (${limit}). Please remove unneeded conversations with ✕ in "Running Chats" first (pinned chats must be unpinned first).`,
-			};
-		}
-		return {
-			text: `当前项目运行的对话已达上限（${limit} 个），请先移出不需要的对话（打开后离开不继续对话即移出；钉住的对话需先取消钉住）`,
-			textEn: `This project already has the max open conversations (${limit}). Open one and leave it (without continuing) to remove it from the list; pinned chats must be unpinned first.`,
-		};
+		return this.piEvents.maxOpenConversationsNotice(limit);
 	}
 
 	private displaceActive(): Conversation | null {
@@ -13810,36 +13264,20 @@ export class ClientSession implements DispatchSession {
 		needed: number,
 		activeWillBeFreed: boolean | (() => boolean) = false,
 	): boolean {
-		const max = getMaxOpenConversations();
-		if (this.countProjectSlots(cwd) + needed <= max) return true;
-		const active = this.peekActive() ?? null;
-		const freed = typeof activeWillBeFreed === "function" ? activeWillBeFreed() : activeWillBeFreed;
-		const activeCredit =
-			freed && active && active.cwd === cwd && !active.isSubagent && !active.isEphemeral && !active.pinned ? 1 : 0;
-		const over = () => this.countProjectSlots(cwd) + needed - activeCredit > max;
-		if (!over()) return true;
-		const candidates = [...this.convs.values()]
-			.filter((c) => c.cwd === cwd)
-			.sort((a, b) => a.lastActiveAt - b.lastActiveAt);
-		const withChildren = this.conversationsWithChildren();
-		const evicted: string[] = [];
-		for (const c of candidates) {
-			if (!over()) break;
-			if (!this.isEvictableViewedConversation(c, withChildren)) continue;
-			evicted.push(c.title || basename(c.session.sessionFile ?? "") || c.id);
-			this.removeConversation(c.id);
-		}
-		if (evicted.length > 0) {
-			const names = evicted.map((t) => `「${t}」`).join("、");
-			this.emit({
-				type: "notice",
-				level: "info",
-				text: `运行的对话已达上限（${max} 个），已自动收起较早的对话 ${names}，可在历史对话中重新打开`,
-				textEn: `Running chats reached the limit (${max}); closed ${evicted.length} earlier chat(s) to make room. Reopen them from history anytime.`,
-			});
-			this.emitConversations();
-		}
-		return !over();
+		return this.piHousekeeper.makeRoomForConversation({
+			cwd,
+			needed,
+			max: getMaxOpenConversations(),
+			active: this.peekActive() ?? null,
+			activeWillBeFreed,
+			convs: this.convs.values(),
+			countProjectSlots: (dir) => this.countProjectSlots(dir),
+			conversationsWithChildren: () => this.conversationsWithChildren(),
+			isEvictable: (c, withChildren) => this.isEvictableViewedConversation(c, withChildren),
+			removeConversation: (id) => this.removeConversation(id),
+			emit: (msg) => this.emit(msg),
+			emitConversations: () => this.emitConversations(),
+		});
 	}
 
 	private removeConversation(id: string, runtimeDisposed = false): void {
@@ -14397,30 +13835,6 @@ export class ClientSession implements DispatchSession {
 		}
 	}
 
-	/** Push every running conversation across ALL projects to the client. The
-	 *  running-conversation list is global so a background run from another
-	 *  workspace stays visible; clicking one switches both the conversation and
-	 *  its project (see switchConversation). The client groups the list by cwd.
-	 *  推什么见 shownInRunningList（listed + 当前对话有内容时）。 */
-	private static convFileMtimeCache = new Map<string, { at: number; mtime: number | undefined }>();
-	private static readonly CONV_FILE_MTIME_TTL = 2_000;
-
-	private static conversationFileMtime(f: string): number | undefined {
-		const now = Date.now();
-		const hit = ClientSession.convFileMtimeCache.get(f);
-		if (hit && now - hit.at < ClientSession.CONV_FILE_MTIME_TTL) return hit.mtime;
-		let mtime: number | undefined;
-		try {
-			const statMtime = statSync(f).mtimeMs;
-			mtime = piSessionCatalog.getCachedMtime(f) ?? statMtime;
-		} catch {
-			mtime = undefined;
-		}
-		if (ClientSession.convFileMtimeCache.size >= 1024) ClientSession.convFileMtimeCache.clear();
-		ClientSession.convFileMtimeCache.set(f, { at: now, mtime });
-		return mtime;
-	}
-
 	private emitConversations(): void {
 		for (const conv of this.convs.values()) {
 			this.notifyConversationCompletion(conv);
@@ -14483,7 +13897,7 @@ export class ClientSession implements DispatchSession {
 			const parentId = this.localParentId(conv);
 			const pendingQuestion = this.getPendingQuestionForConv(conv.id);
 			const subagentOutcome = conv.isSubagent ? this.subagentRunOutcome(conv) : {};
-			let modified = sessionFile ? ClientSession.conversationFileMtime(sessionFile) : undefined;
+			let modified = sessionFile ? this.piHousekeeper.conversationFileMtime(sessionFile) : undefined;
 			const headerTs = Date.parse(conv.session?.sessionManager?.getHeader?.()?.timestamp ?? "");
 			const createdAt = Number.isFinite(headerTs) ? headerTs : undefined;
 			if (conv.nativeCli) {
@@ -17215,138 +16629,27 @@ export class ClientSession implements DispatchSession {
 	}
 
 	async setModel(modelId: string, conv = this.conv): Promise<void> {
-		if (this.botExecution) throw new Error("Bot model is fixed");
-		try {
-			const mr = conv.runtime.services.modelRuntime;
-			const slash = modelId.indexOf("/");
-			if (slash <= 0 || slash === modelId.length - 1) {
-				throw new Error(`无效的模型 ID：${modelId}`);
-			}
-			const provider = modelId.slice(0, slash);
-			assertProviderEnabled(provider, this.agentDir);
-			const id = modelId.slice(slash + 1);
-			const model = mr.getModel(provider, id);
-			if (!model) throw new Error(`模型不存在：${modelId}`);
-			await this.restoreKeyForModel(modelId, conv.cwd);
-			if (this.convs.get(conv.id) !== conv) return;
-			await this.applySessionModel(conv.session, model);
-			if (conv === this.peekActive()) {
-				this.rememberProjectModel(modelId);
-				try {
-					if (!this.botExecution && !conv.botId && conv.session.getSessionStats().totalMessages === 0) {
-						this.stateStore.saveNewChatModel(modelId, "pi");
-					}
-				} catch {}
-			}
-			if (conv === this.peekActive()) this.notifyPluginModelChange();
-			agentLog.info("model_switch", { convId: conv.id, modelId });
-		} catch (err) {
-			agentLog.warn("model_switch_failed", { convId: conv?.id, modelId, err });
-			this.emit({
-				type: "notice",
-				level: "error",
-				text: `切换模型失败：${(err as Error).message}`,
-				textEn: `Failed to switch model: ${(err as Error).message}`,
-			});
-		}
-		this.flushSnapshot();
+		return this.piModelSettings.setModel(modelId, conv);
 	}
 
-	/** Set the GLOBAL default model ("provider/id"): projects with no memory
-	 *  fall back to it (project memory wins). Also remembers the provider's
-	 *  currently-active key globally so new projects restore the same {model,
-	 *  key} pair. Shared across clients, persisted server-side. */
 	async setDefaultModel(modelId: string): Promise<void> {
-		try {
-			const mr = this.runtime.services.modelRuntime;
-			const slash = modelId.indexOf("/");
-			if (slash <= 0 || slash === modelId.length - 1) {
-				throw new Error(`无效的模型 ID：${modelId}`);
-			}
-			const provider = modelId.slice(0, slash);
-			assertProviderEnabled(provider, this.agentDir);
-			const id = modelId.slice(slash + 1);
-			if (!mr.getModel(provider, id)) throw new Error(`模型不存在：${modelId}`);
-			this.stateStore.saveDefaultModel(modelId, "pi");
-			const active = this.modelAdmin.getActiveKeyName(provider);
-			if (active) this.stateStore.saveDefaultProviderKey(provider, active);
-			try {
-				this.session.settingsManager.setDefaultModelAndProvider(provider, id);
-			} catch {}
-			this.pushDefaultModel();
-			this.emit({
-				type: "notice",
-				level: "info",
-				text: `🌍 已设全局默认模型 ${modelId}（新项目自动使用，项目记忆优先）`,
-				textEn: `🌍 Global default model set to ${modelId} (new projects follow it; project memory wins)`,
-			});
-		} catch (err) {
-			this.emit({
-				type: "notice",
-				level: "error",
-				text: `设置全局默认模型失败：${(err as Error).message}`,
-				textEn: `Failed to set global default model: ${(err as Error).message}`,
-			});
-		}
-		this.flushSnapshot();
+		return this.piModelSettings.setDefaultModel(modelId);
 	}
 
-	/** Clear the GLOBAL default model (new projects fall back to the SDK default). */
 	clearDefaultModel(): void {
-		this.stateStore.saveDefaultModel("", "pi");
-		try {
-			this.session.settingsManager.setDefaultModelAndProvider(
-				undefined as unknown as string,
-				undefined as unknown as string,
-			);
-		} catch {}
-		this.pushDefaultModel();
-		this.emit({
-			type: "notice",
-			level: "info",
-			text: "🌍 已清除全局默认模型（新项目回到 SDK 默认）",
-			textEn: "🌍 Global default model cleared (new projects use the SDK default)",
-		});
-		this.flushSnapshot();
+		this.piModelSettings.clearDefaultModel();
 	}
 
-	/** Push the current global default model (attach + after every change). */
 	pushDefaultModel(): void {
-		this.emit({ type: "default_model", modelId: this.stateStore.getDefaultModel("pi") ?? null });
+		this.piModelSettings.pushDefaultModel();
 	}
 
 	async switchModelOrThrow(modelId: string): Promise<void> {
-		await this.setModel(modelId);
-		let curId = "";
-		try {
-			const cur = this.session?.model;
-			curId = cur ? `${cur.provider}/${cur.id}` : "";
-		} catch {
-			curId = "";
-		}
-		if (curId && curId !== modelId)
-			throw new Error(`切换模型失败（${modelId}），当前仍是 ${curId} —— 请检查模型 ID 与供应商密钥`);
+		return this.piModelSettings.switchModelOrThrow(modelId);
 	}
 
 	setThinking(level: string, conv = this.conv): void {
-		try {
-			const available = this.getAvailableThinkingLevels(conv.session);
-			const aligned = clampThinkingLevelToAvailable(level, available);
-			const thinkingLevel = aligned as Parameters<AgentSession["setThinkingLevel"]>[0];
-			conv.session.setThinkingLevel(thinkingLevel, { persist: true });
-			const cur = conv.session.model;
-			if (cur) {
-				conv.session.settingsManager.setModelThinkingLevel(cur.provider, cur.id, thinkingLevel);
-			}
-		} catch (err) {
-			this.emit({
-				type: "notice",
-				level: "error",
-				text: `切换思考强度失败：${(err as Error).message}`,
-				textEn: `Failed to switch thinking level: ${(err as Error).message}`,
-			});
-		}
-		this.flushSnapshot();
+		this.piModelSettings.setThinking(level, conv);
 	}
 
 	async listCommands(): Promise<void> {
@@ -17381,7 +16684,7 @@ export class ClientSession implements DispatchSession {
 		this.disposed = true;
 		for (const terminals of this.pendingCliManagers) terminals.killAll({ shutdown: true });
 		this.pendingCliManagers.clear();
-		this.mcpOAuthUi.dispose();
+		this.piMcpStore?.dispose();
 		this.settingsSvc.dispose();
 		this.botExecution?.revoke();
 		this.botMcpBridge?.dispose();
