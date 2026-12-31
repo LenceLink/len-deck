@@ -5,7 +5,7 @@
  * 确保公网中转与局域网/P2P 直连拥有完全一致的 HTTP + WS 只读纵深防线，杜绝切 P2P 后绕过。
  */
 import { randomBytes } from "node:crypto";
-import { normalizeRelayPath, safePath } from "./relay-path.js";
+import { normalizeRelayPath, safePath, type RelayAccessScope } from "./relay-path.js";
 
 /** 隧道链接权限档位：full 为完整控制，readonly 为只读旁观。 */
 export type TunnelAccessMode = "full" | "readonly";
@@ -149,6 +149,7 @@ export const READONLY_WS_REFUSAL_NOTICE = JSON.stringify({
 /** HTTP 只读拦截统一响应体。 */
 export const READONLY_HTTP_ERROR_BODY = JSON.stringify({
 	error: "tunnel_readonly",
+	code: "tunnel_readonly",
 	message: "当前为只读旁观链接，仅支持查看。",
 });
 
@@ -170,9 +171,14 @@ export function createReadonlyVisitorClientId(): string {
 }
 
 /** 校验隧道 HTTP 请求路径与方法是否被当前权限档位允许（内含防绕过解码归一化与只读文件边界收敛）。 */
-export function isTunnelHttpAllowed(path: unknown, method: string, accessMode: TunnelAccessMode): path is string {
+export function isTunnelHttpAllowed(
+	path: unknown,
+	method: string,
+	accessMode: TunnelAccessMode,
+	scope: RelayAccessScope = "tunnel",
+): path is string {
 	const upperMethod = String(method || "GET").toUpperCase();
-	if (!safePath(path, upperMethod, "tunnel")) return false;
+	if (!safePath(path, upperMethod, scope)) return false;
 	if (accessMode !== "readonly") return true;
 	if (!READONLY_HTTP_METHODS.has(upperMethod)) return false;
 	const normalized = normalizeRelayPath(path);
@@ -210,8 +216,12 @@ export function isTunnelHttpAllowed(path: unknown, method: string, accessMode: T
 }
 
 /** 校验隧道 WebSocket 升级路径是否被当前权限档位允许（内含防绕过解码归一化）。 */
-export function isTunnelWsPathAllowed(path: unknown, accessMode: TunnelAccessMode): path is string {
-	if (!safePath(path, "WS", "tunnel")) return false;
+export function isTunnelWsPathAllowed(
+	path: unknown,
+	accessMode: TunnelAccessMode,
+	scope: RelayAccessScope = "tunnel",
+): path is string {
+	if (!safePath(path, "WS", scope)) return false;
 	if (accessMode !== "readonly") return true;
 	const normalized = normalizeRelayPath(path);
 	return normalized === "/ws";

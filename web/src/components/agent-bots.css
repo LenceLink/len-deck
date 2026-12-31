@@ -117,6 +117,7 @@
 	}
 
 	.lp-bots-empty,
+	.lp-bots-restricted,
 	.lp-bots-error {
 		margin: 2px 4px 4px;
 		font-size: calc(11.5px * var(--ui-font-scale, 1));
@@ -124,6 +125,14 @@
 		color: var(--text-dim);
 		/* 长路径/长文案防溢出：允许中文与 URL 正常换行 */
 		overflow-wrap: anywhere;
+	}
+
+	.lp-bots-section.is-restricted .lp-bots-toggle {
+		color: var(--text-dim);
+	}
+
+	.lp-bots-restricted {
+		opacity: 0.78;
 	}
 
 	.lp-bots-error {

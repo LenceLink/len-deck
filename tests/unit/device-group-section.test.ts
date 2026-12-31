@@ -4,6 +4,7 @@ import {
 	deviceGroupErrorKind,
 	deviceGroupRequest,
 	DeviceGroupRequestError,
+	isTunnelRestrictedError,
 	type SidebarDeviceGroup,
 } from "../../web/src/device-group-api";
 
@@ -92,6 +93,12 @@ describe("device group sidebar errors", () => {
 	it("preserves the active-task rejection as a useful localized error", () => {
 		expect(deviceGroupErrorKind(new DeviceGroupRequestError(409, "ACTIVE_TASKS"))).toBe("running");
 		expect(deviceGroupErrorKind(new DeviceGroupRequestError(403, "HUB_FORBIDDEN"))).toBe("forbidden");
+		expect(deviceGroupErrorKind(new DeviceGroupRequestError(403, "tunnel_path_forbidden"))).toBe("tunnel");
+		expect(deviceGroupErrorKind(new DeviceGroupRequestError(403, "tunnel_readonly"))).toBe("tunnel");
+		expect(isTunnelRestrictedError(new DeviceGroupRequestError(403, "tunnel_path_forbidden"))).toBe(true);
+		expect(isTunnelRestrictedError(new DeviceGroupRequestError(403, "tunnel_readonly"))).toBe(true);
+		expect(isTunnelRestrictedError(new DeviceGroupRequestError(403, "HUB_FORBIDDEN"))).toBe(false);
+		expect(isTunnelRestrictedError(new DeviceGroupRequestError(500, "tunnel_path_forbidden"))).toBe(false);
 	});
 
 	it("does not expose upstream text or credentials in an error", async () => {

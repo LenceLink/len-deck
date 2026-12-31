@@ -44,21 +44,33 @@ function waitMessage(ws: WebSocket, predicate: (frame: Record<string, unknown>) 
 }
 
 describe("tunnel relay isolation & managed tunnel flow", () => {
-	it("safePath 屏蔽 /api/remote-access/* 并在 tunnel 作用域屏蔽 /api/device-center/*", () => {
+	it("safePath 屏蔽 /api/remote-access/*；tunnel 屏蔽 /api/device-center/*，tunnel_owner 放行全部设备中心接口", () => {
 		expect(safePath("/api/health", "GET", "account")).toBe(true);
 		expect(safePath("/api/health", "GET", "tunnel")).toBe(true);
+		expect(safePath("/api/health", "GET", "tunnel_owner")).toBe(true);
 
-		// 两条作用域都禁止反控本机远程访问配置
-		expect(safePath("/api/remote-access/status", "GET", "account")).toBe(false);
-		expect(safePath("/api/remote-access/link", "POST", "account")).toBe(false);
-		expect(safePath("/api/remote-access/status", "GET", "tunnel")).toBe(false);
-		expect(safePath("/api/remote-access/stop", "POST", "tunnel")).toBe(false);
+		// 三条作用域都禁止反控本机远程访问配置与敏感管理页
+		for (const scope of ["account", "tunnel", "tunnel_owner"] as const) {
+			expect(safePath("/api/remote-access/status", "GET", scope)).toBe(false);
+			expect(safePath("/api/remote-access/link", "POST", scope)).toBe(false);
+			expect(safePath("/api/remote-access/stop", "POST", scope)).toBe(false);
+			expect(safePath("/api/device-desktop/local", "GET", scope)).toBe(false);
+			expect(safePath("/devices", "GET", scope)).toBe(false);
+			expect(safePath("/setup", "GET", scope)).toBe(false);
+			expect(safePath("/api/setup/status", "GET", scope)).toBe(false);
+		}
 
-		// 账号作用域允许读设备中心列表，但穿透访客作用域彻底禁止
+		// 账号作用域按白名单开放；临时链接彻底禁止；固定专属链接开放全部设备中心接口
 		expect(safePath("/api/device-center/devices", "GET", "account")).toBe(true);
 		expect(safePath("/api/device-center/devices", "GET", "tunnel")).toBe(false);
 		expect(safePath("/api/device-center/chat-status", "GET", "tunnel")).toBe(false);
 		expect(safePath("/api/device-center/bots", "GET", "tunnel")).toBe(false);
+		expect(safePath("/api/device-center/bot-panel", "GET", "tunnel")).toBe(false);
+		expect(safePath("/api/device-center/devices", "GET", "tunnel_owner")).toBe(true);
+		expect(safePath("/api/device-center/chat-status", "GET", "tunnel_owner")).toBe(true);
+		expect(safePath("/api/device-center/bot-panel", "GET", "tunnel_owner")).toBe(true);
+		expect(safePath("/api/device-center/bot-drafts", "POST", "tunnel_owner")).toBe(true);
+		expect(safePath("/api/device-center/local-bots/b1/preset", "POST", "tunnel_owner")).toBe(true);
 	});
 
 	it("完整端到端：/tunnel-connect → 两段式 /t/<token> 兑换 → 横向越权 403 拦截 → 线路限频 → 轮换精准秒踢活跃 WS", async () => {
@@ -105,12 +117,14 @@ describe("tunnel relay isolation & managed tunnel flow", () => {
 		});
 		expect(hijackStatus).toBe(401);
 
-		// 模拟本机回复 HTTP 与 WS 代理请求
+		// 模拟本机回复 HTTP 与 WS 代理请求，同时记录转发帧的 scope 供断言
 		const revokedFrames: string[] = [];
 		const routeUpdates: unknown[] = [];
+		const requestScopes = new Map<string, string | undefined>();
 		deviceWs.on("message", (raw) => {
 			const frame = parseFrame(Buffer.from(raw as Buffer));
 			if (frame.type === "request" && typeof frame.id === "string") {
+				requestScopes.set(String(frame.path), typeof frame.scope === "string" ? frame.scope : undefined);
 				const body = Buffer.from(JSON.stringify({ ok: true, path: frame.path }));
 				sendFrame(deviceWs, {
 					type: "response",
@@ -189,24 +203,53 @@ describe("tunnel relay isolation & managed tunnel flow", () => {
 		expect(capMatchB).toBeTruthy();
 		const [, devIdB, capB] = capMatchB!;
 
-		// 4. 正常路径放行，越权端点全部 403 硬拒
+		// 4. 固定专属链 A（tunnel_owner）开放全部 /api/device-center/*；临时链 B（tunnel）仍彻底拦截
 		const healthRes = await fetch(`${publicUrl}/device/${devIdA}/__relay/${capA}/api/health`);
 		expect(healthRes.status).toBe(200);
 		expect(await healthRes.json()).toEqual({ ok: true, path: "/api/health" });
+		expect(requestScopes.get("/api/health")).toBe("tunnel_owner");
 
-		for (const forbidden of [
+		for (const allowedOwner of [
+			"/api/device-center/devices",
+			"/api/device-center/chat-status",
+			"/api/device-center/bot-panel",
+		]) {
+			const r = await fetch(`${publicUrl}/device/${devIdA}/__relay/${capA}${allowedOwner}`);
+			expect(r.status, `expected 200 for owner link ${allowedOwner}`).toBe(200);
+			expect(requestScopes.get(allowedOwner)).toBe("tunnel_owner");
+		}
+
+		for (const forbiddenOwner of [
 			{ path: "/api/remote-access/status", method: "GET" },
-			{ path: "/api/device-center/devices", method: "GET" },
-			{ path: "/api/device-center/chat-status", method: "GET" },
 			{ path: "/__desktop_devices", method: "GET" },
 			{ path: `/__desktop_target?device=${devIdA}`, method: "GET" },
 			{ path: "/__desktop_open", method: "POST", origin: publicUrl },
 		]) {
-			const r = await fetch(`${publicUrl}/device/${devIdA}/__relay/${capA}${forbidden.path}`, {
-				method: forbidden.method,
-				headers: forbidden.origin ? { origin: forbidden.origin } : undefined,
+			const r = await fetch(`${publicUrl}/device/${devIdA}/__relay/${capA}${forbiddenOwner.path}`, {
+				method: forbiddenOwner.method,
+				headers: forbiddenOwner.origin ? { origin: forbiddenOwner.origin } : undefined,
 			});
-			expect(r.status, `expected 403 for ${forbidden.path}`).toBe(403);
+			expect(r.status, `expected 403 for owner link ${forbiddenOwner.path}`).toBe(403);
+		}
+
+		const tempHealthRes = await fetch(`${publicUrl}/device/${devIdB}/__relay/${capB}/api/health`);
+		expect(tempHealthRes.status).toBe(200);
+		expect(requestScopes.get("/api/health")).toBe("tunnel");
+
+		for (const forbiddenTemp of [
+			{ path: "/api/remote-access/status", method: "GET" },
+			{ path: "/api/device-center/devices", method: "GET" },
+			{ path: "/api/device-center/chat-status", method: "GET" },
+			{ path: "/api/device-center/bot-panel", method: "GET" },
+			{ path: "/__desktop_devices", method: "GET" },
+			{ path: `/__desktop_target?device=${devIdB}`, method: "GET" },
+			{ path: "/__desktop_open", method: "POST", origin: publicUrl },
+		]) {
+			const r = await fetch(`${publicUrl}/device/${devIdB}/__relay/${capB}${forbiddenTemp.path}`, {
+				method: forbiddenTemp.method,
+				headers: forbiddenTemp.origin ? { origin: forbiddenTemp.origin } : undefined,
+			});
+			expect(r.status, `expected 403 for temp link ${forbiddenTemp.path}`).toBe(403);
 		}
 
 		// 5. /__tunnel_route 枚举校验与 5s 限频

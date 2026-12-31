@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { FiChevronDown, FiChevronUp, FiCpu, FiSettings, FiUsers } from "react-icons/fi";
 import { useT, type Translate } from "../i18n";
-import { DEVICE_GROUPS_CHANGED, deviceGroupRequest } from "../device-group-api";
+import { DEVICE_GROUPS_CHANGED, deviceGroupRequest, isTunnelRestrictedError } from "../device-group-api";
 import { openBotChat, openBotManagement } from "../bot-chat";
 import { openContextMenu } from "../context-menu-state";
 import type { UiSlotEntry } from "../ui-slots";
@@ -136,6 +136,8 @@ export function AgentBotsSection({
 	const [createBusy, setCreateBusy] = useState(false);
 	const [createError, setCreateError] = useState("");
 	const [error, setError] = useState("");
+	// 远程访问隧道主动拦截（403 tunnel_path_forbidden / tunnel_readonly）：弱化展示并停止无效轮询。
+	const [restricted, setRestricted] = useState(false);
 	// 确认/取消失败：与列表加载错误（`error`）分开——草案仍在待确认区，原因要贴在那里并可直接重试。
 	const [draftError, setDraftError] = useState<{ id: string; action: "confirm" | "discard"; text: string } | null>(
 		null,
@@ -157,15 +159,25 @@ export function AgentBotsSection({
 			if (token !== generation.current) return;
 			setBots((panel.bots ?? []).filter((bot) => bot.enabled).sort((a, b) => a.name.localeCompare(b.name)));
 			setDrafts(panel.drafts ?? []);
+			setRestricted(false);
 			setError("");
 		} catch (cause) {
 			if (token !== generation.current) return;
+			if (isTunnelRestrictedError(cause)) {
+				setRestricted(true);
+				setBots([]);
+				setDrafts([]);
+				setCreating(false);
+				setError("");
+				return;
+			}
+			setRestricted(false);
 			setError(cause instanceof Error ? cause.message : String(cause));
 		}
 	}, []);
 
 	useEffect(() => {
-		if (!active) return;
+		if (!active || restricted) return;
 		void load();
 		const refresh = () => void load();
 		window.addEventListener(DEVICE_GROUPS_CHANGED, refresh);
@@ -178,7 +190,7 @@ export function AgentBotsSection({
 			window.removeEventListener("pi-web-ui:device-bots-changed", refresh);
 			window.clearInterval(timer);
 		};
-	}, [active, load]);
+	}, [active, restricted, load]);
 
 	useEffect(() => subscribeBotCreateRequest(() => setManualOpen(true)), []);
 
@@ -329,7 +341,11 @@ export function AgentBotsSection({
 	const failedDraft = draftError ? drafts.find((draft) => draft.id === draftError.id) : undefined;
 
 	return (
-		<section className="lp-bots-section" aria-label={t("agentBotsTitle")} aria-busy={!bots && !error}>
+		<section
+			className={`lp-bots-section${restricted ? " is-restricted" : ""}`}
+			aria-label={t("agentBotsTitle")}
+			aria-busy={!bots && !error && !restricted}
+		>
 			<div className="lp-bots-header">
 				<button
 					type="button"
@@ -346,39 +362,41 @@ export function AgentBotsSection({
 						{collapsed ? <FiChevronDown /> : <FiChevronUp />}
 					</span>
 				</button>
-				<div className="lp-bots-actions">
-					<button
-						type="button"
-						className="lp-bots-group"
-						title={t("createGroup")}
-						aria-label={t("createGroup")}
-						onClick={openGroupCreate}
-					>
-						<FiUsers aria-hidden="true" />
-					</button>
-					<button
-						type="button"
-						className="lp-bots-manage"
-						title={t("agentBotsManageTip")}
-						aria-label={t("agentBotsManage")}
-						onClick={openBotManagement}
-					>
-						<FiSettings aria-hidden="true" />
-					</button>
-					<button
-						type="button"
-						className="lp-bots-import"
-						title={t("agentBotsCreateTitle")}
-						aria-label={t("agentBotsCreateTitle")}
-						aria-expanded={creating}
-						onClick={() => {
-							setCreating((value) => !value);
-							setCreateError("");
-						}}
-					>
-						＋
-					</button>
-				</div>
+				{!restricted && (
+					<div className="lp-bots-actions">
+						<button
+							type="button"
+							className="lp-bots-group"
+							title={t("createGroup")}
+							aria-label={t("createGroup")}
+							onClick={openGroupCreate}
+						>
+							<FiUsers aria-hidden="true" />
+						</button>
+						<button
+							type="button"
+							className="lp-bots-manage"
+							title={t("agentBotsManageTip")}
+							aria-label={t("agentBotsManage")}
+							onClick={openBotManagement}
+						>
+							<FiSettings aria-hidden="true" />
+						</button>
+						<button
+							type="button"
+							className="lp-bots-import"
+							title={t("agentBotsCreateTitle")}
+							aria-label={t("agentBotsCreateTitle")}
+							aria-expanded={creating}
+							onClick={() => {
+								setCreating((value) => !value);
+								setCreateError("");
+							}}
+						>
+							＋
+						</button>
+					</div>
+				)}
 			</div>
 			{/* 新建卡片与列表一起滚动：整个区块按内容高度排布，超过上限时只在内部滚。 */}
 			<div className="lp-bots-scroll">
@@ -443,7 +461,8 @@ export function AgentBotsSection({
 				{!collapsed && (
 					<div className="lp-bots-body">
 						{notice && <p className="lp-bots-notice">{notice}</p>}
-						{error && (
+						{restricted && <p className="lp-bots-restricted">{t("agentBotsTunnelRestricted")}</p>}
+						{!restricted && error && (
 							<div className="lp-bots-error">
 								<span>{t("agentBotsFailed")}</span>
 								<button type="button" onClick={() => void load()}>
@@ -556,8 +575,8 @@ export function AgentBotsSection({
 								})}
 							</div>
 						)}
-						{!error && !bots && <p className="lp-bots-empty">{t("agentBotsLoading")}</p>}
-						{!error && bots && bots.length === 0 && drafts.length === 0 && (
+						{!restricted && !error && !bots && <p className="lp-bots-empty">{t("agentBotsLoading")}</p>}
+						{!restricted && !error && bots && bots.length === 0 && drafts.length === 0 && (
 							<p className="lp-bots-empty">{t("agentBotsEmpty")}</p>
 						)}
 						{(bots ?? []).map((bot) => {

@@ -7,7 +7,7 @@ import { networkInterfaces } from "node:os";
 import type { TLSSocket } from "node:tls";
 import { Transform } from "node:stream";
 import { INTERNAL_LOOPBACK_HEADER } from "../host-guard.js";
-import { cleanHeaders, safePath, RELAY_LIMITS, WS_MESSAGE_BYTES } from "./relay.js";
+import { cleanHeaders, safePath, RELAY_LIMITS, WS_MESSAGE_BYTES, type RelayAccessScope } from "./relay.js";
 import { WebSocket, WebSocketServer, type RawData } from "ws";
 
 export type DeviceLanGrant = {
@@ -79,11 +79,11 @@ function validGrant(value: unknown, allowLoopback: boolean, now: number): value 
 		g.expiresAt <= now + TTL + GRANT_CLOCK_SKEW
 	);
 }
-function httpPath(req: IncomingMessage) {
-	return safePath(req.url, req.method);
+function httpPath(req: IncomingMessage, scope: RelayAccessScope = "account") {
+	return safePath(req.url, req.method, scope);
 }
-function wsPath(req: IncomingMessage) {
-	return req.method === "GET" && safePath(req.url, "GET");
+function wsPath(req: IncomingMessage, scope: RelayAccessScope = "account") {
+	return req.method === "GET" && safePath(req.url, "GET", scope);
 }
 function bodyLimit(limit: number) {
 	let bytes = 0;
@@ -101,7 +101,7 @@ function byteLength(data: RawData) {
 }
 
 export function createDeviceLanServer(options: Options): {
-	issueGrant(options?: { loopbackOnly?: boolean }): Promise<DeviceLanGrant | null>;
+	issueGrant(options?: { loopbackOnly?: boolean; scope?: RelayAccessScope }): Promise<DeviceLanGrant | null>;
 	revoke(identity: string): void;
 	close(): void;
 } {
@@ -130,7 +130,7 @@ export function createDeviceLanServer(options: Options): {
 		...(options.internalLoopbackToken ? { [INTERNAL_LOOPBACK_HEADER]: options.internalLoopbackToken } : {}),
 	});
 	const localRequest = local.protocol === "https:" ? https.request : http.request;
-	type Entry = { grant: DeviceLanGrant; key: Buffer; sockets: Set<TLSSocket> };
+	type Entry = { grant: DeviceLanGrant; key: Buffer; scope: RelayAccessScope; sockets: Set<TLSSocket> };
 	type State = {
 		server: https.Server;
 		wss: WebSocketServer;
@@ -159,9 +159,12 @@ export function createDeviceLanServer(options: Options): {
 		s.timer = setTimeout(() => schedule(s), Math.max(1, next - Date.now()));
 		s.timer.unref();
 	}
-	function authorized(s: State, req: IncomingMessage) {
+	function authorized(s: State, req: IncomingMessage): Entry | null {
 		const entry = s.authenticated.get(req.socket as TLSSocket);
-		return state === s && entry && s.grants.get(entry.grant.identity) === entry && entry.grant.expiresAt > Date.now();
+		if (state === s && entry && s.grants.get(entry.grant.identity) === entry && entry.grant.expiresAt > Date.now()) {
+			return entry;
+		}
+		return null;
 	}
 	function start(): State {
 		const s: State = {
@@ -190,7 +193,8 @@ export function createDeviceLanServer(options: Options): {
 			},
 			(req, res) => {
 				res.setHeader("Cache-Control", "no-store");
-				if (!authorized(s, req) || !httpPath(req)) {
+				const authed = authorized(s, req);
+				if (!authed || !httpPath(req, authed.scope)) {
 					res.writeHead(403).end();
 					req.resume();
 					return;
@@ -263,7 +267,8 @@ export function createDeviceLanServer(options: Options): {
 			if (!s.authenticated.has(socket) || socket.getCipher().name !== CIPHER) socket.destroy();
 		});
 		s.server.on("upgrade", (req, socket, head) => {
-			if (!authorized(s, req) || !wsPath(req) || s.tasks.size >= RELAY_LIMITS.streams) {
+			const authed = authorized(s, req);
+			if (!authed || !wsPath(req, authed.scope) || s.tasks.size >= RELAY_LIMITS.streams) {
 				socket.destroy();
 				return;
 			}
@@ -375,7 +380,9 @@ export function createDeviceLanServer(options: Options): {
 			request.end();
 		});
 	}
-	async function issueGrant(grantOptions: { loopbackOnly?: boolean } = {}): Promise<DeviceLanGrant | null> {
+	async function issueGrant(
+		grantOptions: { loopbackOnly?: boolean; scope?: RelayAccessScope } = {},
+	): Promise<DeviceLanGrant | null> {
 		const issuedGeneration = generation;
 		try {
 			if (checking.size >= 16) return null;
@@ -399,7 +406,21 @@ export function createDeviceLanServer(options: Options): {
 				key: key.toString("base64url"),
 				expiresAt: Date.now() + TTL,
 			};
-			s.grants.set(grant.identity, { grant: { ...grant, addresses: [...candidates] }, key, sockets: new Set() });
+			// 仅本机 loopbackOnly 内部连接允许授予 tunnel_owner；对外 LAN 直连始终收敛为 account/tunnel。
+			const grantScope: RelayAccessScope =
+				grantOptions.scope === "tunnel_owner"
+					? grantOptions.loopbackOnly
+						? "tunnel_owner"
+						: "account"
+					: grantOptions.scope === "tunnel"
+						? "tunnel"
+						: "account";
+			s.grants.set(grant.identity, {
+				grant: { ...grant, addresses: [...candidates] },
+				key,
+				scope: grantScope,
+				sockets: new Set(),
+			});
 			schedule(s);
 			return grant;
 		} catch {

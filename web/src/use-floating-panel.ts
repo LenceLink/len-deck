@@ -183,7 +183,9 @@ export function useFloatingPanel(options: UseFloatingPanelOptions): UseFloatingP
 		if (panelRect.width === 0 && panelRect.height === 0) return;
 
 		const targetEl = resolveAnchorElement();
-		const anchorRect = targetEl && targetEl.isConnected ? targetEl.getBoundingClientRect() : resolveAnchorRect();
+		// 锚点元素已卸载（如溢出菜单收起）时 getBoundingClientRect() 会归零，保留上次位置避免浮层跳到左上角。
+		if (targetEl && !targetEl.isConnected) return;
+		const anchorRect = targetEl ? targetEl.getBoundingClientRect() : resolveAnchorRect();
 
 		if (!anchorRect) return;
 

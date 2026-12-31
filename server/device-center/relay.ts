@@ -38,10 +38,11 @@ import {
 import {
 	TUNNEL_ROUTE_KINDS,
 	type TunnelLinkManager,
+	type TunnelLinkTtlMode,
 	type TunnelPasscodeMode,
 	type TunnelRouteKind,
 } from "./tunnel-links.js";
-import { cleanHeaders, safePath, type RelayAccessScope } from "./relay-path.js";
+import { cleanHeaders, isTunnelScope, safePath, type RelayAccessScope } from "./relay-path.js";
 import {
 	createReadonlyVisitorClientId,
 	inspectReadonlyWsClientMessage,
@@ -696,7 +697,7 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 	function revokeCapabilityToken(token: string) {
 		const grant = capabilities.get(token);
 		capabilities.delete(token);
-		if (grant?.scope === "tunnel") {
+		if (isTunnelScope(grant?.scope)) {
 			tunnelLinks?.unregisterCapability(token);
 		}
 		const closers = capabilityStreams.get(token);
@@ -744,10 +745,9 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 		const path = pathRequest(req);
 		const grant = path?.token ? capabilities.get(path.token) : undefined;
 		const scope: RelayAccessScope = grant?.scope ?? "account";
-		const wsAllowed =
-			scope === "tunnel"
-				? isTunnelWsPathAllowed(path?.path, grant?.accessMode ?? "full")
-				: safePath(path?.path, "WS", scope);
+		const wsAllowed = isTunnelScope(scope)
+			? isTunnelWsPathAllowed(path?.path, grant?.accessMode ?? "full", scope)
+			: safePath(path?.path, "WS", scope);
 		if (
 			!grant ||
 			grant.deviceId !== id ||
@@ -847,7 +847,7 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 		entry.streams.clear();
 		// 设备断开时同步释放其名下全部 tunnel capability（含空闲未发流会话），防止 maxSessions 占满与缓存泄漏
 		for (const [token, grant] of Array.from(capabilities)) {
-			if (grant.deviceId === id && grant.scope === "tunnel") {
+			if (grant.deviceId === id && isTunnelScope(grant.scope)) {
 				revokeCapabilityToken(token);
 			}
 		}
@@ -1071,6 +1071,7 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 		token: string,
 		capabilityExpiresAt: number,
 		accessMode: TunnelAccessMode = "full",
+		ttlMode: TunnelLinkTtlMode = "fixed_duration",
 	) {
 		if (closed || !devices.has(id) || !tunnelLinks) {
 			tunnelLinks?.unregisterCapability(token);
@@ -1095,11 +1096,13 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 			return;
 		}
 		const now = Date.now();
+		// 固定专属链接（follow_entitlement）赋予 tunnel_owner 作用域，临时链接（fixed_duration）保持受限 tunnel。
+		const tunnelScope: RelayAccessScope = ttlMode === "follow_entitlement" ? "tunnel_owner" : "tunnel";
 		capabilities.set(token, {
 			deviceId: id,
 			accountId: "",
 			expiresAt: capabilityExpiresAt,
-			scope: "tunnel",
+			scope: tunnelScope,
 			accessMode,
 			tunnelLinkId: linkId,
 			lastActivityAt: now,
@@ -1328,6 +1331,7 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 			redeemed.capabilityToken,
 			redeemed.capabilityExpiresAt,
 			redeemed.accessMode,
+			redeemed.ttlMode,
 		);
 	}
 	function handleRequest(req: IncomingMessage, res: ServerResponse): boolean {
@@ -1416,7 +1420,7 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 			const generation = revision,
 				grant = capabilities.get(path.token!),
 				entry = devices.get(id);
-			const isTunnel = grant?.scope === "tunnel";
+			const isTunnel = isTunnelScope(grant?.scope);
 			let tunnelRuntime: Awaited<ReturnType<TunnelLinkManager["checkRuntimeForCapability"]>> | undefined;
 			if (isTunnel && grant && tunnelLinks) {
 				tunnelRuntime = await tunnelLinks.checkRuntimeForCapability(path.token!);
@@ -1497,7 +1501,7 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 					res.writeHead(204).end();
 					return true;
 				}
-				// 隧道访客采用嵌套信封携带 tunnelLinkId / maxLifetimeMs / scope="tunnel" / accessMode，同时保留 2 键信令校验
+				// 隧道访客采用嵌套信封携带 tunnelLinkId / maxLifetimeMs / scope / accessMode，同时保留 2 键信令校验
 				const rpcPayload = isTunnel
 					? {
 							op: "open",
@@ -1506,7 +1510,7 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 							...(tunnelRuntime?.maxP2PLifetimeMs !== undefined
 								? { maxLifetimeMs: tunnelRuntime.maxP2PLifetimeMs }
 								: {}),
-							scope: "tunnel" as const,
+							scope: grant.scope === "tunnel_owner" ? ("tunnel_owner" as const) : ("tunnel" as const),
 							accessMode: grant.accessMode ?? ("full" as const),
 						}
 					: { version: 1, sdp: value.sdp };
@@ -1556,7 +1560,7 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 				req.method !== "POST" ||
 				![hub.origin, "null"].includes(req.headers.origin || "") ||
 				!grant ||
-				grant.scope !== "tunnel" ||
+				!isTunnelScope(grant.scope) ||
 				grant.deviceId !== id ||
 				grant.expiresAt <= Date.now() ||
 				grant.isGrantActive?.() === false
@@ -1612,7 +1616,7 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 				req.method !== "POST" ||
 				req.headers.origin !== hub.origin ||
 				!grant ||
-				grant.scope !== "tunnel" ||
+				!isTunnelScope(grant.scope) ||
 				grant.deviceId !== id
 			) {
 				res.writeHead(403).end();
@@ -1628,7 +1632,7 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 			if (
 				req.method !== "GET" ||
 				!grant ||
-				grant.scope === "tunnel" ||
+				isTunnelScope(grant.scope) ||
 				grant.nativeOrigin ||
 				!(await pathAuthorized(req, id)) ||
 				!(await options.ownsDevice(grant.accountId, id))
@@ -1670,7 +1674,7 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 			if (
 				req.method !== "GET" ||
 				!grant ||
-				grant.scope === "tunnel" ||
+				isTunnelScope(grant.scope) ||
 				grant.nativeOrigin ||
 				!/^[a-z0-9][a-z0-9-]{0,62}$/.test(target) ||
 				!(await pathAuthorized(req, id)) ||
@@ -1700,7 +1704,7 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 				req.method !== "POST" ||
 				req.headers.origin !== hub.origin ||
 				!grant ||
-				grant.scope === "tunnel" ||
+				isTunnelScope(grant.scope) ||
 				grant.nativeOrigin ||
 				grant.deviceId !== id ||
 				grant.expiresAt <= Date.now() ||
@@ -1746,7 +1750,7 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 		const forwardPath = path ? path.path! : req.url;
 		if (
 			path &&
-			requestScope !== "tunnel" &&
+			!isTunnelScope(requestScope) &&
 			req.method === "GET" &&
 			["/api/device-center/chat-status", "/api/device-center/status"].includes(forwardPath?.split("?")[0] ?? "")
 		) {
@@ -1761,7 +1765,7 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 		}
 		const requestAccessMode: TunnelAccessMode = requestGrant?.accessMode ?? "full";
 		if (!safePath(forwardPath, req.method, requestScope)) {
-			if (requestScope === "tunnel") {
+			if (isTunnelScope(requestScope)) {
 				const cleanForward = (forwardPath || "").split("?")[0];
 				const isRemoteAccessPath =
 					cleanForward === "/api/remote-access" || cleanForward.startsWith("/api/remote-access/");
@@ -1779,7 +1783,10 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 			}
 			return true;
 		}
-		if (requestScope === "tunnel" && !isTunnelHttpAllowed(forwardPath, req.method || "GET", requestAccessMode)) {
+		if (
+			isTunnelScope(requestScope) &&
+			!isTunnelHttpAllowed(forwardPath, req.method || "GET", requestAccessMode, requestScope)
+		) {
 			res.writeHead(403, { "content-type": "application/json; charset=utf-8" }).end(READONLY_HTTP_ERROR_BODY);
 			return true;
 		}
@@ -1820,6 +1827,7 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 			method: req.method,
 			path: forwardPath,
 			headers: { ...cleanHeaders(req.headers), ...(rewriteHtml ? { "accept-encoding": "identity" } : {}) },
+			...(isTunnelScope(requestScope) ? { scope: requestScope } : {}),
 		});
 		req.on("data", (chunk: Buffer) => {
 			if (reqFailed) return;
@@ -1915,10 +1923,9 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 			const wsScope: RelayAccessScope = wsGrant?.scope ?? "account";
 			const wsAccessMode: TunnelAccessMode = wsGrant?.accessMode ?? "full";
 			const wsForwardPath = path ? path.path : req.url;
-			const wsPathAllowed =
-				wsScope === "tunnel"
-					? isTunnelWsPathAllowed(wsForwardPath, wsAccessMode)
-					: safePath(wsForwardPath, "WS", wsScope);
+			const wsPathAllowed = isTunnelScope(wsScope)
+				? isTunnelWsPathAllowed(wsForwardPath, wsAccessMode, wsScope)
+				: safePath(wsForwardPath, "WS", wsScope);
 			if (
 				!entry ||
 				!(path ? await pathAuthorized(req, id, true) : authorized(req, id, true)) ||
@@ -1936,7 +1943,7 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 				}
 				const streamId = randomBytes(12).toString("hex");
 				const readonlyClientId =
-					wsScope === "tunnel" && wsAccessMode === "readonly" ? createReadonlyVisitorClientId() : "";
+					isTunnelScope(wsScope) && wsAccessMode === "readonly" ? createReadonlyVisitorClientId() : "";
 				addStream(entry, streamId, { ws, capabilityToken: path?.token });
 				ws.pause();
 				sendFrame(entry.ws, {
@@ -1945,10 +1952,11 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 					path: wsForwardPath,
 					headers: cleanHeaders(req.headers),
 					protocols: req.headers["sec-websocket-protocol"],
+					...(isTunnelScope(wsScope) ? { scope: wsScope } : {}),
 				});
 				ws.on("message", (data, binary) => {
 					const buffer = Buffer.from(data as Buffer);
-					if (wsScope === "tunnel" && wsAccessMode === "readonly") {
+					if (isTunnelScope(wsScope) && wsAccessMode === "readonly") {
 						if (binary) {
 							if (ws.readyState === WebSocket.OPEN) ws.send(READONLY_WS_REFUSAL_NOTICE);
 							return;
@@ -2676,7 +2684,7 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 		for (const [key, value] of Array.from(capabilities)) {
 			const hasActiveStreams = (capabilityStreams.get(key)?.size ?? 0) > 0;
 			const tunnelIdleExpired =
-				value.scope === "tunnel" &&
+				isTunnelScope(value.scope) &&
 				!hasActiveStreams &&
 				value.lastActivityAt !== undefined &&
 				now - value.lastActivityAt >= TUNNEL_CAPABILITY_IDLE_MS;

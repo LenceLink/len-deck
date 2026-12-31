@@ -909,14 +909,7 @@ export const TopBar = memo(function TopBar({
 	};
 
 	const TABS_GATED_IDS = new Set(["host:search", "host:tasks", "host:settings", "host:plugins"]);
-	const OVERFLOW_AS_NODE_IDS = new Set([
-		"host:language",
-		"host:theme",
-		"host:update",
-		"host:browser",
-		"host:engine",
-		"host:remote-access",
-	]);
+	const OVERFLOW_AS_NODE_IDS = new Set(["host:language", "host:theme", "host:update", "host:browser", "host:engine"]);
 	const isTabGatedOff = (id: string) => TABS_GATED_IDS.has(id) && !tabOn(id.slice("host:".length));
 	const renderPluginEntry = (entry: UiSlotEntry): ReactNode => {
 		if (entry.kind === "view") {
@@ -1235,6 +1228,28 @@ export const TopBar = memo(function TopBar({
 							const asNode = it.source === "host" && OVERFLOW_AS_NODE_IDS.has(it.id) ? hostNodes[it.id] : undefined;
 							if (asNode !== undefined) {
 								return <Fragment key={it.id}>{asNode}</Fragment>;
+							}
+							if (it.source === "host" && it.id === "host:remote-access") {
+								return (
+									<div key={it.id} className="plugin-topbar-menu-keep">
+										<button
+											type="button"
+											role="menuitem"
+											className={`chip remote-access-entry${isRemoteAccessOpen ? " active" : ""}`}
+											aria-haspopup="dialog"
+											aria-expanded={isRemoteAccessOpen}
+											onClick={() => {
+												// 从溢出菜单打开时先收起父菜单，并改锚定到常驻的「更多」按钮，防止菜单卸载后浮层坐标归零跳动。
+												const anchor = moreBtnRef.current;
+												setTopbarMenuOpen(false);
+												if (anchor) onOpenRemoteAccess?.(anchor);
+											}}
+										>
+											<FiLink />
+											<span>{t("remoteAccess")}</span>
+										</button>
+									</div>
+								);
 							}
 							if (it.source === "host" && it.id === "host:github") {
 								return (

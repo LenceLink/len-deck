@@ -28,6 +28,7 @@ const ACTION_LABELS = {
 const ERROR_LABELS = {
 	bind: "deviceGroupSectionBind",
 	running: "deviceGroupSectionRunning",
+	tunnel: "deviceGroupSectionTunnelRestricted",
 	forbidden: "deviceGroupSectionForbidden",
 	failed: "deviceGroupSectionFailed",
 } as const;
@@ -87,6 +88,7 @@ export function DeviceGroupSection({
 	useEffect(() => {
 		if (!active) return;
 		let confirmedBound = false;
+		let timer: number | undefined;
 		const poll = createDeviceGroupRefresh(
 			async (signal) => {
 				const status = await deviceGroupRequest<ChatStatus>("chat-status", signal);
@@ -124,8 +126,17 @@ export function DeviceGroupSection({
 				setLoading(false);
 			},
 			(err) => {
-				setError(deviceGroupErrorKind(err));
+				const kind = deviceGroupErrorKind(err);
+				setError(kind);
 				setLoading(false);
+				// 远程访问隧道主动拦截时停止轮询，避免持续刷出无效 403。
+				if (kind === "tunnel") {
+					if (timer !== undefined) {
+						window.clearInterval(timer);
+						timer = undefined;
+					}
+					poll.stop();
+				}
 			},
 		);
 		refreshRef.current = poll;
@@ -137,13 +148,13 @@ export function DeviceGroupSection({
 			else refresh();
 		};
 		refresh();
-		const timer = window.setInterval(refresh, 15_000);
+		timer = window.setInterval(refresh, 15_000);
 		window.addEventListener(DEVICE_GROUPS_CHANGED, refresh);
 		document.addEventListener("visibilitychange", visibility);
 		return () => {
 			poll.stop();
 			refreshRef.current = null;
-			window.clearInterval(timer);
+			if (timer !== undefined) window.clearInterval(timer);
 			window.removeEventListener(DEVICE_GROUPS_CHANGED, refresh);
 			document.removeEventListener("visibilitychange", visibility);
 		};
@@ -217,25 +228,32 @@ export function DeviceGroupSection({
 		});
 	};
 
+	const restricted = error === "tunnel";
 	if (bound === false || (bound === null && loading)) return null;
-	// 空群组不占位：左栏要的是“有就显示”，不让空态挤着下面的项目树。
-	if (hideWhenEmpty && rooms.length === 0 && !error) return null;
+	// 空群组或隧道受限且允许自动隐藏时不占位：避免无效报错挤占项目树。
+	if (hideWhenEmpty && (restricted || (rooms.length === 0 && !error))) return null;
 
 	const body = (
 		<div className="lp-section-body dg-side-body">
-			{error && (
-				<div className="dg-side-error" role="status">
-					{t(ERROR_LABELS[error])}
-					{error === "bind" ? (
-						<button type="button" className="dc-button" onClick={() => openGroup({})}>
-							{t("deviceGroupSectionOpenDeviceCenter")}
-						</button>
-					) : (
-						<button type="button" className="dc-button" onClick={() => refreshRef.current?.refresh()}>
-							{t("retryNow")}
-						</button>
-					)}
+			{restricted ? (
+				<div className="dg-side-restricted" role="status">
+					{t(ERROR_LABELS.tunnel)}
 				</div>
+			) : (
+				error && (
+					<div className="dg-side-error" role="status">
+						{t(ERROR_LABELS[error])}
+						{error === "bind" ? (
+							<button type="button" className="dc-button" onClick={() => openGroup({})}>
+								{t("deviceGroupSectionOpenDeviceCenter")}
+							</button>
+						) : (
+							<button type="button" className="dc-button" onClick={() => refreshRef.current?.refresh()}>
+								{t("retryNow")}
+							</button>
+						)}
+					</div>
+				)
 			)}
 			{!error && rooms.length === 0 && (
 				<div className="dg-side-empty">{loading ? t("loading") : t("deviceGroupSectionEmpty")}</div>
@@ -330,7 +348,7 @@ export function DeviceGroupSection({
 
 	return (
 		<section
-			className={`lp-section dg-side-section${collapsed ? " collapsed" : ""}${autoHeight ? " lp-section-auto" : ""}`}
+			className={`lp-section dg-side-section${collapsed ? " collapsed" : ""}${autoHeight ? " lp-section-auto" : ""}${restricted ? " is-restricted" : ""}`}
 			aria-label={title}
 			style={!collapsed && flex !== undefined ? { flex: `${flex} 1 0px` } : undefined}
 		>
@@ -345,21 +363,23 @@ export function DeviceGroupSection({
 					<span className="lp-section-title-text lp-section-title-chip">
 						{entry && hostEntryIcon(entry)}
 						<span>{title}</span>
-						<span className="lp-section-count">({rooms.length})</span>
+						{!restricted && <span className="lp-section-count">({rooms.length})</span>}
 					</span>
 					<span className="lp-section-chevron">{collapsed ? <FiChevronDown /> : <FiChevronUp />}</span>
 				</button>
-				<div className="lp-section-actions">
-					<button
-						type="button"
-						className="lp-section-action"
-						title={t("deviceGroupsCreate")}
-						aria-label={t("deviceGroupsCreate")}
-						onClick={() => openGroup({ create: true })}
-					>
-						<FiPlus />
-					</button>
-				</div>
+				{!restricted && (
+					<div className="lp-section-actions">
+						<button
+							type="button"
+							className="lp-section-action"
+							title={t("deviceGroupsCreate")}
+							aria-label={t("deviceGroupsCreate")}
+							onClick={() => openGroup({ create: true })}
+						>
+							<FiPlus />
+						</button>
+					</div>
+				)}
 			</div>
 			{!collapsed && body}
 			{addingBots && <DeviceGroupBotDialog room={addingBots} onClose={() => setAddingBots(null)} />}

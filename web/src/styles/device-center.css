@@ -1197,12 +1197,21 @@
 	}
 
 	.dg-side-empty,
+	.dg-side-restricted,
 	.dg-side-error {
 		padding: 8px 14px;
 		font-size: calc(11px * var(--ui-font-scale, 1));
 		line-height: 1.6;
 		color: var(--text-dim);
 		overflow-wrap: anywhere;
+	}
+
+	.dg-side-section.is-restricted .lp-section-title {
+		color: var(--text-dim);
+	}
+
+	.dg-side-restricted {
+		opacity: 0.78;
 	}
 
 	.dg-side-error {

@@ -96,7 +96,11 @@ export function createDeviceConnector(options: DeviceConnectorOptions) {
 		internalLoopbackToken: options.internalLoopbackToken,
 	});
 	const deviceP2P = createDeviceP2PTarget(deviceLan);
-	const browserP2P = createDeviceBrowserP2PTarget(deviceLan, isManagedTunnel ? { forceScope: "tunnel" } : undefined);
+	// 托管隧道 P2P 允许按 Hub 信封在 tunnel / tunnel_owner 间切换，但绝不允许越权提升为 account。
+	const browserP2P = createDeviceBrowserP2PTarget(
+		deviceLan,
+		isManagedTunnel ? { defaultScope: "tunnel", allowedScopes: ["tunnel", "tunnel_owner"] } : undefined,
+	);
 	let tunnelRpcSeq = 0;
 	const pendingTunnelRpcs = new Map<
 		string,
@@ -849,10 +853,17 @@ export function createDeviceConnector(options: DeviceConnectorOptions) {
 					return;
 				}
 				if (frame.type === "request" || frame.type === "ws_open") {
+					// 托管隧道同一条长连接可能同时承载固定专属链接（tunnel_owner）与临时链接（tunnel）：
+					// 仅接受帧显式声明的受控作用域，缺省或非法值 fail-closed 回退为 tunnel，绝不允许提权为 account。
+					const frameScope = isManagedTunnel
+						? frame.scope === "tunnel_owner"
+							? "tunnel_owner"
+							: "tunnel"
+						: accessScope;
 					if (
 						streams.has(id) ||
 						streams.size >= RELAY_LIMITS.streams ||
-						!safePath(frame.path, frame.type === "ws_open" ? "WS" : String(frame.method), accessScope)
+						!safePath(frame.path, frame.type === "ws_open" ? "WS" : String(frame.method), frameScope)
 					)
 						throw new Error("Invalid request");
 					const timer = setTimeout(() => {

@@ -817,7 +817,22 @@ describe("Road 2C：端到端中继与 P2P 网关双层只读纵深防御", () =
 		const head = JSON.parse(frames.find((f) => f.type === 1)!.data.toString("utf8")) as { status: number };
 		const body = Buffer.concat(frames.filter((f) => f.type === 2).map((f) => f.data)).toString("utf8");
 		expect(head.status).toBe(403);
-		expect(JSON.parse(body)).toMatchObject({ error: "tunnel_path_forbidden" });
+		expect(JSON.parse(body)).toMatchObject({
+			error: "tunnel_path_forbidden",
+			code: "tunnel_path_forbidden",
+		});
+	});
+
+	it("READONLY_HTTP_ERROR_BODY 与 tunnel_owner 只读档位语义一致", () => {
+		expect(JSON.parse(READONLY_HTTP_ERROR_BODY)).toMatchObject({
+			error: "tunnel_readonly",
+			code: "tunnel_readonly",
+		});
+		expect(isTunnelHttpAllowed("/api/device-center/bot-panel", "GET", "full", "tunnel_owner")).toBe(true);
+		expect(isTunnelHttpAllowed("/api/device-center/bot-drafts", "POST", "full", "tunnel_owner")).toBe(true);
+		expect(isTunnelHttpAllowed("/api/device-center/bot-panel", "GET", "readonly", "tunnel_owner")).toBe(true);
+		expect(isTunnelHttpAllowed("/api/device-center/bot-drafts", "POST", "readonly", "tunnel_owner")).toBe(false);
+		expect(isTunnelHttpAllowed("/api/device-center/bot-panel", "GET", "full", "tunnel")).toBe(false);
 	});
 
 	it("cleanHeaders 剥离外部伪造的 x-pi-internal-* 内部回环头", () => {

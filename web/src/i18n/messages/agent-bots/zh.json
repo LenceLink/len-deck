@@ -3,6 +3,7 @@
 	"agentBotsEmpty": "还没有智能体。点右上角 ＋，用一句话就能创建。",
 	"agentBotsLoading": "加载中…",
 	"agentBotsFailed": "智能体列表加载失败",
+	"agentBotsTunnelRestricted": "当前访问链接无权查看智能体",
 	"agentBotsRetry": "重试",
 	"agentBotsStarting": "正在打开…",
 	"agentBotsOffline": "设备离线",

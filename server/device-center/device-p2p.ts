@@ -144,7 +144,8 @@ export function unpackBrowserP2PRequest(value: unknown): {
 		const maxLifetimeMs =
 			typeof rawLifetime === "number" && Number.isFinite(rawLifetime) && rawLifetime > 0 ? rawLifetime : undefined;
 		const rawScope = Reflect.get(value, "scope");
-		const scope: RelayAccessScope | undefined = rawScope === "tunnel" || rawScope === "account" ? rawScope : undefined;
+		const scope: RelayAccessScope | undefined =
+			rawScope === "tunnel" || rawScope === "tunnel_owner" || rawScope === "account" ? rawScope : undefined;
 		const rawAccessMode = Reflect.get(value, "accessMode");
 		const accessMode: TunnelAccessMode | undefined =
 			rawAccessMode === "full" || rawAccessMode === "readonly" ? rawAccessMode : undefined;
@@ -157,7 +158,11 @@ export function unpackBrowserP2PRequest(value: unknown): {
 /** Browser peers use DTLS plus an expiring gateway key; native PSK sessions are unchanged. */
 export function createDeviceBrowserP2PTarget(
 	lan: ReturnType<typeof createDeviceLanServer>,
-	options: { defaultScope?: RelayAccessScope; forceScope?: RelayAccessScope } = {},
+	options: {
+		defaultScope?: RelayAccessScope;
+		forceScope?: RelayAccessScope;
+		allowedScopes?: readonly RelayAccessScope[];
+	} = {},
 ) {
 	const sessions = new Map<string, () => void>();
 	const tunnelSessions = new Map<string, Set<() => void>>();
@@ -196,7 +201,15 @@ export function createDeviceBrowserP2PTarget(
 			try {
 				if (!(await deviceP2PAvailable()) || !valid()) return null;
 				const config = settings();
-				grant = await lan.issueGrant({ loopbackOnly: true });
+				const effectiveScope: RelayAccessScope = options.forceScope
+					? options.forceScope
+					: parsed.scope && (!options.allowedScopes || options.allowedScopes.includes(parsed.scope))
+						? parsed.scope
+						: (options.defaultScope ?? "account");
+				const effectiveAccessMode: TunnelAccessMode =
+					effectiveScope === "tunnel" || effectiveScope === "tunnel_owner" ? (parsed.accessMode ?? "full") : "full";
+				// 仅内部 loopbackOnly P2P grant 允许传入 tunnel_owner，保持与 LAN 外网直连隔离。
+				grant = await lan.issueGrant({ loopbackOnly: true, scope: effectiveScope });
 				if (!grant || !valid()) {
 					stop();
 					return null;
@@ -208,10 +221,6 @@ export function createDeviceBrowserP2PTarget(
 					return null;
 				}
 				connection.agent.maxSockets = 32;
-				const effectiveScope: RelayAccessScope =
-					options.forceScope ?? parsed.scope ?? options.defaultScope ?? "account";
-				const effectiveAccessMode: TunnelAccessMode =
-					effectiveScope === "tunnel" ? (parsed.accessMode ?? "full") : "full";
 				gateway = await createBrowserPeerGateway(connection, {
 					scope: effectiveScope,
 					accessMode: effectiveAccessMode,

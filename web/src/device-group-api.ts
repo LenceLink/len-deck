@@ -53,10 +53,20 @@ export async function deviceGroupRequest<T>(path: string, signal: AbortSignal, b
 	});
 }
 
-export function deviceGroupErrorKind(error: unknown): "bind" | "running" | "forbidden" | "failed" {
+/** 判断错误是否为远程访问隧道主动拦截（403 + tunnel_path_forbidden / tunnel_readonly）。 */
+export function isTunnelRestrictedError(error: unknown): boolean {
+	return (
+		error instanceof DeviceGroupRequestError &&
+		error.status === 403 &&
+		(error.code === "tunnel_path_forbidden" || error.code === "tunnel_readonly")
+	);
+}
+
+export function deviceGroupErrorKind(error: unknown): "bind" | "running" | "tunnel" | "forbidden" | "failed" {
 	if (!(error instanceof DeviceGroupRequestError)) return "failed";
 	if (["NOT_PAIRED", "REPAIR_REQUIRED", "DEVICE_CHANGED"].includes(error.code)) return "bind";
 	if (["ROOM_BUSY", "ROOM_RUNNING", "TASKS_RUNNING", "ACTIVE_TASKS"].includes(error.code)) return "running";
+	if (isTunnelRestrictedError(error)) return "tunnel";
 	if (error.status === 403) return "forbidden";
 	return "failed";
 }

@@ -5,7 +5,7 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import { once } from "node:events";
 import { WebSocket } from "ws";
 import { RELAY_LIMITS, WS_MESSAGE_BYTES } from "./relay.js";
-import { cleanHeaders, safePath, type RelayAccessScope } from "./relay-path.js";
+import { cleanHeaders, isTunnelScope, safePath, type RelayAccessScope } from "./relay-path.js";
 import {
 	createReadonlyVisitorClientId,
 	inspectReadonlyWsClientMessage,
@@ -25,7 +25,7 @@ export async function createBrowserPeerGateway(
 	options: { scope?: RelayAccessScope; accessMode?: TunnelAccessMode } = {},
 ) {
 	const accessScope: RelayAccessScope = options.scope ?? "account";
-	const accessMode: TunnelAccessMode = accessScope === "tunnel" ? (options.accessMode ?? "full") : "full";
+	const accessMode: TunnelAccessMode = isTunnelScope(accessScope) ? (options.accessMode ?? "full") : "full";
 	const key = randomBytes(32).toString("hex");
 	const sockets = new Set<Socket>();
 	let closed = false;
@@ -111,16 +111,15 @@ export async function createBrowserPeerGateway(
 				Array.isArray(value.headers)
 			)
 				throw new Error("Unauthorized browser peer request");
-			const pathAllowed =
-				accessScope === "tunnel"
-					? value.kind === "ws"
-						? isTunnelWsPathAllowed(value.path, accessMode)
-						: isTunnelHttpAllowed(value.path, value.method, accessMode)
-					: safePath(value.path, value.kind === "ws" ? "WS" : value.method, accessScope);
+			const pathAllowed = isTunnelScope(accessScope)
+				? value.kind === "ws"
+					? isTunnelWsPathAllowed(value.path, accessMode, accessScope)
+					: isTunnelHttpAllowed(value.path, value.method, accessMode, accessScope)
+				: safePath(value.path, value.kind === "ws" ? "WS" : value.method, accessScope);
 			if (!pathAllowed) {
 				// 隧道 HTTP 请求被权限或隔离边界拦截时，统一返回标准 403 JSON 完整帧序列，
 				// 与中继层行为保持一致，避免浏览器仅见到无语义断流并误触发健康检查
-				if (accessScope === "tunnel" && value.kind === "http") {
+				if (isTunnelScope(accessScope) && value.kind === "http") {
 					started = true;
 					kind = "http";
 					readonlyBlockedHttp = true;
@@ -130,6 +129,7 @@ export async function createBrowserPeerGateway(
 							? READONLY_HTTP_ERROR_BODY
 							: JSON.stringify({
 									error: "tunnel_path_forbidden",
+									code: "tunnel_path_forbidden",
 									message: "此接口不允许在远程访问隧道中调用",
 								}),
 					);

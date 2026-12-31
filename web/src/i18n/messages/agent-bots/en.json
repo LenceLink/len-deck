@@ -3,6 +3,7 @@
 	"agentBotsEmpty": "No agents yet. Use ＋ to create one from a sentence.",
 	"agentBotsLoading": "Loading…",
 	"agentBotsFailed": "Could not load agents",
+	"agentBotsTunnelRestricted": "Agents are unavailable over this access link",
 	"agentBotsRetry": "Retry",
 	"agentBotsStarting": "Opening…",
 	"agentBotsOffline": "Device offline",

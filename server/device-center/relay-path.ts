@@ -7,8 +7,18 @@
 const BLOCKED_HEADERS =
 	/^(host|cookie|authorization|proxy-.*|origin|referer|forwarded|x-forwarded-.*|x-pi-internal-.*|connection|upgrade|keep-alive|transfer-encoding|te|trailer|sec-websocket-.*|set-cookie)$/i;
 
-/** 中继访问作用域：account 为已登录设备中心账号，tunnel 为单设备穿透访客（禁止横向访问与枚举其他设备）。 */
-export type RelayAccessScope = "account" | "tunnel";
+/**
+ * 中继访问作用域：
+ * - account 为已登录设备中心账号（白名单设备中心接口）；
+ * - tunnel_owner 为机主固定专属远程访问链接（follow_entitlement），保留防反控/防自毁边界并开放全部设备中心能力；
+ * - tunnel 为临时分享远程访问链接（fixed_duration），禁止横向访问与枚举其他设备。
+ */
+export type RelayAccessScope = "account" | "tunnel" | "tunnel_owner";
+
+/** 判断作用域是否属于托管远程访问隧道（含固定专属链接与临时分享链接）。 */
+export function isTunnelScope(scope?: RelayAccessScope): scope is "tunnel" | "tunnel_owner" {
+	return scope === "tunnel" || scope === "tunnel_owner";
+}
 
 /** 清洗透传请求/响应头：剥离逐跳头、鉴权凭据头与带换行的非法值。 */
 export function cleanHeaders(headers: Record<string, unknown>): Record<string, string> {
@@ -60,8 +70,10 @@ export function safePath(path: unknown, method = "GET", scope: RelayAccessScope 
 	// 严禁任何远端代理（含账号远控与穿透访客）反控本机远程访问开关与链接配置
 	if (normalized === "/api/remote-access" || normalized.startsWith("/api/remote-access/")) return false;
 	if (normalized === "/api/device-center" || normalized.startsWith("/api/device-center/")) {
-		// 穿透访客作用域彻底禁止访问设备中心接口，防横向枚举机主其他设备、群组与 Bot
+		// 临时分享链接作用域彻底禁止访问设备中心接口，防横向枚举机主其他设备、群组与 Bot
 		if (scope === "tunnel") return false;
+		// 机主固定专属链接（follow_entitlement）开放全部设备中心能力（含本机 bot-panel/drafts/local-bots/rooms/devices）
+		if (scope === "tunnel_owner") return true;
 		if (method === "GET") {
 			return /^\/api\/device-center\/(chat-status|devices|bots|rooms(?:\/[^/]+(?:\/(?:events|interactions|conversations(?:\/[^/]+)?))?)?)$/.test(
 				normalized,

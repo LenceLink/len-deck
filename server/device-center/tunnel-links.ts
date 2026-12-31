@@ -128,6 +128,7 @@ export type TunnelRedeemResult =
 			linkId: string;
 			deviceId: string;
 			ownerScope: string;
+			ttlMode: TunnelLinkTtlMode;
 			accessMode: TunnelAccessMode;
 			/** 在同步临界区内预占的 capability token（防并发 TOCTOU 突破 maxSessions） */
 			capabilityToken: string;
@@ -1023,6 +1024,7 @@ export class TunnelLinkManager {
 			linkId: record.id,
 			deviceId: record.deviceId,
 			ownerScope: record.ownerScope,
+			ttlMode: record.ttlMode,
 			accessMode: record.accessMode,
 			capabilityToken,
 			capabilityExpiresAt,
