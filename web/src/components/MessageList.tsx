@@ -23,7 +23,9 @@ import { parseSkillBlock } from "../skill-block";
 import { CollapsedMessage } from "./CollapsedMessage";
 import { reviewFoldKind } from "../goal-review-fold";
 import { useFlowStreamMode } from "../flow-mode";
-import { foldQuietItems, summarizeQuietFold } from "../quiet-fold";
+import { foldQuietItems } from "../quiet-fold";
+import { QuietFoldItem } from "./QuietFoldItem";
+import { useMessageVirtualWindow } from "../hooks/useMessageVirtualWindow";
 import { useQuietMode } from "../quiet-mode";
 import { useLiveOutputs, useToolStatuses } from "../live-tool-store";
 import { usePrependAnchor } from "../hooks/usePrependAnchor";
@@ -921,6 +923,39 @@ export function MessageList({
 		hiddenMessageIds: editingHiddenAttachmentIds,
 	});
 
+	const clusteredItemKeys = useMemo(
+		() =>
+			clusteredItems.map((item) =>
+				item.type === "quiet_fold"
+					? item.id
+					: item.type === "tool_cluster"
+						? `cluster-${stableKeyMap.get(item.messages[0].id) ?? item.messages[0].id}`
+						: stableMessageRenderKey(item.message),
+			),
+		[clusteredItems, stableKeyMap, stableMessageRenderKey],
+	);
+
+	// 仅在非搜索/非导出/非预览的长会话中启用窗口虚拟化，并强制保留跳转目标、编辑态、前插锚点与尾部流式气泡
+	const virtualPinnedIds = useMemo(() => {
+		const ids: string[] = [];
+		if (pendingJumpIdRef.current) ids.push(pendingJumpIdRef.current);
+		if (editingMessageId) ids.push(editingMessageId);
+		if (pendingAnchorRef.current?.id) ids.push(pendingAnchorRef.current.id);
+		return ids;
+	}, [jumpNonce, editingMessageId, pendingAnchorRef, state.historyStart, clusteredItems.length]);
+
+	const { plan: virtualPlan, measureItemElement } = useMessageVirtualWindow({
+		scrollRef,
+		items: clusteredItems,
+		itemKeys: clusteredItemKeys,
+		enabled: !preview && !searchOpen && !exportImage.open,
+		convResetKey,
+		mergeWorkCluster,
+		quietExpanded,
+		quietStyle: quietMode.style,
+		pinnedMessageIds: virtualPinnedIds,
+	});
+
 	const turnDiffAfterItemIndex = useMemo(() => {
 		const diffs = state.turnDiffs ?? [];
 		const map = new Map<number, (typeof diffs)[number]>();
@@ -1000,68 +1035,38 @@ export function MessageList({
 						</div>
 					)}
 
-					{clusteredItems.map((item, itemIdx) => {
+					{virtualPlan.segments.map((segment) => {
+						if (segment.kind === "spacer") {
+							return (
+								<div
+									key={segment.key}
+									className="msg-virtual-spacer"
+									aria-hidden="true"
+									style={{ height: `${segment.height}px`, flexShrink: 0 }}
+								/>
+							);
+						}
+						const itemIdx = segment.index;
+						const item = clusteredItems[itemIdx]!;
+						const itemWrapKey = clusteredItemKeys[itemIdx]!;
 						const afterDiff = turnDiffAfterItemIndex.get(itemIdx);
+						const attachAndMeasure = (el: HTMLDivElement | null) => {
+							attachEl(el);
+							if (virtualPlan.enabled) measureItemElement(itemWrapKey, el);
+						};
 						const renderItemNode = () => {
-							// 安静模式折叠项（issue #956）：同一份判定，两种呈现 —— fold 折叠行 / zero 零痕迹。
 							if (item.type === "quiet_fold") {
-								const open = quietExpanded.has(item.id);
-								const summary = summarizeQuietFold(item.messages);
-								const label = t("quietHidden", { count: summary.total });
-								const chips: string[] = [];
-								if (summary.thinking) chips.push(`${t("thinking")} ${summary.thinking}`);
-								if (summary.tools) chips.push(`${t("toolCalls")} ${summary.tools}`);
-								if (summary.bash) chips.push(`${t("bashRuns")} ${summary.bash}`);
-								if (summary.collab) chips.push(`${t("subagentBadge")} ${summary.collab}`);
-								const toggle = () => toggleQuietFold(item.id);
-								const onKeyDown = (e: React.KeyboardEvent) => {
-									if (e.key !== "Enter" && e.key !== " ") return;
-									e.preventDefault();
-									toggle();
-								};
 								return (
-									<Fragment key={item.id}>
-										{quietMode.style === "zero" ? (
-											<div
-												className="quiet-gap"
-												role="button"
-												tabIndex={0}
-												aria-expanded={open}
-												title={label}
-												aria-label={label}
-												onClick={toggle}
-												onKeyDown={onKeyDown}
-											/>
-										) : (
-											<div
-												className="msg-collapsed"
-												role="button"
-												tabIndex={0}
-												aria-expanded={open}
-												title={label}
-												onClick={toggle}
-												onKeyDown={onKeyDown}
-											>
-												<span className="msg-collapsed-role">{t("quietActivity")}</span>
-												<span className="msg-collapsed-body">
-													<span className="msg-collapsed-preview">{label}</span>
-													{chips.length > 0 && (
-														<span className="msg-collapsed-chips">
-															{chips.map((c, i) => (
-																<span key={i} className="msg-collapsed-chip">
-																	{c}
-																</span>
-															))}
-														</span>
-													)}
-												</span>
-												<span className="msg-collapsed-action">{open ? t("collapseMsg") : t("expandMsg")}</span>
-											</div>
-										)}
-										{open && (
-											<div className="turn-tools-trail">{item.messages.map((m) => renderLiveMessageCard(m))}</div>
-										)}
-									</Fragment>
+									<QuietFoldItem
+										key={item.id}
+										id={item.id}
+										messages={item.messages}
+										open={quietExpanded.has(item.id)}
+										style={quietMode.style}
+										onToggle={toggleQuietFold}
+										renderMessage={renderLiveMessageCard}
+										onRootRef={virtualPlan.enabled ? (el) => measureItemElement(itemWrapKey, el) : undefined}
+									/>
 								);
 							}
 							if (item.type === "tool_cluster") {
@@ -1086,9 +1091,9 @@ export function MessageList({
 
 								return (
 									<LazyToolCluster
-										key={`cluster-${stableKeyMap.get(item.messages[0].id) ?? item.messages[0].id}`}
+										key={itemWrapKey}
 										id={item.id}
-										attachEl={attachEl}
+										attachEl={attachAndMeasure}
 										variant={flowStream ? "flow" : useWorkCluster || transparent ? "contents" : "trail"}
 									>
 										{useWorkCluster ? (
@@ -1141,7 +1146,7 @@ export function MessageList({
 								(m.role === "assistant" || !m.role);
 							const renderKey = stableMessageRenderKey(m);
 							return (
-								<div key={renderKey} ref={attachEl} data-lazy-id={m.id}>
+								<div key={renderKey} ref={attachAndMeasure} data-lazy-id={m.id}>
 									<Message
 										sessionId={state.sessionId}
 										uiMessageActions={uiMessageActions}
@@ -1194,12 +1199,6 @@ export function MessageList({
 								</div>
 							);
 						};
-						const itemWrapKey =
-							item.type === "quiet_fold"
-								? item.id
-								: item.type === "tool_cluster"
-									? `cluster-${stableKeyMap.get(item.messages[0].id) ?? item.messages[0].id}`
-									: stableMessageRenderKey(item.message);
 						// 外层始终使用稳定 key，避免 afterDiff 到达/消失时切换 Fragment 导致最终消息被卸载重挂
 						return (
 							<Fragment key={itemWrapKey}>
