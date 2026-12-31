@@ -1,0 +1,167 @@
+/* === Turn Diff Summary & Review Drawer === */
+/* 保留独立汇总卡（浅底 + 细边框）与过程工具卡拉开层次，仅展开箭头复用 .chead / .chead-toggle */
+.turn-diff-card {
+	margin: 8px 0 10px;
+	border: 1px solid var(--border-soft);
+	border-radius: 10px;
+	background: var(--bg);
+	overflow: hidden;
+	font-size: calc(12.5px * var(--ui-font-scale, 1));
+}
+.turn-diff-card-icon-empty {
+	display: none;
+}
+.turn-diff-card-title {
+	font-weight: 500;
+	color: var(--text);
+}
+.turn-diff-card-actions {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	flex-shrink: 0;
+}
+.turn-diff-stat-add {
+	color: var(--green, #3fb950);
+	font-family: var(--font-mono);
+	font-size: calc(11.5px * var(--ui-font-scale, 1));
+	font-weight: 600;
+	flex-shrink: 0;
+}
+.turn-diff-stat-del {
+	color: var(--red, #f85149);
+	font-family: var(--font-mono);
+	font-size: calc(11.5px * var(--ui-font-scale, 1));
+	font-weight: 600;
+	flex-shrink: 0;
+}
+.turn-diff-btn {
+	border: 1px solid var(--border-soft);
+	border-radius: 6px;
+	padding: 3px 8px;
+	font-size: calc(11.5px * var(--ui-font-scale, 1));
+	cursor: pointer;
+	background: var(--bg);
+	color: var(--text);
+	-webkit-tap-highlight-color: transparent;
+}
+@media (hover: hover) and (pointer: fine) {
+	.turn-diff-btn:hover:not(:disabled) {
+		background: var(--hover-bg);
+	}
+}
+.turn-diff-btn:active:not(:disabled) {
+	background: var(--press-bg);
+	border-color: color-mix(in srgb, var(--accent) 55%, var(--border-soft));
+	box-shadow: none;
+}
+.turn-diff-btn:disabled {
+	opacity: 0.45;
+	cursor: not-allowed;
+}
+.turn-diff-btn.primary {
+	border-color: var(--accent, #58a6ff);
+	color: var(--accent, #58a6ff);
+}
+.turn-diff-btn.mini {
+	padding: 2px 6px;
+	font-size: calc(11px * var(--ui-font-scale, 1));
+}
+.turn-diff-file-list {
+	border-top: 1px solid var(--border-soft);
+	display: flex;
+	flex-direction: column;
+}
+.turn-diff-file-row {
+	display: flex;
+	align-items: center;
+	gap: 7px;
+	padding: 5px 10px;
+	background: transparent;
+	border: none;
+	border-bottom: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.04));
+	color: var(--text);
+	cursor: pointer;
+	text-align: left;
+	font-size: calc(12px * var(--ui-font-scale, 1));
+	min-width: 0;
+}
+.turn-diff-file-row:last-child {
+	border-bottom: none;
+}
+@media (hover: hover) and (pointer: fine) {
+	.turn-diff-file-row:hover {
+		background: var(--hover-bg);
+	}
+}
+.turn-diff-file-row.reverted {
+	opacity: 0.6;
+}
+.turn-diff-status-dot {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 16px;
+	height: 16px;
+	border-radius: 4px;
+	font-size: calc(10px * var(--ui-font-scale, 1));
+	font-weight: 700;
+	font-family: var(--font-mono);
+	flex-shrink: 0;
+}
+.turn-diff-status-dot.status-modified {
+	background: rgba(210, 153, 34, 0.16);
+	color: #d29922;
+}
+.turn-diff-status-dot.status-added {
+	background: rgba(63, 185, 80, 0.16);
+	color: #3fb950;
+}
+.turn-diff-status-dot.status-deleted {
+	background: rgba(248, 81, 73, 0.16);
+	color: #f85149;
+}
+.turn-diff-file-name {
+	font-family: var(--font-mono);
+	font-weight: 500;
+	/* 超长文件名可收缩并单行省略，避免把统计推到卡片外 */
+	flex: 0 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.turn-diff-file-dir {
+	color: var(--text-muted);
+	font-family: var(--font-mono);
+	font-size: calc(11px * var(--ui-font-scale, 1));
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	flex: 1;
+	min-width: 0;
+}
+.turn-diff-file-stats {
+	margin-left: auto;
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	flex-shrink: 0;
+}
+.turn-diff-reverted-pill,
+.turn-diff-reverted-tag {
+	font-size: calc(11px * var(--ui-font-scale, 1));
+	color: var(--text-muted);
+	padding: 1px 6px;
+	border-radius: 4px;
+	background: var(--glow-05);
+}
+.turn-diff-more-row {
+	border: none;
+	background: transparent;
+	color: var(--accent, #58a6ff);
+	font-size: calc(12px * var(--ui-font-scale, 1));
+	padding: 6px 10px;
+	cursor: pointer;
+	text-align: left;
+}

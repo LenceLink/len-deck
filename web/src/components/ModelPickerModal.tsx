@@ -1,3 +1,4 @@
+import "../styles/model-management.css";
 import { memo } from "react";
 import { FiX } from "react-icons/fi";
 import type { ModelInfo, ProviderKeyInfo, ProviderStatus } from "../types";

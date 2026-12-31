@@ -1,3 +1,5 @@
+/* 按需加载域样式：显式归属 @layer base，确保与 styles.css 顶部层序一致 */
+@layer base {
 .quick-chips-wrapper {
 	display: flex;
 	flex-direction: column;
@@ -1835,4 +1837,5 @@
 .dd-custom-token-btn:hover {
 	background: var(--hover-bg);
 	border-color: var(--button-hover-border);
+}
 }

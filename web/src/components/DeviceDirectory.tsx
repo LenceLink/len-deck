@@ -1,3 +1,5 @@
+import "../styles/device-panel.css";
+import "../styles/device-center.css";
 import { useEffect, useState } from "react";
 import { FiCheck, FiEdit2, FiExternalLink, FiMonitor, FiRefreshCw, FiX } from "react-icons/fi";
 import { apiFetch, requestJson } from "../api-client";

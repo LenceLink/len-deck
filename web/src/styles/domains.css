@@ -12,24 +12,13 @@
 @import "./statusbar-footer.css" layer(base);
 @import "./topbar-model.css" layer(base);
 @import "./message-stream.css" layer(base);
-@import "./settings-prompt-tools.css" layer(base);
-@import "./file-preview-panel.css" layer(base);
 
-/* 原 main.tsx 顶层直引的 8 个域样式（统一收口入 styles.css 级联层体系） */
+/* 原 main.tsx 顶层直引的域样式（仅保留首屏直用项；弹窗/独立页样式已下沉至对应懒加载组件按需引入） */
 @import "./code-content.css" layer(base);
-@import "./quick-ask.css";
-@import "./scheduler.css";
-@import "./tpl-wizard.css";
-@import "./settings-market.css";
-@import "./tool-inspector.css";
+@import "./selection-quote.css";
+@import "./universal-path-picker.css";
 @import "./message-markdown.css";
-
-/* 多入口共用的域样式（统一随主包归层加载，消灭懒加载弹窗因访问顺序缺失样式的问题） */
-@import "./device-center.css";
-@import "./remote-access.css";
-@import "./settings.css";
-@import "./plugins.css";
-@import "./turn-review.css" layer(base);
+@import "./turn-diff-card.css" layer(base);
 
 /* 需压过主题层 / 第三方库的刻意覆盖收口（与主题同名选择器冲突的兜底、触屏 :active、壁纸透明底） */
 @import "./shell-overrides.css" layer(shell);

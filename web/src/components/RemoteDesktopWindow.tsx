@@ -1,3 +1,4 @@
+import "../styles/remote-desktop.css";
 import { useEffect, useRef, useState, useSyncExternalStore, type PointerEvent } from "react";
 import { createPortal } from "react-dom";
 import {

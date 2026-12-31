@@ -1,3 +1,4 @@
+import "../styles/turn-review.css";
 import { useEffect, useMemo, useState } from "react";
 import { FiChevronDown, FiChevronRight } from "react-icons/fi";
 import type { UiTurnDiff, UiTurnDiffFile } from "../../../server/protocol";

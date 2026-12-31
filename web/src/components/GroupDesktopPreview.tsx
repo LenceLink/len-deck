@@ -1,3 +1,4 @@
+import "../styles/remote-desktop.css";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { FiMonitor } from "react-icons/fi";
 import { apiFetch } from "../api-client";

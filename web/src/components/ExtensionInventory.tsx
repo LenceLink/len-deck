@@ -1,3 +1,5 @@
+import "../styles/settings.css";
+import "../styles/plugins.css";
 // #885 统一清单展示：健康 + 搜索过滤（纯前端，不过滤即全量）
 // 文案走 i18n（core 模块），挂在设置页 extensions tab 顶部。
 // - 来源徽标：CLI / WebUI / 外部，启用状态，健康状态（在线/异常/离线/已停用/未知），描述

@@ -1,3 +1,4 @@
+import "../styles/tpl-wizard.css";
 import { useEffect, useState } from "react";
 import { FiCheck, FiChevronDown, FiSearch, FiUsers, FiX } from "react-icons/fi";
 import { useI18n, useT } from "../i18n";

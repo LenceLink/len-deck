@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { dirname, isAbsolute, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -16,17 +16,29 @@ function isInsideStylesDir(target: string): boolean {
 }
 
 /**
- * 读取 web/src/styles.css，并按 @import 出现顺序原地递归展开 ./styles/*.css。
- * 返回单一完整 CSS 字符串，供守卫测试做规则文本断言；遇到循环导入直接抛错避免无限递归。
+ * 读取 web/src/styles.css（按 @import 原地递归展开 ./styles/*.css），
+ * 并追加 web/src/styles/ 下按需随懒加载组件引入的独立域 CSS 文件。
+ * 返回完整 CSS 文本，确保对比度/换行/叠栈等样式守卫对首屏与懒加载样式一并生效。
  */
 export function readWebCss(): string {
-	return expandCssFile(STYLES_CSS, new Set());
+	const expanded = new Set<string>();
+	const chunks: string[] = [expandCssFile(STYLES_CSS, new Set(), expanded)];
+	const extraFiles = readdirSync(STYLES_DIR)
+		.filter((name) => name.endsWith(".css"))
+		.sort()
+		.map((name) => resolve(STYLES_DIR, name))
+		.filter((filePath) => !expanded.has(filePath));
+	for (const filePath of extraFiles) {
+		chunks.push(expandCssFile(filePath, new Set(), expanded));
+	}
+	return chunks.join("\n");
 }
 
-function expandCssFile(filePath: string, ancestors: Set<string>): string {
+function expandCssFile(filePath: string, ancestors: Set<string>, expanded: Set<string>): string {
 	if (ancestors.has(filePath)) {
 		throw new Error(`Circular CSS @import detected: ${filePath}`);
 	}
+	expanded.add(filePath);
 	const next = new Set(ancestors).add(filePath);
 	const css = readFileSync(filePath, "utf8");
 	const baseDir = dirname(filePath);
@@ -34,6 +46,6 @@ function expandCssFile(filePath: string, ancestors: Set<string>): string {
 		if (!href.startsWith(".")) return statement;
 		const target = resolve(baseDir, href);
 		if (!isInsideStylesDir(target)) return statement;
-		return expandCssFile(target, next);
+		return expandCssFile(target, next, expanded);
 	});
 }

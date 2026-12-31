@@ -1,3 +1,5 @@
+/* 按需加载域样式：显式归属 @layer base，确保与 styles.css 顶部层序一致 */
+@layer base {
 /* 设置 / 提示词 / 工具 / 模型字段：提示词拼装、工具流、模型配置与声音设置 */
 .tool-sub-config-row {
 	display: flex;
@@ -1873,4 +1875,5 @@ button.source-default-toggle {
 .tts-preview:disabled {
 	opacity: 0.4;
 	cursor: default;
+}
 }

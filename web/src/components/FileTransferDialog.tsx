@@ -1,3 +1,5 @@
+import "../styles/device-center.css";
+import "../styles/remote-desktop.css";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { FiX } from "react-icons/fi";

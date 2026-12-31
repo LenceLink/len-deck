@@ -1,3 +1,4 @@
+import "../styles/remote-desktop.css";
 import { useEffect, useRef, useState } from "react";
 import {
 	desktopReportedTransport,

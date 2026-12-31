@@ -1,3 +1,4 @@
+import "../styles/plugins.css";
 import type { UiSlotEntry } from "../ui-slots";
 import type { LoadedPluginView } from "../plugin-loader";
 import { PluginView } from "./PluginView";

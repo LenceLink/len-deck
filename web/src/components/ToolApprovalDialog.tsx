@@ -1,3 +1,4 @@
+import "../styles/question-dialog.css";
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { FiAlertTriangle, FiCheck, FiCheckCircle, FiEdit3, FiLayers, FiX } from "react-icons/fi";

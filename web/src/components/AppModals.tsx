@@ -19,13 +19,20 @@ import { DeferredMount } from "./DeferredMount";
 import { DesktopSplitResizer } from "./DesktopSplitResizer";
 import type { SettingsTerminalBridge } from "./SettingsModal";
 import { resolveVisibleModalItems, type AppModalId } from "./app-modal-registry";
+import { ensureModelManagementStyles, ensureQuickAskStyles, ensureSettingsStyles } from "../styles/lazy-css";
 
 const panelCollapsedKey = (side: "left" | "right") => `pi-web-ui:${side}-panel-collapsed`;
 
 const PiSetupModal = lazy(() => import("./PiSetupModal").then((m) => ({ default: m.PiSetupModal })));
-const ModelConfigModal = lazy(() => import("./ModelConfigModal").then((m) => ({ default: m.ModelConfigModal })));
+const ModelConfigModal = lazy(() =>
+	Promise.all([import("./ModelConfigModal"), ensureModelManagementStyles()]).then(([m]) => ({
+		default: m.ModelConfigModal,
+	})),
+);
 const DirectoryBrowser = lazy(() => import("./DirectoryBrowser").then((m) => ({ default: m.DirectoryBrowser })));
-const SettingsModal = lazy(() => import("./SettingsModal").then((m) => ({ default: m.SettingsModal })));
+const SettingsModal = lazy(() =>
+	Promise.all([import("./SettingsModal"), ensureSettingsStyles()]).then(([m]) => ({ default: m.SettingsModal })),
+);
 const BgTasksModal = lazy(() => import("./BgTasksModal").then((m) => ({ default: m.BgTasksModal })));
 const SandboxModal = lazy(() => import("./SandboxModal").then((m) => ({ default: m.SandboxModal })));
 const TurnReviewDrawer = lazy(() => import("./TurnReviewDrawer").then((m) => ({ default: m.TurnReviewDrawer })));
@@ -40,7 +47,9 @@ const GlobalSearchModal = lazy(() => import("./GlobalSearchModal").then((m) => (
 const DeviceGroupCreateDialog = lazy(() =>
 	import("./DeviceGroups").then((m) => ({ default: m.DeviceGroupCreateDialog })),
 );
-const QuickAskPopover = lazy(() => import("./QuickAskPopover").then((m) => ({ default: m.QuickAskPopover })));
+const QuickAskPopover = lazy(() =>
+	Promise.all([import("./QuickAskPopover"), ensureQuickAskStyles()]).then(([m]) => ({ default: m.QuickAskPopover })),
+);
 
 const NOOP_SEND: ChatActions["send"] = () => {};
 const NOOP_UI_ACTION: ChatActions["onUiAction"] = () => {};

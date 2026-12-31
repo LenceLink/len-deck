@@ -1,14 +1,5 @@
-.brand-device-trigger {
-	border: 0;
-	background: transparent;
-	color: inherit;
-	font: inherit;
-	cursor: pointer;
-}
-.brand-device-trigger:focus-visible {
-	outline: 2px solid var(--accent);
-	outline-offset: 2px;
-}
+/* 设备浮层/手机抽屉样式（按需随 DeviceDirectory 加载，归属 @layer base） */
+@layer base {
 .brand-device-panel {
 	z-index: 1200;
 	width: min(264px, calc(100vw - 16px));
@@ -534,4 +525,5 @@
 	.dd-device > .dc-button {
 		margin-inline-start: 56px;
 	}
+}
 }

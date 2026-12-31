@@ -1,3 +1,4 @@
+import "../styles/plugins.css";
 import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import {
 	FiArrowUpRight,

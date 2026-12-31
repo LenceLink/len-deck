@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type MouseEventHandler } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type MouseEventHandler } from "react";
 import { createPortal } from "react-dom";
 import { appBase } from "../base-url";
 import { apiFetch } from "../api-client";
@@ -7,7 +7,7 @@ import { useOverlayZIndex } from "../overlay-stack";
 import { useEscapeKey } from "../shortcut-stack";
 import { useCoarsePointer } from "../use-coarse-pointer";
 import { useFloatingPanel } from "../use-floating-panel";
-import { DeviceDirectory } from "./DeviceDirectory";
+const DeviceDirectory = lazy(() => import("./DeviceDirectory").then((m) => ({ default: m.DeviceDirectory })));
 
 /** 抽屉下滑关闭的位移阈值（px）。 */
 const SHEET_DISMISS = 80;
@@ -168,13 +168,15 @@ export function BrandDeviceMenu({
 								>
 									<span className="dp-grab" />
 								</div>
-								<DeviceDirectory
-									hubUrl={binding.hubUrl}
-									currentDeviceId={binding.deviceId}
-									variant="panel"
-									mobile
-									onAfterOpen={close}
-								/>
+								<Suspense fallback={null}>
+									<DeviceDirectory
+										hubUrl={binding.hubUrl}
+										currentDeviceId={binding.deviceId}
+										variant="panel"
+										mobile
+										onAfterOpen={close}
+									/>
+								</Suspense>
 							</div>
 						</div>
 					) : (
@@ -185,12 +187,14 @@ export function BrandDeviceMenu({
 							role="dialog"
 							aria-label={t("brandDeviceList")}
 						>
-							<DeviceDirectory
-								hubUrl={binding.hubUrl}
-								currentDeviceId={binding.deviceId}
-								variant="panel"
-								onAfterOpen={close}
-							/>
+							<Suspense fallback={null}>
+								<DeviceDirectory
+									hubUrl={binding.hubUrl}
+									currentDeviceId={binding.deviceId}
+									variant="panel"
+									onAfterOpen={close}
+								/>
+							</Suspense>
 						</div>
 					),
 					document.body,

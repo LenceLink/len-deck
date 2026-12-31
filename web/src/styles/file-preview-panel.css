@@ -1,3 +1,5 @@
+/* 按需加载域样式：显式归属 @layer base，确保与 styles.css 顶部层序一致 */
+@layer base {
 /* 文件预览浮窗：预览面板、标签、附件工具条、代码与编辑区 */
 .fp-overlay {
 	position: fixed;
@@ -1061,4 +1063,5 @@
 .fp-actions .btn.copied {
 	color: var(--green);
 	border-color: var(--green);
+}
 }

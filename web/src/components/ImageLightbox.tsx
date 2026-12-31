@@ -1,3 +1,4 @@
+import "../styles/file-preview-panel.css";
 import React, { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { appResourceCrossOrigin } from "../base-url";
 import { randomUuid } from "../uuid";

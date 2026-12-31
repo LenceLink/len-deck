@@ -1,0 +1,38 @@
+/* 快捷问答 / 引用卡片（自 styles.css 按原顺序拆出，仍归属 @layer base） */
+
+@layer base {
+	.quote-selection-toolbar {
+		position: fixed;
+		z-index: 1100;
+		display: flex;
+		max-width: calc(100vw - 16px);
+		border: 1px solid var(--border);
+		border-radius: 8px;
+		background: var(--bg-elev2);
+		box-shadow: 0 4px 16px #0003;
+	}
+	.quote-selection-button {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		gap: 6px;
+		min-width: 76px;
+		min-height: 34px;
+		padding: 4px 10px;
+		border: 1px solid transparent;
+		border-radius: 7px;
+		background: transparent;
+		color: var(--text);
+		cursor: pointer;
+	}
+	@media (hover: hover) and (pointer: fine) {
+		.quote-selection-button:hover {
+			border-color: var(--accent);
+			color: var(--accent);
+		}
+	}
+	.quote-selection-button:focus-visible {
+		border-color: var(--accent);
+		color: var(--accent);
+	}
+}

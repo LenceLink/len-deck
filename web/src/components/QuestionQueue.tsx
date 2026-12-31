@@ -1,3 +1,4 @@
+import { lazy, Suspense } from "react";
 import { appSend } from "../app-globals";
 import { useT } from "../i18n";
 import {
@@ -8,7 +9,7 @@ import {
 	type QueueQuestion,
 	type QuestionQueueMode,
 } from "../question-queue";
-import { QuestionDialog } from "./QuestionDialog";
+const QuestionDialog = lazy(() => import("./QuestionDialog").then((m) => ({ default: m.QuestionDialog })));
 import { PendingQueue } from "./PendingQueue";
 
 export interface QuestionQueueProps {
@@ -50,14 +51,16 @@ export function QuestionQueue({ questions, activeConversationId, currentCwd, mod
 			}
 		>
 			{(selected, defer) => (
-				<QuestionDialog
-					key={questionQueueKey(selected)}
-					question={selected}
-					owner={selected.owner}
-					project={projectOf(selected)}
-					onDefer={defer}
-					onNavigate={selected.rootConversationId || selected.conversationId ? () => navigate(selected) : undefined}
-				/>
+				<Suspense fallback={null}>
+					<QuestionDialog
+						key={questionQueueKey(selected)}
+						question={selected}
+						owner={selected.owner}
+						project={projectOf(selected)}
+						onDefer={defer}
+						onNavigate={selected.rootConversationId || selected.conversationId ? () => navigate(selected) : undefined}
+					/>
+				</Suspense>
 			)}
 		</PendingQueue>
 	);

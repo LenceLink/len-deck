@@ -3,15 +3,13 @@
 /* 全局令牌 / reset 与既有顶层样式（顺序不可调换） */
 @import "./styles/tokens-reset.css" layer(base);
 @import "highlight.js/styles/github-dark.css" layer(base);
-@import "./styles/model-management.css" layer(base);
 @import "./styles/drawer.css";
 @import "./styles/domains.css";
 
 /* 原 @layer base 主体按原行序拆分：同层后写胜出，禁止重排 */
-@import "./styles/remote-desktop.css" layer(base);
 @import "./styles/app-layout.css" layer(base);
 @import "./styles/attachments-view-panels.css" layer(base);
-@import "./styles/device-panel.css" layer(base);
+@import "./styles/brand-device-trigger.css" layer(base);
 @import "./styles/plugin-ui.css" layer(base);
 @import "./styles/drawer-model-menus.css" layer(base);
 @import "./styles/sandbox-worktree.css" layer(base);
@@ -19,7 +17,7 @@
 @import "./styles/plan-quick-nav.css" layer(base);
 @import "./styles/goalbar.css" layer(base);
 @import "./styles/composer.css" layer(base);
-@import "./styles/question-dialog.css" layer(base);
+@import "./styles/question-queue.css" layer(base);
 @import "./styles/qcard-browser.css" layer(base);
 @import "./styles/modal-settings.css" layer(base);
 @import "./styles/responsive.css" layer(base);

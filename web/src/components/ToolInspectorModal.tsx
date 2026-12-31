@@ -1,3 +1,4 @@
+import "../styles/tool-inspector.css";
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { FiCheck, FiCopy, FiCpu, FiMaximize2, FiMinimize2, FiX } from "react-icons/fi";

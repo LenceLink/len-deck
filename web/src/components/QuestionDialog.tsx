@@ -1,3 +1,5 @@
+import "../styles/question-dialog.css";
+import "../styles/settings.css";
 import { useEffect, useRef, useState, useCallback } from "react";
 import { FiChevronDown, FiChevronUp } from "react-icons/fi";
 import { useT } from "../i18n";

@@ -1,3 +1,5 @@
+/* 按需加载域样式：显式归属 @layer base，确保与 styles.css 顶部层序一致 */
+@layer base {
 .desktop-preview {
 	flex: none;
 	min-width: 0;
@@ -400,4 +402,5 @@
 	justify-content: flex-end;
 	gap: 8px;
 	margin-top: 20px;
+}
 }
