@@ -2,7 +2,8 @@
 
 > **编制依据**：综合两轮独立只读架构审计（量化扫描 + 源码深审 + 关键热路径二次交叉实证复核）并对照 `docs/len/len-remaining-roadmap-2026-12-13.md` 的已完成基线编制。  
 > **排序原则**：以 **用户体验直接影响 × 投入产出比（ROI）** 综合排序，先止血、后根治、再长期解债；严禁推倒重写，全部方案均遵循 LenDeck 既有红线与渐进演进约束。  
-> **状态**：待评审 / 可分阶段执行
+> **状态**：V2 复核修订（2026-12-31，已基于 `pi max` 只读深审与源码实测校正 12 处基线/设计偏差；待执行）  
+> **分批 `df` 执行手册**：[`len-architecture-df-batches-2026-12-31.md`](len-architecture-df-batches-2026-12-31.md)（已将全量 16 个 `OPT-*` 项拆分为 `DF-00`～`DF-14` 共 19 次独立流程，具体实施与验收一律以手册 V2 校正口径为准）
 
 ## 目录
 
@@ -32,8 +33,8 @@
    - `server/client-state.ts:1253-1292` 已完成异步串行合并落盘；
    - `server/workspace-queue.ts`、`server/session-turns.ts`、`server/conversation-delivery.ts`、`server/versioned-doc.ts` 等核心运行态单源与棘轮守卫均运转良好。
 2. **交叉复核后的关键事实校正**：
-   - **关于 `MultiEngineBroker.routeTail` 阻塞源**：实测 `server/multi-engine.ts:781-805` 已将 `list_sessions` 与 `search_sessions` 放入 `isConcurrentHostCommand` 白名单；真正引发队头阻塞的是**未豁免的慢写/切换命令**（`switch_session`、`switchActiveEngine`、`list_projects` await `bgMountPromise`）卡住了同连接上紧随其后的紧急/高频操作（`abort`、`abort_bash`、`terminal_input`、`terminal_resize`、`list_files`、`get_state`），以及握手后 `ws-handlers-session.ts:93-101` 一次性发出的 7 条初始化命令全部串行排队。
-   - **关于首屏体积反弹**：相对 `docs/loading-performance.md` 第二轮优化后的 2,185 KiB raw，当前 `web/dist/index.html` 直接引用 40 个首屏资产，合计已反弹至 **3,184.6 KiB raw / 683.3 KiB Brotli（+45.7%）**；核心诱因不是正常业务增长，而是实测确认的 **4 条静态打包泄漏链**、**双语全量 i18n（639.6 KiB）** 与 **全量单体 CSS（747.8 KiB）**，叠加服务端 `compression()` 挂载顺序错位（第 686 行）导致 `/api/*`、`/themes/:id.css`、`/plugins/*` 全未压缩。
+   - **关于 `MultiEngineBroker.routeTail` 阻塞源（2026-12-31 二次实证修正）**：`server/boot/ws-hello-dispatch.ts:73-77` 的 `BROKER_ROUTED_MSG_TYPES` 仅含 **19 类命令**；`abort`、`abort_bash`、`terminal_input`、`terminal_resize`、`list_files`、`get_state` 及握手 7 条初始化命令**从未经过 `routeTail`**；真正隐患是 `switch_engine`（`:173`）绕过 `routeTail` 直接改 `activeEngine` 与队列内 `switch_session`/`prompt` 并发交错，且 `multi-engine.ts:1114` 的 `list_projects` 分支在生产 WS 路径不可达。
+   - **关于首屏体积反弹（2026-12-31 实测更新）**：当前 `web/dist/index.html` 含 47 条 `href`/`src`（去重 46 个本地文件），合计 **3,372.6 KiB raw / 866.8 KiB br**（含 `icons/icon-512.png` 149.1 KiB；纯 JS/CSS 中 `index.js` 1,048.9 / 242.1 KiB、`i18n.js` 639.8 / 161.4 KiB、`index.css` 750.6 / 86.1 KiB）。实测 `SCMPanel` 已懒加载（`useAppScmTab.tsx:3-5`）；残余静态引用为 `ProjectPicker`→`DirectoryBrowser`、`server/tool-manager` 6 处、`server/text-quote` 8 处、`server/engine-catalog` 5 处、`RemoteAccessPopover`；且 `compressible("text/event-stream") === true`，前移 `compression()` **必须显式 filter 跳过 SSE**。
    - **关于前期 `N-04` 结论重估**：`docs/len/len-remaining-roadmap-2026-12-13.md` 中的 `N-04` 曾评估暂不重度拆包，但半个月后首屏资源已反弹 45.7%，且外网远程访问/移动端场景已成为常规入口；本次采用**低风险精准止漏 + 按语言/按懒域拆分**，避免重度重构同时拿回 40%+ 首屏收益。
 
 ### 1.2 筛选「值得改」的四条准绳
@@ -89,7 +90,13 @@
      - `web/src/components/TopBar.tsx` / `BarItem.tsx` / `ToolCall*.tsx`：将前端仅需的常量（`BROWSER_PAGE_TOOL_NAME`、`PRESENT_FILES_TOOL_NAME` 等）下沉到 `shared/tool-names.ts`（零逻辑纯常量），彻底切断 `TopBar.tsx` 对 `server/tool-manager.ts` 的静态引用。
      - `web/src/App.tsx`：`RemoteAccessPopover` 改为 `lazy`，仅当用户打开远程访问弹窗时加载。
   2. **HTTP 压缩与主题缓存**：
-     - 将 `app.use(compression({ filter: ... }))` 从 `server/routes/assets-plugins-routes.ts:289` 提至 `server/index.ts` 创建 `app` 后、所有业务路由注册之前（确保 SSE/流式响应按 `Content-Type: text/event-stream` 自动跳过压缩，保持低延迟）。
+     - 将 `app.use(compression({ filter: ... }))` 从 `server/routes/assets-plugins-routes.ts:289` 提至 `server/index.ts` 创建 `app` 后、所有业务路由注册之前（挂载位置参考 `registerWebDistRoutes` 的 `server/index.ts:692`）。实测 `compressible("text/event-stream") === true`，**必须显式传入 `filter` 跳过 `text/event-stream` 与 `no-transform`**，否则会压坏 `local.ts:613`/`group-events.ts:46`/`shared-rooms.ts:253`/`path-portal.ts:320`/`quick-ask.ts:290` 全部 SSE 流；
+     - `/themes/:id.css`（已有 Express 弱 ETag）缓存 `mtimeKey` **必须覆盖递归 `@import` 的所有 base 文件**，并同步统一 `/themes/bases/:name.css`（`:151-164`）缓存策略；
+     - `SCMPanel` 已懒加载（非泄漏）；下沉 `shared/tool-names.ts` 需覆盖全部 6 处消费方（`BarItem`/`SettingsModal`/`TopBar`/`SkillsPanel`/`ToolCallCapsule`/`ToolCallCard`），并同步梳理 `server/text-quote` 8 处引用；
+     - `OPT-A2` 需保留同步最小 `core` 词典、全量 type-only `MessageKey` 与测试导出 `createCatalog`；
+     - `OPT-A3` 保留全局 `pluginScope` 兼容锁（`plugin-sdk/client.mjs` 无 `host` 参数），仅将非 `preload` 插件改为按需加载并移除 `main.tsx:121` 的 400ms 等待（**复用 `web/index.html:48-109` 既有 14 token 内联脚本**）。
+
+     _2026-12-31 复核注记_：本节 `OPT-A1`～`OPT-H1` 的最新可执行约束（含 `DF-00` 处置 `arch-boundaries` 5 项存量失败、`OPT-C1` 聚焦 19 类 broker 命令与 `switch_engine` 入队、`OPT-D1` 禁顶层浅拷贝与禁套会物理删盘的 `PartitionedAppendLog.retention`、`OPT-A4` 禁写不存在的 `@layer domains`、`OPT-C2` 只清残余同步点、`OPT-F1` 迁 `protocol-version` 与改 `ws-hello-dispatch.ts`/`set_settings`、`OPT-G1` `expandEnvVars` 同步收口、`OPT-G2` 降为最小纯 JS 插件 spike）已完整固化在 [`len-architecture-df-batches-2026-12-31.md`](len-architecture-df-batches-2026-12-31.md) §1.4 及各 `DF-*` 执行卡中。
      - 在 `server/themes.ts` 新增 `Map<string, { mtimeKey: string; css: string; etag: string }>` 异步缓存：启动或首次请求时用 `fs.promises` 异步读取展开 `@import` 并生成弱 ETag；响应返回 `ETag` + `Cache-Control: public, max-age=0, must-revalidate`，命中 `If-None-Match` 直接返回 `304`。
 - **新增守卫与验收**：
   - 新增 `tests/unit/entry-bundle-leaks.test.ts`：扫描 `web/src/main.tsx` 静态可达依赖图，禁止出现 `SCMPanel.tsx`、`DirectoryBrowser.tsx`、`RemoteAccessPopover.tsx`、`SettingsModal.tsx`、`CanvasStudio.tsx`、`ModelConfigModal.tsx` 及 `server/tool-manager.ts`。
