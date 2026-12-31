@@ -63,6 +63,8 @@ function applySafeAreaInsets(): void {
 }
 const PENDING_TARGET = "pi-mobile:notification-target";
 let settingsOpen = false;
+let loginRequired = false;
+let lifecycleInstalled = false;
 let controller: PushController | null = null;
 let hubConnection: MobileConnection | null = null;
 let activeConnection: SavedConnection | null = null;
@@ -77,13 +79,16 @@ const capabilityRenewer = createCapabilityRenewer({
 		updateMobileRuntimeEndpoint({ serverUrl: access.serverUrl, token: access.token });
 	},
 	onAuthExpired: (error) => {
-		// Hub 登录态已失效：回到登录页重新认证，而非死循环 reload
+		// Hub 登录态已失效：锁定重登录弹层直至认证成功，避免返回键关闭后陷入不可恢复死状态
 		capabilityRenewer.clear();
-		closeSettings();
+		loginRequired = true;
+		closeSettings(true);
 		showConnectionScreen(activeConnection ?? undefined, error.message);
 	},
 	onDeviceUnavailable: () => {
-		if (sharedUiStarted) openDeviceCenter();
+		// 设备已解绑：清空续期状态防止每次唤醒重复 404，并弹出设备选择
+		capabilityRenewer.clear();
+		if (sharedUiStarted) openDeviceCenter("当前设备已解绑或不可用，请重新选择工作设备。");
 	},
 });
 
@@ -179,19 +184,20 @@ function DevicePicker({ embedded = false, error = "" }: { embedded?: boolean; er
 	);
 }
 
-function closeSettings(): void {
+function closeSettings(force = false): void {
+	if (loginRequired && !force) return;
 	settingsOpen = false;
 	settingsRoot.render(null);
 }
 
-function openDeviceCenter(): void {
+function openDeviceCenter(error = ""): void {
 	if (activeConnection?.mode !== "hub") {
 		openSettings();
 		return;
 	}
 	settingsOpen = true;
 	settingsRoot.render(
-		<div className="mobile-settings-backdrop" onClick={closeSettings}>
+		<div className="mobile-settings-backdrop" onClick={() => closeSettings()}>
 			<section
 				className="mobile-settings-panel"
 				role="dialog"
@@ -199,7 +205,7 @@ function openDeviceCenter(): void {
 				aria-label="选择工作设备"
 				onClick={(event) => event.stopPropagation()}
 			>
-				<DevicePicker embedded />
+				<DevicePicker embedded error={error} />
 			</section>
 		</div>,
 	);
@@ -274,6 +280,7 @@ async function enterConnection(connection: SavedConnection, options: { minted?: 
 	if (connection.mode === "hub") devices = await listHubDevices(connection);
 	else if (connection.mode === "direct") await readServerStatus(connection, installationId);
 	activeConnection = connection;
+	loginRequired = false;
 	hubConnection = connection.mode === "hub" ? connection : null;
 	activeDevice = null;
 	capabilityRenewer.clear();
@@ -301,10 +308,11 @@ async function enterConnection(connection: SavedConnection, options: { minted?: 
 	}
 	const preferred = pendingTarget?.deviceId ?? localStorage.getItem(selectedKey());
 	if (preferred && devices.some((device) => device.id === preferred && device.online)) await selectDevice(preferred);
-	else
-		onboardingRoot?.render(
-			<DevicePicker error={pendingTarget ? "通知对应的设备当前离线或已解绑，请稍后重试。" : ""} />,
-		);
+	else {
+		const message = pendingTarget ? "通知对应的设备当前离线或已解绑，请稍后重试。" : "";
+		if (sharedUiStarted || !onboardingRoot) openDeviceCenter(message);
+		else onboardingRoot.render(<DevicePicker error={message} />);
+	}
 }
 
 async function selectDevice(id: string): Promise<void> {
@@ -358,7 +366,11 @@ async function startSharedUi(connection: MobileConnection): Promise<void> {
 		openMobileNotificationTarget(pendingTarget);
 		pendingTarget = null;
 	}
-	closeSettings();
+	closeSettings(true);
+	if (sharedUiStarted) {
+		flushTarget();
+		return;
+	}
 	onboardingRoot?.unmount();
 	onboardingRoot = null;
 	await import("../../web/src/main");
@@ -511,25 +523,26 @@ function installPhoneBridge(): void {
 }
 
 function installLifecycle(): void {
+	if (lifecycleInstalled) return;
+	lifecycleInstalled = true;
 	if (native) {
 		let refreshing: Promise<void> | null = null;
-		const resume = () => {
-			// Capabilities expire; renew them silently through the authenticated hub and reconnect in place.
-			if (activeConnection?.mode === "hub" && capabilityRenewer.isDue()) {
-				void capabilityRenewer.maybeRenew().finally(() => {
-					window.dispatchEvent(new Event("focus"));
-					if (!refreshing)
-						refreshing = controller!.refresh().finally(() => {
-							refreshing = null;
-						});
-				});
-				return;
-			}
+		const triggerRefresh = () => {
 			window.dispatchEvent(new Event("focus"));
 			if (!refreshing)
 				refreshing = controller!.refresh().finally(() => {
 					refreshing = null;
 				});
+		};
+		const resume = () => {
+			// Capabilities expire; renew them silently through the authenticated hub and reconnect in place.
+			if (activeConnection?.mode === "hub" && capabilityRenewer.isDue()) {
+				void capabilityRenewer.maybeRenew().then((outcome) => {
+					if (outcome.status !== "auth_expired") triggerRefresh();
+				});
+				return;
+			}
+			triggerRefresh();
 		};
 		void NativeApp.addListener("appStateChange", ({ isActive }) => {
 			if (isActive) resume();
@@ -544,6 +557,10 @@ function installLifecycle(): void {
 				// Web UI 只写 replaceState（同步 hash），没有 history 条目，所以 canGoBack 恒为 false，
 				// 不能拿它当“有没有上一层”。改成让 UI 的 Escape 栈自己消费：它有捕获阶段监听与 LIFO 语义，
 				// 关掉一层时会 preventDefault，我们就知道该停下。
+				if (loginRequired) {
+					void NativeApp.minimizeApp();
+					return;
+				}
 				if (settingsOpen) {
 					closeSettings();
 					return;

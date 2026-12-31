@@ -39,7 +39,8 @@ export function createCapabilityRenewer(options: CapabilityRenewerOptions): Capa
 	let serverUrl: string | undefined;
 	let createdAt = 0;
 	let expiresAt: number | undefined;
-	let inFlight: Promise<CapabilityRenewOutcome> | null = null;
+	let generation = 0;
+	let inFlight: { gen: number; promise: Promise<CapabilityRenewOutcome> } | null = null;
 
 	const isDue = (at = now()): boolean => {
 		if (!deviceId || createdAt <= 0) return false;
@@ -49,7 +50,7 @@ export function createCapabilityRenewer(options: CapabilityRenewerOptions): Capa
 		return at - createdAt >= CAPABILITY_RENEW_AFTER_MS;
 	};
 
-	const record = (nextDeviceId: string, access: Pick<DeviceAccess, "serverUrl" | "expiresAt">): void => {
+	const writeState = (nextDeviceId: string, access: Pick<DeviceAccess, "serverUrl" | "expiresAt">): void => {
 		deviceId = nextDeviceId;
 		serverUrl = access.serverUrl;
 		createdAt = now();
@@ -57,7 +58,15 @@ export function createCapabilityRenewer(options: CapabilityRenewerOptions): Capa
 			typeof access.expiresAt === "number" && Number.isFinite(access.expiresAt) ? access.expiresAt : undefined;
 	};
 
+	const record = (nextDeviceId: string, access: Pick<DeviceAccess, "serverUrl" | "expiresAt">): void => {
+		generation += 1;
+		inFlight = null;
+		writeState(nextDeviceId, access);
+	};
+
 	const clear = (): void => {
+		generation += 1;
+		inFlight = null;
 		deviceId = null;
 		serverUrl = undefined;
 		createdAt = 0;
@@ -66,19 +75,21 @@ export function createCapabilityRenewer(options: CapabilityRenewerOptions): Capa
 
 	const maybeRenew = (force = false): Promise<CapabilityRenewOutcome> => {
 		if (!deviceId || (!force && !isDue())) return Promise.resolve({ status: "skipped" });
-		if (inFlight) return inFlight;
+		const reqGen = generation;
+		if (inFlight && inFlight.gen === reqGen) return inFlight.promise;
 		const targetDeviceId = deviceId;
 		const prevUrl = serverUrl;
-		inFlight = options
+		const promise = options
 			.renew(targetDeviceId, prevUrl)
 			.then((access): CapabilityRenewOutcome => {
-				// 期间若已切设备或退出连接，放弃覆盖
-				if (deviceId !== targetDeviceId) return { status: "skipped" };
-				record(targetDeviceId, access);
+				// 期间若已切设备、clear 或重新 record，放弃覆盖
+				if (generation !== reqGen || deviceId !== targetDeviceId) return { status: "skipped" };
 				options.applyEndpoint(access);
+				writeState(targetDeviceId, access);
 				return { status: "renewed", access };
 			})
 			.catch((cause): CapabilityRenewOutcome => {
+				if (generation !== reqGen) return { status: "skipped" };
 				const error = cause instanceof Error ? cause : new Error(String(cause));
 				const status = (cause as { status?: number })?.status;
 				if (status === 401) {
@@ -92,9 +103,10 @@ export function createCapabilityRenewer(options: CapabilityRenewerOptions): Capa
 				return { status: "retryable_error", error };
 			})
 			.finally(() => {
-				inFlight = null;
+				if (inFlight?.gen === reqGen) inFlight = null;
 			});
-		return inFlight;
+		inFlight = { gen: reqGen, promise };
+		return promise;
 	};
 
 	return { record, clear, isDue, maybeRenew };

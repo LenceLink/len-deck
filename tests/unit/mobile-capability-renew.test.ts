@@ -197,5 +197,26 @@ describe("mobile capability silent renewal (DF-04d)", () => {
 		expiredRenewer.record("first", { serverUrl: renewedAccess.serverUrl });
 		expect((await expiredRenewer.maybeRenew(true)).status).toBe("auth_expired");
 		expect(onAuthExpired).toHaveBeenCalledTimes(1);
+
+		// clear/record 代际失效：旧 in-flight 完成后不应覆盖新一轮记录
+		let finishStale!: (v: DeviceAccess) => void;
+		const staleApplied: DeviceAccess[] = [];
+		const genRenewer = createCapabilityRenewer({
+			renew: () =>
+				new Promise<DeviceAccess>((resolve) => {
+					finishStale = resolve;
+				}),
+			applyEndpoint: (a) => staleApplied.push(a),
+			now: () => clock,
+		});
+		genRenewer.record("first", { serverUrl: renewedAccess.serverUrl });
+		const stalePromise = genRenewer.maybeRenew(true);
+		genRenewer.clear();
+		genRenewer.record("first", {
+			serverUrl: "https://hub.example.com/device/first/__relay/eeeeeeeeeeeeeeeeeeeeeeeeeeee",
+		});
+		finishStale(renewedAccess);
+		expect(await stalePromise).toEqual({ status: "skipped" });
+		expect(staleApplied).toHaveLength(0);
 	});
 });
