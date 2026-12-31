@@ -65,6 +65,7 @@ const MIGRATED_SERVER_TARGETS = new Set([
 	"server/queue-utils",
 	"server/approval-default-rules",
 	"server/prompt-composer",
+	"server/engine-catalog",
 ]);
 
 /** 明确允许使用 Node API 的 shared 模块（内核锁 / Windows 控制台隐藏）。 */

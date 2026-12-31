@@ -72,15 +72,16 @@ export function handleInteractiveResponseMessage(
 						textEn: "Cross-page answering is not supported by the current engine; use the pi engine.",
 					});
 				}
-			} else {
-				const invoked = invokeSessionCapability(
+			} else if (typeof cs.answerQuestion === "function") {
+				void cs.answerQuestion(msg.id, msg.answers, msg.cancelled, msg.cancelReason);
+			} else if (typeof cs.resolveQuestion !== "function") {
+				invokeSessionCapability(
 					cs,
 					"answerQuestion",
 					{ code: "question_answer", labelZh: "交互式问答应答", labelEn: "interactive question answering" },
 					send,
 					(fn) => fn.call(cs, msg.id, msg.answers, msg.cancelled, msg.cancelReason),
 				);
-				if (invoked.supported) void invoked.result;
 			}
 			return true;
 		case "tool_approval_response":

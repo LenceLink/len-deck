@@ -112,6 +112,20 @@ describe("DF-09: multi-engine capability single source & truth guard", () => {
 		expect(handlePlanAndGoalMessage({ type: "set_plan_mode", enabled: true } as any, emptyCs, send)).toBe(true);
 		expect(sent).toHaveLength(1);
 		expect((sent[0] as { text: string }).text).toContain("[unsupported:plan_mode]");
+
+		// 4. 已实现 resolveQuestion（如 UniversalSession）但未命中迟到应答时，不得误报 unsupported
+		sent.length = 0;
+		const universalLikeCs = { resolveQuestion: () => false } as any;
+		expect(
+			handleInteractiveResponseMessage(
+				{ type: "question_answer", id: "q-stale", answers: [] } as any,
+				universalLikeCs,
+				{},
+				"c1",
+				send,
+			),
+		).toBe(true);
+		expect(sent).toEqual([]);
 	});
 
 	it("前端消费 useEngineCapabilities() 只读取 AgentEngineCapabilities 已声明的合法字段", () => {
