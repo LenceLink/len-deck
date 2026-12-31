@@ -141,7 +141,7 @@ describe("DF-12 插件侧权限裁剪 SSH Proxy", () => {
 				mtime: 0,
 			}),
 			sftpReadFile: async (_uri: string, path: string) => ({ data: Buffer.from(path), size: path.length }),
-			sftpWriteFile: async () => {
+			sftpWriteFile: async (_uri: string, _path: string, _data: string) => {
 				calls.push("write");
 			},
 			exec: async (cmd: string) => {
@@ -173,7 +173,7 @@ describe("DF-12 插件侧权限裁剪 SSH Proxy", () => {
 
 	it("显式 allowWrite / allowExec 放开后允许对应操作", async () => {
 		const service = {
-			sftpWriteFile: async () => "ok",
+			sftpWriteFile: async (_uri: string, _path: string, _data: string) => "ok",
 			exec: async (cmd: string) => cmd,
 		};
 		const proxy = createScopedPluginSshProxy(service, { allowWrite: true, allowExec: true });
