@@ -786,6 +786,7 @@ export function MessageList({
 	useFreeScrollAnchor({
 		scrollRef,
 		escapedRef,
+		fsmRef: scrollFsmRef,
 		progUntilRef,
 		touchingRef: isTouchingRef,
 		resetKey: convResetKey,

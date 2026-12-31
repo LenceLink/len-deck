@@ -18,6 +18,43 @@ export const NEAR_BOTTOM_SYNC_PX = 60;
 
 export type ChatScrollMode = "switching" | "stick-bottom" | "pinned-reply-top" | "anchored-prepend" | "user-free";
 
+/**
+ * 视口控制器互斥阶段（OPT-B3 单源）：
+ * 将 5 态折叠为 4 个互斥控制阶段，`pinned-bottom` / `free-scroll` / `prepend-anchoring` 三态
+ * 在任意时刻严格互斥，`switching` 为首帧冻结期（三态能力全部关闭）。
+ */
+export type ScrollControllerPhase = "switching" | "pinned-bottom" | "free-scroll" | "prepend-anchoring";
+
+/** 模式 → 控制器互斥阶段唯一映射（纯函数，零 DOM / React 依赖） */
+export function getScrollControllerPhase(mode: ChatScrollMode): ScrollControllerPhase {
+	switch (mode) {
+		case "stick-bottom":
+		case "pinned-reply-top":
+			return "pinned-bottom";
+		case "user-free":
+			return "free-scroll";
+		case "anchored-prepend":
+			return "prepend-anchoring";
+		case "switching":
+			return "switching";
+	}
+}
+
+/** 互斥判定单源：是否允许自动贴底（含超长回复顶部停靠），仅 pinned-bottom 阶段 */
+export function canRunAutoBottomFollow(mode: ChatScrollMode): boolean {
+	return getScrollControllerPhase(mode) === "pinned-bottom";
+}
+
+/** 互斥判定单源：是否允许上拉前插锁锚，仅 prepend-anchoring 阶段 */
+export function canRunPrependAnchor(mode: ChatScrollMode): boolean {
+	return getScrollControllerPhase(mode) === "prepend-anchoring";
+}
+
+/** 互斥判定单源：是否允许自由浏览阅读锚点补偿，仅 free-scroll 阶段（switching / 锁锚 / 跟随一律 false） */
+export function canRunFreeScrollAnchor(mode: ChatScrollMode): boolean {
+	return getScrollControllerPhase(mode) === "free-scroll";
+}
+
 export interface ChatScrollFsmState {
 	mode: ChatScrollMode;
 	/** 当前会话/预览重置键（用于识别切会话） */
@@ -200,12 +237,12 @@ export function reduceChatScrollFsm(state: ChatScrollFsmState, event: ChatScroll
 
 /** 投影：是否处于自动跟随链路（stick-bottom 或 pinned-reply-top），兼容外部 stickRef */
 export function isFsmAutoFollowing(state: ChatScrollFsmState): boolean {
-	return state.mode === "stick-bottom" || state.mode === "pinned-reply-top";
+	return canRunAutoBottomFollow(state.mode);
 }
 
 /** 投影：是否已脱离跟随（user-free 或 anchored-prepend），兼容外部 escapedRef */
 export function isFsmEscaped(state: ChatScrollFsmState): boolean {
-	return state.mode === "user-free" || state.mode === "anchored-prepend";
+	return canRunFreeScrollAnchor(state.mode) || canRunPrependAnchor(state.mode);
 }
 
 /** 投影：是否停靠在超长最终回复顶部 */
@@ -220,12 +257,12 @@ export function isFsmStickBottomUi(state: ChatScrollFsmState): boolean {
 
 /** 仅 stick-bottom / pinned-reply-top 允许自动贴底（user-free / switching / anchored-prepend 绝不抢 scrollTop） */
 export function canFsmAutoPin(state: ChatScrollFsmState): boolean {
-	return state.mode === "stick-bottom" || state.mode === "pinned-reply-top";
+	return canRunAutoBottomFollow(state.mode);
 }
 
 /** 仅 user-free 允许触发上拉预加载，防止切会话首帧或锁锚恢复期间重入 */
 export function canFsmTriggerPreload(state: ChatScrollFsmState): boolean {
-	return state.mode === "user-free";
+	return canRunFreeScrollAnchor(state.mode);
 }
 
 /** 判断指定最终回复是否已被用户豁免顶部停靠 */

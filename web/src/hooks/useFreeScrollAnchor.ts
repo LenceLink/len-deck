@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef } from "react";
 import type React from "react";
+import { canRunFreeScrollAnchor, canRunPrependAnchor, type ChatScrollFsmState } from "../components/chat-scroll-fsm";
 import {
 	getElementVisualRect,
 	userLayoutChangeGeneration,
@@ -186,6 +187,8 @@ export function useFreeScrollAnchor(opts: {
 	scrollRef: React.RefObject<HTMLDivElement | null>;
 	/** 是否处于用户自由浏览态（只读镜像）；仅此态做补偿 */
 	escapedRef: Readonly<{ current: boolean }>;
+	/** 可选统一状态机引用：传入时以单源互斥阶段判定取代布尔镜像 */
+	fsmRef?: Readonly<{ current: ChatScrollFsmState }>;
 	/** 与 useChatScroll 共享的程序化滚动宽限 ref */
 	progUntilRef?: React.MutableRefObject<number>;
 	/** 用户触摸中不做补偿：等手势结束后由下一次 commit 一次性对齐 */
@@ -205,8 +208,11 @@ export function useFreeScrollAnchor(opts: {
 			resetKeyRef.current = resetKey;
 			snapRef.current = null;
 		}
-		// 非自由浏览态（流式吸底 / 顶部钉住）无需采样与补偿，O(1) 早退，避免每帧读取几何与样式
-		if (!opts.escapedRef.current) {
+		// 非自由浏览态（流式吸底 / 顶部钉住）无需采样与补偿，O(1) 早退，避免每帧读取几何与样式；
+		// 有 fsmRef 时复用单源互斥阶段判定，无 fsmRef 时兼容旧的 escapedRef 布尔镜像
+		const fsm = opts.fsmRef?.current;
+		const canAnchor = fsm ? canRunFreeScrollAnchor(fsm.mode) || canRunPrependAnchor(fsm.mode) : opts.escapedRef.current;
+		if (!canAnchor) {
 			snapRef.current = null;
 			return;
 		}
