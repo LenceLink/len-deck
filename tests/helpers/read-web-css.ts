@@ -29,6 +29,7 @@ export function readWebCss(): string {
 		.map((name) => resolve(STYLES_DIR, name))
 		.filter((filePath) => !expanded.has(filePath));
 	for (const filePath of extraFiles) {
+		if (expanded.has(filePath)) continue;
 		chunks.push(expandCssFile(filePath, new Set(), expanded));
 	}
 	return chunks.join("\n");

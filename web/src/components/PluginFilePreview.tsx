@@ -1,4 +1,3 @@
-import "../styles/file-preview-panel.css";
 import { useEffect, useRef, useState } from "react";
 import { Modal } from "./Modal";
 import { useI18n } from "../i18n";

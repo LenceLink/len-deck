@@ -17,6 +17,7 @@
 @import "./code-content.css" layer(base);
 @import "./selection-quote.css";
 @import "./universal-path-picker.css";
+@import "./device-sidebar.css";
 @import "./message-markdown.css";
 @import "./turn-diff-card.css" layer(base);
 

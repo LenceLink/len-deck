@@ -12,11 +12,16 @@ export function ensureSettingsStyles(): Promise<unknown> {
 		import("./plugins.css"),
 		import("./model-management.css"),
 		import("./scheduler.css"),
+		import("./device-center.css"),
 	]);
 }
 
 export function ensureModelManagementStyles(): Promise<unknown> {
-	return import("./model-management.css");
+	return Promise.all([
+		import("./model-management.css"),
+		import("./settings.css"),
+		import("./settings-prompt-tools.css"),
+	]);
 }
 
 export function ensureQuickAskStyles(): Promise<unknown> {

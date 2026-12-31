@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { FiChevronDown, FiChevronUp, FiCpu, FiSettings, FiUsers } from "react-icons/fi";
 import { useI18nDomain, useT, type Translate } from "../i18n";
 import { DEVICE_GROUPS_CHANGED, deviceGroupRequest, isTunnelRestrictedError } from "../device-group-api";
@@ -18,8 +18,20 @@ import { copyTextToClipboard } from "../use-copy-feedback";
 import { useCollapsed } from "../use-collapsed";
 import { BotMemoryDialog } from "./BotMemoryDialog";
 import { BotChatHistoryDialog } from "./BotChatHistoryDialog";
-import { BotCreateDialog } from "./BotCreateDialog";
-import { BotEditDialog } from "./BotEditDialog";
+const BotCreateDialog = lazy(() =>
+	Promise.all([
+		import("./BotCreateDialog"),
+		import("../styles/device-center.css"),
+		import("../styles/settings-prompt-tools.css"),
+	]).then(([m]) => ({ default: m.BotCreateDialog })),
+);
+const BotEditDialog = lazy(() =>
+	Promise.all([
+		import("./BotEditDialog"),
+		import("../styles/device-center.css"),
+		import("../styles/settings-prompt-tools.css"),
+	]).then(([m]) => ({ default: m.BotEditDialog })),
+);
 import "./agent-bots.css";
 
 /**
@@ -633,8 +645,16 @@ export function AgentBotsSection({
 			{memoryBot && (
 				<BotMemoryDialog botId={memoryBot.id} botName={memoryBot.name} onClose={() => setMemoryBot(null)} />
 			)}
-			{editBotId && <BotEditDialog botId={editBotId} onClose={() => setEditBotId(null)} />}
-			{manualOpen && <BotCreateDialog cwd={cwd} onClose={() => setManualOpen(false)} />}
+			{editBotId && (
+				<Suspense fallback={null}>
+					<BotEditDialog botId={editBotId} onClose={() => setEditBotId(null)} />
+				</Suspense>
+			)}
+			{manualOpen && (
+				<Suspense fallback={null}>
+					<BotCreateDialog cwd={cwd} onClose={() => setManualOpen(false)} />
+				</Suspense>
+			)}
 		</section>
 	);
 }
