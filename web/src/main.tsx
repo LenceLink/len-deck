@@ -2,7 +2,7 @@ import { opaquePortalEnvironment, restorePortalTheme } from "./portal-environmen
 import { Component, StrictMode, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
-import { LanguageProvider } from "./i18n";
+import { LanguageProvider, ensureInitialLocaleLoaded } from "./i18n";
 import "./styles.css";
 import { applyThemeAndWait, loadTheme } from "./theme";
 import { applyFavicon } from "./favicon-settings";
@@ -118,7 +118,9 @@ if (isMobileRuntime()) {
 }
 
 async function renderApp() {
-	await applyThemeAndWait(loadTheme(), 400);
+	// 首屏主题已由 index.html 的内联脚本应用，这里不再阻塞等待样式表；词典只加载当前语言 core
+	void applyThemeAndWait(loadTheme(), 400);
+	await ensureInitialLocaleLoaded();
 	createRoot(document.getElementById("root")!).render(
 		<StrictMode>
 			<RootErrorBoundary>

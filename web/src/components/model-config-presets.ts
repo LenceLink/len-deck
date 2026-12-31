@@ -1,5 +1,6 @@
 import type { UiModelConfigEntry, UiProviderConfig, UiThinkingLevelMap } from "../types";
-import { zh } from "../i18n/catalog";
+import type { MessageKey } from "../i18n/catalog";
+import { isI18nLocaleLoaded, loadI18nLocale, translateForLocale } from "../i18n";
 
 export const API_TYPES = ["openai-completions", "openai-responses", "anthropic-messages", "google-generative-ai"];
 
@@ -207,14 +208,16 @@ const PRESET_TAG_KEYS = [
 	"presetTagCloud",
 	"presetTagLocal",
 	"presetTagProxy",
-] as const satisfies ReadonlyArray<keyof typeof zh>;
+] as const satisfies ReadonlyArray<MessageKey>;
 
 /**
  * 标签 key（或旧版持久化的中文标签）→ 当前语言的展示文案；未知标签原样返回。
  * 中文旧值用字典原文（`zh[key]`）回认，源码里因此不必再对着写死的中文比较。
  */
 export function getPresetTagLabel(tag: string, t: (k: any) => string): string {
-	const key = PRESET_TAG_KEYS.find((item) => item === tag || zh[item] === tag);
+	const key = PRESET_TAG_KEYS.find((item) => item === tag || translateForLocale("zh", item) === tag);
+	// 英文界面首屏只加载 en 词典；旧版中文标签回认需要 zh 词典时再按需补载，完成后 Provider 重渲染即可命中
+	if (!key && /[\u4e00-\u9fff]/.test(tag) && !isI18nLocaleLoaded("zh")) void loadI18nLocale("zh");
 	return key ? t(key) : tag;
 }
 

@@ -33,7 +33,8 @@ import { appResourceCrossOrigin, appResourceUrl } from "../base-url";
 import { ThinkingBlock } from "./ThinkingBlock";
 import { resolveThinkingBlockTime } from "../tool-time";
 import { ToolCallBlock, type ToolView } from "./ToolCallBlock";
-import { en, interpolate, isZhLocale, useT, zh } from "../i18n";
+import { translateForLocale, useT } from "../i18n";
+import type { MessageKey } from "../i18n/catalog";
 import type { SkillBlock } from "../skill-block";
 import { openImageLightbox } from "../image-lightbox-bridge";
 import { useCopyFeedback } from "../use-copy-feedback";
@@ -131,9 +132,9 @@ export interface CollabMeta {
  * 纯函数（不拿 hook）里的文案走本模块 `tr`：按 `document.documentElement.lang`（i18n 自己写的那个）
  * 选字典，node 环境下回退中文 —— 与 browser-tab-reference.ts 同一约定。
  */
-function tr(key: keyof typeof zh, vars?: Record<string, string | number>): string {
+function tr(key: MessageKey, vars?: Record<string, string | number>): string {
 	const lang = typeof document !== "undefined" ? document.documentElement.lang : "zh";
-	return interpolate((isZhLocale(lang) ? zh : en)[key] ?? zh[key], vars);
+	return translateForLocale(lang, key, vars);
 }
 
 /**
@@ -213,7 +214,7 @@ const WEEKDAY_KEYS = [
 	"weekdayThursday",
 	"weekdayFriday",
 	"weekdaySaturday",
-] as const satisfies ReadonlyArray<keyof typeof zh>;
+] as const satisfies ReadonlyArray<MessageKey>;
 
 /** 完整日期时间（含年月日、星期几、时分秒），供点击消息时间弹窗展示 */
 export function formatFullDateTime(ts: number): string {

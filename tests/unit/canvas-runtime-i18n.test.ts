@@ -12,7 +12,7 @@ import {
 import { assertCanvasGraph } from "../../server/canvas/canvas-validation.js";
 import { parseGraphImport } from "../../web/src/components/canvas/canvas-state.js";
 import { formatCanvasMessage } from "../../web/src/components/canvas/canvas-i18n.js";
-import { en as uiEn } from "../../web/src/i18n.js";
+import { en as uiEn } from "../../web/src/i18n/catalog.js";
 import {
 	createDefaultCanvasGraph,
 	loadCanvasGraph,

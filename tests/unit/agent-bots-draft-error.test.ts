@@ -12,6 +12,7 @@ import { AgentBotsSection } from "../../web/src/components/AgentBotsSection";
 import { closeContextMenu } from "../../web/src/context-menu-state";
 
 vi.mock("../../web/src/i18n", () => ({
+	useI18nDomain: () => {},
 	useI18n: () => ({ locale: "zh" }),
 	isZhLocale: () => true,
 	// 只翻译测试用得到的几个键（其余返回键名，渲染不依赖具体文案）。

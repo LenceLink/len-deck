@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { en, interpolate, zh, type Translate } from "../../web/src/i18n";
+import { interpolate, type Translate } from "../../web/src/i18n";
+import { en, zh } from "../../web/src/i18n/catalog.js";
 import {
 	groupConversationState,
 	groupDeviceHits,

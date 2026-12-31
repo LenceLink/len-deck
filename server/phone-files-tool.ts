@@ -1,6 +1,6 @@
 import { Type } from "typebox";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { PHONE_FILES_TOOL_NAME } from "./tool-manager.js";
+import { PHONE_FILES_TOOL_NAME } from "../shared/tool-names.js";
 import { formatPhoneCallResult, normalizePhoneCallTimeoutMs, type PhoneCallResult } from "./phone-tool.js";
 
 /** `op` 的枚举：与手机壳的 `files_*` 桥一一对应。 */

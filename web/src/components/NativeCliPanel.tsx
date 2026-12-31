@@ -8,7 +8,7 @@ import { registerComposerTarget, type ComposerPayload } from "../composer-bridge
 import { planNativeCliReferences } from "../native-cli-reference";
 import { collectClipboardFiles } from "../clipboard-files";
 import { randomUuid } from "../uuid";
-import { useT } from "../i18n";
+import { useI18nDomain, useT } from "../i18n";
 import { isNativeCliRemoteCwd } from "../native-cli";
 import { requestNativeCliControl, type NativeCliControlAction } from "../native-cli-events";
 import { TermXterm, type TermXtermHandle } from "./TermXterm";
@@ -55,6 +55,7 @@ export function NativeCliPanel({
 	pushNotice,
 }: NativeCliPanelProps) {
 	const t = useT();
+	useI18nDomain("native-cli-session");
 	const handle = useRef<TermXtermHandle | null>(null);
 	const terminalInfo = chat.terminals.find(
 		(item) =>

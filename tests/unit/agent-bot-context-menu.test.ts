@@ -12,6 +12,7 @@ import { closeContextMenu, getContextMenu } from "../../web/src/context-menu-sta
  */
 
 vi.mock("../../web/src/i18n", () => ({
+	useI18nDomain: () => {},
 	useI18n: () => ({ locale: "zh" }),
 	isZhLocale: () => true,
 	useT: () => (key: string) => key,

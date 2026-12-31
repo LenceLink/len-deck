@@ -3,7 +3,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { LocalBots } from "../../web/src/components/LocalBots";
-import { en } from "../../web/src/i18n";
+import { en } from "../../web/src/i18n/catalog.js";
 vi.mock("../../web/src/i18n", async (importOriginal) => ({
 	...(await importOriginal<typeof import("../../web/src/i18n")>()),
 	useT: () => (key: keyof typeof en) => en[key],

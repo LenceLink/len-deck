@@ -8,7 +8,8 @@ import {
 	parseGraphImport,
 } from "../../web/src/components/canvas/canvas-state";
 import type { CanvasGraph } from "../../server/protocol";
-import { en, type Translate } from "../../web/src/i18n";
+import type { Translate } from "../../web/src/i18n";
+import { en } from "../../web/src/i18n/catalog.js";
 const translate: Translate = (key) => en[key];
 const graph = (): CanvasGraph => ({
 	id: "g",

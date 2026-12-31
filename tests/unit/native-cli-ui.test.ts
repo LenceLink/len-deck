@@ -35,7 +35,7 @@ vi.mock("../../web/src/components/TermXterm", () => ({
 		return createElement("div", { "data-terminal": terminalId, "data-running": running });
 	},
 }));
-vi.mock("../../web/src/i18n", () => ({ useT: () => (key: string) => key }));
+vi.mock("../../web/src/i18n", () => ({ useI18nDomain: () => {}, useT: () => (key: string) => key }));
 let root: Root;
 let container: HTMLDivElement;
 let props: NativeCliPanelProps;

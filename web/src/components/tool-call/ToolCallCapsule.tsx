@@ -17,7 +17,7 @@ import { isBashToolName, resolveToolHeadline, resolveToolSemanticKind, toolArgHi
 import { deriveToolCallState, formatToolCallStatusLabel } from "../../tool-call-state";
 import type { UiImageBlock, UiToolCallBlock } from "../../types";
 import { createHostSlotEntry, type UiSlotEntry } from "../../ui-slots";
-import { PRESENT_FILES_TOOL_NAME } from "../../../../server/tool-manager.js";
+import { PRESENT_FILES_TOOL_NAME } from "../../../../shared/tool-names.js";
 import { parsePresentArgs } from "../../present-items";
 import { tryOpenPresentPreview, useToolInspectorLiveSync, type ToolView } from "./ToolCallExtras";
 

@@ -1,73 +1,80 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+	createContext,
+	useCallback,
+	useContext,
+	useEffect,
+	useMemo,
+	useRef,
+	useState,
+	useSyncExternalStore,
+	type ReactNode,
+} from "react";
 import { appUrl } from "./base-url";
 import { withToken } from "./auth-token";
 import { isZhLocale, pickLocale } from "./pick-locale.js";
 import { announceUiLocale, initializeUiLocale, readLocaleCookie, writeLocaleCookie } from "./ui-locale.js";
-import { zh, en } from "./i18n/catalog.js";
+import type { MessageKey } from "./i18n/catalog.js";
+import {
+	getI18nRevision,
+	hasI18nKey,
+	hasRegisteredLocale,
+	interpolate,
+	isI18nDomainLoaded,
+	isI18nLocaleLoaded,
+	listRegisteredLocalePacks,
+	loadI18nDomain,
+	loadI18nForLocale,
+	loadI18nLocale,
+	lookupI18nMessage,
+	registerLocale,
+	resetI18nRuntimeForTests,
+	subscribeI18nRevision,
+	translateForLocale,
+	unregisterLocale,
+	type I18nBuiltinLocale,
+	type I18nDomain,
+	type LocalePack,
+	type LocalePackStatus,
+} from "./i18n/loader.js";
 
-export { isZhLocale, zh, en };
+export {
+	hasI18nKey,
+	interpolate,
+	isI18nDomainLoaded,
+	isI18nLocaleLoaded,
+	isZhLocale,
+	loadI18nDomain,
+	loadI18nLocale,
+	registerLocale,
+	resetI18nRuntimeForTests,
+	translateForLocale,
+	unregisterLocale,
+	type I18nBuiltinLocale,
+	type I18nDomain,
+	type LocalePack,
+	type LocalePackStatus,
+};
+export type { MessageKey };
 
 export type Locale = string;
 
 const STORAGE_KEY = "pi-web-ui:lang";
 
 /* ------------------------------------------------------------------ */
-/* zh (default)                                                        */
-/* ------------------------------------------------------------------ */
-
-/* ------------------------------------------------------------------ */
-/* en                                                                  */
-/* ------------------------------------------------------------------ */
-
-/* ------------------------------------------------------------------ */
 /* context + hook                                                      */
 /* ------------------------------------------------------------------ */
 
-export type Translate = (key: keyof typeof zh, vars?: Record<string, string | number>) => string;
-
-/** Replace source tokens once; interpolated user text is never parsed as another token or replacement pattern. */
-export function interpolate(text: string, vars?: Record<string, string | number>): string {
-	return vars
-		? text.replace(/\{([^{}]+)\}/g, (token, key: string) => (Object.hasOwn(vars, key) ? String(vars[key]) : token))
-		: text;
-}
+export type Translate = (key: MessageKey, vars?: Record<string, string | number>) => string;
 
 /* ------------------------------------------------------------------ */
 /* language packs — downloadable, never bundled                          */
 /* ------------------------------------------------------------------ */
-
-export interface LocalePack {
-	code: string;
-	nativeName: string;
-	strings: Record<string, string>;
-}
-
-export interface LocalePackStatus {
-	code: string;
-	nativeName: string;
-	installed: boolean;
-	version: string | null;
-}
 
 // Locale self-names are shown exactly as each language writes them, in every UI language (data).
 export const CORE_LOCALES: { code: string; nativeName: string }[] = [
 	{ code: "zh", nativeName: "简体中文" },
 	{ code: "en", nativeName: "English" },
 ];
-
-const PACK_REGISTRY: Record<string, LocalePack> = {};
-
-export function registerLocale(pack: LocalePack): boolean {
-	if (!pack || typeof pack.code !== "string" || !pack.code) return false;
-	if (pack.code === "zh" || pack.code === "en") return false;
-	if (!pack.strings || typeof pack.strings !== "object") return false;
-	PACK_REGISTRY[pack.code] = pack;
-	return true;
-}
-
-export function unregisterLocale(code: string): void {
-	delete PACK_REGISTRY[code];
-}
 
 /** Same convention as the locale picker: the short label is the locale's own name, not translated. */
 export function localeShort(code: string): string {
@@ -116,9 +123,23 @@ function loadLocale(): Locale {
 	return initializeUiLocale(savedLocale(), typeof navigator !== "undefined" ? navigator.languages : []);
 }
 
+/** 首屏渲染前仅加载当前语言对应的核心词典，避免同时打包/加载 zh 与 en 两份全量文案。 */
+export async function ensureInitialLocaleLoaded(): Promise<void> {
+	await loadI18nForLocale(loadLocale());
+}
+
+/** 非核心域懒加载入口组件调用：打开功能时按当前语言加载对应域，并在加载完成后触发重渲染。 */
+export function useI18nDomain(domain: Exclude<I18nDomain, "core">): void {
+	const locale = useLocale();
+	useEffect(() => {
+		void loadI18nDomain(domain, locale);
+	}, [domain, locale]);
+}
+
 export function LanguageProvider({ children }: { children: ReactNode }) {
 	const [locale, setLocaleState] = useState<Locale>(loadLocale);
 	const [packsTick, setPacksTick] = useState(0);
+	const revision = useSyncExternalStore(subscribeI18nRevision, getI18nRevision, getI18nRevision);
 	const localeRef = useRef(locale);
 	const bootGenerationRef = useRef(0);
 	localeRef.current = locale;
@@ -178,7 +199,7 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
 				}
 			}
 			const cur = localeRef.current;
-			if (cur !== "zh" && cur !== "en" && !PACK_REGISTRY[cur]) {
+			if (cur !== "zh" && cur !== "en" && !hasRegisteredLocale(cur)) {
 				const fallback = pickLocale(null, typeof navigator !== "undefined" ? navigator.languages : [], serverDefault, [
 					"zh",
 					"en",
@@ -193,22 +214,23 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
 		};
 	}, [reloadPacks]);
 
+	// 初始挂载、语言切换与语言包回退后，补齐当前语言的核心词典和已请求过的非核心域
+	useEffect(() => {
+		void loadI18nForLocale(locale);
+	}, [locale]);
+
 	const packs = useMemo(() => {
 		void packsTick;
-		return [...CORE_LOCALES, ...Object.values(PACK_REGISTRY).map((p) => ({ code: p.code, nativeName: p.nativeName }))];
+		return [...CORE_LOCALES, ...listRegisteredLocalePacks()];
 	}, [packsTick]);
 
 	const t = useCallback<Translate>(
 		(key, vars) => {
-			let raw: string | undefined = PACK_REGISTRY[locale]?.strings[key];
-			const zhFamily = isZhLocale(locale);
-			if (raw && !zhFamily && locale !== "ja" && /[\u4e00-\u9fff]/.test(raw)) {
-				raw = undefined;
-			}
-			// 中文语言包（zh-TW）缺 key 或尚未载入时回落简中，比英文更易读
-			return interpolate(raw ?? (zhFamily ? zh[key] : en[key]), vars);
+			void revision;
+			const raw = lookupI18nMessage(locale, key);
+			return interpolate(raw ?? key, vars);
 		},
-		[locale, packsTick],
+		[locale, packsTick, revision],
 	);
 
 	useEffect(() => {
@@ -226,8 +248,8 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
 const fallbackI18nValue: I18nContextValue = {
 	locale: "en",
 	setLocale: () => {},
-	t: (key: keyof typeof zh, vars?: Record<string, string | number>) => {
-		const raw = en[key] ?? zh[key] ?? (key as string);
+	t: (key, vars) => {
+		const raw = lookupI18nMessage("en", key) ?? lookupI18nMessage("zh", key) ?? key;
 		return interpolate(raw, vars);
 	},
 	packs: [],

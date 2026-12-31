@@ -55,7 +55,7 @@ import { cacheMetrics, estimateStreamTokens, streamRate, trimRateSamples, type R
 import { Dropdown, DropdownItem } from "./Dropdown";
 import { BrowserControl } from "./BrowserControl";
 import { isDesktopShell } from "../desktop";
-import { BROWSER_PAGE_TOOL_NAME } from "../../../server/tool-manager.js";
+import { BROWSER_PAGE_TOOL_NAME } from "../../../shared/tool-names.js";
 import { EnginePicker } from "./EnginePicker";
 import { NativeCliCreateEntry } from "./NativeCliCreateEntry";
 import { ContextUsage } from "./ContextUsage";

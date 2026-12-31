@@ -3,11 +3,11 @@ import {
 	CORE_TOOL_CATALOG,
 	LAZY_CORE_TOOL_NAMES,
 	LOAD_TOOLS_TOOL_NAME,
-} from "../../server/tool-manager.js";
+} from "../../shared/tool-names.js";
 import type { UiPluginInfo } from "../../server/protocol.js";
 import type { MessageKey } from "./i18n/catalog";
 
-/** 前端与后端共用同一语义：永不延迟 = 核心 4 件套 + load_tools（见 server/tool-manager.ts isNeverLazyTool）。 */
+/** 前端与后端共用同一语义：永不延迟 = 核心 4 件套 + load_tools（见 shared/tool-names.ts isNeverLazyTool）。 */
 export const NEVER_LAZY_NAMES = new Set<string>([...LAZY_CORE_TOOL_NAMES, LOAD_TOOLS_TOOL_NAME]);
 
 export type UnifiedToolKind = "core" | "builtin" | "plugin" | "orphan";

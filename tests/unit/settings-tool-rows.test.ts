@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { AGENT_TOOL_CATALOG, CONVERSATION_TOOL_NAME, TERMINAL_TOOL_NAMES } from "../../server/tool-manager.js";
 import { applyFlowState, buildFlowCategories, buildOnDemandOptions } from "../../web/src/tool-inventory.js";
-import { zh } from "../../web/src/i18n.js";
+import { zh } from "../../web/src/i18n/catalog.js";
 
 const SETTINGS_SRC = [
 	readFileSync(join(__dirname, "..", "..", "web", "src", "components", "SettingsModal.tsx"), "utf8"),

@@ -13,7 +13,8 @@ import { makeCanvasTool } from "../../server/canvas/canvas-agent-tool.js";
 import { createDefaultCanvasGraph, saveCanvasGraph } from "../../server/canvas/canvas-store.js";
 import { getRoleMetas, getRoleFields, getRoleIoHelp } from "../../web/src/components/canvas/CanvasTypes.js";
 import { getSquadTemplates } from "../../web/src/components/canvas/CanvasTemplates.js";
-import { en, zh, type Translate } from "../../web/src/i18n.js";
+import type { Translate } from "../../web/src/i18n.js";
+import { en, zh } from "../../web/src/i18n/catalog.js";
 
 const translate: Translate = (key) => en[key];
 const ROLE_METAS = getRoleMetas(translate);

@@ -42,41 +42,10 @@ import type {
 	RemoteSshToolsInfo,
 } from "../types";
 
-export const MACHINE_ROOT = "@root";
+import { MACHINE_ROOT, browseQuery, joinProjectPath, isValidProjectName, parentOf } from "./directory-browser-utils.js";
 
-export const browseQuery = (p: string) => (p.endsWith("/") ? p : p + "/");
-
-export function joinProjectPath(parent: string, name: string): string {
-	const trimmedName = name.trim();
-	const normParent = parent.replace(/\\/g, "/");
-	if (normParent.endsWith("/")) {
-		return normParent + trimmedName;
-	}
-	if (/^[A-Za-z]:$/.test(normParent)) {
-		return normParent + "/" + trimmedName;
-	}
-	return normParent + "/" + trimmedName;
-}
-
-export function isValidProjectName(name: string): boolean {
-	const trimmed = name.trim();
-	if (!trimmed) return false;
-	if (trimmed === "." || trimmed === "..") return false;
-	if (trimmed.includes("/") || trimmed.includes("\\")) return false;
-	return true;
-}
-
-export const parentOf = (p: string): string | null => {
-	const s = p.endsWith("/") && p !== "/" ? p.slice(0, -1) : p;
-	if (s === MACHINE_ROOT || s === "/") return null;
-	const i = s.lastIndexOf("/");
-	if (i < 0) {
-		return /^[A-Za-z]:$/.test(s) ? MACHINE_ROOT : null;
-	}
-	if (i === 0) return "/";
-	const parent = s.slice(0, i);
-	return /^[A-Za-z]:$/.test(parent) ? parent + "/" : parent;
-};
+// 纯函数/常量已抽离到 directory-browser-utils.ts（首屏静态引用不打包本弹层），此处重导出保持既有导入入口不变。
+export { MACHINE_ROOT, browseQuery, joinProjectPath, isValidProjectName, parentOf };
 
 const PROJECT_PICKER_TAB_KEY = "pi-web-ui:project-picker-tab";
 

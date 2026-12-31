@@ -31,7 +31,7 @@ import { isFlowMode, openToolInspector } from "../../tool-inspector-state";
 import type { UiImageBlock, UiToolCallBlock } from "../../types";
 import { createHostSlotEntry, type UiSlotEntry } from "../../ui-slots";
 import { useCopyFeedback } from "../../use-copy-feedback";
-import { PRESENT_FILES_TOOL_NAME } from "../../../../server/tool-manager.js";
+import { PRESENT_FILES_TOOL_NAME } from "../../../../shared/tool-names.js";
 import { CollapsibleHead } from "../CollapsibleHead";
 import { FileChangeCard } from "../FileChangeCard";
 import { PresentedFiles } from "../PresentedFiles";

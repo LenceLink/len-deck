@@ -7,7 +7,8 @@ import { ChatInput } from "../../web/src/components/ChatInput.js";
 import { TemplateProvider } from "../../web/src/components/PromptTemplates.js";
 import { resetAppGlobals, setAppGlobals, setAppSend } from "../../web/src/app-globals.js";
 import { setGoalCompose, setGoalPlan, setGoalRefine } from "../../web/src/goal-compose.js";
-import { LanguageProvider, zh } from "../../web/src/i18n.js";
+import { LanguageProvider } from "../../web/src/i18n.js";
+import { zh } from "../../web/src/i18n/catalog.js";
 
 let root: Root | null = null;
 

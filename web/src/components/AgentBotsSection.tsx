@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { FiChevronDown, FiChevronUp, FiCpu, FiSettings, FiUsers } from "react-icons/fi";
-import { useT, type Translate } from "../i18n";
+import { useI18nDomain, useT, type Translate } from "../i18n";
 import { DEVICE_GROUPS_CHANGED, deviceGroupRequest, isTunnelRestrictedError } from "../device-group-api";
 import { openBotChat, openBotManagement } from "../bot-chat";
 import { openContextMenu } from "../context-menu-state";
@@ -119,6 +119,7 @@ export function AgentBotsSection({
 	cwd?: string | null;
 }) {
 	const t = useT();
+	useI18nDomain("agent-bots");
 	const [bots, setBots] = useState<BotRow[] | null>(null);
 	const [drafts, setDrafts] = useState<BotDraft[]>([]);
 	const [grants, setGrants] = useState<Record<string, string[]>>({});

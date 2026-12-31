@@ -9,7 +9,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { BotMemoryDialog } from "../../web/src/components/BotMemoryDialog";
-import { en } from "../../web/src/i18n";
+import { en } from "../../web/src/i18n/catalog.js";
 
 const CREATED = Date.UTC(2024, 0, 2);
 const entries = [

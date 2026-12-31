@@ -11,7 +11,7 @@ import {
 	FiTrash2,
 	FiX,
 } from "react-icons/fi";
-import { presetShowsSkillCatalog } from "../../../../server/tool-manager.js";
+import { presetShowsSkillCatalog } from "../../../../shared/tool-names.js";
 import { isZhLocale, useI18n, useT } from "../../i18n";
 import { copyTextToClipboard } from "../../use-copy-feedback";
 import { SKILL_MARKETS, type SkillMarketCategory } from "../../skill-catalog";

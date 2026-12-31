@@ -1,6 +1,6 @@
 import { Type } from "typebox";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { PHONE_TOOL_NAME } from "./tool-manager.js";
+import { PHONE_TOOL_NAME } from "../shared/tool-names.js";
 
 const PHONE_CALL_DEFAULT_TIMEOUT_MS = 20_000;
 const PHONE_CALL_MIN_TIMEOUT_MS = 1_000;

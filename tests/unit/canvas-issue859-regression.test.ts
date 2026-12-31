@@ -1,7 +1,7 @@
 import { describe, expect, it, vi, afterEach } from "vitest";
 import { parseGraphImport } from "../../web/src/components/canvas/canvas-state";
 import type { CanvasGraph } from "../../server/protocol";
-import { en } from "../../web/src/i18n";
+import { en } from "../../web/src/i18n/catalog.js";
 const t = ((k: string) => (en as any)[k] ?? k) as any;
 const baseGraph = (): CanvasGraph => ({
 	id: "g",

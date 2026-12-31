@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { BUILTIN_UI_ITEMS } from "../../web/src/ui-slots";
-import { zh, en } from "../../web/src/i18n";
+import { zh, en } from "../../web/src/i18n/catalog.js";
 import { HOST_ICON_NAMES } from "../../web/src/host-icon";
 import { readWebCss } from "../helpers/read-web-css.js";
 

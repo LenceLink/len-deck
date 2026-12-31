@@ -7,8 +7,9 @@ import type { DeviceGroupNavigation } from "../../web/src/device-group-navigatio
 
 vi.mock("../../web/src/i18n", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("../../web/src/i18n")>();
+	const { en } = await import("../../web/src/i18n/catalog.js");
 	const t = (key: string, vars?: Record<string, string | number>) =>
-		actual.interpolate(actual.en[key as keyof typeof actual.en] ?? key, vars);
+		actual.interpolate(en[key as keyof typeof en] ?? key, vars);
 	return { ...actual, useI18n: () => ({ locale: "en", t }), useT: () => t, isZhLocale: () => false };
 });
 vi.mock("../../web/src/components/LocalBots", () => ({

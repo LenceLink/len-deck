@@ -14,16 +14,17 @@
 import { readTextQuote } from "../../server/text-quote.js";
 import { pageCitation } from "./browser-control";
 import type { DraftAttachment } from "./composer-draft";
-import { en, interpolate, isZhLocale, zh } from "./i18n";
+import { translateForLocale } from "./i18n";
+import type { MessageKey } from "./i18n/catalog";
 import { randomUuid } from "./uuid";
 
 /**
  * 文案走 i18n 字典（`i18n-hardcoded-guard` 要求）：本模块是纯函数、不拿 hook，
  * 所以按 `document.documentElement.lang`（i18n 自己写的那个）选字典，node 环境下回退中文。
  */
-function tr(key: keyof typeof zh, vars?: Record<string, string | number>): string {
+function tr(key: MessageKey, vars?: Record<string, string | number>): string {
 	const lang = typeof document !== "undefined" ? document.documentElement.lang : "zh";
-	return interpolate((isZhLocale(lang) ? zh : en)[key] ?? zh[key], vars);
+	return translateForLocale(lang, key, vars);
 }
 
 /** 选段上限与主进程侧（`QUOTE_MAX_CHARS`）同量级：再长就不是「引用」而是「搬正文」了。 */

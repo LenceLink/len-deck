@@ -1,10 +1,11 @@
-import { zh, type Translate } from "../../i18n";
+import { hasI18nKey, type Translate } from "../../i18n";
+import type { MessageKey } from "../../i18n/catalog";
 import { isCanvasMessage } from "../../../../server/canvas/canvas-runtime-messages.js";
 
 /** Translate only structured system messages; user and model text stays verbatim. */
 export function formatCanvasMessage(message: unknown, fallback: string | undefined, t: Translate): string {
-	return isCanvasMessage(message) && Object.hasOwn(zh, message.key)
-		? t(message.key as keyof typeof zh, message.vars)
+	return isCanvasMessage(message) && hasI18nKey(message.key)
+		? t(message.key as MessageKey, message.vars)
 		: (fallback ?? "");
 }
 

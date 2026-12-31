@@ -22,6 +22,18 @@ vi.mock("../../web/src/components/AgentBotsSection.js", () => ({ AgentBotsSectio
 
 let root: Root | null = null;
 
+/** ProjectPicker 内的 DirectoryBrowser 走 React.lazy，需异步等待模块加载完成后再断言弹层 DOM。 */
+async function waitForLazyDialog() {
+	for (let i = 0; i < 100; i++) {
+		await act(async () => {
+			await new Promise((r) => setTimeout(r, 0));
+		});
+		const dialog = document.querySelector("[role=dialog]");
+		if (dialog) return dialog;
+	}
+	return null;
+}
+
 function stubZhStorage() {
 	const store = new Map<string, string>();
 	vi.stubGlobal("localStorage", {
@@ -132,7 +144,7 @@ describe("LeftPanel 标题栏操作与项目管理", () => {
 		expect(nestedButtons.length).toBe(0);
 	});
 
-	it("点击项目管理按钮打开项目管理面板，点击遮罩或按 Escape 键可关闭", () => {
+	it("点击项目管理按钮打开项目管理面板，点击遮罩或按 Escape 键可关闭", async () => {
 		setAppGlobals({ cwd: "/test", ready: true, status: "open", workspaceRoots: [] });
 		const { container } = mountLeftPanel({ projects: [] });
 
@@ -144,7 +156,7 @@ describe("LeftPanel 标题栏操作与项目管理", () => {
 		const manageItem = document.querySelector<HTMLButtonElement>(".lp-manage-projects-btn");
 		expect(manageItem).toBeTruthy();
 		act(() => manageItem!.click());
-		const dialog = document.querySelector("[role=dialog]");
+		const dialog = await waitForLazyDialog();
 		expect(dialog).toBeTruthy();
 
 		act(() => {
@@ -155,6 +167,7 @@ describe("LeftPanel 标题栏操作与项目管理", () => {
 		act(() => projectActionBtn!.click());
 		const manageItem2 = document.querySelector<HTMLButtonElement>(".lp-manage-projects-btn");
 		act(() => manageItem2!.click());
+		await waitForLazyDialog();
 		expect(document.querySelector("[role=dialog]")).toBeTruthy();
 		const backdrop = document.querySelector(".status-cwd-backdrop, .project-picker-backdrop");
 		expect(backdrop).toBeTruthy();
@@ -162,7 +175,7 @@ describe("LeftPanel 标题栏操作与项目管理", () => {
 		expect(document.querySelector("[role=dialog]")).toBeNull();
 	});
 
-	it("项目管理面板：非法项目名称（空或含分隔符）不能发送创建消息，合法名称发送 make_dir(setAsCwd: true)", () => {
+	it("项目管理面板：非法项目名称（空或含分隔符）不能发送创建消息，合法名称发送 make_dir(setAsCwd: true)", async () => {
 		setAppGlobals({ cwd: "/test", ready: true, status: "open", workspaceRoots: [] });
 		const { container, sent } = mountLeftPanel({ projects: [] });
 
@@ -170,6 +183,7 @@ describe("LeftPanel 标题栏操作与项目管理", () => {
 		act(() => projectActionBtn!.click());
 		const manageItem = document.querySelector<HTMLButtonElement>(".lp-manage-projects-btn");
 		act(() => manageItem!.click());
+		await waitForLazyDialog();
 
 		expect(document.querySelector(".project-picker")?.parentElement).toBe(document.body);
 
@@ -208,7 +222,7 @@ describe("LeftPanel 标题栏操作与项目管理", () => {
 		expect(document.querySelector(".project-picker")).toBeTruthy();
 	});
 
-	it("项目管理面板：选择现有目录发送 set_cwd", () => {
+	it("项目管理面板：选择现有目录发送 set_cwd", async () => {
 		setAppGlobals({ cwd: "/test", ready: true, status: "open", workspaceRoots: [] });
 		const { container, sent } = mountLeftPanel({ projects: [] });
 
@@ -216,6 +230,7 @@ describe("LeftPanel 标题栏操作与项目管理", () => {
 		act(() => projectActionBtn!.click());
 		const manageItem = document.querySelector<HTMLButtonElement>(".lp-manage-projects-btn");
 		act(() => manageItem!.click());
+		await waitForLazyDialog();
 
 		const chooseBtns = Array.from(
 			document.querySelectorAll<HTMLButtonElement>(".cwd-toolbar .tool-pick, .cwd-toolbar .tool-choose"),

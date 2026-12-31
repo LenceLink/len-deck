@@ -14,7 +14,8 @@ import {
 } from "../../web/src/device-access.js";
 
 import { DesktopPreview } from "../../web/src/components/desktop-preview.js";
-import { en, interpolate, zh, type Translate } from "../../web/src/i18n.js";
+import { interpolate, type Translate } from "../../web/src/i18n.js";
+import { en, zh } from "../../web/src/i18n/catalog.js";
 const tEn: Translate = (key, vars) => interpolate(en[key as keyof typeof en] ?? String(key), vars);
 const tZh: Translate = (key, vars) => interpolate(zh[key as keyof typeof zh] ?? String(key), vars);
 

@@ -11,7 +11,7 @@ import {
 import { appSend } from "../app-globals";
 import { apiFetch } from "../api-client";
 import type { MessageKey } from "../i18n/catalog";
-import { useT } from "../i18n";
+import { useI18nDomain, useT } from "../i18n";
 import { KernelStatusCard } from "./KernelStatusCard";
 import type { UiPluginInfo } from "../types";
 
@@ -70,6 +70,7 @@ export function candidateFileTypes(plugins: UiPluginInfo[]): FileTypeOption[] {
 /** 应用设置 → 桌面应用：启动模式（与浏览器面板的设置同源，写入 BrowserSettings.defaultMode） */
 export function DesktopAppSettings({ plugins = [] }: { plugins?: UiPluginInfo[] }) {
 	const t = useT();
+	useI18nDomain("desktop");
 	const [bridge] = useState(desktopBrowserBridge);
 	const [mode, setMode] = useState<StartupMode | null>(null);
 	const [failed, setFailed] = useState(false);

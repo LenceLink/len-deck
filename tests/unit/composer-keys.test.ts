@@ -14,7 +14,8 @@ import {
 import { ChatInput } from "../../web/src/components/ChatInput.js";
 import { TemplateProvider } from "../../web/src/components/PromptTemplates.js";
 import { resetAppGlobals, setAppGlobals, setAppSend } from "../../web/src/app-globals.js";
-import { LanguageProvider, zh } from "../../web/src/i18n.js";
+import { LanguageProvider } from "../../web/src/i18n.js";
+import { zh } from "../../web/src/i18n/catalog.js";
 
 describe("composer-keys resolveEffectiveSendKey", () => {
 	it("显式设置优先于设备探测", () => {

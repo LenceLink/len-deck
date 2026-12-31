@@ -18,7 +18,7 @@ import {
 	type UiDiagnostic,
 } from "../../web/src/ui-slots.js";
 import type { UiPluginInfo, UiSlotId } from "../../server/protocol.js";
-import { zh } from "../../web/src/i18n.js";
+import { zh } from "../../web/src/i18n/catalog.js";
 
 const zhTable = zh as Record<string, string>;
 

@@ -5,7 +5,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { act } from "react-dom/test-utils";
 import { DirectoryBrowser, MACHINE_ROOT } from "../../web/src/components/DirectoryBrowser.js";
 import { Dropdown } from "../../web/src/components/Dropdown.js";
-import { en, LanguageProvider } from "../../web/src/i18n.js";
+import { LanguageProvider } from "../../web/src/i18n.js";
+import { en } from "../../web/src/i18n/catalog.js";
 import { setAppGlobals, resetAppGlobals, setAppSend } from "../../web/src/app-globals.js";
 import { CanvasStudio } from "../../web/src/components/canvas/CanvasStudio.js";
 

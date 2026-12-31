@@ -3,7 +3,8 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CanvasStudio } from "../../web/src/components/canvas/CanvasStudio";
-import { en, LanguageProvider } from "../../web/src/i18n";
+import { LanguageProvider } from "../../web/src/i18n";
+import { en } from "../../web/src/i18n/catalog.js";
 import type { CanvasGraph, ServerMessage, ModelInfo } from "../../server/protocol";
 const connection = vi.hoisted(() => ({
 	notify: (_connected: boolean) => {},

@@ -114,7 +114,7 @@ import { appSend, useAppGlobals, useEngineStatuses } from "../app-globals";
 import { reconcileOverrideDraft, releaseConfirmedDrafts, useSettingsSync } from "../settings-sync";
 import { estimatePromptTokens } from "../../../server/prompt-composer.js";
 
-import { AGENT_TOOL_CATALOG, filterToolsByPreset } from "../../../server/tool-manager.js";
+import { AGENT_TOOL_CATALOG, filterToolsByPreset } from "../../../shared/tool-names.js";
 
 export interface SettingsTerminalBridge {
 	create: (meta: {

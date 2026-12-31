@@ -2,11 +2,12 @@ import { useMemo } from "react";
 
 import type { UiMessage, UiState } from "../types";
 import { cacheMetrics } from "../cache-stats";
-import { en, interpolate, isZhLocale, zh } from "../i18n";
+import { translateForLocale } from "../i18n";
+import type { MessageKey } from "../i18n/catalog";
 
-function tr(key: keyof typeof zh, vars?: Record<string, string | number>): string {
+function tr(key: MessageKey, vars?: Record<string, string | number>): string {
 	const lang = typeof document !== "undefined" ? document.documentElement.lang : "zh";
-	return interpolate((isZhLocale(lang) ? zh : en)[key] ?? zh[key], vars);
+	return translateForLocale(lang, key, vars);
 }
 
 /** 格式化工作耗时（秒级四舍五入，与底部状态栏口径一致） */

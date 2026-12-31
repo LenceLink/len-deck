@@ -37,7 +37,7 @@ import type { CommandDef } from "../types";
 import { Dropdown, DropdownItem } from "./Dropdown";
 import type { ViewName } from "./BarItem";
 import { BrowserControl, BrowserControlModal } from "./BrowserControl";
-import { BROWSER_PAGE_TOOL_NAME } from "../../../server/tool-manager.js";
+import { BROWSER_PAGE_TOOL_NAME } from "../../../shared/tool-names.js";
 import { PluginIcon } from "../plugin-icon";
 import { pluginDisplayName } from "../plugin-name";
 import { formatCostDisplay } from "../cost-format";

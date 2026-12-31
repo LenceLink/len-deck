@@ -1,5 +1,5 @@
 import "../../styles/canvas.css";
-import { useT } from "../../i18n";
+import { useI18nDomain, useT } from "../../i18n";
 import { formatCanvasMessage } from "./canvas-i18n";
 /**
  * CanvasStudio.tsx — 智能体画布工作室 (Canvas Studio) 主视窗。
@@ -64,6 +64,8 @@ export function CanvasStudio({
 	active = true,
 }: CanvasStudioProps) {
 	const t = useT();
+	useI18nDomain("canvas");
+	useI18nDomain("canvas-runtime");
 	const ROLE_METAS = useMemo(() => getRoleMetas(t), [t]);
 	const ROLE_FIELDS = useMemo(() => getRoleFields(t), [t]);
 	const SQUAD_TEMPLATES = useMemo(() => getSquadTemplates(t), [t]);

@@ -6,7 +6,8 @@ import { LanguageProvider } from "../../web/src/i18n";
 import { CanvasNodeCard, type CanvasNodeCardProps } from "../../web/src/components/canvas/CanvasNodeCard";
 import { CanvasToolbar, type CanvasToolbarProps } from "../../web/src/components/canvas/CanvasToolbar";
 import { getSquadTemplates } from "../../web/src/components/canvas/CanvasTemplates";
-import { en, type Translate } from "../../web/src/i18n";
+import type { Translate } from "../../web/src/i18n";
+import { en } from "../../web/src/i18n/catalog.js";
 
 const translate: Translate = (key) => en[key];
 const SQUAD_TEMPLATES = getSquadTemplates(translate);

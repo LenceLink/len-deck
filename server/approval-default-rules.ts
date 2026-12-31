@@ -1,7 +1,7 @@
 import type { ApprovalRule } from "./approval-rules.js";
 import { PHONE_APPROVAL_GROUPS, phoneOpRulePattern } from "./phone-tool.js";
 import { PHONE_FILES_APPROVAL_GROUPS, phoneFilesOpRulePattern } from "./phone-files-tool.js";
-import { PHONE_FILES_TOOL_NAME, PHONE_TOOL_NAME, WORKTREE_TOOL_NAME } from "./tool-manager.js";
+import { PHONE_FILES_TOOL_NAME, PHONE_TOOL_NAME, WORKTREE_TOOL_NAME } from "../shared/tool-names.js";
 
 /** 手机操控档（#902）：按 `PHONE_APPROVAL_GROUPS` 逐档生成 ask 规则；读屏档不建规则（默认不拦截）。 */
 const PHONE_CONTROL_RULES: ApprovalRule[] = PHONE_APPROVAL_GROUPS.map((group) => ({

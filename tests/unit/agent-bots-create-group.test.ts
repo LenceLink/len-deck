@@ -13,6 +13,7 @@ import { AgentBotsSection } from "../../web/src/components/AgentBotsSection";
 import { closeContextMenu } from "../../web/src/context-menu-state";
 
 vi.mock("../../web/src/i18n", () => ({
+	useI18nDomain: () => {},
 	useI18n: () => ({ locale: "zh" }),
 	isZhLocale: () => true,
 	useT: () => (key: string) =>
