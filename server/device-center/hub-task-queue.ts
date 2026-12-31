@@ -53,7 +53,7 @@ export function createBotQueueDispatcher(options: BotQueueDispatcherOptions): Bo
 	}
 
 	async function queueBehindBusyBot(task: HubTask, active: HubTask): Promise<void> {
-		const tasks = store.snapshot().tasks;
+		const tasks = store.readView().tasks;
 		const position = queuePositionOf(tasks, deliveredTasks, task);
 		await markTaskQueued(task, {
 			blockReason: "bot_busy",

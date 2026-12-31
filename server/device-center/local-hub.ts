@@ -59,7 +59,7 @@ export async function createLocalDeviceHub(dataDir: string, getSettings?: () => 
 			ownsDevice: (owner, id) => hub!.store.getDeviceOwner(id) === owner,
 			getDeviceIds: (owner) =>
 				hub!.store
-					.snapshot()
+					.readView()
 					.devices.filter((device) => device.accountId === owner)
 					.map((device) => device.id),
 			getDeviceName: (id) => hub!.store.getDevice(id)?.name,
@@ -109,7 +109,7 @@ export async function createLocalDeviceHub(dataDir: string, getSettings?: () => 
 			 * 不暴露 store，宿主只能读到聚合结果。
 			 */
 			busyBots(): Set<string> {
-				const tasks = hub?.store.snapshot().tasks ?? [];
+				const tasks = hub?.store.readView().tasks ?? [];
 				return new Set(tasks.filter((task) => task.botId && !isTerminal(task.status)).map((task) => task.botId));
 			},
 			/**

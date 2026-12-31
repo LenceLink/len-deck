@@ -167,7 +167,7 @@ export function installHubOrchestration(o: HubOrchestrationOptions) {
 	o.app.get("/api/router-models", async (req, res) => {
 		const a = actor(req, true);
 		const deviceId = boundedText(req.query.deviceId, "deviceId", 256);
-		if (!o.store.snapshot().devices.some((d) => d.id === deviceId && d.accountId === a.accountId))
+		if (!o.store.readView().devices.some((d) => d.id === deviceId && d.accountId === a.accountId))
 			domainError("Device not found", 404);
 		res.json(await o.getModels(req, deviceId));
 	});
@@ -202,7 +202,7 @@ export function installHubOrchestration(o: HubOrchestrationOptions) {
 	});
 	o.app.get("/api/rooms/:id/work-items", (req, res) => {
 		const a = actor(req, true);
-		res.json(list(o.store.snapshot(), a.accountId, String(req.params.id), req.query.before));
+		res.json(list(o.store.readView(), a.accountId, String(req.params.id), req.query.before));
 	});
 	o.app.patch("/api/rooms/:id/work-items/:workItemId", async (req, res) => {
 		const a = actor(req, true),
@@ -306,7 +306,7 @@ export function installHubOrchestration(o: HubOrchestrationOptions) {
 	});
 	o.app.get("/api/work-items", (req, res) => {
 		const a = actor(req, true),
-			state = o.store.snapshot();
+			state = o.store.readView();
 		res.json(
 			workItemPage(
 				state.workItems.filter(
@@ -319,7 +319,7 @@ export function installHubOrchestration(o: HubOrchestrationOptions) {
 	});
 	o.app.get("/api/work-items/:workItemId", (req, res) => {
 		const a = actor(req, true),
-			state = o.store.snapshot();
+			state = o.store.readView();
 		const item = state.workItems.find((w) => w.id === req.params.workItemId && w.accountId === a.accountId);
 		if (!item) domainError("Work item not found", 404);
 		res.json({ workItem: publicWorkItem(item, state) });

@@ -54,7 +54,7 @@ export function createBlackboardRouteHandlers(deps: BlackboardRouteDeps) {
 		}
 
 		let updatedBy: { type: "human" | "bot"; id: string; name: string };
-		const stateBefore = store.snapshot();
+		const stateBefore = store.readView();
 		if (agents.has(req)) {
 			const agent = agents.get(req)!;
 			const sourceBotId = (req.body?.sourceBotId ?? req.query?.sourceBotId) as string | undefined;
@@ -131,7 +131,7 @@ export function createBlackboardRouteHandlers(deps: BlackboardRouteDeps) {
 		}
 
 		let updatedBy: { type: "human" | "bot"; id: string; name: string };
-		const stateBefore = store.snapshot();
+		const stateBefore = store.readView();
 		if (agents.has(req)) {
 			const agent = agents.get(req)!;
 			const sourceBotId = (req.body?.sourceBotId ?? req.query?.sourceBotId) as string | undefined;
