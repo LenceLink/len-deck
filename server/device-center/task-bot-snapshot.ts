@@ -20,13 +20,13 @@ export function buildTaskBotConfigSnapshot(
 	bot: BotSnapshotSource | null | undefined,
 ): TaskBotConfigSnapshot | undefined {
 	if (!bot) return undefined;
-	return {
+	return Object.freeze({
 		botId: bot.id,
 		revision: bot.revision,
 		name: bot.name,
 		description: bot.description,
-		...(bot.tools ? { tools: [...bot.tools] } : {}),
-	};
+		...(bot.tools ? { tools: Object.freeze([...bot.tools]) as string[] } : {}),
+	});
 }
 
 /** 创建任务时一并写入 botRevision 与 botConfigSnapshot，保持既有任务字段行数不膨胀。 */
@@ -58,9 +58,14 @@ export function resolveTaskBotConfig(
  * - 老任务无快照时维持旧语义（revision 不一致即拒绝）。
  */
 export function isTaskBotExecutionAllowed(
-	task: Pick<HubTask, "botRevision" | "botConfigSnapshot">,
-	bot: Pick<Bot, "enabled" | "revision"> | null | undefined,
+	task: Pick<HubTask, "botRevision" | "botConfigSnapshot"> & Partial<Pick<HubTask, "botId">>,
+	bot: (Pick<Bot, "enabled" | "revision"> & Partial<Pick<Bot, "id">>) | null | undefined,
 ): boolean {
 	if (!bot || !bot.enabled) return false;
-	return bot.revision === task.botRevision || Boolean(task.botConfigSnapshot);
+	if (task.botId && bot.id && bot.id !== task.botId) return false;
+	if (bot.revision === task.botRevision) return true;
+	const snap = task.botConfigSnapshot;
+	if (!snap) return false;
+	if (task.botId && snap.botId !== task.botId) return false;
+	return snap.revision === task.botRevision;
 }

@@ -77,13 +77,13 @@ export function resolveRelayHeartbeatConfig(env: EnvLike = process.env): RelayHe
 
 /**
  * Connector 侧弱网心跳配置。
- * 默认 15s tick / 45s 超时保持旧行为；timeoutMs 始终不低于 intervalMs，避免一两个 tick 抖动即误断线。
+ * 默认 15s tick / 45s 超时保持旧行为；timeoutMs 始终至少为 2 * intervalMs，避免一两个 tick 抖动即误断线。
  */
 export function resolveConnectorHeartbeatConfig(env: EnvLike = process.env): ConnectorHeartbeatConfig {
 	const intervalMs = envInt(env.PI_CONNECTOR_HEARTBEAT_INTERVAL_MS, 15_000, 3_000, 120_000);
 	const configuredTimeout = envInt(env.PI_CONNECTOR_HEARTBEAT_TIMEOUT_MS, 45_000, 10_000, 300_000);
 	return {
 		intervalMs,
-		timeoutMs: Math.max(configuredTimeout, intervalMs),
+		timeoutMs: Math.max(configuredTimeout, intervalMs * 2),
 	};
 }

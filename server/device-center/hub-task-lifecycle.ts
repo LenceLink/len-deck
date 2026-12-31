@@ -11,7 +11,7 @@ import type { HubLockManager } from "./hub-locks.js";
 import { isTerminal, type DeviceHubStore, type HubState, type HubTask } from "./store.js";
 import { validateTaskPlan } from "./task-plan.js";
 import { hasTaskLease, isRecoveringTask } from "./task-settlement.js";
-import { isTaskBotExecutionAllowed } from "./task-bot-snapshot.js";
+import { isTaskBotExecutionAllowed, resolveTaskBotConfig } from "./task-bot-snapshot.js";
 import type { createTaskJournalManager } from "./task-journal.js";
 
 /** 工具生命周期序号防重放表上限（避免 Hub 长驻无限膨胀，D-04）。 */
@@ -330,12 +330,13 @@ export function createHubTaskLifecycleHandlers(deps: HubTaskLifecycleDeps) {
 			const room = draft.rooms.find(
 				(r) => r.id === task.roomId && r.accountId === task.accountId && r.botIds.includes(bot.id),
 			);
+			const effectiveTools = resolveTaskBotConfig(task, bot)?.tools;
 			if (
 				!room ||
 				!task.planOnly ||
 				task.status !== "running" ||
 				task.plan?.state === "approved" ||
-				(bot.tools && !bot.tools.includes("plan_update"))
+				(effectiveTools && !effectiveTools.includes("plan_update"))
 			)
 				return false;
 			if (task.plan?.state === "ready") return JSON.stringify(task.plan) === JSON.stringify(plan);

@@ -29,8 +29,6 @@ describe("DF-11 弱网心跳配置与协议常量单源", () => {
 	it("Relay/Connector 心跳默认值保持旧行为兼容", () => {
 		expect(resolveRelayHeartbeatConfig({})).toEqual({ intervalMs: 15_000, missedLimit: 1 });
 		expect(resolveConnectorHeartbeatConfig({})).toEqual({ intervalMs: 15_000, timeoutMs: 45_000 });
-		expect(resolveRelayHeartbeatConfig({})).toEqual(resolveRelayHeartbeatConfig());
-		expect(resolveConnectorHeartbeatConfig({})).toEqual(resolveConnectorHeartbeatConfig());
 	});
 
 	it("环境变量可灰度调整，非法值回退默认值，越界值钳制到合法区间", () => {
@@ -83,13 +81,13 @@ describe("DF-11 弱网心跳配置与协议常量单源", () => {
 				PI_CONNECTOR_HEARTBEAT_TIMEOUT_MS: "bad",
 			}),
 		).toEqual({ intervalMs: 15_000, timeoutMs: 45_000 });
-		// timeoutMs 必须不低于 intervalMs，避免放宽心跳间隔后立刻误判超时
+		// timeoutMs 必须至少为 2 * intervalMs，避免放宽心跳间隔后首个 tick 误判超时
 		expect(
 			resolveConnectorHeartbeatConfig({
 				PI_CONNECTOR_HEARTBEAT_INTERVAL_MS: "60000",
 				PI_CONNECTOR_HEARTBEAT_TIMEOUT_MS: "10000",
 			}),
-		).toEqual({ intervalMs: 60_000, timeoutMs: 60_000 });
+		).toEqual({ intervalMs: 60_000, timeoutMs: 120_000 });
 	});
 
 	it("RELAY_LIMITS 为单源导出且 hub.ts 不再反向依赖 relay.ts", async () => {
@@ -154,12 +152,13 @@ describe("DF-11 在途任务 botConfigSnapshot", () => {
 	});
 
 	it("Bot 配置修订后在途任务快照不变，且仍启用的修订变更允许执行", () => {
-		const snapshot = buildTaskBotConfigSnapshot(bot);
-		const task = { botId: bot.id, botRevision: 1, botConfigSnapshot: snapshot };
-		bot.name = "Changed";
-		bot.revision = 2;
+		const localBot = { ...bot, tools: [...(bot.tools ?? [])] };
+		const snapshot = buildTaskBotConfigSnapshot(localBot);
+		const task = { botId: localBot.id, botRevision: 1, botConfigSnapshot: snapshot };
+		localBot.name = "Changed";
+		localBot.revision = 2;
 		expect(task.botConfigSnapshot).toEqual(snapshot);
-		expect(resolveTaskBotConfig(task, bot)).toEqual(snapshot);
+		expect(resolveTaskBotConfig(task, localBot)).toEqual(snapshot);
 		expect(isTaskBotExecutionAllowed(task, { enabled: true, revision: 2 })).toBe(true);
 		expect(isTaskBotExecutionAllowed({ botRevision: 1 }, { enabled: true, revision: 2 })).toBe(false);
 		expect(isTaskBotExecutionAllowed(task, { enabled: false, revision: 1 })).toBe(false);

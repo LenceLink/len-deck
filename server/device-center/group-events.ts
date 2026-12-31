@@ -1,6 +1,7 @@
 import type { Response } from "express";
 import type { DeviceTaskProgress } from "../protocol.js";
 import type { DeviceHubStore } from "./store.js";
+import { isTaskBotExecutionAllowed } from "./task-bot-snapshot.js";
 import { projectTaskActivity, validTaskProgress } from "./task-progress.js";
 import type { createTaskJournalManager } from "./task-journal.js";
 
@@ -76,10 +77,9 @@ export function createGroupEvents(store: DeviceHubStore, journalManager?: Return
 				!state.bots.some(
 					(b) =>
 						b.id === task.botId &&
-						b.enabled &&
 						b.deviceId === deviceId &&
 						b.accountId === task.accountId &&
-						b.revision === task.botRevision,
+						isTaskBotExecutionAllowed(task, b),
 				) ||
 				!state.rooms.some(
 					(r) => r.id === task.roomId && r.accountId === task.accountId && r.botIds.includes(task.botId),
