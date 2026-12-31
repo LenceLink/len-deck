@@ -821,6 +821,34 @@ import {
 	runPiTranscribeToolImage,
 	type PiInteractionBridgeDeps,
 } from "./pi/pi-interaction-bridge.js";
+import {
+	runPiCommitTakeoverRemoval,
+	runPiInsertTakeoverConvs,
+	runPiPrepareTakeoverConversations,
+	runPiReclaimTakeoverConvs,
+	runPiRestoreTakeoverState,
+	runPiTakeoverBriefs,
+	type PiSessionTakeoverDeps,
+} from "./pi/pi-session-takeover.js";
+import {
+	checkPiBotToolAuthorization,
+	formatPiBotModelUnavailableText,
+	isSameWorkspace,
+	resolvePiBotExecutionForConversation,
+	resolvePiBotFallbackModel,
+	resolvePiBotOf,
+	resolvePiExecutionMcpBridge,
+	runPiOpenBotChat,
+	runPiRebindBotChatIfStale,
+	type PiBotChatDeps,
+} from "./pi/pi-bot-chat.js";
+import {
+	runPiCoordinateSandboxLifecycle,
+	runPiListModels,
+	runPiSetCwd,
+	type PiSandboxOwnerLike,
+	type PiWorkspaceCwdDeps,
+} from "./pi/pi-workspace-cwd.js";
 import { resolveCwdTarget } from "./process-utils.js";
 export { processTreeKillPlan, resolveCwdTarget } from "./process-utils.js";
 
@@ -1312,8 +1340,7 @@ export class ClientSession implements DispatchSession {
 			reserveConversationSlot: (cwd) => this.reserveConversationSlot(cwd),
 			nextConversationId: () => this.nextConversationId(),
 			makeTerminalManager: (id, cwd) => this.makeTerminalManager(id, cwd),
-			makeRuntimeFactory: (terminals, conversationId) =>
-				this.makeRuntimeFactory(terminals, undefined, conversationId),
+			makeRuntimeFactory: (terminals, conversationId) => this.makeRuntimeFactory(terminals, undefined, conversationId),
 			makeConversation: (runtime, id, terminals) => this.makeConversation(runtime, id, terminals),
 			bindSession: (conv) => this.bindSession(conv),
 			displaceActive: () => this.displaceActive() ?? undefined,
@@ -1574,8 +1601,7 @@ export class ClientSession implements DispatchSession {
 			makeRuntimeFactory: (terminals, template, conversationId, noSpawnTools) =>
 				this.makeRuntimeFactory(terminals, template, conversationId, undefined, undefined, noSpawnTools),
 			makeConversation: (runtime, id, terminals) => this.makeConversation(runtime, id, terminals),
-			makeExtensionErrorReporter: (prefix, conversationId) =>
-				this.makeExtensionErrorReporter(prefix, conversationId),
+			makeExtensionErrorReporter: (prefix, conversationId) => this.makeExtensionErrorReporter(prefix, conversationId),
 			restoreKeyForModel: (modelSpec, cwd) => this.restoreKeyForModel(modelSpec, cwd),
 			applySessionModel: (session, model) => this.applySessionModel(session, model as never),
 			recordSubagentRunStart: (conv, meta) => this.recordSubagentRunStart(conv, meta),
@@ -3659,18 +3685,36 @@ export class ClientSession implements DispatchSession {
 	 * 读某个会话的 Bot 身份：会话级优先（私聊），客户端级兜底（设备任务的无头会话）。
 	 * 会话对象还没创建时（运行时工厂先跑）先看 pending 槽，并顺手落到会话上。
 	 */
+	private buildPiBotChatDeps(): PiBotChatDeps {
+		return {
+			agentDir: this.agentDir,
+			stateStore: this.stateStore,
+			convs: this.convs,
+			pendingBotChat: this.pendingBotChat,
+			botMcpByConversation: this.botMcpByConversation,
+			getClientId: () => this.clientId,
+			getCwd: () => this.cwd,
+			getActiveId: () => this.activeId,
+			peekActive: () => this.peekActive(),
+			getBotExecution: () => this.botExecution,
+			getBotMcpBridge: () => this.botMcpBridge,
+			attachBotBinding: (conv, capability) => this.attachBotBinding(conv, capability),
+			quiesceBlocked: () => this.quiesceBlocked(),
+			emit: (msg) => this.emit(msg),
+			setCwd: (newCwd, opts) => this.setCwd(newCwd, opts),
+			pushSettings: () => this.pushSettings(),
+			flushSnapshot: (forceFull) => this.flushSnapshot(forceFull),
+			switchConversation: (id) => this.switchConversation(id),
+			switchSession: (path) => this.switchSession(path),
+			newChat: (preset, ephemeral, onReady, independent, botId) =>
+				this.newChat(preset, ephemeral, onReady, independent, botId),
+			applyToolGating: (session, preset) => this.applyToolGating(session, preset),
+			setModel: (modelId, conv) => this.setModel(modelId, conv),
+		};
+	}
+
 	private botOf(conversationId?: string): BotExecutionCapability | undefined {
-		const id = conversationId ?? this.activeId;
-		if (!id) return this.botExecution;
-		const conv = this.convs.get(id);
-		if (conv?.bot) return conv.bot;
-		const pending = this.pendingBotChat.get(id);
-		if (pending) {
-			// 会话对象还没建好时保留 pending：等 `makeConversation` 认领时再落到会话上。
-			if (conv) this.attachBotBinding(conv, pending);
-			return pending;
-		}
-		return this.botExecution;
+		return resolvePiBotOf(this.buildPiBotChatDeps(), conversationId);
 	}
 	private botMcpBridge?: McpBridge;
 	/** 每个私聊会话自己的 Bot MCP 桥：不同 Bot 的 mcpServers 白名单不能互相串用。 */
@@ -3688,11 +3732,7 @@ export class ClientSession implements DispatchSession {
 	}
 
 	private executionMcpBridge(cwd: string, conversationId?: string): McpBridge | undefined {
-		// 私聊是会话级 Bot 能力：MCP 只看这个 Bot 允许的 server，绝不回落到项目的 MCP。
-		// 会话对象还没建好时（运行时工厂先跑）用 pending 槽认领，否则会错用项目桥。
-		if (conversationId && (this.convs.get(conversationId)?.bot || this.pendingBotChat.has(conversationId)))
-			return this.botMcpByConversation.get(conversationId);
-		return this.botExecution ? this.botMcpBridge : ClientSession.mcpProjects?.getBridge(cwd);
+		return resolvePiExecutionMcpBridge(this.buildPiBotChatDeps(), cwd, conversationId);
 	}
 
 	private botToolAuthorization(
@@ -3702,22 +3742,7 @@ export class ClientSession implements DispatchSession {
 		phase: "execute" | "register" = "execute",
 		conversationId?: string,
 	): { allowed: boolean; reason?: string } {
-		// 身份必须按**执行这次调用的会话**解析：私聊可能在后台跑，活动会话是另一条对话。
-		// 用 `botOf()`（活动会话）会让后台 Bot 套用前台会话的白名单，等于没有白名单。
-		const bot = this.botOf(conversationId);
-		if (!bot) return { allowed: true };
-		bot.assertActive();
-		if (bot.planOnly && phase === "execute") {
-			const denial = checkGroupTaskPlanGuard(name, params ?? {}, true);
-			if (denial) return { allowed: false, reason: denial.reason };
-		}
-		const mcp = this.executionMcpBridge(cwd, conversationId)?.getTools() ?? [];
-		const matches = mcp.filter((tool) => tool.name === name);
-		if (!(phase === "register" ? bot.allowsToolRegistration(name) : bot.allowsTool(name, params ?? {})))
-			return { allowed: false, reason: "Tool is not authorized for this Bot" };
-		if (matches.length && !(matches.length === 1 && bot.bot.mcpServers.includes(getMcpToolServer(matches[0]) ?? "")))
-			return { allowed: false, reason: "Bot MCP tool authorization mismatch" };
-		return { allowed: true };
+		return checkPiBotToolAuthorization(this.buildPiBotChatDeps(), name, cwd, params, phase, conversationId);
 	}
 
 	private botToolAllowed(name: string, cwd = this.cwd, params?: unknown, conversationId?: string): boolean {
@@ -3961,25 +3986,9 @@ export class ClientSession implements DispatchSession {
 	private async botExecutionForConversation(
 		ownerId: string | undefined,
 		sessionManager: { getEntries?: () => Array<{ type?: string; customType?: string; data?: unknown }> },
-		_cwd: string,
+		cwd: string,
 	): Promise<BotExecutionCapability | undefined> {
-		const bound = this.botOf(ownerId);
-		if (bound) return bound;
-		let entries: Array<{ type?: string; customType?: string; data?: unknown }> = [];
-		try {
-			entries = sessionManager.getEntries?.() ?? [];
-		} catch {
-			entries = [];
-		}
-		const binding = readBotChatBinding(entries);
-		if (!binding) return undefined;
-		const created = await createBotChatCapability(binding.botId);
-		if (!created) return undefined;
-		if (!ownerId) return created.capability;
-		this.pendingBotChat.set(ownerId, created.capability);
-		const conv = this.convs.get(ownerId);
-		if (conv) this.attachBotBinding(conv, created.capability);
-		return created.capability;
+		return resolvePiBotExecutionForConversation(this.buildPiBotChatDeps(), ownerId, sessionManager, cwd);
 	}
 
 	private makeRuntimeFactory(
@@ -8650,178 +8659,23 @@ export class ClientSession implements DispatchSession {
 	 * `fresh: true` 才是「清空当前、开一条新的」：跳过 1、2 直接新建；旧转录留在磁盘上，不删。
 	 */
 	async openBotChat(botId: string, opts?: { fresh?: boolean }): Promise<boolean> {
-		if (this.quiesceBlocked()) return false;
-		const bot = await resolveBotChatBot(botId);
-		if (!bot) {
-			this.emit({
-				type: "notice",
-				level: "error",
-				text: "这个智能体已不可用（被删除或停用），请到设备中心确认后再试。",
-				textEn: "This agent is unavailable (deleted or disabled). Check the device center and retry.",
-			});
-			return false;
-		}
-		// 私聊属于 Bot 自己的工作目录：从别的项目点这一行，先把工作区切过去。
-		// 否则建会话时会撞 `Bot execution cwd mismatch`，用户只看到「新建对话失败」。
-		if (!this.sameWorkspace(this.cwd, bot.cwd)) {
-			await this.setCwd(bot.cwd, { forBotChat: true });
-			if (!this.sameWorkspace(this.cwd, bot.cwd)) {
-				this.emit({
-					type: "notice",
-					level: "error",
-					text: `无法切换到智能体的工作目录：${bot.cwd}。请确认目录存在，或到设备中心修改 Bot 的工作目录。`,
-					textEn: `Could not switch to the agent workspace: ${bot.cwd}. Check that it exists, or edit the Bot workspace in the device center.`,
-				});
-				return false;
-			}
-		}
-		if (opts?.fresh !== true) {
-			// 只认落在 Bot 当前工作目录里的会话：Bot 改过 cwd 之后，旧会话的 conv.cwd 已经对不上，
-			// 切过去下一轮会被 assertWorkspace 拦住。
-			const open = pickBotChatConversation(
-				[...this.convs.values()].filter((conv) => this.sameWorkspace(conv.cwd, bot.cwd)),
-				bot.id,
-				this.activeId,
-			);
-			if (open) {
-				if (open.id === this.activeId) {
-					this.pushSettings();
-					this.flushSnapshot();
-				} else await this.switchConversation(open.id);
-				// 编辑过 Bot 后，已开的私聊按新配置重绑（工具/提示词/模型/记忆）。
-				await this.rebindBotChatIfStale(open, bot.id);
-				return true;
-			}
-			const latest = latestBotChatTranscript(this.agentDir, bot.id, bot.cwd);
-			if (latest) {
-				await this.switchSession(latest);
-				return true;
-			}
-		}
-		try {
-			return await this.newChat(undefined, false, undefined, true, bot.id);
-		} catch (error) {
-			this.emit({
-				type: "notice",
-				level: "error",
-				text: `无法打开私聊：${(error as Error).message}`,
-				textEn: `Could not open the private chat: ${(error as Error).message}`,
-			});
-			return false;
-		}
+		return runPiOpenBotChat(this.buildPiBotChatDeps(), botId, opts);
 	}
 
-	/**
-	 * Bot 没配模型时的兜底：本机默认模型 → 这个工作区/项目的模型 → 当前会话正在用的模型。
-	 * 只认「本机默认」会在没设默认模型的客户端上直接抛错（Bot 私聊根本建不出来），
-	 * 而项目模型是用户实际在工作区里用的那个：刷新/重启后重开私聊靠它兜底。
-	 */
 	private botFallbackModel(cwd?: string): string | undefined {
-		const configured = this.stateStore?.getDefaultModel("pi");
-		if (configured) return configured;
-		const workspace = cwd || this.cwd;
-		if (workspace) {
-			try {
-				const forProject = this.stateStore?.getProjectModel(this.clientId, workspace, "pi");
-				if (forProject) return forProject;
-			} catch {}
-		}
-		try {
-			const model = this.peekActive()?.session?.agent?.state?.model as { provider?: string; id?: string } | undefined;
-			if (model?.provider && model.id) return `${model.provider}/${model.id}`;
-		} catch {}
-		return undefined;
+		return resolvePiBotFallbackModel(this.buildPiBotChatDeps(), cwd);
 	}
 
-	/** `captureModel` 没有可用兜底时的可读提示（嵌套在「切换会话失败：」后面也要能看懂）。 */
 	private botModelUnavailableText(error: unknown): string {
-		const reason = (error as Error)?.message ?? String(error);
-		return `这个智能体还没有可用模型（${reason}）：请先在设置里选择一个模型，或到设备中心给它配置模型 / This agent has no usable model yet (${reason}): pick one in Settings or set it for the agent in the device center`;
+		return formatPiBotModelUnavailableText(error);
 	}
 
-	/** 两个工作目录是不是同一个（win32 下大小写无意义）。 */
 	private sameWorkspace(a?: string, b?: string): boolean {
-		if (!a || !b) return false;
-		try {
-			const left = resolve(a);
-			const right = resolve(b);
-			return process.platform === "win32" ? left.toLowerCase() === right.toLowerCase() : left === right;
-		} catch {
-			return false;
-		}
+		return isSameWorkspace(a, b);
 	}
 
-	/**
-	 * 已开的私聊遇到 Bot 改过配置（revision 变了）：按**当前**配置重绑。
-	 *
-	 * 能力是冻结快照（这是白名单不被运行期篡改的前提），所以编辑 Bot 后必须显式换一份，
-	 * 否则用户会看到「改了没生效」。正在跑的轮次不换（会打断工具授权），给一条提示。
-	 */
 	private async rebindBotChatIfStale(conv: Conversation, botId: string): Promise<void> {
-		const current = conv.bot;
-		if (!current) return;
-		const bot = await resolveBotChatBot(botId);
-		if (!bot || bot.revision === current.bot.revision) return;
-		let busy = false;
-		try {
-			busy = conv.session.isIdle === false;
-		} catch {}
-		if (busy) {
-			this.emit({
-				type: "notice",
-				level: "info",
-				text: "这个智能体的配置已更新：本轮结束后再点开它，就会按新配置生效。",
-				textEn: "This agent was updated; open it again after the current turn to apply the new configuration.",
-			});
-			return;
-		}
-		const created = await createBotChatCapability(botId);
-		if (!created) return;
-		try {
-			created.capability.captureModel(this.botFallbackModel(bot.cwd));
-		} catch (error) {
-			this.emit({
-				type: "notice",
-				level: "warning",
-				text: `智能体已更新，但新配置没有可用模型：${(error as Error).message}。先选一个模型后再点开它。`,
-				textEn: `The agent was updated, but its new configuration has no usable model: ${(error as Error).message}. Pick a model, then open it again.`,
-			});
-			return;
-		}
-		current.revoke();
-		this.attachBotBinding(conv, created.capability);
-		// MCP server 白名单也可能改了：旧桥按旧配置连的，必须按新配置重建（否则新 server 要等新开对话）。
-		const staleBridge = this.botMcpByConversation.get(conv.id);
-		if (staleBridge) {
-			this.botMcpByConversation.delete(conv.id);
-			try {
-				staleBridge.dispose();
-			} catch {}
-		}
-		if (created.bot.mcpServers.length > 0) {
-			try {
-				const bridge = new McpBridge(this.stateStore.dataDir, undefined, {
-					agentDir: this.agentDir,
-					cwd: conv.cwd,
-					allowedServers: created.bot.mcpServers,
-				});
-				await bridge.load();
-				this.botMcpByConversation.set(conv.id, bridge);
-			} catch {}
-		}
-		this.applyToolGating(conv.session, conv.agentPreset);
-		const target = bot.model;
-		if (target) {
-			try {
-				await this.setModel(`${target.provider}/${target.modelId}`, conv);
-			} catch {}
-		}
-		this.emit({
-			type: "notice",
-			level: "info",
-			text: "这个智能体已更新：身份、工具与记忆按新配置生效。",
-			textEn: "Agent updated: identity, tools and memory now follow the new configuration.",
-		});
+		return runPiRebindBotChatIfStale(this.buildPiBotChatDeps(), conv, botId);
 	}
 
 	async newChat(
@@ -9590,6 +9444,44 @@ export class ClientSession implements DispatchSession {
 		return this.convs.get(conv.id) === conv;
 	}
 
+	private buildPiTakeoverDeps(): PiSessionTakeoverDeps {
+		return {
+			homeToken: this,
+			convs: this.convs,
+			getActiveId: () => this.activeId,
+			setActiveId: (id) => {
+				this.activeId = id;
+			},
+			isBotExecution: () => Boolean(this.botExecution),
+			pluginModelKeys: this.pluginModelKeys,
+			turnEndWaiters: this.turnEndWaiters,
+			pendingQuestions: this.pendingQuestions,
+			pendingPageCalls: this.pendingPageCalls,
+			nextPageSeq: () => ++this.pageSeq,
+			localParentId: (conv) => this.localParentId(conv),
+			parentExecution: (conv) => this.parentExecution(conv),
+			switchConversation: (id) => this.switchConversation(id),
+			newChat: () => this.newChat(),
+			clearAllToolWatchdogs: (conv) => this.clearAllToolWatchdogs(conv),
+			notifyGoalTakeover: (conv) => this.goalSvc.notifyTakeover(conv),
+			emit: (msg) => this.emit(msg),
+			questionsChanged: () => this.questionsChanged(),
+			registerQuestion: (q) => this.registerQuestion(q),
+			armPageCallTimeout: (id, resolveFn, timeoutMs) => this.armPageCallTimeout(id, resolveFn, timeoutMs),
+			ensurePendingApprovals: (conv) => this.ensurePendingApprovals(conv),
+			nextConversationId: () => this.nextConversationId(),
+			emitTerminal: (convId, msg) => this.emitTerminal(convId, msg),
+			configureNativeCliRuntime: (convId, terminals, conv) => this.configureNativeCliRuntime(convId, terminals, conv),
+			notifyTerminalIdle: (convId, terminalId, idleMs, title, lastLines) =>
+				this.notifyTerminalIdle(convId, terminalId, idleMs, title, lastLines),
+			onEvent: (conv, event) => this.onEvent(conv, event),
+			getBaseToolWatchdogTimeoutMs: () => this.getBaseToolWatchdogTimeoutMs(),
+			rearmToolWatchdog: (conv, toolCallId, remainingMs, baseMs) =>
+				this.rearmToolWatchdog(conv, toolCallId, remainingMs, baseMs),
+			removeConversation: (id) => this.removeConversation(id),
+		};
+	}
+
 	takeoverBriefs(): {
 		id: string;
 		title: string;
@@ -9599,115 +9491,17 @@ export class ClientSession implements DispatchSession {
 		isEphemeral?: boolean;
 		sessionFile?: string;
 	}[] {
-		return [...this.convs.values()].map((c) => {
-			let sessionFile: string | undefined;
-			try {
-				sessionFile = c.session.sessionFile ? resolve(c.session.sessionFile) : undefined;
-			} catch {}
-			return {
-				id: c.id,
-				title: c.title,
-				cwd: c.cwd,
-				...(this.localParentId(c) ? { parentId: this.localParentId(c) } : {}),
-				isSubagent: c.isSubagent,
-				isEphemeral: !!c.isEphemeral,
-				...(sessionFile ? { sessionFile } : {}),
-			};
-		});
+		return runPiTakeoverBriefs(this.buildPiTakeoverDeps());
 	}
 
-	/**
-	 * 过户交接第一步：把要搬的对话从当前页的排队/订阅/看门狗里摘出来，组装 payload。
-	 *
-	 * 关键：**本步不动 `this.convs`**。持有权要等目标页 `insertTakeoverConvs` 完成之后，
-	 * 再由 `commitTakeoverRemoval` 摘掉——中间任何一帧都不能出现「两边都不持有」的真空：
-	 * 在飞的工具调用（wait_all 展开后代、subagent 查询）靠 session→conversation 身份反查
-	 * 归属，真空里会直接抛「Calling conversation is no longer available」把整个工具调用判死
-	 * （回归：tests/subagent-takeover-test.mjs）。
-	 */
 	async prepareTakeoverConversations(
 		ids: string[],
 	): Promise<{ ok: true; payload: TakeoverPayload } | { ok: false; reason: "missing" | "empty" }> {
-		if (this.botExecution) return { ok: false, reason: "missing" };
-		const set = new Set(ids);
-		const convs = [...this.convs.values()].filter((c) => set.has(c.id));
-		if (convs.length === 0) return { ok: false, reason: "missing" };
-		for (const conv of this.convs.values()) this.parentExecution(conv);
-		for (const conv of convs) conv.transferring = true;
-		try {
-			if (set.has(this.activeId)) {
-				const remaining =
-					[...this.convs.values()].find((c) => !set.has(c.id) && !c.isSubagent) ??
-					[...this.convs.values()].find((c) => !set.has(c.id));
-				if (remaining) {
-					await this.switchConversation(remaining.id);
-				} else if (!(await this.newChat())) {
-					return { ok: false, reason: "empty" };
-				}
-			}
-		} finally {
-			for (const conv of convs) delete conv.transferring;
-		}
-		for (const conv of convs) {
-			this.pluginModelKeys?.delete(conv.id);
-			this.clearAllToolWatchdogs(conv);
-			conv.unsubscribe?.();
-			conv.unsubscribe = undefined;
-			const waiters = this.turnEndWaiters.get(conv.id);
-			if (waiters) {
-				this.turnEndWaiters.delete(conv.id);
-				for (const fn of waiters) fn("gone");
-			}
-			this.goalSvc.notifyTakeover(conv);
-		}
-		const questions: TakeoverQuestion[] = [];
-		for (const [qid, p] of this.pendingQuestions) {
-			if (p.conversationId !== undefined && set.has(p.conversationId)) {
-				this.pendingQuestions.delete(qid);
-				p.onSettled = undefined;
-				questions.push(p);
-				this.emit({ type: "question_retracted", id: qid });
-			}
-		}
-		const pageCalls: TakeoverPageCall[] = [];
-		for (const [pid, p] of this.pendingPageCalls) {
-			if (p.conversationId !== undefined && set.has(p.conversationId)) {
-				this.pendingPageCalls.delete(pid);
-				clearTimeout(p.timer);
-				pageCalls.push({ resolve: p.resolve, req: p.req, timeoutMs: p.timeoutMs, conversationId: p.conversationId });
-			}
-		}
-		const approvals: TakeoverApproval[] = [];
-		for (const conv of convs) {
-			if (conv.pendingApprovals && conv.pendingApprovals.size > 0) {
-				for (const [, a] of conv.pendingApprovals) {
-					approvals.push(Object.assign(a, { conversationId: a.conversationId ?? conv.id }));
-				}
-				conv.pendingApprovals.clear();
-			}
-		}
-		this.questionsChanged();
-		return { ok: true, payload: { convs, questions, pageCalls, approvals } };
+		return runPiPrepareTakeoverConversations(this.buildPiTakeoverDeps(), ids);
 	}
 
-	/**
-	 * 过户交接第二步：目标页接管后摘掉来源页的持有权。同步且必须紧跟在 `insertTakeoverConvs`
-	 * 之后调用（中间不许有 await）——先插入后移除，交接期间对话始终至少有且只有一个持有方。
-	 */
 	commitTakeoverRemoval(payload: TakeoverPayload): void {
-		// 按对象身份摘，不按 id：`insertTakeoverConvs` 在目标页撞号时会把 conv.id 重编，
-		// 那时来源页 map 的 key 还是旧 id，按 id 删会漏（留下一条「已搬走却还在」的幽灵行）。
-		const moved = new Set(payload.convs);
-		for (const [id, conv] of this.convs) {
-			if (!moved.has(conv)) continue;
-			this.convs.delete(id);
-			// 目标页 insert 时已把 home 改登记到它名下：只清仍归本页的映射，别把新持有方的 home 抹掉。
-			if (conversationHomeOf(conv) === this) forgetConversationHome(conv);
-		}
-		if (!this.convs.has(this.activeId)) {
-			const fallback = [...this.convs.values()].find((c) => !c.isSubagent) ?? [...this.convs.values()][0];
-			if (fallback) this.activeId = fallback.id;
-		}
+		runPiCommitTakeoverRemoval(this.buildPiTakeoverDeps(), payload);
 	}
 
 	async detachTakeoverConversations(
@@ -9718,185 +9512,16 @@ export class ClientSession implements DispatchSession {
 		return prepared;
 	}
 
-	/**
-	 * 恢复随过户打包的挂起交互（问卷 / 页面调用 / 工具审批）并重新登记 home。
-	 * `insertTakeoverConvs` 与回滚的 `stillOwned` 分支共用：prepare 已把这些挂起项从来源页摘走，
-	 * 回滚时若不恢复，挂起的问卷/页面调用/审批会永久丢失，home 映射也会缺失。
-	 */
 	restoreTakeoverState(payload: TakeoverPayload, mainId: string, fix: (id: string) => string = (id) => id): void {
-		for (const conv of payload.convs) registerConversationHome(conv, this);
-		for (const q of payload.questions) {
-			q.conversationId = fix(q.conversationId);
-			this.registerQuestion(q);
-		}
-		for (const p of payload.pageCalls) {
-			const nid = `p-${++this.pageSeq}`;
-			const timer = this.armPageCallTimeout(nid, p.resolve, p.timeoutMs);
-			this.pendingPageCalls.set(nid, {
-				resolve: p.resolve,
-				timer,
-				conversationId: fix(p.conversationId),
-				req: p.req,
-				timeoutMs: p.timeoutMs,
-			});
-			this.emit({
-				type: "page_request",
-				id: nid,
-				op: p.req.op,
-				args: p.req.args,
-				target: p.req.target,
-				timeoutMs: p.timeoutMs,
-			});
-		}
-		for (const a of payload.approvals) {
-			if (settledApprovalRequests.has(a)) continue;
-			const nid = `appr-${randomUUID()}`;
-			const aConvId = fix(a.conversationId);
-			const targetConv = this.convs.get(aConvId);
-			if (!targetConv) continue;
-			const entry = Object.assign(a, { id: nid, conversationId: aConvId }) as PendingApprovalEntry;
-			this.ensurePendingApprovals(targetConv).set(nid, entry);
-			if (aConvId === mainId) {
-				this.emit({
-					type: "tool_approval_pending",
-					id: nid,
-					toolCallId: a.toolCallId,
-					toolName: a.toolName,
-					params: a.params as Record<string, unknown>,
-					reason: a.reason,
-					reasonEn: a.reasonEn,
-					...(a.category ? { category: a.category } : {}),
-					...(a.hits ? { hits: a.hits } : {}),
-					conversationId: aConvId,
-					...(a.conversationTitle ? { conversationTitle: a.conversationTitle } : {}),
-				});
-			}
-		}
-		if (payload.questions.length > 0) this.questionsChanged();
+		runPiRestoreTakeoverState(this.buildPiTakeoverDeps(), payload, mainId, fix);
 	}
 
 	insertTakeoverConvs(payload: TakeoverPayload): string {
-		if (this.botExecution) throw new Error("Bot sessions cannot receive transferred conversations");
-		const remap = new Map<string, string>();
-		const incomingIds = new Set(payload.convs.map((conv) => conv.id));
-		const reserved = new Set([...this.convs.keys(), ...incomingIds]);
-		for (const conv of payload.convs) {
-			if (!hasConversationParentBinding(conv)) {
-				bindConversationParent(
-					conv,
-					payload.convs.find((candidate) => candidate.id === conv.parentId),
-				);
-			}
-		}
-		for (const conv of payload.convs) {
-			if (this.convs.has(conv.id)) {
-				let next: string;
-				do next = this.nextConversationId();
-				while (reserved.has(next));
-				reserved.add(next);
-				remap.set(conv.id, next);
-			}
-		}
-		const fix = (id: string): string => remap.get(id) ?? id;
-		const parentDisplayIds = new Map(
-			payload.convs.map((conv) => {
-				const parent = conversationParent(conv) as Conversation | undefined;
-				return [conv, parent ? (payload.convs.includes(parent) ? fix(parent.id) : parent.id) : undefined];
-			}),
-		);
-		let mainId = "";
-		for (const conv of payload.convs) {
-			conv.id = fix(conv.id);
-			conv.parentId = parentDisplayIds.get(conv);
-			if (!conv.isSubagent && !mainId) {
-				mainId = conv.id;
-				conv.listed = true;
-			}
-			conv.lastActiveAt = Date.now();
-			conv.terminals.rebindEmit((msg) => this.emitTerminal(conv.id, msg));
-			this.configureNativeCliRuntime(conv.id, conv.terminals, conv);
-			conv.terminals.onAgentIdle = (terminalId, idleMs, title, lastLines) =>
-				this.notifyTerminalIdle(conv.id, terminalId, idleMs, title, lastLines);
-			conv.unsubscribe?.();
-			conv.unsubscribe = conv.session.subscribe((event) => this.onEvent(conv, event));
-			for (const [toolCallId, start] of conv.toolStartTimes) {
-				if (!conv.toolWatchdogs.has(toolCallId)) {
-					const baseMs = this.getBaseToolWatchdogTimeoutMs();
-					if (baseMs > 0) {
-						this.rearmToolWatchdog(conv, toolCallId, baseMs - (Date.now() - start), baseMs);
-					}
-				}
-			}
-
-			let incomingFile: string | undefined;
-			try {
-				incomingFile = conv.session.sessionFile ? resolve(conv.session.sessionFile) : undefined;
-			} catch {}
-			if (incomingFile) {
-				for (const [existingId, existingConv] of this.convs) {
-					if (existingId === conv.id) continue;
-					let existingFile: string | undefined;
-					try {
-						existingFile = existingConv.session.sessionFile ? resolve(existingConv.session.sessionFile) : undefined;
-					} catch {}
-					if (existingFile && existingFile === incomingFile) {
-						if (existingId === this.activeId) {
-							existingConv.listed = false;
-							existingConv.pinned = false;
-						} else {
-							this.removeConversation(existingId);
-						}
-					}
-				}
-			}
-
-			this.convs.set(conv.id, conv);
-			indexConversationChild(conv);
-		}
-		if (!mainId) mainId = payload.convs[0]?.id ?? "";
-		this.restoreTakeoverState(payload, mainId, fix);
-		return mainId;
+		return runPiInsertTakeoverConvs(this.buildPiTakeoverDeps(), payload);
 	}
 
 	reclaimTakeoverConvs(payload: TakeoverPayload): void {
-		const moved = new Set(payload.convs);
-		for (const request of payload.questions) {
-			if (this.pendingQuestions.get(request.id) === request) {
-				this.pendingQuestions.delete(request.id);
-				request.onSettled = undefined;
-			}
-		}
-		// 目标页可能已部分接管：拆掉它重建的页面调用定时器（不兑现 Promise——它要原样还给来源页重挂）。
-		if (payload.pageCalls.length > 0) {
-			const resolves = new Set(payload.pageCalls.map((p) => p.resolve));
-			for (const [id, pending] of this.pendingPageCalls) {
-				if (!resolves.has(pending.resolve)) continue;
-				this.pendingPageCalls.delete(id);
-				clearTimeout(pending.timer);
-			}
-		}
-		// 目标 conv 上挂的审批只摘除（不 resolve——由来源页恢复后继续等待），同时通知目标页收起弹窗。
-		if (payload.approvals.length > 0) {
-			const approvals = new Set<object>(payload.approvals);
-			for (const conv of this.convs.values()) {
-				if (!moved.has(conv) || !conv.pendingApprovals) continue;
-				for (const [aid, entry] of conv.pendingApprovals) {
-					if (!approvals.has(entry)) continue;
-					conv.pendingApprovals.delete(aid);
-					this.emit({ type: "tool_approval_resolved", id: aid });
-				}
-			}
-		}
-		for (const [id, conv] of this.convs) {
-			if (!moved.has(conv)) continue;
-			this.convs.delete(id);
-			// 只在 home 确实指向本页时清除：insert 失败/未执行时 home 仍归来源页，绝不能误抹。
-			if (conversationHomeOf(conv) === this) forgetConversationHome(conv);
-		}
-		if (!this.convs.has(this.activeId)) {
-			const fallback = [...this.convs.values()].find((c) => !c.isSubagent) ?? [...this.convs.values()][0];
-			if (fallback) this.activeId = fallback.id;
-		}
+		runPiReclaimTakeoverConvs(this.buildPiTakeoverDeps(), payload);
 	}
 
 	/**
@@ -11399,238 +11024,83 @@ export class ClientSession implements DispatchSession {
 		this.flushSnapshot();
 	}
 
+	private buildPiWorkspaceCwdDeps(): PiWorkspaceCwdDeps {
+		const wrapOwner = (owner: ClientSession): PiSandboxOwnerLike => ({
+			get cwd() {
+				return owner.cwd;
+			},
+			get activeId() {
+				return owner.activeId;
+			},
+			set activeId(id: string) {
+				owner.activeId = id;
+			},
+			sandboxes: owner.sandboxes,
+			userTerminals: owner.userTerminals,
+			convs: owner.convs,
+			settlePendingsForConv: (convId) => owner.settlePendingsForConv(convId),
+			clearConversationToolStates: (conv) => owner.clearConversationToolStates(conv),
+			notifyGoalConversationRemoved: (conv) => owner.goalSvc.notifyConversationRemoved(conv),
+			removeConversation: (id, force) => owner.removeConversation(id, force),
+			setCwd: (newCwd) => owner.setCwd(newCwd),
+		});
+		return {
+			agentDir: this.agentDir,
+			stateStore: this.stateStore,
+			sandboxes: this.sandboxes,
+			modelAdmin: this.modelAdmin,
+			convs: this.convs,
+			isDisposed: () => this.disposed,
+			isBotExecution: () => Boolean(this.botExecution),
+			getCwd: () => this.cwd,
+			setCwdField: (abs) => {
+				this.cwd = abs;
+			},
+			getActiveId: () => this.activeId,
+			setActiveId: (id) => {
+				this.activeId = id;
+			},
+			getActiveConv: () => this.conv,
+			getSession: () => this.session,
+			getRuntime: () => this.runtime,
+			getOpenRecentOnSwitch: () => this.settingsSvc?.current.openRecentSessionOnProjectSwitch ?? true,
+			isSessionsRequested: () => this.sessionsRequested,
+			unwatchGit: () => this.files.unwatchGit(),
+			emit: (msg) => this.emit(msg),
+			flushSnapshot: (forceFull) => this.flushSnapshot(forceFull),
+			displaceActive: () => this.displaceActive(),
+			removeConversation: (id, force) => this.removeConversation(id, force),
+			loadSessionInfos: (cwd, opts) => this.loadSessionInfos(cwd, opts),
+			listExternalRunning: () => this.listExternalRunning?.() ?? [],
+			findSessionOwner: (path) => this.findSessionOwner?.(path) ?? null,
+			nextConversationId: () => this.nextConversationId(),
+			makeTerminalManager: (conversationId, cwd) => this.makeTerminalManager(conversationId, cwd),
+			makeRuntimeFactory: (terminals, apply, ownerId) => this.makeRuntimeFactory(terminals, apply, ownerId),
+			openManagerAndRuntime: (openManager, createRuntime, resolveTargetFile, onManagerOpened) =>
+				this.openManagerAndRuntime(openManager, createRuntime, resolveTargetFile, onManagerOpened),
+			extractTranscriptPreview: (m, limit) => this.extractTranscriptPreview(m, limit),
+			transcriptRepairNotices: (repair) => this.transcriptRepairNotices(repair),
+			makeConversation: (runtime, id, terminals) => this.makeConversation(runtime, id, terminals),
+			noticeInterruptedCompaction: (conv) => this.noticeInterruptedCompaction(conv),
+			bindSession: (conv) => this.bindSession(conv),
+			applyToolGating: (session, preset) => this.applyToolGating(session, preset),
+			pushTerminals: () => this.pushTerminals(),
+			restoreProjectProviderKeysForCwd: (cwd) => this.restoreProjectProviderKeysForCwd(cwd),
+			restoreProjectModelForCwd: (cwd) => this.restoreProjectModelForCwd(cwd),
+			applyCwdSideEffects: (abs) => this.applyCwdSideEffects(abs),
+			refreshWebUi: () => this.webUi.refresh(),
+			emitConversations: () => this.emitConversations(),
+			emitGoalStatus: () => this.goalSvc.emitGoalStatus(),
+			pushSlashCommands: () => this.pushSlashCommands(),
+			notifyConversationChanged: () => this.notifyConversationChanged(),
+			pushSettings: () => this.pushSettings(),
+			refreshWorktreeInfo: () => this.refreshWorktreeInfo(),
+			allSandboxOwners: () => [...new Set([this, ...(this.allSubagentSessions?.() ?? [])])].map(wrapOwner),
+		};
+	}
+
 	async setCwd(newCwd: string, options?: { forBotChat?: boolean; forNewChat?: boolean }): Promise<void> {
-		if (this.botExecution) throw new Error("Bot cwd is fixed");
-		try {
-			const { resolve } = await import("node:path");
-			this.files.unwatchGit();
-			const fs = await import("node:fs/promises");
-			const trimmed = newCwd.trim();
-			if (trimmed === MACHINE_ROOT) {
-				this.emit({
-					type: "notice",
-					level: "warning",
-					text: "请选择一个具体目录作为工作目录（此电脑本身不是目录）",
-					textEn: "Pick a concrete directory as the workspace (This PC itself is not a directory)",
-				});
-				return;
-			}
-			const isRemote = isRemoteWorkspaceUri(trimmed);
-			let abs: string;
-			let sessionBaseDir: string;
-			if (isRemote) {
-				abs = trimmed;
-				sessionBaseDir = resolveWorkspaceSessionDir(this.stateStore?.dataDir, abs);
-			} else {
-				const baseForResolve = isRemoteWorkspaceUri(this.cwd) ? homedir() : this.cwd;
-				abs = resolveCwdTarget(trimmed, baseForResolve);
-				const st = await fs.stat(abs);
-				if (!st.isDirectory()) {
-					throw new Error("路径不是目录");
-				}
-				sessionBaseDir = abs;
-			}
-			if (abs === this.cwd) {
-				this.emit({
-					type: "notice",
-					level: "info",
-					text: `已在工作目录：${abs}`,
-					textEn: `Already in directory: ${abs}`,
-				});
-				this.flushSnapshot();
-				return;
-			}
-
-			const displaced = this.displaceActive();
-
-			const forNewChat = options?.forNewChat === true;
-			// 打开 Bot 私聊或跨目录直接新建会话时，不要顺带恢复“该项目最近的普通会话”，避免界面先闪出旧会话再切走。
-			const openRecent =
-				options?.forBotChat === true || forNewChat
-					? false
-					: (this.settingsSvc?.current.openRecentSessionOnProjectSwitch ?? true);
-
-			let target: Conversation | undefined;
-			if (openRecent) {
-				for (const c of this.convs.values()) {
-					if (c.cwd === abs && (!target || c.lastActiveAt > target.lastActiveAt)) {
-						target = c;
-					}
-				}
-			}
-
-			if (target) {
-				this.activeId = target.id;
-				if (displaced) this.removeConversation(displaced.id);
-			} else {
-				if (!forNewChat) {
-					this.emit({
-						type: "transition_progress",
-						kind: "cwd",
-						target: abs,
-						phase: "fs",
-						progress: 28,
-						text: openRecent ? `正在同步目录与检查最近会话：${abs}` : `正在切换工作目录：${abs}`,
-						textEn: openRecent
-							? `Validating workspace & checking recent session: ${abs}`
-							: `Switching workspace: ${abs}`,
-					});
-					await new Promise<void>((r) => setImmediate(r));
-				}
-				if (this.sessionsRequested) {
-					void this.loadSessionInfos(abs, { listOnly: true }).catch(() => {});
-				}
-				let resumeSkipped: SessionOwnerInfo | null = null;
-				if (openRecent && (this.listExternalRunning?.() ?? []).length > 0) {
-					try {
-						const recentPath = await findMostRecentSessionFileFast(sessionBaseDir, abs);
-						const recent = recentPath ? resolve(recentPath) : undefined;
-						const owner = recent ? this.findSessionOwner?.(recent) : null;
-						if (owner && (owner.connected || owner.isStreaming)) {
-							resumeSkipped = owner;
-						}
-					} catch {}
-				}
-				const conversationId = this.nextConversationId();
-				const terminals = this.makeTerminalManager(conversationId, abs);
-				const opened = await this.openManagerAndRuntime(
-					() =>
-						resumeSkipped || !openRecent
-							? SessionManager.create(sessionBaseDir)
-							: SessionManager.continueRecent(sessionBaseDir),
-					(m) =>
-						createAgentSessionRuntime(this.makeRuntimeFactory(terminals, undefined, conversationId), {
-							cwd: sessionBaseDir,
-							agentDir: this.agentDir,
-							sessionManager: m,
-						}),
-					() => findMostRecentSessionFileFast(sessionBaseDir, abs),
-					async (m) => {
-						const { totalMessages, previewMessages } = this.extractTranscriptPreview(m, 16);
-						this.emit({
-							type: "transition_progress",
-							kind: "cwd",
-							target: abs,
-							phase: "transcript",
-							progress: 64,
-							text:
-								totalMessages > 0
-									? `已流式载入最近会话（${totalMessages} 条消息），正在挂载智能体与工具…`
-									: `工作区会话已就绪，正在挂载智能体与工具…`,
-							textEn:
-								totalMessages > 0
-									? `Streamed recent session (${totalMessages} messages), mounting agent & tools…`
-									: `Workspace session ready, mounting agent & tools…`,
-							totalMessages,
-							...(previewMessages.length > 0 ? { previewMessages } : {}),
-						});
-						await new Promise<void>((r) => setImmediate(r));
-					},
-				);
-				const newRuntime = opened.runtime;
-				if (opened.repair) {
-					for (const n of this.transcriptRepairNotices(opened.repair)) this.emit(n);
-				}
-				const conv = this.makeConversation(newRuntime, conversationId, terminals);
-				conv.cwd = abs;
-				const prevActiveId = this.activeId;
-				this.convs.set(conv.id, conv);
-				this.activeId = conv.id;
-				this.noticeInterruptedCompaction(conv);
-				try {
-					await this.bindSession(conv);
-				} catch (bindErr) {
-					if (this.convs.get(conv.id) === conv) this.convs.delete(conv.id);
-					if (this.activeId === conv.id && prevActiveId && this.convs.has(prevActiveId)) {
-						this.activeId = prevActiveId;
-					}
-					conv.terminals.killAll();
-					await conv.runtime.dispose().catch(() => {});
-					throw bindErr;
-				}
-				if (displaced) this.removeConversation(displaced.id);
-				for (const d of newRuntime.diagnostics) {
-					if (d.type !== "info") {
-						this.emit({ type: "notice", level: d.type, text: d.message, textEn: d.message });
-					}
-				}
-				this.applyToolGating(conv.session, conv.agentPreset);
-				if (resumeSkipped && openRecent) {
-					this.emit(
-						resumeSkipped.isStreaming
-							? {
-									type: "notice",
-									level: "info",
-									text: `该项目最近的对话「${resumeSkipped.title}」正在另一处运行，为你停在了新对话 —— 直接打开会造出第二个写者。左栏「运行的对话」里能看到它（标着“另一处”），等它跑完再打开。`,
-									textEn: `The most recent conversation ("${resumeSkipped.title}") is running in another window, so you landed on a new chat instead — opening it here would create a second writer. It is listed under Running chats (tagged "Elsewhere"); open it after it finishes.`,
-								}
-							: {
-									type: "notice",
-									level: "info",
-									text: `该项目最近的对话「${resumeSkipped.title}」在另一处开着（当前空闲），为你停在了空白新对话 —— 可在左栏「运行的对话」里把它过户过来继续看，或从历史对话里打开（只留一处发送消息，否则历史分叉）。`,
-									textEn: `The most recent conversation ("${resumeSkipped.title}") is still open in another window (currently idle), so you landed on a blank chat instead — take it over from Running chats (tagged "Elsewhere") or reopen it from History (send new messages from only one place, or the history will fork).`,
-								},
-					);
-				}
-			}
-
-			this.pushTerminals();
-			this.conv.promptedSinceActive = false;
-			this.conv.lastActiveAt = Date.now();
-			this.cwd = abs;
-			if (!forNewChat) {
-				const convId = this.activeId;
-				void (async () => {
-					try {
-						await this.restoreProjectProviderKeysForCwd(abs);
-						if (this.disposed || this.activeId !== convId || this.cwd !== abs) return;
-						await this.restoreProjectModelForCwd(abs);
-						if (this.disposed || this.activeId !== convId || this.cwd !== abs) return;
-						this.flushSnapshot();
-					} catch (err) {
-						agentLog.warn("project_restore_failed", { convId, cwd: abs, err });
-					}
-				})();
-			}
-			this.applyCwdSideEffects(abs);
-			this.webUi.refresh();
-			this.emitConversations();
-			this.goalSvc.emitGoalStatus();
-			void this.pushSlashCommands();
-			if (!forNewChat) {
-				this.emit({
-					type: "transition_progress",
-					kind: "cwd",
-					target: abs,
-					phase: "done",
-					progress: 100,
-					text: `已切换到工作目录：${abs}`,
-					textEn: `Switched to directory: ${abs}`,
-				});
-			}
-			this.notifyConversationChanged();
-			this.pushSettings();
-			void this.refreshWorktreeInfo();
-			agentLog.info("workspace_switch", { cwd: abs, forNewChat });
-		} catch (err) {
-			agentLog.warn("workspace_switch_failed", { target: newCwd.trim(), err });
-			this.emit({
-				type: "transition_progress",
-				kind: "cwd",
-				target: newCwd.trim(),
-				phase: "error",
-				progress: 100,
-				text: `切换工作目录失败：${(err as Error).message}`,
-				textEn: `Failed to switch directory: ${(err as Error).message}`,
-			});
-			this.emit({
-				type: "notice",
-				level: "error",
-				text: `切换工作目录失败：${(err as Error).message}`,
-				textEn: `Failed to switch directory: ${(err as Error).message}`,
-			});
-		}
-		this.flushSnapshot();
+		return runPiSetCwd(this.buildPiWorkspaceCwdDeps(), newCwd, options);
 	}
 
 	private get workspaceSandboxHost(): WorkspaceSandboxHost {
@@ -11668,48 +11138,7 @@ export class ClientSession implements DispatchSession {
 				? Awaited<ReturnType<SandboxManager["destroy"]>>
 				: Awaited<ReturnType<SandboxManager["applyToSource"]>>
 	> {
-		const restoreOwners: Array<{ owner: ClientSession; cwd: string }> = [];
-		const outcome = await this.sandboxes.withLifecycle(target, async (info, lifecycle) => {
-			const owners = new Set([this, ...(this.allSubagentSessions?.() ?? [])]);
-			for (const owner of owners) {
-				if (owner.sandboxes.sandboxesRoot !== this.sandboxes.sandboxesRoot) continue;
-				for (const terminal of owner.userTerminals?.list() ?? []) {
-					if (isSameOrSubpath(terminal.cwd, info.path)) owner.userTerminals.kill(terminal.id);
-				}
-				const conversations = [...owner.convs.values()].filter((conv) => isSameOrSubpath(conv.cwd, info.path));
-				for (const conv of conversations) {
-					conv.activePromptAc?.abort();
-					owner.settlePendingsForConv(conv.id);
-					conv.terminals.killAll();
-					owner.clearConversationToolStates(conv);
-					owner.goalSvc.notifyConversationRemoved(conv as unknown as import("./goal-service.js").GoalConversation);
-					await conv.session.abort();
-					await conv.runtime.dispose();
-					conv.unsubscribe?.();
-					conv.unsubscribe = undefined;
-					disposeEvalSession(conv.id);
-					conv.promptInFlight = false;
-					if (owner.activeId === conv.id) owner.activeId = "";
-					owner.removeConversation(conv.id, true);
-				}
-				if (isSameOrSubpath(owner.cwd, info.path)) {
-					const previousCwd = owner.cwd;
-					await owner.setCwd(info.sourcePath && existsSync(info.sourcePath) ? info.sourcePath : homedir());
-					if (isSameOrSubpath(owner.cwd, info.path))
-						throw new Error("Failed to move sandbox owner to a safe workspace");
-					if (action !== "destroy") restoreOwners.push({ owner, cwd: previousCwd });
-				}
-			}
-			const result =
-				action === "reset"
-					? await lifecycle.reset()
-					: action === "destroy"
-						? await lifecycle.destroy()
-						: await lifecycle.applyToSource(expectedRevision);
-			return result as never;
-		});
-		for (const { owner, cwd } of restoreOwners) await owner.setCwd(cwd);
-		return outcome;
+		return runPiCoordinateSandboxLifecycle(this.buildPiWorkspaceCwdDeps(), target, action, expectedRevision);
 	}
 
 	async resetSandbox(path?: string): Promise<void> {
@@ -11753,45 +11182,7 @@ export class ClientSession implements DispatchSession {
 	}
 
 	async listModels(): Promise<void> {
-		try {
-			const mr = this.runtime.services.modelRuntime;
-			await mr.refresh({ allowNetwork: true, signal: AbortSignal.timeout(15_000) }).catch(() => {});
-			const available = filterEnabledModels(await mr.getAvailable(), this.agentDir);
-
-			let enabledSet: Set<string> | null = null;
-			try {
-				const sm = this.session?.settingsManager ?? (this.runtime as any)?.services?.settingsManager;
-				const patterns = sm?.getEnabledModels?.();
-				if (Array.isArray(patterns) && patterns.length > 0 && typeof resolveModelScopeWithDiagnostics === "function") {
-					const { scopedModels } = await resolveModelScopeWithDiagnostics(patterns, mr);
-					enabledSet = new Set(scopedModels.map((s) => `${s.model.provider}/${s.model.id}`));
-				}
-			} catch {}
-
-			const creditsMap = this.modelAdmin.getModelCreditsMap();
-			const models = available.map((m) => {
-				const fullId = `${m.provider}/${m.id}`;
-				const credits = creditsMap.get(fullId);
-				return {
-					id: fullId,
-					name: this.cleanModelDisplayName(m.name),
-					provider: m.provider,
-					reasoning: m.reasoning,
-					vision: m.input?.includes("image") ?? false,
-					...(enabledSet ? { enabled: enabledSet.has(fullId) } : {}),
-					...(credits ? { credits } : {}),
-				};
-			});
-			this.emit({ type: "models", models });
-			void this.restoreProjectModelForCwd(this.cwd);
-		} catch (err) {
-			this.emit({
-				type: "notice",
-				level: "error",
-				text: `获取模型列表失败：${(err as Error).message}`,
-				textEn: `Failed to fetch model list: ${(err as Error).message}`,
-			});
-		}
+		return runPiListModels(this.buildPiWorkspaceCwdDeps());
 	}
 
 	async setGoal(
