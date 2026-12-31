@@ -74,6 +74,7 @@ import {
 import type { Notice, TerminalMeta, WorkspaceTransitionState } from "./chat/chat-types";
 import { dispatchServerMessage } from "./chat/ws-dispatch";
 import { createInitialChatState } from "./chat/initial-state";
+import { syncChatDomainStores } from "./chat/chat-domain-stores";
 
 export function useChat() {
 	const t = useT();
@@ -911,6 +912,11 @@ export function useChat() {
 	useLayoutEffect(() => {
 		syncMessagesFromState(chat.state);
 	}, [chat.state]);
+
+	// DF-10 路 A：每次状态提交后按域投影到 4 个外部 store（仅本域字段引用变化才通知订阅者）
+	useLayoutEffect(() => {
+		syncChatDomainStores(chat);
+	}, [chat]);
 
 	// 固定 terminal 动作集合引用，避免下游 useCallback/useMemo（如 createShell → chatActions）逐帧失效
 	const terminal = useMemo(
