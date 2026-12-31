@@ -1,6 +1,6 @@
 import { useCallback, useLayoutEffect, useRef } from "react";
 import type React from "react";
-import { reduceChatScrollFsm, type ChatScrollFsmState } from "../components/chat-scroll-fsm";
+import { canRunPrependAnchor, reduceChatScrollFsm, type ChatScrollFsmState } from "../components/chat-scroll-fsm";
 import {
 	getElementVisualRect,
 	writeProgrammaticScrollTop,
@@ -146,7 +146,7 @@ export function usePrependAnchor(opts: {
 	}, [restorePrependAnchor, dispatch]);
 
 	const releaseStalePrependAnchor = useCallback(() => {
-		if (fsmRef.current.mode === "anchored-prepend") {
+		if (canRunPrependAnchor(fsmRef.current.mode)) {
 			pendingAnchorRef.current = null;
 			pendingAnchorsRef.current = [];
 			dispatch({ type: "PREPEND_SETTLED" });
@@ -173,7 +173,7 @@ export function usePrependAnchor(opts: {
 			visibleMessages.some((m) => m.id === prevDomFirstId);
 		if (isDomPrepend) {
 			const anchor = samplePrependAnchor({ firstId: prevDomFirstId, msgLen: prevRenderedLenRef.current });
-			if (fsmRef.current.mode === "anchored-prepend") {
+			if (canRunPrependAnchor(fsmRef.current.mode)) {
 				fsmRef.current = { ...fsmRef.current, anchor };
 			}
 		}

@@ -9,8 +9,10 @@ import {
 import { writeProgrammaticScrollTop } from "./scroll-viewport-controller";
 import { useChatScrollHandlers } from "../hooks/useChatScrollHandlers";
 import {
-	canFsmAutoPin,
+	canRunAutoBottomFollow,
+	canRunFreeScrollAnchor,
 	createChatScrollFsmState,
+	getScrollControllerPhase,
 	isFsmAtReplyStop,
 	isFsmAutoFollowing,
 	isFsmEscaped,
@@ -212,8 +214,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 			if (!el) return;
 			const fsm = readFsm();
 			if (
-				(!force && !canFsmAutoPin(fsm)) ||
-				!isFsmAutoFollowing(fsm) ||
+				!canRunAutoBottomFollow(fsm.mode) ||
 				Date.now() - userUpwardGestureTimeRef.current < 500 ||
 				(!force && !ignoreTouch && isTouchingRef.current)
 			) {
@@ -228,7 +229,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 			// 布局驱动（视口变矮/卡片撑高/软键盘收放）重贴底时，已贴底态不重新启用「超长最终回复顶部停靠」：
 			// 否则已读完的最终回复会因底部卡片或键盘压缩视口而被跳到回复开头、尾部被裁切；
 			// 已处于 pinned-reply-top 时仍按停靠点维持，避免被布局事件拉离回复开头。
-			const keepReplyStop = allowReplyStop || fsm.mode === "pinned-reply-top";
+			const keepReplyStop = allowReplyStop || isFsmAtReplyStop(fsm);
 			const stopTop =
 				keepReplyStop && !force && !isPendingOldReply && !isReplyExemptFromStop(fsm, finalKey)
 					? computeFinalReplyPinTop(el, domFinalId)
@@ -275,7 +276,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 			workSuspendRef.current = null;
 			return;
 		}
-		if (cur.mode !== "user-free") {
+		if (!canRunFreeScrollAnchor(cur.mode)) {
 			workSuspendRef.current = null;
 			return;
 		}
@@ -413,7 +414,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 				hasJumpTarget: Boolean(jumpTarget || urlJumpMessageId),
 			})
 		) {
-			if (fsm.mode === "switching") {
+			if (getScrollControllerPhase(fsm.mode) === "switching") {
 				dispatchFsm({ type: "SWITCH_SETTLED", jumpToMessage: false });
 			}
 			scrollToBottomInternal(false);
@@ -474,7 +475,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 			pendingConvBottomRef.current = !hasJump && messages.length === 0;
 		}
 		if (shouldScroll || isNewOptimisticEcho) {
-			if (readFsm().mode === "switching") {
+			if (getScrollControllerPhase(readFsm().mode) === "switching") {
 				dispatchFsm({ type: "SWITCH_SETTLED", jumpToMessage: false });
 			}
 			scrollToBottomInternal(convChanged && !isStreamingRef.current);
@@ -499,15 +500,15 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 			messages.length > 0 &&
 			!jumpTarget &&
 			!urlJumpMessageId &&
-			(fsm.mode === "switching" || isFsmAutoFollowing(fsm))
+			(getScrollControllerPhase(fsm.mode) === "switching" || canRunAutoBottomFollow(fsm.mode))
 		) {
 			pendingConvBottomRef.current = false;
-			if (fsm.mode === "switching") {
+			if (getScrollControllerPhase(fsm.mode) === "switching") {
 				dispatchFsm({ type: "SWITCH_SETTLED", jumpToMessage: false });
 			}
 			// 与同步切换保持一致：非流式历史会话异步补齐首屏时豁免末尾旧回复，直接滚到最底
 			scrollToBottomInternal(!isStreamingRef.current);
-		} else if (fsm.mode === "switching" && (jumpTarget || urlJumpMessageId)) {
+		} else if (getScrollControllerPhase(fsm.mode) === "switching" && (jumpTarget || urlJumpMessageId)) {
 			pendingConvBottomRef.current = false;
 			dispatchFsm({ type: "SWITCH_SETTLED", jumpToMessage: true });
 		}
@@ -532,7 +533,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 			pendingPromptRef.current = true;
 			// 用户已在当前空会话主动发送消息，取消切会话异步补齐首屏的旧豁免标记，避免首条非流式秒回被误豁免
 			pendingConvBottomRef.current = false;
-			if (readFsm().mode === "switching") {
+			if (getScrollControllerPhase(readFsm().mode) === "switching") {
 				dispatchFsm({ type: "SWITCH_SETTLED", jumpToMessage: false });
 			}
 			if (pendingPromptTimerRef.current) clearTimeout(pendingPromptTimerRef.current);
