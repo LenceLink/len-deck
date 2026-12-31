@@ -40,7 +40,8 @@ import {
 	resetWorkspaceSandbox,
 	type WorkspaceSandboxHost,
 } from "../domains/workspace-sandbox.js";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
+import { access, mkdir, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
@@ -169,7 +170,8 @@ import { loadDshMarketData } from "./dsh-market-service.js";
 import { ProviderDisabledError } from "../model-provider-guard.js";
 import { messageTextWithQuotes } from "../text-quote.js";
 import { writeAtomic } from "../atomic-file.js";
-import { zstdCompressSync } from "node:zlib";
+import { zstdCompress } from "node:zlib";
+import { promisify } from "node:util";
 import { MarkerService } from "../marker-service.js";
 import {
 	DshStreamAccumulator,
@@ -228,6 +230,8 @@ import {
 import { createLogger } from "../logger.js";
 
 const log = createLogger("dsh-agent");
+const zstdCompressAsync = promisify(zstdCompress);
+const pathExists = (p: string): Promise<boolean> => access(p).then(Boolean, () => false);
 
 const PERMISSION_DEFAULT_PRESET = "workspace-write-never";
 const PERMISSION_OFFERED = ["read-only", "workspace-write-never", "danger-full-access"];
@@ -2673,7 +2677,7 @@ export class DshClientSession implements DispatchSession {
 						displayName,
 						firstMessage: firstMsg,
 						messageCount: count,
-						modified: statSync(file).mtimeMs,
+						modified: (await stat(file)).mtimeMs,
 						source: "web",
 						pinned: isPinned,
 					});
@@ -2800,7 +2804,6 @@ export class DshClientSession implements DispatchSession {
 
 	async deleteSession(path: string): Promise<void> {
 		try {
-			const { rmSync } = await import("node:fs");
 			const abs = resolve(path);
 			if (!abs.startsWith(this.sessionRoot + sep)) {
 				this.emit({
@@ -2811,7 +2814,7 @@ export class DshClientSession implements DispatchSession {
 				});
 				return;
 			}
-			rmSync(abs, { recursive: true, force: true });
+			await rm(abs, { recursive: true, force: true });
 			await this.pushSessions();
 			this.emit({ type: "notice", level: "info", text: "会话已删除", textEn: "Session deleted" });
 		} catch (err) {
@@ -2918,7 +2921,7 @@ export class DshClientSession implements DispatchSession {
 			}
 			if (!resolvedPath && explicitSid) {
 				const candidateFile = join(this.sessionRoot, explicitSid, "session.jsonl");
-				if (!existsSync(candidateFile)) {
+				if (!(await pathExists(candidateFile))) {
 					this.emit({
 						type: "notice",
 						level: "warning",
@@ -2997,14 +3000,13 @@ export class DshClientSession implements DispatchSession {
 		const dir = this.userPatchDir();
 		const files: DshPatchFileInfo[] = [];
 		try {
-			const { readdirSync } = await import("node:fs");
-			for (const name of readdirSync(dir)) {
+			for (const name of await readdir(dir)) {
 				if (name.startsWith(".")) continue;
 				const isYaml = /\.ya?ml$/iu.test(name);
 				const isDisabledYaml = /\.ya?ml\.disabled$/iu.test(name);
 				if (!isYaml && !isDisabledYaml) continue;
 				try {
-					const st = statSync(join(dir, name));
+					const st = await stat(join(dir, name));
 					if (st.isFile()) {
 						files.push({
 							name,
@@ -3064,7 +3066,7 @@ export class DshClientSession implements DispatchSession {
 		id = id.replace(/[^a-zA-Z0-9_-]+/g, "-").replace(/^-+|-+$/g, "") || `patch-${Date.now().toString(36)}`;
 
 		const dir = this.userPatchDir();
-		mkdirSync(dir, { recursive: true });
+		await mkdir(dir, { recursive: true });
 
 		const normalizedSpec = spec.replace(/\\/g, "/");
 		const escapedName = normalizedSpec.replace(/'/g, "''");
@@ -3074,10 +3076,8 @@ export class DshClientSession implements DispatchSession {
 		const disabledFile = join(dir, `${id}.yml.disabled`);
 
 		try {
-			if (existsSync(disabledFile)) {
-				rmSync(disabledFile, { force: true });
-			}
-			writeFileSync(targetFile, yamlContent, "utf8");
+			await rm(disabledFile, { force: true });
+			await writeFile(targetFile, yamlContent, "utf8");
 			this.emit({
 				type: "notice",
 				level: "info",
@@ -3106,7 +3106,7 @@ export class DshClientSession implements DispatchSession {
 
 		const dir = this.userPatchDir();
 		const currentPath = join(dir, safeName);
-		if (!existsSync(currentPath)) {
+		if (!(await pathExists(currentPath))) {
 			await this.listDshPatches();
 			return;
 		}
@@ -3114,9 +3114,9 @@ export class DshClientSession implements DispatchSession {
 		try {
 			if (enabled && safeName.endsWith(".disabled")) {
 				const activeName = safeName.replace(/\.disabled$/, "");
-				renameSync(currentPath, join(dir, activeName));
+				await rename(currentPath, join(dir, activeName));
 			} else if (!enabled && !safeName.endsWith(".disabled")) {
-				renameSync(currentPath, join(dir, `${safeName}.disabled`));
+				await rename(currentPath, join(dir, `${safeName}.disabled`));
 			}
 		} catch (err) {
 			log.error("dsh.patch_toggle_failed", {
@@ -3144,13 +3144,13 @@ export class DshClientSession implements DispatchSession {
 
 		const dir = this.userPatchDir();
 		const filePath = join(dir, safeName);
-		if (!existsSync(filePath)) {
+		if (!(await pathExists(filePath))) {
 			await this.listDshPatches();
 			return;
 		}
 
 		try {
-			rmSync(filePath, { force: true });
+			await rm(filePath, { force: true });
 			this.emit({
 				type: "notice",
 				level: "info",
@@ -3233,13 +3233,12 @@ export class DshClientSession implements DispatchSession {
 			listFiles: (rel) => this.listFiles(rel),
 			removeProjectFromStore: (path) => this.stateStore.removeProject(this.clientId, path),
 			resolveSandboxFallbackCwd: async (info) => {
-				if (info.sourcePath && existsSync(info.sourcePath)) return info.sourcePath;
+				if (info.sourcePath && (await pathExists(info.sourcePath))) return info.sourcePath;
 				const recent = await this.stateStore.getRecentProjects(this.clientId);
-				const other = recent.find((p) => {
-					const pk = normalizePathKey(p.path);
-					return pk !== normalizePathKey(info.path) && existsSync(p.path);
-				});
-				return other?.path || homedir();
+				for (const p of recent) {
+					if (normalizePathKey(p.path) !== normalizePathKey(info.path) && (await pathExists(p.path))) return p.path;
+				}
+				return homedir();
 			},
 			cleanupSandboxConversations: (sandboxPath) => {
 				for (const [id, conv] of this.convs) {
@@ -3351,7 +3350,7 @@ export class DshClientSession implements DispatchSession {
 									e.type === "assistant/message" ||
 									e.type === "tool/result",
 							).length,
-							modified: statSync(file).mtimeMs,
+							modified: (await stat(file)).mtimeMs,
 							source: "web",
 							anchors: anchors.slice(0, 10),
 						});
@@ -4343,11 +4342,9 @@ export class DshClientSession implements DispatchSession {
 				.map((e) => `${JSON.stringify(e)}\n`)
 				.join("");
 			// DSH .zstd 日志要求多帧结构且第一帧必须严格只有一行 header，后续事件单独成帧
-			const payload = file.endsWith(".zstd")
-				? keptBody
-					? Buffer.concat([zstdCompressSync(Buffer.from(headerLine)), zstdCompressSync(Buffer.from(keptBody))])
-					: zstdCompressSync(Buffer.from(headerLine))
-				: headerLine + keptBody;
+			const parts = file.endsWith(".zstd") ? [await zstdCompressAsync(Buffer.from(headerLine))] : null;
+			if (parts && keptBody) parts.push(await zstdCompressAsync(Buffer.from(keptBody)));
+			const payload = parts ? Buffer.concat(parts) : headerLine + keptBody;
 			await writeAtomic(file, payload, { fsync: true });
 			let cutIdx = idx;
 			while (
@@ -4408,13 +4405,13 @@ export class DshClientSession implements DispatchSession {
 		} catch (err) {
 			log.error("dsh.edit_reask_failed", {
 				clientId: this.clientId,
-				convId: this.conv.id,
+				convId: this.conv?.id,
 				error: (err as Error).message,
 			});
 			if (clientTurnId)
 				this.emit({
 					type: "prompt_rejected",
-					conversationId: this.conv.id,
+					conversationId: this.conv?.id ?? "",
 					clientTurnId,
 					text: text.trim(),
 				});
@@ -4472,7 +4469,7 @@ export class DshClientSession implements DispatchSession {
 		}
 		// 目录有效性与同目录早退都放在切换锁与 generation 递增之前：同目录不再误伤在飞消息。
 		const abs = resolve(newCwd);
-		if (!existsSync(abs) || !statSync(abs).isDirectory()) {
+		if (!(await stat(abs).catch(() => null))?.isDirectory()) {
 			this.emit({
 				type: "transition_progress",
 				kind: "cwd",
@@ -4691,7 +4688,7 @@ export class DshClientSession implements DispatchSession {
 				const file = findSessionFilesForCwd(this.sessionRoot, cwd).find(
 					(candidate) => normalizePathKey(candidate) === normalizePathKey(src.sessionFile!),
 				);
-				if (!file || statSync(file).size > 16 * 1024 * 1024) return undefined;
+				if (!file || (await stat(file)).size > 16 * 1024 * 1024) return undefined;
 				const { events } = readSessionLog(file);
 				return {
 					title: sessionLogTitle(events) || basename(dirname(file)),
@@ -5099,7 +5096,7 @@ export class DshAgentService implements EngineService {
 			const saved = this.stateStore.get(clientId);
 			if (saved.lastCwd && saved.lastCwd !== this.cwd) {
 				try {
-					if (statSync(saved.lastCwd).isDirectory()) cwd = saved.lastCwd;
+					if ((await stat(saved.lastCwd)).isDirectory()) cwd = saved.lastCwd;
 				} catch {}
 			}
 			cs = DshClientSession.create(clientId, cwd, this.stateStore, this.dataDir, this.agentDir);
