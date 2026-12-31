@@ -3,7 +3,8 @@
 > **编制依据**：综合两轮独立只读架构审计（量化扫描 + 源码深审 + 关键热路径二次交叉实证复核）并对照 `docs/len/len-remaining-roadmap-2026-12-13.md` 的已完成基线编制。  
 > **排序原则**：以 **用户体验直接影响 × 投入产出比（ROI）** 综合排序，先止血、后根治、再长期解债；严禁推倒重写，全部方案均遵循 LenDeck 既有红线与渐进演进约束。  
 > **状态**：V2 复核修订（2026-12-31，已基于 `pi max` 只读深审与源码实测校正 12 处基线/设计偏差；待执行）  
-> **分批 `df` 执行手册**：[`len-architecture-df-batches-2026-12-31.md`](len-architecture-df-batches-2026-12-31.md)（已将全量 16 个 `OPT-*` 项拆分为 `DF-00`～`DF-14` 共 19 次独立流程，具体实施与验收一律以手册 V2 校正口径为准）
+> **分批 `df` 执行手册**：[`len-architecture-df-batches-2026-12-31.md`](len-architecture-df-batches-2026-12-31.md)（全量 16 个 `OPT-*` 项拆分为 `DF-00`～`DF-14` 共 25 次独立流程，具体实施与验收一律以手册 V2 校正口径为准）  
+> **Pi 拆层专项计划**：[`pi-session-decomp-plan-2026-12-31.md`](pi-session-decomp-plan-2026-12-31.md)（`OPT-H1b` 彻底治本版：`DF-13.0`～`DF-13.8` 共 9 批，将 `server/agent-service.ts` 压至 ~1,800～2,800 行）
 
 ## 目录
 
