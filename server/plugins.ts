@@ -8,6 +8,11 @@ import { readBoundedBuffer, readBoundedText } from "./bounded-fs.js";
 import { cpSync, existsSync, lstatSync, readFileSync, readdirSync, watch as fsWatch } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import {
+	PluginActivateTimeoutError,
+	resolvePluginActivateTimeoutMs,
+	runPluginActivationWithTimeout,
+} from "./plugin-activate-timeout.js";
 import { openVersionedDoc } from "./versioned-doc.js";
 import { normalizePluginChatAttachments } from "./plugin-chat-attachments.js";
 import {
@@ -302,6 +307,8 @@ export class PluginManager {
 	private manifestDiags = new Map<string, string[]>();
 	private runtimeDiags = new Map<string, string[]>();
 	private pluginLogs = new Map<string, PluginLogEntry[]>();
+	/** 可选单插件激活超时覆写（毫秒）；默认读 PI_WEB_PLUGIN_ACTIVATE_TIMEOUT_MS 或 15000ms */
+	activateTimeoutMs?: number;
 	private pluginServices = new Map<string, { pluginId: string; service: unknown }>();
 	private serviceListeners = new Map<string, Set<(service: unknown | undefined) => void>>();
 
@@ -2286,6 +2293,18 @@ export class PluginManager {
 		const dir = pluginCodeDir(this.dataDir, info.id);
 		const stateDir = pluginStateDir(this.dataDir, info.id);
 		migratePluginState(this.dataDir, info.id);
+		const recordFailed = (errorMsg: string, h?: Partial<LoadedPlugin>) => {
+			this.loaded.set(info.id, {
+				info: { ...info, error: errorMsg, diagnostics: this.diagnosticsOf(info.id) },
+				toolHandlers: h?.toolHandlers ?? new Set(),
+				runHandlers: h?.runHandlers ?? new Set(),
+				convChangeHandlers: h?.convChangeHandlers ?? new Set(),
+				attachHandlers: h?.attachHandlers ?? new Set(),
+				cwdHandlers: h?.cwdHandlers ?? new Set(),
+				httpRoutes: h?.httpRoutes ?? new Map(),
+				settingsHandlers: new Set(),
+			});
+		};
 		try {
 			const rawManifest = readFileSync(join(dir, "manifest.json"), "utf8");
 			const parsedManifest: unknown = JSON.parse(rawManifest);
@@ -2302,16 +2321,7 @@ export class PluginManager {
 				console.error(`[plugin:${info.id}] ${msg}`);
 				for (const e of mvActivate.errors) this.pushRuntimeDiag(info.id, formatManifestIssue(e));
 				for (const w of mvActivate.warnings) this.pushRuntimeDiag(info.id, formatManifestIssue(w));
-				this.loaded.set(info.id, {
-					info: { ...info, error: msg, diagnostics: this.diagnosticsOf(info.id) },
-					toolHandlers: new Set(),
-					runHandlers: new Set(),
-					convChangeHandlers: new Set(),
-					attachHandlers: new Set(),
-					cwdHandlers: new Set(),
-					httpRoutes: new Map(),
-					settingsHandlers: new Set(),
-				});
+				recordFailed(msg);
 				return;
 			}
 		} catch (err) {
@@ -2325,16 +2335,7 @@ export class PluginManager {
 			);
 			console.error(`[plugin:${info.id}] ${msg}`);
 			this.pushRuntimeDiag(info.id, `manifest.json unreadable: ${detail}`);
-			this.loaded.set(info.id, {
-				info: { ...info, error: msg, diagnostics: this.diagnosticsOf(info.id) },
-				toolHandlers: new Set(),
-				runHandlers: new Set(),
-				convChangeHandlers: new Set(),
-				attachHandlers: new Set(),
-				cwdHandlers: new Set(),
-				httpRoutes: new Map(),
-				settingsHandlers: new Set(),
-			});
+			recordFailed(msg);
 			return;
 		}
 		const handlers = new Set<(payload: unknown) => void>();
@@ -2373,16 +2374,7 @@ export class PluginManager {
 				info.id,
 				`requires host API v${apiVersion} but host is v${PLUGIN_API_VERSION} — please upgrade pi-web-ui`,
 			);
-			this.loaded.set(info.id, {
-				info: { ...info, error: msg, diagnostics: this.diagnosticsOf(info.id) },
-				toolHandlers,
-				runHandlers,
-				convChangeHandlers,
-				attachHandlers,
-				cwdHandlers,
-				httpRoutes,
-				settingsHandlers: new Set(),
-			});
+			recordFailed(msg, { toolHandlers, runHandlers, convChangeHandlers, attachHandlers, cwdHandlers, httpRoutes });
 			return;
 		}
 		const permsDeclared = (info.permissions ?? []).slice();
@@ -2394,16 +2386,7 @@ export class PluginManager {
 				const msg = pick(l, zh, en, key, vars);
 				console.error(`[plugin:${info.id}] ${msg}`);
 				this.pushRuntimeDiag(info.id, en);
-				this.loaded.set(info.id, {
-					info: { ...info, error: msg, diagnostics: this.diagnosticsOf(info.id) },
-					toolHandlers,
-					runHandlers,
-					convChangeHandlers,
-					attachHandlers,
-					cwdHandlers,
-					httpRoutes,
-					settingsHandlers: new Set(),
-				});
+				recordFailed(msg, { toolHandlers, runHandlers, convChangeHandlers, attachHandlers, cwdHandlers, httpRoutes });
 				return true;
 			};
 			if (req.hostApi !== undefined && req.hostApi > PLUGIN_API_VERSION) {
@@ -3928,17 +3911,27 @@ export class PluginManager {
 		};
 		const guardedHost = guard(host);
 		this.activatingEffects.add(effects);
+		const timeoutMs = resolvePluginActivateTimeoutMs(this.activateTimeoutMs);
 		try {
-			const mod = (await import(pathToFileURL(join(dir, "index.mjs")).href + `?e=${this.epochCounter}`)) as {
-				default?:
-					| ((host: PluginHost) => void | (() => void) | Promise<void | (() => void)>)
-					| {
-							activate?: (host: PluginHost) => void | (() => void) | Promise<void | (() => void)>;
-					  };
-			};
-			if (!isCurrent()) return;
-			const activateFn = typeof mod.default === "function" ? mod.default : mod.default?.activate;
-			const ret = await activateFn?.(guardedHost);
+			const ret = await runPluginActivationWithTimeout({
+				pluginId: info.id,
+				timeoutMs,
+				run: async () => {
+					const mod = (await import(pathToFileURL(join(dir, "index.mjs")).href + `?e=${this.epochCounter}`)) as {
+						default?:
+							| ((host: PluginHost) => void | (() => void) | Promise<void | (() => void)>)
+							| {
+									activate?: (host: PluginHost) => void | (() => void) | Promise<void | (() => void)>;
+							  };
+					};
+					if (!isCurrent()) return undefined;
+					const activateFn = typeof mod.default === "function" ? mod.default : mod.default?.activate;
+					return await activateFn?.(guardedHost);
+				},
+				onLateResolve: (lateRet) => {
+					if (typeof lateRet === "function") this.runDeactivate(info.id, lateRet);
+				},
+			});
 			if (!isCurrent()) {
 				if (typeof ret === "function") this.runDeactivate(info.id, ret);
 				return;
@@ -3972,21 +3965,22 @@ export class PluginManager {
 			httpRoutes.clear();
 			if (generation !== this.lifecycleGeneration) return;
 			self.activatingGates.delete(info.id);
+			if (err instanceof PluginActivateTimeoutError) {
+				pluginLog.warn("plugin_activate_timeout", { pluginId: info.id, timeoutMs: err.timeoutMs });
+			}
 			this.pushRuntimeDiag(info.id, `activate failed: ${(err as Error).message}`);
 			if (failed.length > 0)
 				this.pushRuntimeDiag(
 					info.id,
 					`activate failed with ${failed.length} effect(s) not cleaned: ${failed.join(", ")}`,
 				);
-			this.loaded.set(info.id, {
-				info: { ...info, error: (err as Error).message, diagnostics: this.diagnosticsOf(info.id) },
+			recordFailed((err as Error).message, {
 				toolHandlers,
 				runHandlers,
 				convChangeHandlers,
 				attachHandlers,
 				cwdHandlers,
 				httpRoutes,
-				settingsHandlers: new Set(),
 			});
 			console.error(`[plugin:${info.id}] activate failed:`, err);
 		} finally {
