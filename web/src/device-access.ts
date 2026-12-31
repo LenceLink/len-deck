@@ -44,15 +44,52 @@ export function pageDeviceId(): string | undefined {
 	return appBase().match(/\/(?:device|device-lan)\/([a-z0-9][a-z0-9-]{0,62})\/__relay\/[a-f0-9]{64}\/$/)?.[1];
 }
 
-export async function openPageDesktop(t: Translate, name: string, signal?: AbortSignal) {
+export const TUNNEL_DESKTOP_UNAVAILABLE_CODE = "tunnel_desktop_unavailable";
+
+function createTaggedError(message: string, code: string): Error & { code: string } {
+	const error = new Error(message) as Error & { code: string };
+	error.code = code;
+	return error;
+}
+
+export async function openPageDesktop(
+	t: Translate,
+	name: string,
+	signal?: AbortSignal,
+	options?: { allowTunnelFallback?: boolean },
+) {
 	const id = pageDeviceId();
 	if (!id) return;
 	const initialRevision = revision;
 	if (desktopAccess) return;
-	const response = await apiFetch("/api/device-center/chat-status", {
-		signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(15000)]) : AbortSignal.timeout(15000),
-	});
-	if (!response.ok) throw new Error("Device status unavailable");
+	const timeoutSignal = signal ? AbortSignal.any([signal, AbortSignal.timeout(15000)]) : AbortSignal.timeout(15000);
+	const response = await apiFetch("/api/device-center/chat-status", { signal: timeoutSignal });
+	if (!response.ok) {
+		if (response.status === 403) {
+			const body = await response
+				.clone()
+				.json()
+				.catch(() => null);
+			if (body?.code === "tunnel_path_forbidden") {
+				if (!options?.allowTunnelFallback) {
+					throw createTaggedError("Remote desktop preview unavailable", TUNNEL_DESKTOP_UNAVAILABLE_CODE);
+				}
+				// 隧道访客禁访问 /api/device-center/*，但 full 档位允许当前设备桌面；先 HEAD 探测 /desktop-preview 区分 full 与 readonly
+				const probe = await apiFetch("/desktop-preview", {
+					method: "HEAD",
+					credentials: "omit",
+					signal: timeoutSignal,
+				}).catch(() => null);
+				if (signal?.aborted || revision !== initialRevision || desktopAccess) return;
+				if (!probe?.ok) {
+					throw createTaggedError("Remote desktop preview unavailable", TUNNEL_DESKTOP_UNAVAILABLE_CODE);
+				}
+				await openDeviceAccess(id, "", true, t, false, name);
+				return;
+			}
+		}
+		throw new Error("Device status unavailable");
+	}
 	const status = await response.json();
 	if (signal?.aborted || revision !== initialRevision || desktopAccess) return;
 	await openDeviceAccess(

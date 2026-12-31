@@ -309,6 +309,8 @@ export interface RemoteTunnelManagerOptions {
 	dataDir: string;
 	localOrigin: string;
 	localAuthToken?: string;
+	/** 仅在进程内有效的回环转发凭证，用于跳过严格 ALLOW_HOSTS 拦截。 */
+	internalLoopbackToken?: string;
 	/** 允许单测覆盖环境变量读取 */
 	envRelayUrl?: string;
 	/** 等待首次握手连上的最大时长（默认 10s） */
@@ -442,6 +444,7 @@ export function createRemoteTunnelManager(options: RemoteTunnelManagerOptions) {
 			credential: cfg.clientSecret,
 			localOrigin: options.localOrigin,
 			localAuthToken: options.localAuthToken,
+			internalLoopbackToken: options.internalLoopbackToken,
 			onConnect: () => {
 				if (connector !== created) return;
 				connectionState = "connected";

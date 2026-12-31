@@ -5,7 +5,7 @@
  */
 
 const BLOCKED_HEADERS =
-	/^(host|cookie|authorization|proxy-.*|origin|referer|forwarded|x-forwarded-.*|connection|upgrade|keep-alive|transfer-encoding|te|trailer|sec-websocket-.*|set-cookie)$/i;
+	/^(host|cookie|authorization|proxy-.*|origin|referer|forwarded|x-forwarded-.*|x-pi-internal-.*|connection|upgrade|keep-alive|transfer-encoding|te|trailer|sec-websocket-.*|set-cookie)$/i;
 
 /** 中继访问作用域：account 为已登录设备中心账号，tunnel 为单设备穿透访客（禁止横向访问与枚举其他设备）。 */
 export type RelayAccessScope = "account" | "tunnel";

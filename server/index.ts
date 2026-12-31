@@ -191,6 +191,8 @@ const ALLOW_ORIGINS = (process.env.PI_WEB_ALLOW_ORIGINS ?? FILE_CFG.allowOrigins
 	.map((s) => s.trim().toLowerCase())
 	.filter(Boolean);
 let AUTH_TOKEN = (process.env.PI_WEB_TOKEN ?? FILE_CFG.token ?? "").trim();
+// 仅在进程内存中存活的回环内部转发凭证，用于 P2P/LAN/中继隧道/任务执行器跳过严格 ALLOW_HOSTS 拦截。
+const INTERNAL_LOOPBACK_TOKEN = randomBytes(32).toString("hex");
 
 const ALLOW_INSECURE_NO_AUTH = /^(1|true|yes)$/i.test(
 	process.env.PI_WEB_INSECURE_NO_AUTH ?? process.env.PI_WEB_ALLOW_INSECURE_NO_AUTH ?? "",
@@ -294,6 +296,7 @@ const pkgRoot = getPkgRoot();
 // 统一抽离到 routes/http-core-routes.ts 挂载，index.ts 只保留服务装配。
 ({ tokenOk } = registerHttpCoreRoutes(app, {
 	allowHosts: ALLOW_HOSTS,
+	internalLoopbackToken: INTERNAL_LOOPBACK_TOKEN,
 	getAuthToken: () => AUTH_TOKEN,
 	deviceLanAccess,
 	mobileOriginOptions,
@@ -537,6 +540,7 @@ const remoteTunnel = createRemoteTunnelManager({
 	dataDir: DATA_DIR,
 	localOrigin: `http://127.0.0.1:${PORT}`,
 	localAuthToken: AUTH_TOKEN,
+	internalLoopbackToken: INTERNAL_LOOPBACK_TOKEN,
 });
 installRemoteAccessRoutes(app, {
 	manager: remoteTunnel,
@@ -594,6 +598,7 @@ const deviceCenter = await installLocalDeviceCenter({
 			config,
 			localOrigin,
 			localAuthToken: AUTH_TOKEN,
+			internalLoopbackToken: INTERNAL_LOOPBACK_TOKEN,
 			dataDir: DATA_DIR,
 			bots: deviceBots,
 		});
@@ -604,6 +609,7 @@ const deviceCenter = await installLocalDeviceCenter({
 			credential: config.credential,
 			localOrigin,
 			localAuthToken: AUTH_TOKEN,
+			internalLoopbackToken: INTERNAL_LOOPBACK_TOKEN,
 			recovery: runtime.recovery,
 			reportOutbox: runtime.reportOutbox,
 			onTask: runtime.onTask,
@@ -702,6 +708,7 @@ const originAllowed = createOriginGuard({
 	allowOrigins: ALLOW_ORIGINS,
 	hasAuthToken: () => Boolean(AUTH_TOKEN),
 	mobileOriginOptions,
+	internalLoopbackToken: INTERNAL_LOOPBACK_TOKEN,
 });
 
 // 设备中心（LAN 访问 / 远程桌面）的升级请求优先于插件代理：它们各自处理完就不再往下走。

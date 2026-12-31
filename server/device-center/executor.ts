@@ -15,6 +15,7 @@ import type { LocalBot } from "./bots.js";
 import { registerBotExecution } from "./bot-execution.js";
 import { DeviceExecutionError, executionFailure, type ExecutionPhase } from "./execution-failure.js";
 import { projectToolLifecycle, type SanitizedToolLifecycle } from "./task-progress.js";
+import { INTERNAL_LOOPBACK_HEADER } from "../host-guard.js";
 import { createLogger } from "../logger.js";
 
 const executorLog = createLogger("device-executor");
@@ -55,6 +56,8 @@ export interface DeviceTaskExecutorOptions {
 	bot: LocalBot;
 	localOrigin: string;
 	localAuthToken?: string;
+	/** 仅在进程内有效的回环转发凭证，用于跳过严格 ALLOW_HOSTS 拦截。 */
+	internalLoopbackToken?: string;
 	cwd: string;
 	executionCwd?: string;
 	/** Bot 记忆目录：由承载设备的 dataDir 派生，使记忆工具与本轮执行绑定。 */
@@ -428,9 +431,12 @@ export function createDeviceTaskExecutor(options: DeviceTaskExecutorOptions) {
 				armTimeout();
 				cancel = () => finish("Executor closed; task cancelled");
 				try {
+					const wsHeaders: Record<string, string> = {};
+					if (options.localAuthToken) wsHeaders.Authorization = `Bearer ${options.localAuthToken}`;
+					if (options.internalLoopbackToken) wsHeaders[INTERNAL_LOOPBACK_HEADER] = options.internalLoopbackToken;
 					ws = new WebSocket(wsUrl, {
 						origin: origin.origin,
-						headers: options.localAuthToken ? { Authorization: `Bearer ${options.localAuthToken}` } : undefined,
+						headers: Object.keys(wsHeaders).length > 0 ? wsHeaders : undefined,
 					});
 				} catch {
 					finish("Failed to open local WebSocket");

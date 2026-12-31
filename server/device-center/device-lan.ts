@@ -6,6 +6,7 @@ import { isIPv4, type Socket } from "node:net";
 import { networkInterfaces } from "node:os";
 import type { TLSSocket } from "node:tls";
 import { Transform } from "node:stream";
+import { INTERNAL_LOOPBACK_HEADER } from "../host-guard.js";
 import { cleanHeaders, safePath, RELAY_LIMITS, WS_MESSAGE_BYTES } from "./relay.js";
 import { WebSocket, WebSocketServer, type RawData } from "ws";
 
@@ -21,6 +22,8 @@ export type DeviceLanConnection = { origin: string; agent: https.Agent; expiresA
 type Options = {
 	localOrigin: string;
 	localAuthToken?: string;
+	/** 仅在进程内有效的回环转发凭证，用于跳过严格 ALLOW_HOSTS 拦截。 */
+	internalLoopbackToken?: string;
 	addresses?: () => string[];
 	enabled?: () => boolean | Promise<boolean>;
 };
@@ -116,11 +119,15 @@ export function createDeviceLanServer(options: Options): {
 	}
 	const hostname = local.hostname === "[::1]" ? "::1" : "127.0.0.1";
 	if (options.localAuthToken && /[\r\n]/.test(options.localAuthToken)) throw new Error("Invalid local token");
+	if (options.internalLoopbackToken && /[\r\n]/.test(options.internalLoopbackToken)) {
+		throw new Error("Invalid internal loopback token");
+	}
 	const headers = (incoming: IncomingHttpHeaders = {}): Record<string, string> => ({
 		...cleanHeaders(incoming),
 		host: local.host,
 		origin: local.origin,
 		...(options.localAuthToken ? { authorization: `Bearer ${options.localAuthToken}` } : {}),
+		...(options.internalLoopbackToken ? { [INTERNAL_LOOPBACK_HEADER]: options.internalLoopbackToken } : {}),
 	});
 	const localRequest = local.protocol === "https:" ? https.request : http.request;
 	type Entry = { grant: DeviceLanGrant; key: Buffer; sockets: Set<TLSSocket> };

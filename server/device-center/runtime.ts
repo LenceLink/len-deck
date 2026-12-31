@@ -97,6 +97,8 @@ export function createDeviceRuntime(options: {
 	config: Config;
 	localOrigin: string;
 	localAuthToken?: string;
+	/** 仅在进程内有效的回环转发凭证，用于跳过严格 ALLOW_HOSTS 拦截。 */
+	internalLoopbackToken?: string;
 	dataDir?: string;
 	bots: LocalBotRegistry;
 	executorFactory?: (options: DeviceTaskExecutorOptions) => Executor;
@@ -810,6 +812,7 @@ export function createDeviceRuntime(options: {
 					},
 					localOrigin: options.localOrigin,
 					localAuthToken: options.localAuthToken,
+					internalLoopbackToken: options.internalLoopbackToken,
 					cwd: lease.root,
 					executionCwd,
 					memoryRoot,

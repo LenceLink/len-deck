@@ -71,3 +71,35 @@ it("labels the host desktop with its remark and computer name", async () => {
 	await openPageDesktop(tZh, "当前设备");
 	expect(getDesktopAccess()?.name).toBe("剪辑机 · Studio-Mac");
 });
+it("falls back to HEAD /desktop-preview when tunnel forbids chat-status", async () => {
+	state.base = `/device/mac/__relay/${"b".repeat(64)}/`;
+	const fetcher = vi.fn(async (input: string, init?: RequestInit) => {
+		if (input.includes("/api/device-center/chat-status")) {
+			return new Response(JSON.stringify({ code: "tunnel_path_forbidden" }), { status: 403 });
+		}
+		if (input.includes("/desktop-preview") && init?.method === "HEAD") {
+			return new Response(null, { status: 200 });
+		}
+		return new Response(null, { status: 404 });
+	});
+	vi.stubGlobal("fetch", fetcher);
+	await openPageDesktop(tZh, "当前设备", undefined, { allowTunnelFallback: true });
+	expect(getDesktopAccess()?.id).toBe("mac");
+	expect(fetcher).toHaveBeenCalledTimes(2);
+});
+it("throws tunnel_desktop_unavailable when readonly tunnel blocks desktop-preview", async () => {
+	state.base = `/device/mac/__relay/${"b".repeat(64)}/`;
+	vi.stubGlobal(
+		"fetch",
+		vi.fn(async (input: string) => {
+			if (input.includes("/api/device-center/chat-status")) {
+				return new Response(JSON.stringify({ code: "tunnel_path_forbidden" }), { status: 403 });
+			}
+			return new Response(null, { status: 403 });
+		}),
+	);
+	await expect(openPageDesktop(tZh, "当前设备", undefined, { allowTunnelFallback: true })).rejects.toMatchObject({
+		code: "tunnel_desktop_unavailable",
+	});
+	expect(getDesktopAccess()).toBeNull();
+});

@@ -1,3 +1,13 @@
+import { createHash, timingSafeEqual } from "node:crypto";
+import type { IncomingMessage } from "node:http";
+
+/** 仅用于同一进程内回环转发（P2P/LAN/中继隧道/任务执行器）跳过严格 ALLOW_HOSTS 校验的内部请求头。 */
+export const INTERNAL_LOOPBACK_HEADER = "x-pi-internal-loopback";
+
+function digestToken(value: string): Buffer {
+	return createHash("sha256").update(value).digest();
+}
+
 export function hostWithoutPort(authority: string): string {
 	let a = authority.trim().toLowerCase();
 	if (a.startsWith("[")) {
@@ -51,6 +61,27 @@ export function isPrivateLanHost(host: string): boolean {
 	return false;
 }
 
+/** 校验 TCP 对端地址是否为本机回环（兼容 IPv4-mapped IPv6）。 */
+export function isLoopbackRemote(address: string | undefined): boolean {
+	if (!address) return false;
+	const normalized = hostWithoutPort(address);
+	return Boolean(normalized) && isLoopbackHost(normalized);
+}
+
+/**
+ * 校验请求是否由当前进程内的回环转发器发起（P2P/LAN/中继隧道/执行器）。
+ * 必须同时满足：对端为回环、Host 为回环、内部请求头命中进程内随机令牌。
+ */
+export function isInternalLoopbackRequest(req: IncomingMessage, token: string | undefined): boolean {
+	if (!token) return false;
+	const header = req.headers[INTERNAL_LOOPBACK_HEADER];
+	if (typeof header !== "string" || !header) return false;
+	if (!isLoopbackRemote(req.socket?.remoteAddress)) return false;
+	const host = hostWithoutPort(String(req.headers.host ?? ""));
+	if (!host || !isLoopbackHost(host)) return false;
+	return timingSafeEqual(digestToken(header), digestToken(token));
+}
+
 export function httpHostAllowed(
 	hostHeader: string,
 	opts: { allowHosts: readonly string[]; hasAuthToken: boolean },
@@ -58,6 +89,6 @@ export function httpHostAllowed(
 	if (opts.hasAuthToken) return true;
 	const host = hostWithoutPort(hostHeader);
 	if (!host) return false;
-	if (opts.allowHosts.length > 0) return opts.allowHosts.includes(host);
+	if (opts.allowHosts.length > 0) return opts.allowHosts.some((entry) => hostWithoutPort(entry) === host);
 	return isLoopbackHost(host) || isPrivateLanHost(host);
 }

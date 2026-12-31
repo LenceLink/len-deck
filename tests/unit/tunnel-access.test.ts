@@ -18,7 +18,7 @@ import {
 	READONLY_HTTP_ERROR_BODY,
 	READONLY_WS_REFUSAL_NOTICE,
 } from "../../server/device-center/tunnel-access.js";
-import { normalizeRelayPath } from "../../server/device-center/relay-path.js";
+import { cleanHeaders, normalizeRelayPath } from "../../server/device-center/relay-path.js";
 import { TunnelLinkManager } from "../../server/device-center/tunnel-links.js";
 import { AllowAllEntitlementGate } from "../../server/device-center/tunnel-entitlement.js";
 import { startManagedTunnelRelay } from "../../server/device-center/main.js";
@@ -818,5 +818,14 @@ describe("Road 2C：端到端中继与 P2P 网关双层只读纵深防御", () =
 		const body = Buffer.concat(frames.filter((f) => f.type === 2).map((f) => f.data)).toString("utf8");
 		expect(head.status).toBe(403);
 		expect(JSON.parse(body)).toMatchObject({ error: "tunnel_path_forbidden" });
+	});
+
+	it("cleanHeaders 剥离外部伪造的 x-pi-internal-* 内部回环头", () => {
+		const cleaned = cleanHeaders({
+			"x-pi-internal-loopback": "forged",
+			"X-Pi-Internal-Extra": "forged",
+			accept: "application/json",
+		});
+		expect(cleaned).toEqual({ accept: "application/json" });
 	});
 });

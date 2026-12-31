@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { hostWithoutPort, isLoopbackHost, isPrivateLanHost, httpHostAllowed } from "../../server/host-guard.js";
+import {
+	hostWithoutPort,
+	INTERNAL_LOOPBACK_HEADER,
+	isInternalLoopbackRequest,
+	isLoopbackHost,
+	isLoopbackRemote,
+	isPrivateLanHost,
+	httpHostAllowed,
+} from "../../server/host-guard.js";
+import type { IncomingMessage } from "node:http";
 
 describe("hostWithoutPort", () => {
 	it("剥离端口与大小写归一", () => {
@@ -67,11 +76,59 @@ describe("httpHostAllowed", () => {
 		expect(httpHostAllowed("evil.com", noToken)).toBe(false);
 		expect(httpHostAllowed(" evil.com ", noToken)).toBe(false);
 	});
-	it("严格模式：白名单非空时只认白名单（既有 WS 语义）", () => {
+	it("严格模式：白名单非空时只认白名单，兼容 host:port 与 IPv6 方括号", () => {
 		expect(httpHostAllowed("localhost", { allowHosts: ["pi.example.com"], hasAuthToken: false })).toBe(false);
 		expect(httpHostAllowed("pi.example.com:8443", { allowHosts: ["pi.example.com"], hasAuthToken: false })).toBe(true);
+		expect(httpHostAllowed("pi.example.com:9000", { allowHosts: ["pi.example.com:8443"], hasAuthToken: false })).toBe(
+			true,
+		);
+		expect(httpHostAllowed("[::1]:8787", { allowHosts: ["[::1]:8787"], hasAuthToken: false })).toBe(true);
 	});
 	it("空 Host 头拒绝", () => {
 		expect(httpHostAllowed("", noToken)).toBe(false);
+	});
+});
+
+describe("isLoopbackRemote & isInternalLoopbackRequest", () => {
+	const req = (headers: Record<string, string | string[] | undefined>, remoteAddress?: string) =>
+		({ headers, socket: { remoteAddress } }) as unknown as IncomingMessage;
+
+	it("识别 IPv4/IPv6/mapped 回环地址并拒绝公网地址", () => {
+		expect(isLoopbackRemote("127.0.0.1")).toBe(true);
+		expect(isLoopbackRemote("::1")).toBe(true);
+		expect(isLoopbackRemote("::ffff:127.0.0.1")).toBe(true);
+		expect(isLoopbackRemote("203.0.113.10")).toBe(false);
+		expect(isLoopbackRemote(undefined)).toBe(false);
+	});
+
+	it("仅在回环远端 + 回环 Host + 匹配令牌三者同时成立时放行", () => {
+		const token = "secret-loopback";
+		expect(
+			isInternalLoopbackRequest(req({ host: "127.0.0.1:8787", [INTERNAL_LOOPBACK_HEADER]: token }, "127.0.0.1"), token),
+		).toBe(true);
+		expect(
+			isInternalLoopbackRequest(
+				req({ host: "127.0.0.1:8787", [INTERNAL_LOOPBACK_HEADER]: "wrong" }, "127.0.0.1"),
+				token,
+			),
+		).toBe(false);
+		expect(
+			isInternalLoopbackRequest(req({ host: "evil.com:8787", [INTERNAL_LOOPBACK_HEADER]: token }, "127.0.0.1"), token),
+		).toBe(false);
+		expect(
+			isInternalLoopbackRequest(
+				req({ host: "127.0.0.1:8787", [INTERNAL_LOOPBACK_HEADER]: token }, "192.168.1.5"),
+				token,
+			),
+		).toBe(false);
+		expect(
+			isInternalLoopbackRequest(
+				req({ host: "127.0.0.1:8787", [INTERNAL_LOOPBACK_HEADER]: [token] }, "127.0.0.1"),
+				token,
+			),
+		).toBe(false);
+		expect(
+			isInternalLoopbackRequest(req({ host: "127.0.0.1:8787", [INTERNAL_LOOPBACK_HEADER]: token }, "127.0.0.1"), ""),
+		).toBe(false);
 	});
 });

@@ -14,7 +14,7 @@ import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import express, { type Express, type Request, type Response } from "express";
 import { mobileCors } from "../mobile-origin.js";
-import { httpHostAllowed } from "../host-guard.js";
+import { httpHostAllowed, isInternalLoopbackRequest } from "../host-guard.js";
 import { registerSetupAndAuthRoutes } from "./setup-auth-routes.js";
 import { registerTtsRoutes } from "../tts-routes.js";
 import { nativeCliDiscoveryHandler } from "../native-cli-routes.js";
@@ -27,6 +27,8 @@ import { registerAssetsAndPluginsRoutes } from "./assets-plugins-routes.js";
 export interface HttpCoreCtx {
 	/** Host 头白名单 */
 	allowHosts: string[];
+	/** 仅在进程内有效的回环转发凭证，避免内部转发被严格 ALLOW_HOSTS 拦截 */
+	internalLoopbackToken?: string;
 	/** 读取当前口令（可能运行期被 Setup 页重设） */
 	getAuthToken: () => string;
 	/** 局域网访问处理（LAN 直连 / 远程桌面），处理完即短路 */
@@ -82,6 +84,7 @@ export function registerHttpCoreRoutes(app: Express, ctx: HttpCoreCtx): { tokenO
 		const hostHeader = req.headers.host;
 		if (
 			typeof hostHeader === "string" &&
+			!isInternalLoopbackRequest(req, ctx.internalLoopbackToken) &&
 			!httpHostAllowed(hostHeader, { allowHosts: ctx.allowHosts, hasAuthToken: Boolean(ctx.getAuthToken()) })
 		) {
 			res.status(403).end("host not allowed");

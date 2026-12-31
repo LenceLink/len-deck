@@ -44,10 +44,55 @@ describe("createOriginGuard", () => {
 		expect(guard({ hasAuthToken: () => true })(req({ host: "public.example.com" }))).toBe(true);
 	});
 
-	it("allowHosts 只放行列出的 hostname", () => {
-		const g = guard({ allowHosts: ["example.com"] });
+	it("allowHosts 只放行列出的 hostname，且兼容 host:port 与 IPv6 方括号", () => {
+		const g = guard({ allowHosts: ["example.com:8787", "[::1]:8787"] });
 		expect(g(req({ host: "example.com:8787" }))).toBe(true);
+		expect(g(req({ host: "example.com:9000" }))).toBe(true);
+		expect(g(req({ host: "[::1]:8787" }))).toBe(true);
+		expect(g(req({ host: "127.0.0.1:8787" }))).toBe(false);
 		expect(g(req({ host: "other.com:8787" }))).toBe(false);
+	});
+
+	it("内部回环凭证仅豁免 Host/ALLOW_HOSTS，不放宽非回环来源或 Origin 同源校验", () => {
+		const token = "internal-secret-token";
+		const g = guard({
+			allowHosts: ["example.com"],
+			hasAuthToken: () => true,
+			internalLoopbackToken: token,
+		});
+		const loopbackReq = (headers: Record<string, string | undefined>, remoteAddress = "127.0.0.1") =>
+			({ headers, socket: { remoteAddress } }) as unknown as IncomingMessage;
+		// 内部回环转发（P2P/LAN/中继隧道/执行器）命中令牌且同源 → 放行
+		expect(
+			g(
+				loopbackReq({
+					host: "127.0.0.1:8787",
+					origin: "http://127.0.0.1:8787",
+					"x-pi-internal-loopback": token,
+				}),
+			),
+		).toBe(true);
+		// 未带凭证的回环请求（例如本机反代）仍受严格 allowHosts 约束
+		expect(g(loopbackReq({ host: "127.0.0.1:8787", origin: "http://127.0.0.1:8787" }))).toBe(false);
+		// 伪造公网远端即使携带令牌也不放行
+		expect(
+			g(
+				loopbackReq(
+					{ host: "127.0.0.1:8787", origin: "http://127.0.0.1:8787", "x-pi-internal-loopback": token },
+					"203.0.113.10",
+				),
+			),
+		).toBe(false);
+		// 跨站 Origin 即使命中内部回环凭证仍被拒绝
+		expect(
+			g(
+				loopbackReq({
+					host: "127.0.0.1:8787",
+					origin: "https://evil.example.com",
+					"x-pi-internal-loopback": token,
+				}),
+			),
+		).toBe(false);
 	});
 
 	it("无 Origin 直接放行；allowOrigins 精确匹配", () => {

@@ -6,6 +6,7 @@ import type { DeviceTaskActivity, DeviceTaskClaim } from "../protocol.js";
 import { projectTaskActivity } from "./task-progress.js";
 import https from "node:https";
 import { WebSocket } from "ws";
+import { INTERNAL_LOOPBACK_HEADER } from "../host-guard.js";
 import { createDeviceLanServer } from "./device-lan.js";
 import { createDeviceP2PTarget, createDeviceBrowserP2PTarget, deviceP2PAvailable } from "./device-p2p.js";
 import { deviceTaskFailure } from "./task-error.js";
@@ -36,6 +37,8 @@ export interface DeviceConnectorOptions {
 	credential: string;
 	localOrigin: string;
 	localAuthToken?: string;
+	/** 仅在进程内有效的回环转发凭证，用于跳过严格 ALLOW_HOSTS 拦截。 */
+	internalLoopbackToken?: string;
 	/** 连接模式：默认普通设备中心；`managed-tunnel` 连接 `/tunnel-connect` 并强制 tunnel 作用域隔离 */
 	mode?: "device" | "managed-tunnel";
 	/** `managed-tunnel` 模式下的本机 clientKeyId（随 `x-len-client-key` 请求头发送） */
@@ -75,7 +78,8 @@ export function createDeviceConnector(options: DeviceConnectorOptions) {
 		!/^[a-z0-9][a-z0-9-]{0,62}$/.test(options.deviceId) ||
 		!options.credential ||
 		/[\r\n]/.test(options.credential) ||
-		(options.localAuthToken && /[\r\n]/.test(options.localAuthToken))
+		(options.localAuthToken && /[\r\n]/.test(options.localAuthToken)) ||
+		(options.internalLoopbackToken && /[\r\n]/.test(options.internalLoopbackToken))
 	)
 		throw new Error("Invalid device credentials");
 	const isManagedTunnel = options.mode === "managed-tunnel";
@@ -86,7 +90,11 @@ export function createDeviceConnector(options: DeviceConnectorOptions) {
 	const endpoint = new URL(isManagedTunnel ? "/tunnel-connect" : "/device-connect", hub);
 	endpoint.protocol = hub.protocol === "https:" || hub.protocol === "wss:" ? "wss:" : "ws:";
 	if (!isManagedTunnel) endpoint.searchParams.set("deviceId", options.deviceId);
-	const deviceLan = createDeviceLanServer({ localOrigin: local.origin, localAuthToken: options.localAuthToken });
+	const deviceLan = createDeviceLanServer({
+		localOrigin: local.origin,
+		localAuthToken: options.localAuthToken,
+		internalLoopbackToken: options.internalLoopbackToken,
+	});
 	const deviceP2P = createDeviceP2PTarget(deviceLan);
 	const browserP2P = createDeviceBrowserP2PTarget(deviceLan, isManagedTunnel ? { forceScope: "tunnel" } : undefined);
 	let tunnelRpcSeq = 0;
@@ -186,6 +194,9 @@ export function createDeviceConnector(options: DeviceConnectorOptions) {
 		if (options.localAuthToken) {
 			result.authorization = `Bearer ${options.localAuthToken}`;
 			result.cookie = `pi_web_token=${encodeURIComponent(options.localAuthToken)}`;
+		}
+		if (options.internalLoopbackToken) {
+			result[INTERNAL_LOOPBACK_HEADER] = options.internalLoopbackToken;
 		}
 		return result;
 	}

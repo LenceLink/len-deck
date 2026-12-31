@@ -7,6 +7,7 @@ import {
 	openPageDesktop,
 	pageDeviceId,
 	subscribeDesktopAccess,
+	TUNNEL_DESKTOP_UNAVAILABLE_CODE,
 	type DesktopAccess,
 } from "../device-access";
 import { useT } from "../i18n";
@@ -17,7 +18,7 @@ import { GroupDesktopPreview } from "./GroupDesktopPreview";
 export function DesktopPreview({ visible }: { visible: boolean }) {
 	const access = useSyncExternalStore(subscribeDesktopAccess, getDesktopAccess);
 	const t = useT();
-	const [error, setError] = useState(false);
+	const [errorKey, setErrorKey] = useState<"desktop.devicesUnavailable" | "desktop.previewUnavailable" | null>(null);
 	const group = useActiveGroupState();
 	if (group) return <GroupDesktopPreview key={group.roomId} group={group} visible={visible} />;
 	return access ? (
@@ -27,13 +28,19 @@ export function DesktopPreview({ visible }: { visible: boolean }) {
 			<button
 				className="btn"
 				onClick={() => {
-					setError(false);
-					void openPageDesktop(t, t("desktop.currentDevice")).catch(() => setError(true));
+					setErrorKey(null);
+					void openPageDesktop(t, t("desktop.currentDevice"), undefined, { allowTunnelFallback: true }).catch((err) => {
+						setErrorKey(
+							err?.code === TUNNEL_DESKTOP_UNAVAILABLE_CODE
+								? "desktop.previewUnavailable"
+								: "desktop.devicesUnavailable",
+						);
+					});
 				}}
 			>
 				{t("desktop.showCurrent")}
 			</button>
-			{error && <p role="alert">{t("desktop.devicesUnavailable")}</p>}
+			{errorKey && <p role="alert">{t(errorKey)}</p>}
 		</section>
 	) : null;
 }
