@@ -1240,7 +1240,9 @@ button.lp-collapsed-history-tip {
 	align-items: center;
 	justify-content: center;
 	box-shadow: none;
-	transition: all 0.12s ease;
+	transition:
+		background-color 0.12s ease,
+		color 0.12s ease;
 }
 .lp-project-btn:hover {
 	color: var(--text);
@@ -1514,7 +1516,9 @@ svg.status-spinner-right {
 	cursor: pointer;
 	border-radius: 5px;
 	margin-top: 2px;
-	transition: all 0.15s ease;
+	transition:
+		background-color 0.15s ease,
+		color 0.15s ease;
 }
 @media (hover: hover) and (pointer: fine) {
 	.lp-collapsed-history-tip:hover {
@@ -1889,7 +1893,9 @@ svg.status-spinner-right {
 	cursor: pointer;
 	box-shadow: none;
 	z-index: 5;
-	transition: all 0.12s ease;
+	transition:
+		background-color 0.12s ease,
+		color 0.12s ease;
 }
 .lp-row .lp-del svg {
 	width: 12px;

@@ -469,7 +469,10 @@
 	background: var(--chip-bg, rgba(255, 255, 255, 0.05));
 	border: 1px solid var(--border);
 	cursor: pointer;
-	transition: all 0.15s ease;
+	transition:
+		background-color 0.15s ease,
+		border-color 0.15s ease,
+		color 0.15s ease;
 	user-select: none;
 }
 .engine-picker-btn:hover {
@@ -685,7 +688,11 @@
 	border-radius: 7px;
 	padding: 8px 10px;
 	cursor: pointer;
-	transition: all 0.15s ease;
+	transition:
+		background-color 0.15s ease,
+		border-color 0.15s ease,
+		color 0.15s ease,
+		opacity 0.15s ease;
 }
 .engine-picker-item:hover {
 	background: var(--hover-bg);
@@ -804,7 +811,10 @@
 	color: var(--accent-contrast, #fff);
 	cursor: pointer;
 	flex-shrink: 0;
-	transition: all 0.15s ease;
+	transition:
+		background-color 0.15s ease,
+		border-color 0.15s ease,
+		transform 0.15s ease;
 }
 .engine-picker-install-btn:hover {
 	background: color-mix(in srgb, var(--accent) 80%, black);
@@ -827,7 +837,11 @@
 	color: var(--on-green);
 	cursor: pointer;
 	flex-shrink: 0;
-	transition: all 0.15s ease;
+	transition:
+		background-color 0.15s ease,
+		border-color 0.15s ease,
+		opacity 0.15s ease,
+		transform 0.15s ease;
 }
 .engine-picker-update-btn:hover {
 	background: color-mix(in srgb, var(--green) 85%, black);
@@ -855,7 +869,12 @@
 	color: var(--red);
 	cursor: pointer;
 	flex-shrink: 0;
-	transition: all 0.15s ease;
+	transition:
+		background-color 0.15s ease,
+		border-color 0.15s ease,
+		color 0.15s ease,
+		opacity 0.15s ease,
+		transform 0.15s ease;
 }
 .engine-picker-update-btn + .engine-picker-uninstall-btn {
 	margin-left: 6px;
@@ -919,7 +938,11 @@
 	cursor: pointer;
 	flex-shrink: 0;
 	opacity: 0.72;
-	transition: all 0.15s ease;
+	transition:
+		background-color 0.15s ease,
+		border-color 0.15s ease,
+		color 0.15s ease,
+		opacity 0.15s ease;
 }
 .engine-picker-hide-btn:hover {
 	opacity: 1;
@@ -1171,7 +1194,10 @@
 	color: var(--text-dim);
 	cursor: pointer;
 	font-size: calc(13px * var(--ui-font-scale, 1));
-	transition: all 0.12s ease;
+	transition:
+		background-color 0.12s ease,
+		border-color 0.12s ease,
+		color 0.12s ease;
 	margin-left: auto;
 }
 .cwd-close:hover {
@@ -1393,7 +1419,10 @@
 	font-size: calc(11px * var(--ui-font-scale, 1));
 	cursor: pointer;
 	text-align: center;
-	transition: all 0.15s ease;
+	transition:
+		background-color 0.15s ease,
+		border-color 0.15s ease,
+		color 0.15s ease;
 }
 
 .cwd-mode-tab:hover {

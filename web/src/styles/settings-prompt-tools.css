@@ -637,7 +637,7 @@ button.source-default-toggle {
 	color: var(--text-dim);
 	font-size: calc(12px * var(--ui-font-scale, 1));
 	cursor: pointer;
-	transition: all 0.15s ease;
+	transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
 
 .favicon-swatch:hover {
@@ -797,7 +797,7 @@ button.source-default-toggle {
 	color: var(--text-dim);
 	cursor: pointer;
 	user-select: none;
-	transition: all 0.12s ease;
+	transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
 }
 .tpl-chip:hover {
 	border-color: var(--accent);
@@ -821,7 +821,7 @@ button.source-default-toggle {
 	user-select: none;
 	background: var(--bg-elev, transparent);
 	color: var(--text-dim);
-	transition: all 0.15s ease;
+	transition: background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease, color 0.15s ease;
 	flex-shrink: 0;
 }
 .skill-fulltext-chip:hover {
@@ -852,7 +852,7 @@ button.source-default-toggle {
 	color: var(--text-dim);
 	opacity: 0.6;
 	font-size: calc(13px * var(--ui-font-scale, 1));
-	transition: all 0.15s ease;
+	transition: color 0.15s ease, opacity 0.15s ease;
 }
 .skill-inspect-dialog {
 	max-width: 680px;

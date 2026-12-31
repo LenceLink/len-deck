@@ -490,7 +490,10 @@
 	font-size: calc(12px * var(--ui-font-scale, 1));
 	cursor: pointer;
 	width: 100%;
-	transition: all 0.2s ease;
+	transition:
+		background-color 0.2s ease,
+		border-color 0.2s ease,
+		color 0.2s ease;
 }
 .plan-board-add-btn:hover {
 	border-color: var(--accent);

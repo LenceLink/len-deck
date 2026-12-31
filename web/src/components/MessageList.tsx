@@ -1204,8 +1204,10 @@ export function MessageList({
 							const qIdx = m.role === "user" ? qnIndex.get(m.id) : undefined;
 							const isStreamingThis = false;
 							const renderKey = stableMessageRenderKey(m);
+							// 仅静态已定稿的普通单条消息启用 content-visibility（折叠/展开态与编辑中消息跳过）
+							const cvClass = !fold && m.id !== editingMessageId ? "msg-cv-auto" : undefined;
 							return (
-								<div key={renderKey} ref={attachAndMeasure} data-lazy-id={m.id}>
+								<div key={renderKey} ref={attachAndMeasure} data-lazy-id={m.id} className={cvClass}>
 									<Message
 										sessionId={state.sessionId}
 										uiMessageActions={uiMessageActions}

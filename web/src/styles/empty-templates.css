@@ -310,7 +310,9 @@
 	background: var(--bg-elev);
 	border: 1px solid var(--border);
 	cursor: pointer;
-	transition: all 0.15s;
+	transition:
+		background-color 0.15s,
+		border-color 0.15s;
 }
 .template-icon-btn:hover {
 	border-color: var(--accent);
@@ -379,7 +381,9 @@
 	border-radius: 6px;
 	padding: 4px 8px;
 	outline: none;
-	transition: all 0.15s;
+	transition:
+		background-color 0.15s,
+		border-color 0.15s;
 }
 .template-head-title-input:hover {
 	border-color: var(--border);
@@ -522,7 +526,10 @@
 	color: var(--accent);
 	font-family: var(--mono);
 	cursor: pointer;
-	transition: all 0.12s;
+	transition:
+		background-color 0.12s,
+		border-color 0.12s,
+		color 0.12s;
 	line-height: 1.4;
 }
 .template-var-chip:hover {

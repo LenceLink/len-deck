@@ -81,7 +81,10 @@
 		background: transparent;
 		color: var(--text-dim);
 		cursor: pointer;
-		transition: all 0.15s ease;
+		transition:
+			background-color 0.15s ease,
+			border-color 0.15s ease,
+			color 0.15s ease;
 	}
 	.dsh-patch-toggle:hover {
 		color: var(--text);
@@ -172,7 +175,9 @@
 		border: none;
 		border-bottom: 2px solid transparent;
 		cursor: pointer;
-		transition: all 0.15s ease;
+		transition:
+			border-bottom-color 0.15s ease,
+			color 0.15s ease;
 	}
 	.dsh-market-tab:hover {
 		color: var(--text);
@@ -279,7 +284,10 @@
 		background: transparent;
 		color: var(--text-dim);
 		cursor: pointer;
-		transition: all 0.15s ease;
+		transition:
+			background-color 0.15s ease,
+			border-color 0.15s ease,
+			color 0.15s ease;
 	}
 	.dsh-market-cat-chip:hover {
 		color: var(--text);
@@ -455,7 +463,11 @@
 		background: transparent;
 		color: var(--text-dim);
 		cursor: pointer;
-		transition: all 0.15s ease;
+		transition:
+			background-color 0.15s ease,
+			border-color 0.15s ease,
+			color 0.15s ease,
+			opacity 0.15s ease;
 	}
 	.dsh-market-page-btn:hover:not(:disabled) {
 		color: var(--text);
@@ -909,7 +921,10 @@
 		border-radius: 6px;
 		cursor: pointer;
 		text-decoration: none;
-		transition: all 0.15s ease;
+		transition:
+			background-color 0.15s ease,
+			border-color 0.15s ease,
+			color 0.15s ease;
 	}
 	.smart-tool-btn:hover,
 	.smart-tool-link:hover {
@@ -950,7 +965,10 @@
 		display: inline-flex;
 		align-items: center;
 		gap: 6px;
-		transition: all 0.15s ease;
+		transition:
+			background-color 0.15s ease,
+			box-shadow 0.15s ease,
+			color 0.15s ease;
 	}
 	.smart-tab-pill:hover {
 		color: var(--text);
@@ -1169,7 +1187,12 @@
 		border-radius: 999px;
 		cursor: pointer;
 		border: none;
-		transition: all 0.15s ease;
+		transition:
+			background-color 0.15s ease,
+			border-color 0.15s ease,
+			box-shadow 0.15s ease,
+			color 0.15s ease,
+			opacity 0.15s ease;
 	}
 	.smart-btn-action:disabled {
 		cursor: default;
@@ -1212,7 +1235,9 @@
 		border: 1px solid transparent;
 		color: var(--text-faint);
 		cursor: pointer;
-		transition: all 0.15s;
+		transition:
+			background-color 0.15s,
+			color 0.15s;
 		text-decoration: none;
 		font-size: calc(13px * var(--ui-font-scale, 1));
 	}
@@ -1436,7 +1461,10 @@
 		border: 1px solid var(--border-soft);
 		color: var(--text-dim);
 		cursor: pointer;
-		transition: all 0.15s ease;
+		transition:
+			background-color 0.15s ease,
+			border-color 0.15s ease,
+			color 0.15s ease;
 		user-select: none;
 	}
 	.smart-feature-chip:hover {
