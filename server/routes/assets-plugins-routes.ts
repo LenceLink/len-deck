@@ -1,7 +1,6 @@
-import { existsSync, statSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { readFile, stat } from "node:fs/promises";
 import { join, sep } from "node:path";
-import compression from "compression";
 import express, { type Express } from "express";
 import { proxyHttp } from "../http-proxy.js";
 import {
@@ -15,7 +14,7 @@ import {
 	unloadServerStrings,
 } from "../locales.js";
 import { resolvePluginClientFile, resolvePluginSharedFile, type PluginManager } from "../plugins.js";
-import { listThemes, readThemeCss, resolveThemeFile } from "../themes.js";
+import { listThemes, readThemeCssAsync, resolveThemeFile } from "../themes.js";
 import { createLogger } from "../logger.js";
 
 const assetsLog = createLogger("assets");
@@ -148,13 +147,19 @@ export function registerAssetsAndPluginsRoutes(app: Express, deps: AssetsPlugins
 		res.json({ ok: true });
 	});
 
-	app.get("/themes/bases/:name.css", (req, res) => {
+	app.get("/themes/bases/:name.css", async (req, res) => {
 		if (!/^[A-Za-z0-9_-]+$/.test(req.params.name)) {
 			res.status(404).end("base not found");
 			return;
 		}
 		const baseFile = join(BUILTIN_THEMES_DIR, "bases", `${req.params.name}.css`);
-		if (!existsSync(baseFile) || !statSync(baseFile).isFile()) {
+		try {
+			const info = await stat(baseFile);
+			if (!info.isFile()) {
+				res.status(404).end("base not found");
+				return;
+			}
+		} catch {
 			res.status(404).end("base not found");
 			return;
 		}
@@ -163,7 +168,7 @@ export function registerAssetsAndPluginsRoutes(app: Express, deps: AssetsPlugins
 		res.sendFile(baseFile);
 	});
 
-	app.get("/themes/:id.css", (req, res) => {
+	app.get("/themes/:id.css", async (req, res) => {
 		const file = resolveThemeFile(BUILTIN_THEMES_DIR, USER_THEMES_DIR, req.params.id);
 		if (!file) {
 			res.status(404).end("theme not found");
@@ -171,7 +176,7 @@ export function registerAssetsAndPluginsRoutes(app: Express, deps: AssetsPlugins
 		}
 		res.setHeader("Content-Type", "text/css; charset=utf-8");
 		res.setHeader("Cache-Control", "no-cache");
-		const css = readThemeCss(file);
+		const css = await readThemeCssAsync(file);
 		res.send(css);
 	});
 
@@ -286,7 +291,6 @@ export function registerWebDistRoutes(app: Express, deps: WebDistRouteDeps): voi
 				next();
 			}
 		});
-		app.use(compression());
 		app.use(
 			express.static(webDist, {
 				setHeaders(res, filePath) {

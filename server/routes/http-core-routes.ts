@@ -12,6 +12,7 @@
 import type { IncomingMessage } from "node:http";
 import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import compression from "compression";
 import express, { type Express, type Request, type Response } from "express";
 import { mobileCors } from "../mobile-origin.js";
 import { httpHostAllowed, isInternalLoopbackRequest } from "../host-guard.js";
@@ -76,6 +77,23 @@ export interface HttpCoreCtx {
 }
 
 /**
+ * 响应压缩过滤：显式跳过 SSE（text/event-stream）与 no-transform，避免 compression 缓冲导致流式事件卡死。
+ */
+export function shouldCompressResponse(req: Request, res: Response): boolean {
+	if (req.headers["x-no-compression"]) return false;
+	const contentType = res.getHeader("Content-Type");
+	const ctText = Array.isArray(contentType) ? contentType.join(" ") : String(contentType ?? "");
+	if (/text\/event-stream/i.test(ctText)) return false;
+	const cacheControl = res.getHeader("Cache-Control");
+	const ccText = Array.isArray(cacheControl) ? cacheControl.join(" ") : String(cacheControl ?? "");
+	if (/\bno-transform\b/i.test(ccText)) return false;
+	if (!ctText && typeof req.headers.accept === "string" && /\btext\/event-stream\b/i.test(req.headers.accept)) {
+		return false;
+	}
+	return compression.filter(req, res);
+}
+
+/**
  * 在 app 上挂载核心 HTTP 中间件与路由，返回供 WS 升级 / 设备接口复用的 tokenOk。
  */
 export function registerHttpCoreRoutes(app: Express, ctx: HttpCoreCtx): { tokenOk: any } {
@@ -98,6 +116,8 @@ export function registerHttpCoreRoutes(app: Express, ctx: HttpCoreCtx): { tokenO
 	});
 	// 3) 移动端 CORS。
 	app.use(mobileCors(ctx.mobileOriginOptions));
+	// 3.5) 响应压缩前移至全部业务路由之前，显式跳过 SSE 流，避免压坏流式推送。
+	app.use(compression({ threshold: 256, filter: shouldCompressResponse }));
 
 	// 4) 请求体解析：鉴权前仅对 superagent webhook 保留 1mb 原始字节验签；10mb 通用 JSON 解析延后到鉴权之后，避免未认证请求分配大内存。
 	const superagentWebhookPaths = new Set(["/api/superagent/webhooks/github", "/api/superagent/webhooks/feishu"]);

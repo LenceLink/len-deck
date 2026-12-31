@@ -54,7 +54,9 @@ import { useHasMessages } from "./messages-store";
 import { FooterBar } from "./components/FooterBar";
 
 import { SideDock } from "./components/SideDock";
-import { RemoteAccessPopover } from "./components/RemoteAccessPopover";
+const RemoteAccessPopover = lazy(() =>
+	import("./components/RemoteAccessPopover").then((m) => ({ default: m.RemoteAccessPopover })),
+);
 import type { BarHostProps } from "./components/BarItem";
 import { Dialog } from "./components/Dialog";
 import { QuestionQueue } from "./components/QuestionQueue";
@@ -1746,7 +1748,11 @@ export function App() {
 				onOpenRemoteAccess={toggleRemoteAccess}
 				isRemoteAccessOpen={remoteAccessAnchor !== null}
 			/>
-			{remoteAccessAnchor ? <RemoteAccessPopover anchor={remoteAccessAnchor} onClose={closeRemoteAccess} /> : null}
+			{remoteAccessAnchor ? (
+				<Suspense fallback={null}>
+					<RemoteAccessPopover anchor={remoteAccessAnchor} onClose={closeRemoteAccess} />
+				</Suspense>
+			) : null}
 			{previewWindows.length > 0 && (
 				<Suspense fallback={null}>
 					{previewWindows.map((win) => {

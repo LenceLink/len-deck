@@ -1,4 +1,5 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { readFile, stat } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 
 export interface ThemeInfo {
@@ -98,6 +99,86 @@ export function resolveThemeFile(builtinDir: string, userDir: string, id: string
 		return builtinPath;
 	}
 	return null;
+}
+
+interface CachedThemeCss {
+	deps: string[];
+	mtimeKey: string;
+	css: string;
+}
+
+const themeCssCache = new Map<string, CachedThemeCss>();
+
+export function clearThemeCssCache(): void {
+	themeCssCache.clear();
+}
+
+async function computeThemeMtimeKey(files: readonly string[]): Promise<string | null> {
+	const parts: string[] = [];
+	for (const filePath of files) {
+		try {
+			const st = await stat(filePath);
+			if (!st.isFile()) return null;
+			parts.push(`${filePath}:${st.mtimeMs}:${st.size}`);
+		} catch {
+			return null;
+		}
+	}
+	return parts.join("|");
+}
+
+async function inlineThemeImportsAsync(
+	filePath: string,
+	visited: Set<string>,
+	deps: string[],
+	depth: number,
+): Promise<string> {
+	if (depth > 3 || visited.has(filePath)) return "";
+	visited.add(filePath);
+	try {
+		const st = await stat(filePath);
+		if (!st.isFile()) return "";
+	} catch {
+		return "";
+	}
+	deps.push(filePath);
+	const content = await readFile(filePath, "utf8");
+	const dir = dirname(filePath);
+	const importRe = /@import\s+["'](\.[^"']+\.css)["'];?\r?\n?/g;
+	let result = "";
+	let lastIndex = 0;
+	for (const match of content.matchAll(importRe)) {
+		const idx = match.index ?? 0;
+		result += content.slice(lastIndex, idx);
+		lastIndex = idx + match[0].length;
+		const relPath = match[1];
+		const targetPath = resolve(dir, relPath);
+		const inlined = await inlineThemeImportsAsync(targetPath, visited, deps, depth + 1);
+		if (inlined) result += `${inlined}\n`;
+	}
+	result += content.slice(lastIndex);
+	return result;
+}
+
+/** 异步读取并内联主题 CSS，按主文件与全部递归 @import 依赖的 mtime+size 组合键缓存。 */
+export async function readThemeCssAsync(filePath: string): Promise<string> {
+	const cached = themeCssCache.get(filePath);
+	if (cached) {
+		const currentKey = await computeThemeMtimeKey(cached.deps);
+		if (currentKey !== null && currentKey === cached.mtimeKey) {
+			return cached.css;
+		}
+	}
+	const deps: string[] = [];
+	const raw = await inlineThemeImportsAsync(filePath, new Set<string>(), deps, 0);
+	const css = raw.trim() ? `@layer theme {\n${raw.trimEnd()}\n}\n` : raw;
+	const mtimeKey = await computeThemeMtimeKey(deps);
+	if (mtimeKey !== null) {
+		themeCssCache.set(filePath, { deps, mtimeKey, css });
+	} else {
+		themeCssCache.delete(filePath);
+	}
+	return css;
 }
 
 export function readThemeCss(filePath: string, visited = new Set<string>(), depth = 0): string {
