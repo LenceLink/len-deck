@@ -47,7 +47,10 @@ it("registers exactly one terminal catalog entry", () => {
 	expect(AGENT_TOOL_CATALOG.filter((t) => t.name.startsWith("terminal")).map((t) => t.name)).toEqual(["terminal"]);
 });
 
-const AGENT_SERVICE_SRC = readFileSync(join(__dirname, "..", "..", "server", "agent-service.ts"), "utf8");
+const AGENT_SERVICE_SRC = [
+	readFileSync(join(__dirname, "..", "..", "server", "agent-service.ts"), "utf8"),
+	readFileSync(join(__dirname, "..", "..", "server", "pi", "pi-runtime-factory.ts"), "utf8"),
+].join("\n");
 
 const INTRINSIC = new Set(["bash", "read", "edit"]);
 

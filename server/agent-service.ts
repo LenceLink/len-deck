@@ -720,6 +720,8 @@ import { PiClientEvents } from "./pi/pi-client-events.js";
 import { PiHousekeeper } from "./pi/pi-housekeeper.js";
 import { getDefaultPiMcpProjects, PiMcpHost, setDefaultPiMcpProjects } from "./pi/pi-mcp-host.js";
 import { PiModelSettings } from "./pi/pi-model-settings.js";
+import { createPiRuntimeFactory } from "./pi/pi-runtime-factory.js";
+import { PiToolRegistry } from "./pi/pi-tool-registry.js";
 import { resolveCwdTarget } from "./process-utils.js";
 export { processTreeKillPlan, resolveCwdTarget } from "./process-utils.js";
 
@@ -785,6 +787,59 @@ export class ClientSession implements DispatchSession {
 			notifyPluginModelChange: () => this.notifyPluginModelChange(),
 			applyToolGating: (session, preset) => this.applyToolGating(session, preset),
 			autoApprovePendingApprovals: (zh, en) => this.autoApprovePendingApprovals(zh, en),
+		}));
+	}
+	private piToolsStore?: PiToolRegistry;
+	private get piTools(): PiToolRegistry {
+		return (this.piToolsStore ??= new PiToolRegistry({
+			stateStore: this.stateStore,
+			settingsSvc: this.settingsSvc,
+			sandboxes: this.sandboxes,
+			approvalRules: this.approvalRules,
+			auditLogger: this.auditLogger,
+			appliedPluginToolNames: this.appliedPluginToolNames,
+			getClientId: () => this.clientId,
+			getCwd: () => this.cwd,
+			getRoots: () => this.roots,
+			getLang: () => this.getLang(),
+			getActiveConv: () => this.conv,
+			getConversation: (id) => this.convs.get(id),
+			listConversationEntries: () => this.convs.entries(),
+			getBotExecution: () => this.botExecution,
+			botOf: (conversationId) => this.botOf(conversationId),
+			executionMcpBridge: (cwd, conversationId) => this.executionMcpBridge(cwd, conversationId),
+			botToolAllowed: (name, cwd, params, conversationId) => this.botToolAllowed(name, cwd, params, conversationId),
+			botToolRegistrationAllowed: (name, cwd, conversationId) =>
+				this.botToolRegistrationAllowed(name, cwd, conversationId),
+			getPluginTools: (cwd) => this.pluginToolsProvider?.(cwd) ?? [],
+			getLateToolGuard: () => this.lateToolGuard,
+			resolveToolHome: (session) => {
+				const home = this.toolConversationHome(session);
+				if (!home) return undefined;
+				return {
+					conv: home.conv,
+					wrapGenericTool: (def, ownerId, cwdOverride, anchor, trustedTool) =>
+						home.client.wrapGenericTool(def, ownerId, cwdOverride, anchor, trustedTool),
+				};
+			},
+			planModeOf: (ownerId) => this.planModeOf(ownerId),
+			delegateModeOf: (ownerId) => this.delegateModeOf(ownerId),
+			goalReviewTurnOf: (ownerId) => this.goalReviewTurnOf(ownerId),
+			subagentSecurityModeOf: (ownerId) => this.subagentSecurityModeOf(ownerId),
+			subagentAllowedToolsOf: (ownerId) => this.subagentAllowedToolsOf(ownerId),
+			askApproval: (toolCallId, toolName, params, reason, reasonEn, convId, category, hits, signal) =>
+				this.askApproval(toolCallId, toolName, params, reason, reasonEn, convId, category, hits, signal),
+			applyToolGating: (session, preset) => this.applyToolGating(session, preset),
+			isBlankConversation: (conv) => this.isBlankConversation(conv),
+			clearStatsAndBaseTokensCache: () => {
+				this.sessionStatsCache = null;
+				this.cachedBaseTokens = null;
+			},
+			notifyModePersistFailure: (kind) => this.notifyModePersistFailure(kind),
+			notifyModeTransient: (kind) => this.notifyModeTransient(kind),
+			emit: (msg) => this.emit(msg),
+			pushSettings: () => this.pushSettings(),
+			flushSnapshot: () => this.flushSnapshot(),
 		}));
 	}
 	clientId: string;
@@ -4529,729 +4584,88 @@ export class ClientSession implements DispatchSession {
 		targetPreset?: string,
 		noSpawnTools?: boolean,
 	): CreateAgentSessionRuntimeFactory {
-		return async ({ cwd: effectiveCwd, sessionManager }) => {
-			// 会话级 Bot 绑定（私聊）优先；无头设备任务仍走客户端级能力兜底。
-			const botExecution = await this.botExecutionForConversation(ownerId, sessionManager, effectiveCwd);
-			if (botExecution) await botExecution.assertWorkspace(effectiveCwd);
-			const botEntries = sessionManager.getEntries();
-			const executionAnchor = readBotExecutionAnchor(botEntries);
-			const chatAnchor = readBotChatBinding(botEntries);
-			const transcriptBinding = decideTranscriptBotBinding({
-				execution: executionAnchor,
-				chat: chatAnchor,
-				current: botExecution ? { id: botExecution.bot.id, revision: botExecution.bot.revision } : undefined,
-			});
-			if (transcriptBinding.action === "reject")
-				throw new Error(
-					transcriptBinding.reason === "orphan"
-						? "Bot execution transcripts cannot be resumed as ordinary sessions"
-						: transcriptBinding.reason === "owner"
-							? "Bot execution transcript ownership does not match the active capability"
-							: "Bot execution transcript was authorized for a different Bot revision",
-				);
-			if (botExecution) {
-				const revision = botExecution.bot.revision;
-				const rebind = transcriptBinding.action === "rebind";
-				// 锚点只追不改：读者一律取最后一条，所以重绑就是再追加一份当前身份。
-				if (!executionAnchor || rebind)
-					sessionManager.appendCustomEntry(BOT_EXECUTION_ENTRY, { botId: botExecution.bot.id, revision });
-				// 私聊会话的持久化锚点：重开/重启后据此把同一个 Bot 重新绑回来。
-				if (chatAnchor?.botId !== botExecution.bot.id || rebind)
-					sessionManager.appendCustomEntry(BOT_CHAT_ENTRY, {
-						botId: botExecution.bot.id,
-						revision,
-						name: botExecution.bot.name,
-					});
-			}
-			// 私聊但 Bot 没了：照样能把历史打开看（prompt 那边会拦住“当成 Bot 说话”）。
-			if (transcriptBinding.action === "degrade")
-				this.emit({
-					type: "notice",
-					level: "warning",
-					text: "这个智能体已停用或删除：这条私聊只能查看历史，不能接着对话。",
-					textEn:
-						"This agent is disabled or deleted: this chat is read-only history and cannot continue the conversation.",
-				});
-			const expectedBotCwd = botExecution?.executionCwd ?? botExecution?.bot.cwd;
-			if (botExecution && expectedBotCwd && resolve(effectiveCwd) !== resolve(expectedBotCwd))
-				throw new Error("Bot cwd is fixed");
-			const sandboxIdentity = this.sandboxes.getExecutionIdentity(effectiveCwd);
-			const releaseMcp = sandboxIdentity || botExecution ? undefined : ClientSession.mcpProjects?.retain(effectiveCwd);
-			try {
-				if (botExecution) {
-					// 私聊是会话级能力：每个会话按自己的 Bot 的 mcpServers 白名单建桥，互不串用。
-					// 无头设备任务仍用客户端级那一份（ownerId 在任务里就是它自己的会话）。
-					const clientLevel = this.botExecution === botExecution;
-					if (!clientLevel && ownerId && botExecution.bot.mcpServers.length > 0) {
-						if (!this.botMcpByConversation.has(ownerId)) {
-							const bridge = new McpBridge(this.stateStore.dataDir, undefined, {
-								agentDir: this.agentDir,
-								cwd: effectiveCwd,
-								allowedServers: botExecution.bot.mcpServers,
-							});
-							await bridge.load();
-							this.botMcpByConversation.set(ownerId, bridge);
-						}
-					}
-					if (clientLevel && !this.botMcpBridge) {
-						this.botMcpBridge = new McpBridge(this.stateStore.dataDir, undefined, {
-							agentDir: this.agentDir,
-							cwd: effectiveCwd,
-							allowedServers: botExecution.bot.mcpServers,
-						});
-						await this.botMcpBridge.load();
-					}
-					await botExecution.assertWorkspace(effectiveCwd);
-				} else if (!sandboxIdentity) await ClientSession.mcpProjects?.prepare(effectiveCwd);
-				const sdkBuiltins = sandboxIdentity || botExecution ? [] : await getSdkBuiltinExtensionFactories();
-				const sandboxRuntimeGate = createSandboxRuntimeGate(
-					() => this.sandboxes.getExecutionIdentity(effectiveCwd, sandboxIdentity),
-					effectiveCwd,
-				);
-				const promptBase = createPromptBaseObservers({
-					system: (base) =>
-						base && apply && apply.promptMode === "replace" && this.templatePrompt(apply).trim()
-							? this.templatePrompt(apply)
-							: base,
-					append: (base) => {
-						const out = [...base];
-						if (apply && apply.promptMode === "append" && this.templatePrompt(apply).trim()) {
-							out.push(this.templatePrompt(apply));
-						}
-						if (this.planModeOf(ownerId)) {
-							const planPrefs = this.settingsSvc.current;
-							out.push(buildPlanModePrompt(planPrefs.planModePromptMode, planPrefs.planModePrompt));
-						}
-						if (this.delegateModeOf(ownerId) && !this.planModeOf(ownerId)) {
-							out.push(DELEGATION_SYSTEM_PROMPT);
-						}
-						const activeSandbox = this.sandboxes.getExecutionIdentity(effectiveCwd, sandboxIdentity);
-						if (activeSandbox) {
-							out.push(
-								`[Sandbox Isolation Mode] You are operating inside an isolated sandbox workspace "${activeSandbox.name}" at "${activeSandbox.path}".` +
-									(activeSandbox.sourcePath
-										? ` This sandbox is an isolated copy of "${activeSandbox.sourcePath}". NEVER read from or modify "${activeSandbox.sourcePath}" directly; make all changes exclusively within the current sandbox directory "${activeSandbox.path}".`
-										: ` Keep all file operations strictly inside "${activeSandbox.path}".`) +
-									" Only restricted local file editing is supported. Shell commands, scripts, terminals, evaluation, and unknown tools are unavailable without an OS isolation backend.",
-							);
-						}
-						const realCwd = restoreWorkspaceUriFromSessionDir(effectiveCwd);
-						if (isRemoteWorkspaceUri(realCwd)) {
-							out.push(buildRemoteWorkspacePersona(realCwd));
-						} else if (process.platform === "win32") {
-							out.push(WINDOWS_PERSONA);
-						}
-						const markerGuidance = this.markerSvc.buildGuidance();
-						if (markerGuidance) out.push(markerGuidance);
-						return out;
-					},
-				});
-				const services = await createAgentSessionServices({
-					cwd: effectiveCwd,
-					modelRuntime: this.sharedModelRuntime,
-					resourceLoaderOptions: {
-						...sandboxExtensionOptions(Boolean(sandboxIdentity) || Boolean(botExecution)),
-						systemPromptOverride: promptBase.systemPromptOverride,
-						appendSystemPromptOverride: promptBase.appendSystemPromptOverride,
-						skillsOverride: (res) => {
-							const discovered = discoverDiskSkills({
-								cwd: effectiveCwd,
-								agentDir: this.agentDir,
-								workspaceRoots: this.roots,
-							});
-							const allSkills = mergeSkillCollections(res.skills, discovered);
-							if (botExecution) return { ...res, skills: botExecution.filterSkills(allSkills) };
-							if (apply && apply.enabledSkills.length > 0) {
-								const set = new Set(apply.enabledSkills);
-								return { ...res, skills: allSkills.filter((s) => set.has(s.name)) };
-							}
-							const preset =
-								this.convs.get(ownerId ?? "")?.agentPreset ?? this.settingsSvc.current.defaultAgentPreset ?? "standard";
-							if (!presetShowsSkillCatalog(preset)) return { ...res, skills: [] };
-							return {
-								...res,
-								skills: allSkills.filter((s) => !this.settingsSvc.current.disabledSkills.includes(s.name)),
-							};
-						},
-						extensionsOverride: (res) => {
-							const keepOwn = (e: { path: string; hidden?: boolean }) => isInternalExtension(e);
-							const filtered = res.extensions.filter(
-								(e) =>
-									keepOwn(e) ||
-									(apply && apply.enabledExtensions.length > 0
-										? isExtensionEnabled(e, [...new Set(apply.enabledExtensions)])
-										: !isExtensionDisabled(e, this.settingsSvc.current.disabledExtensions)),
-							);
-							// hook 观测默认关闭；key 用 ownerId：extensionsOverride 执行时会话尚未进 this.convs，convOfOwner 会退化成空串
-							return {
-								...res,
-								extensions: observeExtensionHooks(filtered, this.hookObserver.recorderFor(ownerId ?? "")),
-							};
-						},
-						disabledBuiltinExtensions: SDK_DISABLED_BUILTIN_EXTENSIONS,
-						extensionFactories: [
-							...sdkBuiltins,
-							requestContextExtension,
-							{
-								name: "pi-webui-provider-payload-overrides",
-								hidden: true,
-								factory: (pi) => {
-									pi.on(
-										"before_provider_request",
-										staleSafe((event, ctx) => {
-											const parentConversationId = this.convs.get(ownerId ?? "")?.parentId;
-											return mergeModelSamplingParamsIntoProviderPayload(
-												event.payload,
-												ctx.model,
-												getConversationSamplingOverrides(ownerId, parentConversationId),
-											);
-										}),
-									);
-								},
-							},
-							{
-								name: "pi-webui-sandbox-final-gate",
-								hidden: true,
-								factory: (pi) => {
-									pi.on(
-										"tool_call",
-										// 守卫类钩子必须 fail-closed：ctx 失效时拒绝工具调用，而不是静默放行。
-										staleSafe(
-											async (event) => {
-												if (botExecution) {
-													try {
-														await botExecution.assertWorkspace(effectiveCwd);
-														const auth = this.botToolAuthorization(
-															event.toolName,
-															effectiveCwd,
-															event.input,
-															"execute",
-															ownerId,
-														);
-														if (!auth.allowed)
-															return {
-																block: true,
-																reason: auth.reason ?? "Tool is not authorized for this Bot",
-															};
-													} catch {
-														return { block: true, reason: "Bot execution authorization expired" };
-													}
-												}
-												return sandboxRuntimeGate.check(event);
-											},
-											{ onStale: () => ({ block: true, reason: "This session was retired; tool calls are blocked." }) },
-										),
-									);
-								},
-							},
-							{
-								name: "pi-webui-device-group-context",
-								hidden: true,
-								factory: (pi) => {
-									pi.on(
-										"context",
-										staleSafe((event, ctx) => {
-											const bot = botExecution;
-											if (!bot?.groupContext) return;
-											const messages = repairGroupContextRequest(bot.groupContext, event.messages, bot.bot.id);
-											const metrics =
-												messages !== event.messages
-													? (messages.at(-1) as ReturnType<typeof groupContextMessage>).details.metrics
-													: extractGroupContextMetrics(bot.groupContext, [], "", "none", true);
-											recordGroupContextMetrics(ctx.sessionManager.getSessionId(), metrics);
-											if (messages !== event.messages) return { messages };
-										}),
-									);
-									pi.on(
-										"before_agent_start",
-										staleSafe((_event, ctx) => {
-											const bot = botExecution;
-											const current = bot?.groupContext;
-											if (!current) return;
-											const message = groupContextMessage(
-												current,
-												ctx.sessionManager.buildSessionProjection().messages,
-												bot.bot.id,
-											);
-											recordGroupContextMetrics(ctx.sessionManager.getSessionId(), message.details.metrics);
-											return { message };
-										}),
-									);
-								},
-							},
-							{
-								name: "pi-webui-persona",
-								hidden: true,
-								factory: (pi) => {
-									pi.on(
-										"before_agent_start",
-										staleSafe((event) => {
-											const { core, rewrap } = prepareBotExecutionSystemPrompt(event, botExecution);
-											if (apply) {
-												const tplPrompt = this.templatePrompt(apply).trim();
-												if (apply.promptMode !== "replace" || !tplPrompt) return undefined;
-												const boundary = core.indexOf("\n\nAvailable tools:");
-												const swapped = rewrap(
-													boundary === -1 ? `${tplPrompt}\n\n${core}` : tplPrompt + core.slice(boundary),
-												);
-												return swapped === event.systemPrompt ? undefined : { systemPrompt: swapped };
-											}
-											const conv = this.convs.get(ownerId ?? this.activeId) ?? this.conv;
-											const sess = conv?.session;
-											const activeToolNames = sess ? sess.getActiveToolNames() : [];
-											const lazyOn = this.lazyEffectiveOn();
-											const catalog =
-												lazyOn && sess
-													? this.promptToolCatalog(sess, conv)
-													: {
-															names: activeToolNames,
-															snippets: {},
-															signatures: {},
-														};
-											const baseNames = lazyOn && sess ? this.lazyResidentNames(sess, conv) : activeToolNames;
-											const activeSnippets: Record<string, string> = {};
-											const activeSignatures: Record<string, string> = catalog.signatures ?? {};
-											if (sess) {
-												for (const name of catalog.names) {
-													const def = sess.getToolDefinition(name);
-													if (!def) continue;
-													const ov = toolPromptOverrideOf(this.settingsSvc.current.toolPromptOverrides, name);
-													const eff = effectiveToolPrompt(def, ov);
-													if (eff.promptSnippet && eff.promptSnippet.trim() && (lazyOn || ov?.promptSnippet)) {
-														activeSnippets[name] = eff.promptSnippet.trim();
-													}
-												}
-											}
-											const currentPreset =
-												conv?.agentPreset ?? targetPreset ?? this.settingsSvc.current.defaultAgentPreset ?? "standard";
-											const opts = event.systemPromptOptions as
-												| {
-														cwd?: string;
-														forceSystemPrompt?: string;
-														selectedTools?: string[];
-														toolSnippets?: Record<string, string>;
-														contextFiles?: { path: string; content: string }[];
-														skills?: { name: string; description?: string; filePath?: string }[];
-												  }
-												| undefined;
-											const rawCwdForPrompt =
-												typeof opts?.cwd === "string" ? opts.cwd : (conv?.cwd ?? effectiveCwd ?? this.cwd);
-											const realCwdForPrompt = restoreWorkspaceUriFromSessionDir(rawCwdForPrompt);
-											const rendered = this.renderMainCompose({
-												cwd: realCwdForPrompt,
-												selectedTools: baseNames.length > 0 ? baseNames : (opts?.selectedTools ?? []),
-												toolSnippets: activeSnippets,
-												toolSignatures: activeSignatures,
-												...(lazyOn ? { lazy: true, catalogTools: catalog.names } : {}),
-												contextFiles: opts?.contextFiles ?? [],
-												skills: (opts?.skills ?? []).map((s) => ({
-													name: s.name,
-													description: s.description ?? "",
-													filePath: s.filePath ?? "",
-												})),
-												preset: currentPreset,
-												session: sess ?? undefined,
-											});
-											if (rendered) {
-												return { systemPrompt: rewrap(rendered) };
-											}
-											if (isRemoteWorkspaceUri(realCwdForPrompt)) {
-												const patchedCore = core.replace(
-													/Current working directory:\s*[^\r\n]+/,
-													`Current working directory: ${formatCwdForPrompt(realCwdForPrompt)}`,
-												);
-												if (patchedCore !== core) {
-													return { systemPrompt: rewrap(patchedCore) };
-												}
-											}
-											return undefined;
-										}),
-									);
-								},
-							},
-						],
-					},
-				});
-				promptBase.bind(services.resourceLoader);
-				const bridgeAnchor: { session?: AgentSession } = {};
-				const bridge = this.bridgeTarget(bridgeAnchor, ownerId);
-
-				let sessionModel: Parameters<AgentSession["setModel"]>[0] | undefined = initialModel;
-				if (botExecution) {
-					// 重开私聊（刷新/重启后从转录恢复）走的是这里：能力是新建的，还没钉过模型。
-					// 不传兜底就会把「没给 Bot 配模型」当成致命错误抛在 `newChat` 的 try 之外。
-					let fixed: { provider: string; modelId: string };
-					try {
-						fixed = botExecution.captureModel(this.botFallbackModel(effectiveCwd));
-					} catch (error) {
-						throw new Error(this.botModelUnavailableText(error));
-					}
-					sessionModel = services.modelRuntime.getModel(fixed.provider, fixed.modelId);
-					if (!sessionModel)
-						throw new Error(
-							`这个智能体配置的模型当前不可用（${fixed.provider}/${fixed.modelId}）：请在设置里重新选择一个模型 / The configured Bot model is unavailable (${fixed.provider}/${fixed.modelId}): pick another model in Settings`,
-						);
-					await this.restoreKeyForModel(`${fixed.provider}/${fixed.modelId}`, effectiveCwd);
-				}
-				if (!sessionModel) {
-					const isBlank =
-						typeof sessionManager.getEntries === "function"
-							? !sessionManager.getEntries().some((e) => e.type === "message")
-							: sessionManager.buildSessionContext().messages.length === 0;
-					if (isBlank) {
-						const savedModelId =
-							this.stateStore.getProjectModel(this.clientId, effectiveCwd, "pi") ??
-							this.stateStore.getDefaultModel("pi");
-						if (savedModelId) {
-							const slash = savedModelId.indexOf("/");
-							if (slash > 0 && slash < savedModelId.length - 1) {
-								const p = savedModelId.slice(0, slash);
-								const id = savedModelId.slice(slash + 1);
-								const found = services.modelRuntime.getModel(p, id);
-								if (found) {
-									try {
-										await this.restoreKeyForModel(savedModelId, effectiveCwd);
-										if (services.modelRuntime.hasConfiguredAuth(p)) {
-											sessionModel = found;
-										}
-									} catch {}
-								}
-							}
-						}
-					}
-				}
-
-				await botExecution?.assertWorkspace(effectiveCwd);
-				wrapPiModelRuntimeWithBili(services.modelRuntime);
-				wrapModelRuntimeWithProviderGuard(services.modelRuntime, this.agentDir);
-				const created = await createAgentSessionFromServices({
-					services,
-					sessionManager,
-					model: sessionModel,
-					customTools: mergeConversationTools([
-						...makePersistentTerminalTools(terminals, effectiveCwd, () => this.getLang(), {
-							checkSafety: async (cmd, ctx) => {
-								const activeSbx = this.sandboxes.getByCwd(effectiveCwd);
-								if (activeSbx) {
-									const sbxDenied = evaluateSandboxJail(activeSbx, "bash", { command: cmd }, effectiveCwd);
-									if (sbxDenied) return { blocked: true, reason: sbxDenied.reason, reasonEn: sbxDenied.reasonEn };
-								}
-								if (this.planModeOf(ownerId)) {
-									const denied = planModeDenial("bash", { command: cmd });
-									if (denied) return { blocked: true, reason: denied.reason, reasonEn: denied.reasonEn };
-								}
-								if (this.goalReviewTurnOf(ownerId)) {
-									const denied = goalReviewDenial("bash", { command: cmd });
-									if (denied) return { blocked: true, reason: denied.reason, reasonEn: denied.reasonEn };
-								}
-								const subagentMode = this.subagentSecurityModeOf(ownerId);
-								if (subagentMode !== "normal" || this.subagentAllowedToolsOf(ownerId)) {
-									const denied = subagentSecurityDenial(
-										subagentMode,
-										"bash",
-										{ command: cmd },
-										this.subagentAllowedToolsOf(ownerId),
-									);
-									if (denied) return { blocked: true, reason: denied.reason, reasonEn: denied.reasonEn };
-								}
-								const perm =
-									(ownerId ? this.convs.get(ownerId)?.permissionPreset : undefined) ??
-									this.settingsSvc.current.defaultPermissionPreset ??
-									"workspace-write-never";
-								if (perm === "read-only") {
-									const danger = checkDangerousToolCall(
-										"bash",
-										{ command: cmd },
-										effectiveCwd,
-										this.roots,
-										this.approvalRules.list(),
-									);
-									if (danger.denied || danger.dangerous) {
-										return {
-											blocked: true,
-											reason: danger.reason || "只读模式禁止执行高危/破坏性命令",
-											reasonEn: danger.reasonEn || "Read-only mode forbids dangerous or destructive commands",
-										};
-									}
-								}
-								const danger = checkDangerousToolCall(
-									"bash",
-									{ command: cmd },
-									effectiveCwd,
-									this.roots,
-									this.approvalRules.list(),
-								);
-								if (danger.denied) {
-									return {
-										blocked: true,
-										reason: danger.reason || "命中系统阻断规则",
-										reasonEn: danger.reasonEn || "Blocked by system approval rule",
-									};
-								}
-								let pre: Awaited<ReturnType<ToolGuardHook["pre"]>> | undefined;
-								if (this.lateToolGuard) {
-									try {
-										pre = await this.lateToolGuard.pre(
-											{ toolName: "bash", params: { command: cmd }, conversationId: ownerId },
-											this.getLang(),
-										);
-									} catch {
-										pre = { verdict: { decision: "allow" } };
-									}
-								}
-								if (pre?.verdict.decision === "deny") {
-									return {
-										blocked: true,
-										reason: pre.verdict.reason ?? "插件拒绝执行此命令",
-										reasonEn: pre.verdict.reasonEn ?? "Plugin denied execution of this command",
-									};
-								}
-
-								let needApproval = false;
-								let approvalReason: string | undefined;
-								let approvalReasonEn: string | undefined;
-								let approvalCategory: UiApprovalCategory | undefined;
-								let approvalHits: UiApprovalHit[] | undefined;
-
-								if (danger.dangerous) {
-									needApproval = true;
-									approvalReason = danger.reason;
-									approvalReasonEn = danger.reasonEn;
-									approvalCategory = danger.category;
-									approvalHits = danger.hits;
-								} else if (pre?.verdict.decision === "ask") {
-									needApproval = true;
-									approvalReason = pre.verdict.reason ?? "插件要求确认本次操作";
-									approvalReasonEn = pre.verdict.reasonEn ?? "Plugin requested confirmation for this operation";
-									approvalCategory = pluginApprovalCategory(pre.pluginId ?? "plugin");
-								}
-
-								if (needApproval) {
-									const res = await this.askApproval(
-										ctx.toolCallId,
-										"bash",
-										{ command: cmd, terminalId: ctx.terminalId },
-										approvalReason,
-										approvalReasonEn,
-										ownerId,
-										approvalCategory,
-										approvalHits,
-									);
-									if (res.decision === "deny") {
-										return {
-											blocked: true,
-											userDenied: true,
-											reason: res.reason || "操作被用户拒绝",
-											reasonEn: res.reason || "Operation denied by user",
-										};
-									}
-									if (res.decision === "edit") {
-										const editedCmd =
-											typeof (res.editedParams as any)?.command === "string" ? (res.editedParams as any).command : cmd;
-										return { editedCommand: editedCmd };
-									}
-								}
-								return {};
-							},
-							// 用户自己开的终端标签（「引用到输入框」带过来的）：可读也可输入，安全门禁同一套。
-							resolveExternal: (terminalId) => (this.userTerminals?.has(terminalId) ? this.userTerminals : undefined),
-						}).map((tool) => withWorkspaceSnapshotGate(tool, () => this.awaitPendingWorkspaceSnapshot(ownerId))),
-						...(sandboxIdentity || (apply && apply.enabledExtensions.length > 0)
-							? []
-							: this.enabledPluginToolDefs(undefined, effectiveCwd, ownerId)),
-						...(noSpawnTools
-							? []
-							: ownerId
-								? makeSubagentTools(
-										withSubagentOwner(this.communicationBoundSubagentHost(bridgeAnchor), ownerId, () =>
-											this.requireSubagentOwner(bridgeAnchor, ownerId),
-										),
-										undefined,
-										() => {
-											const home = bridgeAnchor.session && this.findConversationHome?.(bridgeAnchor.session);
-											const conv = home?.session.convs.get(home.convId);
-											return conv ? conversationIdentity(conv) : undefined;
-										},
-									)
-								: makeSubagentTools(this.subagentHost)),
-						makeCommunicateTool({
-							communicate: (action, args, signal) => this.communicateFromSession(bridgeAnchor, action, args, signal),
-						}),
-						...(noSpawnTools
-							? []
-							: ownerId
-								? [
-										makeDelegateTaskTool(
-											withSubagentOwner(this.communicationBoundSubagentHost(bridgeAnchor), ownerId, () =>
-												this.requireSubagentOwner(bridgeAnchor, ownerId),
-											),
-										),
-									]
-								: [makeDelegateTaskTool(this.subagentHost)]),
-						makePlanUpdateTool(
-							this.planManager,
-							() => {
-								const id = ownerId ?? this.activeId;
-								const c = this.convs.get(id);
-								return {
-									id,
-									sessionId: c?.session?.sessionId,
-									sessionManager: c?.session?.sessionManager,
-								};
-							},
-							(msg) => this.emit(msg),
-							() => this.flushSnapshot(),
-							(convId, plan) => this.writePlan(this.convs.get(convId), plan, convId),
-						),
-						makeAskUserQuestionTool(bridge, ownerId),
-						makeBrowserPageTool(bridge, ownerId),
-						makePhoneTool(bridge, ownerId),
-						makePhoneFilesTool(bridge, ownerId),
-						makeBrowserScriptTool(bridge, ownerId),
-						makeBrowserDesignTool(bridge, ownerId),
-						makeConversationReadTool(this.conversationReadHost(), () => this.getLang(), {
-							listClaims: (cwd) =>
-								(this.getClaimStore?.().list(cwd) ?? []).map((c) => ({
-									path: c.path,
-									ownerTitle: c.ownerTitle,
-									...(c.note ? { note: c.note } : {}),
-								})),
-						}),
-						makeClaimFilesTool(this.claimToolHost(ownerId), () => this.getLang()),
-						makePresentFilesTool(effectiveCwd, {
-							enabled: () =>
-								isAgentToolEnabled(PRESENT_FILES_TOOL_NAME, effectiveDisabledAgentTools(this.settingsSvc.current)),
-							getLang: () => this.getLang(),
-						}),
-						makeLoadToolsTool(this.loadToolsHost(ownerId), () => this.getLang()),
-						makeSkillTool(this.skillToolHost(ownerId), () => this.getLang()),
-						makeCompactContextTool(this.compactContextHost(ownerId), () => this.getLang()),
-						makeScheduleTool(this.scheduleToolHost(bridgeAnchor), ownerId, () => this.getLang()),
-						makeEvalTool({
-							cwd: effectiveCwd,
-							ownerId,
-							lang: () => this.getLang(),
-						}),
-						wrapPatchToolWithPermission(
-							makePatchTool({ cwd: effectiveCwd, ownerId, lang: () => this.getLang() }),
-							effectiveCwd,
-							() =>
-								(ownerId ? this.convs.get(ownerId)?.permissionPreset : undefined) ??
-								this.settingsSvc.current.defaultPermissionPreset ??
-								"workspace-write-never",
-							() => this.roots,
-							() => this.getLang(),
-							(toolCallId, toolName, params, reason, reasonEn, convId, category, hits) =>
-								this.askApproval(toolCallId, toolName, params, reason, reasonEn, convId, category, hits),
-							() => ownerId,
-							() => this.approvalRules.list(),
-						),
-						makeLspTool({ cwd: effectiveCwd, ownerId, lang: () => this.getLang() }),
-						makeMcpManageTool(this.mcpManageToolHost(effectiveCwd), () => this.getLang()),
-						makeSandboxTool(
-							{
-								sandboxes: this.sandboxes,
-								resetSandbox: (target) => this.coordinateSandboxLifecycle(target, "reset"),
-								destroySandbox: (target) => this.coordinateSandboxLifecycle(target, "destroy"),
-								applySandboxToSource: (target, revision) => this.coordinateSandboxLifecycle(target, "apply", revision),
-								getCwd: () => (ownerId ? this.convs.get(ownerId)?.cwd : undefined) ?? effectiveCwd,
-								setCwd: (newCwd) => this.setCwd(newCwd),
-								onSandboxesChanged: async () => {
-									await this.pushProjects();
-									this.flushSnapshot();
-								},
-								askApproval: (toolCallId, toolName, params, reason, reasonEn, convId, category) =>
-									this.askApproval(toolCallId, toolName, params, reason, reasonEn, convId, category),
-								getConversationId: () => ownerId,
-							},
-							() => this.getLang(),
-						),
-						...(botExecution ? [makeDeviceCollabTool()] : []),
-						// 一句话创建：只有设备侧接入了草案仓库时才出现（Bot 执行里不需要它）。
-						...(!botExecution && agentBotToolAvailable() ? [makeAgentBotTool()] : []),
-						// 记忆工具只对有独立记忆目录的 Bot 执行注册（普通会话与子代理不共享这份私产）。
-						...(botExecution?.memoryRoot
-							? [
-									makeBotMemoryTool({
-										root: botExecution.memoryRoot,
-										botId: botExecution.bot.id,
-										quota: ownerId ? this.memoryQuotaFor(ownerId) : undefined,
-									}),
-								]
-							: []),
-						makeWorktreeTool(
-							{
-								getCwd: () => (ownerId ? this.convs.get(ownerId)?.cwd : undefined) ?? effectiveCwd,
-								setCwd: (newCwd) => this.setCwd(newCwd),
-								onWorktreeChanged: async () => {
-									await this.refreshWorktreeInfo();
-								},
-							},
-							() => this.getLang(),
-						),
-						makeCanvasTool({
-							dataDir: this.stateStore.dataDir,
-							lang: () => this.getLang(),
-							getCwd: () => (ownerId ? this.convs.get(ownerId)?.cwd : undefined) ?? effectiveCwd,
-						}),
-					]).map((t) => this.wrapGenericTool(t, ownerId, effectiveCwd, bridgeAnchor, true)),
-				});
-				try {
-					await botExecution?.assertWorkspace(effectiveCwd);
-				} catch (error) {
-					created.session.dispose();
-					throw error;
-				}
-				bridgeAnchor.session = created.session;
-				this.appliedPluginToolNames.set(
-					created.session,
-					new Set((this.pluginToolsProvider?.(effectiveCwd) ?? []).map((tool) => tool.name)),
-				);
-				installEvidenceToolHooks(created.session);
-				installCompactionInstructions(created.session, {
-					getEvidenceIndex: async () => {
-						const file = created.session.sessionManager.getSessionFile();
-						return file ? buildContextEvidenceIndex(file) : "";
-					},
-					takeProvidedSummary: () => this.providedCompactionSummaries.get(created.session),
-				});
-				// 大工具结果外置会改写靠前历史消息、打断前缀缓存，暂不启用（只读结果去重仍保留）。
-				if (noSpawnTools) SPAWN_TOOLS_BARRED.add(created.session);
-				installToolOverrides(
-					created.session as unknown as OverrideSessionLike,
-					this.toolOverrideSpecs(ownerId, effectiveCwd, terminals, bridgeAnchor),
-					{
-						onComposed: (name) => {
-							if (name === "bash") {
-								this.emit({
-									type: "notice",
-									level: "info",
-									text: "已接入第三方扩展注册的 bash 工具（扩展审查/沙箱已生效，内置终端接管已让位）。",
-									textEn:
-										"Third-party extension bash tool is active (extension review/sandbox enabled; built-in terminal takeover yielded).",
-								});
-							}
-						},
-					},
-				);
-				if (sandboxIdentity) {
-					sandboxRuntimeGate.seal(
-						created.session,
-						(created.session as unknown as { _customTools: ToolDefinition[] })._customTools.filter(
-							(tool) => !this.appliedPluginToolNames.get(created.session)?.has(tool.name),
-						),
-					);
-				}
-				this.applyToolGating(created.session, targetPreset);
-				return {
-					...created,
-					services,
-					diagnostics: services.diagnostics,
-				};
-			} finally {
-				releaseMcp?.();
-			}
-		};
+		return createPiRuntimeFactory(
+			{
+				agentDir: this.agentDir,
+				stateStore: this.stateStore,
+				settingsSvc: this.settingsSvc,
+				sandboxes: this.sandboxes,
+				markerSvc: this.markerSvc,
+				planManager: this.planManager,
+				approvalRules: this.approvalRules,
+				hookObserver: this.hookObserver,
+				appliedPluginToolNames: this.appliedPluginToolNames,
+				providedCompactionSummaries: this.providedCompactionSummaries,
+				botMcpByConversation: this.botMcpByConversation,
+				piMcp: this.piMcp,
+				piTools: this.piTools,
+				getClientId: () => this.clientId,
+				getCwd: () => this.cwd,
+				getRoots: () => this.roots,
+				getLang: () => this.getLang(),
+				getActiveId: () => this.activeId,
+				getActiveConv: () => this.conv,
+				getConversation: (id) => this.convs.get(id),
+				getSharedModelRuntime: () => this.sharedModelRuntime,
+				getClientBotExecution: () => this.botExecution,
+				getClientBotMcpBridge: () => this.botMcpBridge,
+				setClientBotMcpBridge: (bridge) => {
+					this.botMcpBridge = bridge;
+				},
+				getUserTerminals: () => this.userTerminals,
+				getPluginTools: (cwd) => this.pluginToolsProvider?.(cwd) ?? [],
+				botExecutionForConversation: (id, sm, cwd) => this.botExecutionForConversation(id, sm, cwd),
+				botToolAuthorization: (name, cwd, params, phase, id) => this.botToolAuthorization(name, cwd, params, phase, id),
+				botFallbackModel: (cwd) => this.botFallbackModel(cwd),
+				botModelUnavailableText: (error) => this.botModelUnavailableText(error),
+				restoreKeyForModel: (modelId, cwd) => this.restoreKeyForModel(modelId, cwd),
+				templatePrompt: (tpl) => this.templatePrompt(tpl),
+				planModeOf: (id) => this.planModeOf(id),
+				delegateModeOf: (id) => this.delegateModeOf(id),
+				lazyEffectiveOn: () => this.lazyEffectiveOn(),
+				promptToolCatalog: (session, conv) => this.promptToolCatalog(session, conv),
+				lazyResidentNames: (session, conv) => this.lazyResidentNames(session, conv),
+				renderMainCompose: (params) => this.renderMainCompose(params as never),
+				bridgeTarget: (anchor, id) => this.bridgeTarget(anchor, id),
+				awaitPendingWorkspaceSnapshot: (id) => this.awaitPendingWorkspaceSnapshot(id),
+				communicationBoundSubagentHost: (anchor) => this.communicationBoundSubagentHost(anchor),
+				requireSubagentOwner: (anchor, id) => this.requireSubagentOwner(anchor, id),
+				findConversationIdentity: (session) => {
+					const home = this.findConversationHome?.(session);
+					const conv = home?.session.convs.get(home.convId);
+					return conv ? conversationIdentity(conv) : undefined;
+				},
+				getSubagentHost: () => this.subagentHost,
+				communicateFromSession: (anchor, action, args, signal) =>
+					this.communicateFromSession(anchor, action, args, signal),
+				writePlan: (conv, plan, convId) => this.writePlan(conv, plan, convId),
+				conversationReadHost: () => this.conversationReadHost(),
+				listClaims: (cwd) =>
+					(this.getClaimStore?.().list(cwd) ?? []).map((c) => ({
+						path: c.path,
+						ownerTitle: c.ownerTitle,
+						...(c.note ? { note: c.note } : {}),
+					})),
+				claimToolHost: (id) => this.claimToolHost(id),
+				loadToolsHost: (id) => this.loadToolsHost(id),
+				skillToolHost: (id) => this.skillToolHost(id),
+				compactContextHost: (id) => this.compactContextHost(id),
+				scheduleToolHost: (anchor) => this.scheduleToolHost(anchor),
+				mcpManageToolHost: (cwd) => this.mcpManageToolHost(cwd),
+				coordinateSandboxLifecycle: (target, op, revision) => this.coordinateSandboxLifecycle(target, op, revision),
+				setCwd: (newCwd) => this.setCwd(newCwd),
+				pushProjects: () => this.pushProjects(),
+				refreshWorktreeInfo: () => this.refreshWorktreeInfo(),
+				memoryQuotaFor: (id) => this.memoryQuotaFor(id),
+				askApproval: (toolCallId, toolName, params, reason, reasonEn, convId, category, hits, signal) =>
+					this.askApproval(toolCallId, toolName, params, reason, reasonEn, convId, category, hits, signal),
+				toolOverrideSpecs: (id, cwd, terms, anchor) => this.toolOverrideSpecs(id, cwd, terms, anchor),
+				applyToolGating: (session, preset) => this.applyToolGating(session, preset),
+				emit: (msg) => this.emit(msg),
+				flushSnapshot: () => this.flushSnapshot(),
+			},
+			{ terminals, apply, ownerId, initialModel, targetPreset, noSpawnTools },
+		);
 	}
 
 	private makeGoalStatus(): GoalStatus {
@@ -10031,121 +9445,23 @@ export class ClientSession implements DispatchSession {
 	}
 
 	async refreshAgentPresets(): Promise<void> {
-		this.emit({
-			type: "dsh_presets",
-			...buildPiEngineChrome(this.settingsSvc.current, PI_AGENT_PRESETS, PI_PERMISSION_OPTIONS).dshPresets!,
-		});
+		return this.piTools.refreshAgentPresets();
 	}
 
 	async selectAgentPreset(preset: string): Promise<void> {
-		const conv = this.conv;
-		if (conv.presetLocked || !this.isBlankConversation(conv)) {
-			conv.presetLocked = true;
-			this.emit({
-				type: "notice",
-				level: "warning",
-				text: `会话已开始，预设锁定为「${PI_AGENT_PRESETS.find((p) => p.id === conv.agentPreset)?.name ?? conv.agentPreset}」（空白会话可切换）`,
-				textEn: `Session already started; preset locked to "${conv.agentPreset}" (only blank sessions can switch)`,
-			});
-			this.flushSnapshot();
-			return;
-		}
-		const hit = PI_AGENT_PRESETS.find((p) => p.id === preset);
-		if (!hit) {
-			this.emit({
-				type: "notice",
-				level: "warning",
-				text: `未知预设「${preset}」`,
-				textEn: `Unknown preset "${preset}"`,
-			});
-			return;
-		}
-		conv.agentPreset = hit.id;
-		this.applyToolGating(conv.session, hit.id);
-		this.sessionStatsCache = null;
-		this.cachedBaseTokens = null;
-		try {
-			await conv.session.resourceLoader.reload();
-		} catch {}
-		this.emit({
-			type: "notice",
-			level: "info",
-			text: `已切换为「${localizedName(hit, this.getLang())}」预设`,
-			textEn: `Switched to preset "${localizedName(hit, this.getLang())}"`,
-		});
-		this.pushSettings();
-		this.flushSnapshot();
+		return this.piTools.selectAgentPreset(preset);
 	}
 
 	async setDefaultAgentPreset(preset: string): Promise<void> {
-		const hit = PI_AGENT_PRESETS.find((p) => p.id === preset);
-		if (!hit) {
-			this.emit({
-				type: "notice",
-				level: "warning",
-				text: `未知预设「${preset}」，默认预设未改`,
-				textEn: `Unknown preset "${preset}"; default preset unchanged`,
-			});
-			return;
-		}
-		this.stateStore.saveSettings(this.clientId, { defaultAgentPreset: hit.id });
-		this.pushSettings();
-		this.refreshAgentPresets();
-		this.flushSnapshot();
+		return this.piTools.setDefaultAgentPreset(preset);
 	}
 
 	async refreshPermission(): Promise<void> {
-		this.emit({
-			type: "dsh_permission",
-			options: PI_PERMISSION_OPTIONS,
-			defaultPreset: this.settingsSvc.current.defaultPermissionPreset ?? "workspace-write-never",
-		});
+		return this.piTools.refreshPermission();
 	}
 
 	async setPermissionPreset(preset: string): Promise<void> {
-		const hit = PI_PERMISSION_OPTIONS.find((p) => p.value === preset);
-		if (!hit) {
-			this.emit({
-				type: "notice",
-				level: "warning",
-				text: `未知权限预设「${preset}」`,
-				textEn: `Unknown permission preset "${preset}"`,
-			});
-			return;
-		}
-		const unchanged = this.conv.permissionPreset === hit.value;
-		// 提交顺序（#968）：先落盘条目（同值也要试——上次写失败就是这次重试的机会），再改内存与公告。
-		const persisted = appendModeEntry(this.conv.session.sessionManager, MODE_ENTRY_TYPES.permission, {
-			preset: hit.value,
-		});
-		if (persisted === "failed") {
-			this.notifyModePersistFailure("permission");
-			this.flushSnapshot();
-			return;
-		}
-		const isBlank = this.isBlankConversation(this.conv);
-		if (unchanged) {
-			if (isBlank && this.settingsSvc.current.defaultPermissionPreset !== hit.value) {
-				this.stateStore.saveSettings(this.clientId, { defaultPermissionPreset: hit.value });
-				this.refreshPermission();
-			}
-			if (persisted === "transient") this.notifyModeTransient("permission");
-			this.flushSnapshot();
-			return;
-		}
-		this.conv.permissionPreset = hit.value;
-		if (isBlank) {
-			this.stateStore.saveSettings(this.clientId, { defaultPermissionPreset: hit.value });
-			this.refreshPermission();
-		}
-		this.emit({
-			type: "notice",
-			level: "info",
-			text: `当前会话权限已切换为「${localizedName(hit, this.getLang())}」`,
-			textEn: `Current session permission switched to "${localizedName(hit, this.getLang())}"`,
-		});
-		if (persisted === "transient") this.notifyModeTransient("permission");
-		this.flushSnapshot();
+		return this.piTools.setPermissionPreset(preset);
 	}
 
 	private planModeOf(ownerId: string | undefined): boolean {
@@ -10512,142 +9828,15 @@ export class ClientSession implements DispatchSession {
 		anchor?: { session?: AgentSession },
 		trustedTool = false,
 	): ToolDefinition {
-		if (this.botExecution) {
-			const execute = def.execute;
-			def = {
-				...def,
-				execute: async (...args) => {
-					await this.botExecution?.assertWorkspace(cwdOverride ?? this.cwd);
-					if (!this.botToolAllowed(def.name, cwdOverride, args[1]))
-						throw new Error("Tool is not authorized for this Bot");
-					return execute(...args);
-				},
-			};
-		}
-		const capturedSandbox = this.sandboxes.getExecutionIdentity(cwdOverride ?? this.cwd);
-		if (anchor) {
-			return {
-				...def,
-				execute: async (...args) => {
-					const home = anchor.session ? this.toolConversationHome(anchor.session) : undefined;
-					if (!home) throw new Error("Tool conversation is no longer available");
-					this.sandboxes.getExecutionIdentity(home.conv.cwd, capturedSandbox);
-					return home.client.wrapGenericTool(def, home.conv.id, home.conv.cwd, undefined, trustedTool).execute(...args);
-				},
-			};
-		}
-		const getEffectiveCwd = () => (ownerId ? this.convs.get(ownerId)?.cwd : undefined) ?? cwdOverride ?? this.cwd;
-		return withSubagentSecurityGate(
-			withGoalReviewGate(
-				withDelegationGate(
-					withPlanModeGate(
-						withSandboxJailGate(
-							withApprovalGate(def, {
-								cwd: getEffectiveCwd,
-								getRoots: () => this.roots,
-								getRules: () => this.approvalRules.list(),
-								getLang: () => this.getLang(),
-								conversationId: () => ownerId,
-								askApproval: (toolCallId, toolName, params, reason, reasonEn, convId, category, hits, signal) =>
-									this.askApproval(toolCallId, toolName, params, reason, reasonEn, convId, category, hits, signal),
-								onAudit: (entry) => this.auditLogger.record(entry),
-							}),
-							() => this.sandboxes.getExecutionIdentity(getEffectiveCwd(), capturedSandbox),
-							getEffectiveCwd,
-							() => this.getLang(),
-							{ trustedTool },
-							() => this.sandboxes.acquireExecution(getEffectiveCwd(), capturedSandbox),
-						),
-						() =>
-							this.planModeOf(ownerId) ||
-							(def.name === "terminal" &&
-								((ownerId ? this.convs.get(ownerId)?.agentPreset : undefined) ??
-									this.settingsSvc.current.defaultAgentPreset) === "reader"),
-						() => this.getLang(),
-					),
-					() => this.delegateModeOf(ownerId),
-					() => this.getLang(),
-				),
-				() => this.goalReviewTurnOf(ownerId),
-				() => this.getLang(),
-			),
-			() => ({
-				mode: this.subagentSecurityModeOf(ownerId),
-				allowedTools: this.subagentAllowedToolsOf(ownerId),
-			}),
-			() => this.getLang(),
-		);
+		return this.piTools.wrapGenericTool(def, ownerId, cwdOverride, anchor, trustedTool);
 	}
 
 	private enabledPluginToolDefs(preset?: string, cwd?: string, conversationId?: string): ToolDefinition[] {
-		if (!presetAllowsPluginTools(preset)) return [];
-		const off = new Set(normalizeDisabledPluginTools(this.settingsSvc.current.disabledPluginTools));
-		const disabledPlugins = new Set(this.settingsSvc.current.disabledPlugins ?? []);
-		// Bot 会话只暴露这个 Bot 的 MCP server 工具；普通会话才看全局插件目录。
-		const bot = this.botOf(conversationId);
-		const botBridge = bot ? this.executionMcpBridge(cwd ?? this.cwd, conversationId) : undefined;
-		const coreNames = ["bash", "read", "write", "edit", "powershell", "ls", "grep", "find"];
-		return (bot ? (botBridge?.getTools() ?? []) : (this.pluginToolsProvider?.(cwd) ?? []))
-			.filter((t) => {
-				if (bot) {
-					const mcp = botBridge?.getTools() ?? [];
-					return (
-						mcp.includes(t) &&
-						this.botToolRegistrationAllowed(t.name, cwd, conversationId) &&
-						!coreNames.includes(t.name)
-					);
-				}
-				if (t.pluginId && disabledPlugins.has(t.pluginId)) return false;
-				return !off.has(t.name);
-			})
-			.map((tool) => {
-				const def = pluginToolToDefinition(tool);
-				if (!bot) return def;
-				const execute = def.execute;
-				return {
-					...def,
-					execute: async (...args: Parameters<typeof execute>) => {
-						bot.assertActive();
-						await bot.assertWorkspace(cwd ?? this.cwd);
-						const current = botBridge?.getTools() ?? [];
-						if (!current.includes(tool) || !this.botToolAllowed(tool.name, cwd, args[1], conversationId))
-							throw new Error("Bot MCP tool authorization expired");
-						return execute(...args);
-					},
-				};
-			});
+		return this.piTools.enabledPluginToolDefs(preset, cwd, conversationId);
 	}
 
 	private syncPluginTools(session: AgentSession, preset?: string): void {
-		let targetPreset = preset;
-		let ownerId: string | undefined;
-		let cwd: string | undefined;
-		for (const [id, conv] of this.convs.entries()) {
-			if (conv.session !== session) continue;
-			ownerId = id;
-			cwd = conv.cwd;
-			if (conv.subagentBarsPluginTools) return;
-			targetPreset ??= conv.agentPreset;
-		}
-		try {
-			if (!cwd) return;
-			if (this.sandboxes.getExecutionIdentity(cwd)) return;
-			const defs = this.enabledPluginToolDefs(targetPreset, cwd, ownerId).map((t) =>
-				this.wrapGenericTool(t, ownerId, undefined, { session }),
-			);
-			const universe = new Set([
-				...(this.appliedPluginToolNames.get(session) ?? []),
-				...(this.pluginToolsProvider?.(cwd) ?? []).map((t) => t.name),
-			]);
-			const next = syncPluginToolsIntoSession(
-				session as unknown as Parameters<typeof syncPluginToolsIntoSession>[0],
-				defs as unknown as Parameters<typeof syncPluginToolsIntoSession>[1],
-				universe,
-			);
-			if (next) this.appliedPluginToolNames.set(session, new Set(next));
-		} catch (err) {
-			console.error("[plugins] sync tools to session failed:", err);
-		}
+		this.piTools.syncPluginTools(session, preset);
 	}
 
 	mcpProjectCwds(): string[] {
