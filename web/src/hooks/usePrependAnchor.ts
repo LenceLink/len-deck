@@ -200,6 +200,7 @@ export function usePrependAnchor(opts: {
 
 	return {
 		pendingAnchorRef,
+		pendingAnchorsRef,
 		settleNonceRef,
 		findTopAnchor,
 		capturePrependAnchor,

@@ -1,4 +1,4 @@
-import { Fragment, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import type { UiMessage } from "../types";
 import { summarizeQuietFold } from "../quiet-fold";
 import { useT } from "../i18n";
@@ -31,10 +31,10 @@ export function QuietFoldItem({ id, messages, open, style, onToggle, renderMessa
 	};
 
 	return (
-		<Fragment>
+		// display: contents 不引入额外布局盒，且 getElementVisualRect 会自动聚合折叠行与展开后 .turn-tools-trail 的完整高度
+		<div ref={onRootRef} style={{ display: "contents" }}>
 			{style === "zero" ? (
 				<div
-					ref={onRootRef}
 					className="quiet-gap"
 					role="button"
 					tabIndex={0}
@@ -46,7 +46,6 @@ export function QuietFoldItem({ id, messages, open, style, onToggle, renderMessa
 				/>
 			) : (
 				<div
-					ref={onRootRef}
 					className="msg-collapsed"
 					role="button"
 					tabIndex={0}
@@ -72,6 +71,6 @@ export function QuietFoldItem({ id, messages, open, style, onToggle, renderMessa
 				</div>
 			)}
 			{open && <div className="turn-tools-trail">{messages.map((m) => renderMessage(m))}</div>}
-		</Fragment>
+		</div>
 	);
 }

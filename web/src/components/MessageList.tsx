@@ -363,15 +363,16 @@ export function MessageList({
 	}, []);
 	// 单源服务端分页：服务端已控制首屏窗口（250~300 条），前端拿到多少渲染多少，不再做本地二次截断
 	const visibleMessages = messages;
-	const { pendingAnchorRef, capturePrependAnchor, releaseStalePrependAnchor, settleNonceRef } = usePrependAnchor({
-		scrollRef,
-		messages,
-		visibleMessages,
-		convResetKey,
-		fsmRef: scrollFsmRef,
-		dispatchFsm: dispatchScrollFsm,
-		progUntilRef,
-	});
+	const { pendingAnchorRef, pendingAnchorsRef, capturePrependAnchor, releaseStalePrependAnchor, settleNonceRef } =
+		usePrependAnchor({
+			scrollRef,
+			messages,
+			visibleMessages,
+			convResetKey,
+			fsmRef: scrollFsmRef,
+			dispatchFsm: dispatchScrollFsm,
+			progUntilRef,
+		});
 
 	if (prevConvResetKeyRef.current !== convResetKey) {
 		prevConvResetKeyRef.current = convResetKey;
@@ -935,14 +936,14 @@ export function MessageList({
 		[clusteredItems, stableKeyMap, stableMessageRenderKey],
 	);
 
-	// 仅在非搜索/非导出/非预览的长会话中启用窗口虚拟化，并强制保留跳转目标、编辑态、前插锚点与尾部流式气泡
-	const virtualPinnedIds = useMemo(() => {
-		const ids: string[] = [];
-		if (pendingJumpIdRef.current) ids.push(pendingJumpIdRef.current);
-		if (editingMessageId) ids.push(editingMessageId);
-		if (pendingAnchorRef.current?.id) ids.push(pendingAnchorRef.current.id);
-		return ids;
-	}, [jumpNonce, editingMessageId, pendingAnchorRef, state.historyStart, clusteredItems.length]);
+	// 每次渲染直接收集少量锚定 ID（跳转目标、编辑态、全部前插候选锚点），避免 ref 变更滞留或漏 pin 回退候选
+	const virtualPinnedIds: string[] = [];
+	if (pendingJumpIdRef.current) virtualPinnedIds.push(pendingJumpIdRef.current);
+	if (editingMessageId) virtualPinnedIds.push(editingMessageId);
+	if (pendingAnchorRef.current?.id) virtualPinnedIds.push(pendingAnchorRef.current.id);
+	for (const cand of pendingAnchorsRef.current) {
+		if (cand.id) virtualPinnedIds.push(cand.id);
+	}
 
 	const { plan: virtualPlan, measureItemElement } = useMessageVirtualWindow({
 		scrollRef,
@@ -953,6 +954,7 @@ export function MessageList({
 		mergeWorkCluster,
 		quietExpanded,
 		quietStyle: quietMode.style,
+		initialAlignBottom: !jumpTarget && !urlJumpMessageId,
 		pinnedMessageIds: virtualPinnedIds,
 	});
 

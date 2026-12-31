@@ -23,6 +23,8 @@ export interface UseMessageVirtualWindowOptions {
 	mergeWorkCluster: boolean;
 	quietExpanded: ReadonlySet<string>;
 	quietStyle: string;
+	/** 是否在首帧/切会话尚未收到真实滚动位置前默认对齐底部窗口（避免长会话进入时首帧渲染顶部再贴底空白）。 */
+	initialAlignBottom?: boolean;
 	/** 需要强制保留挂载的消息/聚类 ID 列表（如待跳转目标、正在编辑的消息、前插锚点）。 */
 	pinnedMessageIds?: readonly (string | null | undefined)[];
 	overscanPx?: number;
@@ -54,6 +56,7 @@ export function useMessageVirtualWindow(opts: UseMessageVirtualWindowOptions): U
 		mergeWorkCluster,
 		quietExpanded,
 		quietStyle,
+		initialAlignBottom = true,
 		pinnedMessageIds,
 		overscanPx = DEFAULT_OVERSCAN_PX,
 		minItems = VIRTUALIZE_MIN_ITEMS,
@@ -62,10 +65,12 @@ export function useMessageVirtualWindow(opts: UseMessageVirtualWindowOptions): U
 
 	const shouldVirtualize = enabled && items.length > minItems;
 	const heightCacheRef = useRef<Map<string, number>>(new Map());
+	const viewportSyncedConvRef = useRef<string | null>(null);
 	const prevConvResetRef = useRef(convResetKey);
 	if (prevConvResetRef.current !== convResetKey) {
 		prevConvResetRef.current = convResetKey;
 		heightCacheRef.current = new Map();
+		viewportSyncedConvRef.current = null;
 	}
 
 	const [viewport, setViewport] = useState<{ scrollTop: number; height: number }>(() => ({
@@ -93,8 +98,8 @@ export function useMessageVirtualWindow(opts: UseMessageVirtualWindowOptions): U
 		};
 	}, []);
 
-	// 仅在启用虚拟化时挂载滚动与尺寸监听，避免短会话多一层 rAF 回调
-	useEffect(() => {
+	// 仅在启用虚拟化时挂载滚动与尺寸监听；用 useLayoutEffect 在首帧同帧对齐真实视口，避免与 useChatScroll 贴底错位
+	useLayoutEffect(() => {
 		if (!shouldVirtualize) return;
 		const el = scrollRef.current;
 		if (!el) return;
@@ -104,8 +109,10 @@ export function useMessageVirtualWindow(opts: UseMessageVirtualWindowOptions): U
 			rafId = null;
 			const nextTop = el.scrollTop;
 			const nextH = el.clientHeight || 900;
+			const wasSynced = viewportSyncedConvRef.current === convResetKey;
+			viewportSyncedConvRef.current = convResetKey;
 			setViewport((prev) => {
-				if (Math.abs(prev.scrollTop - nextTop) < 32 && Math.abs(prev.height - nextH) < 16) {
+				if (wasSynced && Math.abs(prev.scrollTop - nextTop) < 32 && Math.abs(prev.height - nextH) < 16) {
 					return prev;
 				}
 				return { scrollTop: nextTop, height: nextH };
@@ -145,22 +152,31 @@ export function useMessageVirtualWindow(opts: UseMessageVirtualWindowOptions): U
 		return buildVirtualLayout(itemKeys, estimates, heightCacheRef.current);
 	}, [itemKeys, estimates, measureEpoch]);
 
+	const pinnedKey = pinnedMessageIds ? pinnedMessageIds.filter(Boolean).join("\u0000") : "";
 	const pinnedIndices = useMemo(() => {
-		if (!shouldVirtualize || !pinnedMessageIds || pinnedMessageIds.length === 0) return undefined;
+		if (!shouldVirtualize || !pinnedKey) return undefined;
 		const indices: number[] = [];
-		for (const id of pinnedMessageIds) {
+		for (const id of pinnedKey.split("\u0000")) {
 			if (!id) continue;
 			const idx = findItemIndexByMessageId(items, id);
 			if (idx >= 0) indices.push(idx);
 		}
 		return indices.length > 0 ? indices : undefined;
-	}, [shouldVirtualize, pinnedMessageIds, items]);
+	}, [shouldVirtualize, pinnedKey, items]);
+
+	// 首帧或切换会话尚未读取真实 scrollTop 前，若默认贴底则直接按底部窗口渲染，避免首帧顶部渲染 + 底部 spacer 空白
+	const effectiveScrollTop =
+		viewportSyncedConvRef.current === convResetKey
+			? viewport.scrollTop
+			: initialAlignBottom
+				? Math.max(0, layout.totalHeight - viewport.height)
+				: 0;
 
 	const plan = useMemo(
 		() =>
 			computeVirtualWindow({
 				layout,
-				scrollTop: viewport.scrollTop,
+				scrollTop: effectiveScrollTop,
 				viewportHeight: viewport.height,
 				enabled: shouldVirtualize,
 				minItems,
@@ -168,7 +184,7 @@ export function useMessageVirtualWindow(opts: UseMessageVirtualWindowOptions): U
 				tailPinCount,
 				pinnedIndices,
 			}),
-		[layout, viewport.scrollTop, viewport.height, shouldVirtualize, minItems, overscanPx, tailPinCount, pinnedIndices],
+		[layout, effectiveScrollTop, viewport.height, shouldVirtualize, minItems, overscanPx, tailPinCount, pinnedIndices],
 	);
 
 	const measureItemElement = useCallback(
