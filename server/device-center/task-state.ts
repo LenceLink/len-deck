@@ -287,12 +287,106 @@ export function projectConversationState(state: HubState, conversation: HubConve
 }
 
 export function reconcileConversationState(previous: HubState, next: HubState): void {
+	if (
+		previous.conversations === next.conversations &&
+		previous.conversationMessages === next.conversationMessages &&
+		previous.tasks === next.tasks &&
+		previous.deliveries === next.deliveries &&
+		previous.reviews === next.reviews
+	) {
+		return;
+	}
 	const oldConversations = new Map(previous.conversations.map((conversation) => [conversation.id, conversation]));
 	const oldMessages = new Set(previous.conversationMessages.map((message) => message.id));
 	const oldTasks = new Map(previous.tasks.map((task) => [task.id, task]));
 	const oldDeliveries = new Set(previous.deliveries.map((delivery) => delivery.id));
 	const oldReviews = new Set(previous.reviews.map((review) => review.id));
-	for (const conversation of next.conversations) {
+
+	// 仅识别本事务真正受影响的会话，跳过无关会话的投影与 structuredClone
+	const dirtyIds = new Set<string>();
+	if (next.conversations !== previous.conversations) {
+		for (const conversation of next.conversations) {
+			const before = oldConversations.get(conversation.id);
+			if (
+				!before ||
+				!before.taskState ||
+				!before.events ||
+				conversation.closed !== before.closed ||
+				conversation.latestTaskId !== before.latestTaskId ||
+				conversation.attention?.id !== before.attention?.id ||
+				conversation.attention?.question !== before.attention?.question ||
+				JSON.stringify(conversation.taskState?.reported) !== JSON.stringify(before.taskState?.reported)
+			) {
+				dirtyIds.add(conversation.id);
+			}
+		}
+	}
+	if (next.conversationMessages !== previous.conversationMessages) {
+		const nextMessageIds = new Set<string>();
+		for (const message of next.conversationMessages) {
+			nextMessageIds.add(message.id);
+			if (!oldMessages.has(message.id)) dirtyIds.add(message.conversationId);
+		}
+		for (const message of previous.conversationMessages) {
+			if (!nextMessageIds.has(message.id)) dirtyIds.add(message.conversationId);
+		}
+	}
+	if (next.tasks !== previous.tasks) {
+		const nextTaskIds = new Set<string>();
+		for (const task of next.tasks) {
+			nextTaskIds.add(task.id);
+			const old = oldTasks.get(task.id);
+			if (
+				task.conversationId &&
+				(!old ||
+					old.status !== task.status ||
+					old.attemptId !== task.attemptId ||
+					old.report !== task.report ||
+					old.updatedAt !== task.updatedAt ||
+					old.text !== task.text ||
+					old.conversationId !== task.conversationId)
+			) {
+				dirtyIds.add(task.conversationId);
+			}
+		}
+		for (const task of previous.tasks) {
+			if (task.conversationId && !nextTaskIds.has(task.id)) dirtyIds.add(task.conversationId);
+		}
+	}
+	if (next.deliveries !== previous.deliveries) {
+		const nextDeliveryIds = new Set<string>();
+		for (const delivery of next.deliveries) {
+			nextDeliveryIds.add(delivery.id);
+			if (!oldDeliveries.has(delivery.id)) dirtyIds.add(delivery.conversationId);
+		}
+		for (const delivery of previous.deliveries) {
+			if (!nextDeliveryIds.has(delivery.id)) dirtyIds.add(delivery.conversationId);
+		}
+	}
+	if (next.reviews !== previous.reviews) {
+		const nextReviewIds = new Set<string>();
+		for (const review of next.reviews) {
+			nextReviewIds.add(review.id);
+			if (!oldReviews.has(review.id)) dirtyIds.add(review.conversationId);
+		}
+		for (const review of previous.reviews) {
+			if (!nextReviewIds.has(review.id)) dirtyIds.add(review.conversationId);
+		}
+	}
+	if (dirtyIds.size === 0) return;
+
+	// 若 next.conversations 仍共享 previous 引用，按需浅拷数组并仅克隆被改动的会话对象
+	const sharedConversations = next.conversations === previous.conversations;
+	if (sharedConversations) {
+		next.conversations = [...previous.conversations];
+	}
+	for (let idx = 0; idx < next.conversations.length; idx++) {
+		let conversation = next.conversations[idx];
+		if (!dirtyIds.has(conversation.id)) continue;
+		if (sharedConversations) {
+			conversation = structuredClone(conversation);
+			next.conversations[idx] = conversation;
+		}
 		const before = oldConversations.get(conversation.id);
 		const reported = conversation.taskState?.reported;
 		conversation.taskState = before?.taskState;

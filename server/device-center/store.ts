@@ -274,6 +274,90 @@ export function publicTask<T extends object>(task: T): Omit<T, "leaseToken"> {
 }
 
 export const HUB_LOG_RETENTION = 500;
+/** 每个会话在内存中保留的最近消息上限；超出部分保留在磁盘 append log，按需分页回读 */
+export const CONVERSATION_MESSAGE_MEMORY_RETENTION = 500;
+
+const HUB_STATE_COLLECTION_KEYS = new Set<PropertyKey>([
+	"conversations",
+	"conversationMessages",
+	"deliveries",
+	"reviews",
+	"deliveryReceipts",
+	"integrations",
+	"workItems",
+	"workItemEvents",
+	"routerJobs",
+	"workItemOutbox",
+	"accounts",
+	"devices",
+	"bots",
+	"sessions",
+	"rooms",
+	"messages",
+	"tasks",
+	"receipts",
+]);
+
+/**
+ * 为 HubState 事务创建按集合写时深拷贝代理：
+ * - 未被 update 触碰的顶层集合直接复用 this.state 引用，避免全量 structuredClone；
+ * - 任何被读取或写入的顶层集合立即深拷贝（含元素），保证原地修改与回滚绝不污染 this.state。
+ */
+function createCopyOnTouchDraft(base: HubState): {
+	proxy: HubState;
+	materialize: () => { state: HubState; touchedKeys: Set<PropertyKey> };
+} {
+	const overrides = new Map<PropertyKey, unknown>();
+	const deleted = new Set<PropertyKey>();
+	const proxy = new Proxy(base, {
+		get(target, prop, receiver) {
+			if (deleted.has(prop)) return undefined;
+			if (overrides.has(prop)) return overrides.get(prop);
+			const value = Reflect.get(target, prop, receiver);
+			if (HUB_STATE_COLLECTION_KEYS.has(prop) && value !== undefined) {
+				const cloned = structuredClone(value);
+				overrides.set(prop, cloned);
+				return cloned;
+			}
+			return value;
+		},
+		set(_target, prop, value) {
+			deleted.delete(prop);
+			overrides.set(prop, value);
+			return true;
+		},
+		deleteProperty(_target, prop) {
+			overrides.delete(prop);
+			deleted.add(prop);
+			return true;
+		},
+		has(target, prop) {
+			if (deleted.has(prop)) return false;
+			if (overrides.has(prop)) return true;
+			return Reflect.has(target, prop);
+		},
+	});
+	return {
+		proxy,
+		materialize: () => {
+			const next: Record<string, unknown> = { ...base };
+			const touchedKeys = new Set<PropertyKey>();
+			for (const prop of deleted) {
+				if (typeof prop === "string") {
+					delete next[prop];
+					touchedKeys.add(prop);
+				}
+			}
+			for (const [prop, value] of overrides) {
+				if (typeof prop === "string") {
+					next[prop] = value;
+					touchedKeys.add(prop);
+				}
+			}
+			return { state: next as unknown as HubState, touchedKeys };
+		},
+	};
+}
 
 interface HubLogs {
 	messages: PartitionedAppendLog<RoomMessage>;
@@ -301,6 +385,7 @@ function createHubLogs(dataDir: string): HubLogs {
 			dir: join(root, "conversation-messages"),
 			partition: (message) => message.conversationId,
 			id: (message) => message.id,
+			archiveRetention: CONVERSATION_MESSAGE_MEMORY_RETENTION,
 		}),
 	};
 }
@@ -371,6 +456,7 @@ function computeCollectionDiff<T extends { id: string }>(
 	oldRows: readonly T[],
 	newRows: readonly T[],
 ): CollectionDiff<T> {
+	if (oldRows === newRows) return { upsert: [], deleteIds: [] };
 	const oldMap = new Map<string, string>();
 	for (const row of oldRows) {
 		oldMap.set(row.id, JSON.stringify(row));
@@ -594,6 +680,7 @@ export class DeviceHubStore {
 	private projectionFailed = false;
 	private projectionErrorLogged = false;
 	private poisonLogged = false;
+	private ownedPersist: { state: HubState; touchedKeys: Set<PropertyKey> } | null = null;
 	lastProjectionError?: unknown;
 
 	private constructor(
@@ -656,6 +743,26 @@ export class DeviceHubStore {
 	snapshot(): HubState {
 		return structuredClone(this.state);
 	}
+	/**
+	 * 零拷贝只读视图：仅限已审计确认只读且不修改返回对象的调用点使用，严禁对返回值或其子对象做任何原地变更。
+	 */
+	readView(): Readonly<HubState> {
+		return this.state;
+	}
+	hasArchivedConversationMessages(conversationId: string): boolean {
+		return this.logs.conversationMessages.hasArchived(conversationId);
+	}
+	/** 读取某会话完整消息列表（磁盘冷归档 + 内存热窗口合并，内存中同 id 优先） */
+	async readConversationMessages(conversationId: string): Promise<ConversationMessage[]> {
+		const memoryRows = this.state.conversationMessages.filter((message) => message.conversationId === conversationId);
+		const diskRows = await this.logs.conversationMessages.readPartitionValues(conversationId);
+		if (!diskRows.length) return memoryRows;
+		if (!memoryRows.length) return diskRows;
+		const merged = new Map<string, ConversationMessage>();
+		for (const row of diskRows) merged.set(row.id, row);
+		for (const row of memoryRows) merged.set(row.id, row);
+		return [...merged.values()];
+	}
 	getDeviceOwner(id: string): string | undefined {
 		return this.state.devices.find((device) => device.id === id)?.accountId;
 	}
@@ -681,18 +788,23 @@ export class DeviceHubStore {
 				}
 				throw new Error("Store is poisoned due to previous WAL rollback failure; operations halted");
 			}
-			const draft = structuredClone(this.state);
-			const result = update(draft);
+			const draftHandle = createCopyOnTouchDraft(this.state);
+			const result = update(draftHandle.proxy);
 			if (result && (typeof result === "object" || typeof result === "function") && "then" in result) {
 				void Promise.resolve(result).catch(() => {});
 				throw new Error("Hub transactions require a synchronous update");
 			}
+			const { state: draft, touchedKeys } = draftHandle.materialize();
+			const prevConversations = draft.conversations;
 			if (typeof reconcileConversationState === "function") {
 				reconcileConversationState(this.state, draft);
 			}
+			if (draft.conversations !== prevConversations) touchedKeys.add("conversations");
 			// 直聊不变量的写入单源：只断言本事务新增/改动过的房间，存量数据零迁移。
 			// 路由层的散点校验会被绕过（例如设备撤销时连改 botIds），这里兜底让事务整体回滚。
-			assertRoomWriteInvariants(this.state.rooms, draft.rooms);
+			if (draft.rooms !== this.state.rooms) {
+				assertRoomWriteInvariants(this.state.rooms, draft.rooms);
+			}
 			const detachedResult = structuredClone(result);
 
 			const nextSeq = this.lastSeq + 1;
@@ -702,7 +814,13 @@ export class DeviceHubStore {
 				conversationMessages: computeCollectionDiff(this.state.conversationMessages, draft.conversationMessages),
 			};
 
-			await this.persist(draft, nextSeq, diff);
+			const ownedEntry = { state: draft, touchedKeys };
+			this.ownedPersist = ownedEntry;
+			try {
+				await this.persist(draft, nextSeq, diff);
+			} finally {
+				if (this.ownedPersist === ownedEntry) this.ownedPersist = null;
+			}
 			for (const listener of this.listeners) {
 				try {
 					listener();
@@ -716,8 +834,34 @@ export class DeviceHubStore {
 		return operation;
 	}
 	async persist(state: HubState, checkpointSeq: number = this.lastSeq, diff?: HubTransactionDiff): Promise<void> {
-		state = structuredClone(state);
-		if (diff) diff = structuredClone(diff);
+		const owned = this.ownedPersist?.state === state ? this.ownedPersist : null;
+		if (owned) this.ownedPersist = null;
+		if (owned) {
+			// 仅对本事务触碰过的集合做脱敏隔离，防止 update() 塞入的外部对象引用在 await 期间被原地篡改；未触碰集合保持零拷贝
+			const isolated: Record<string, unknown> = { ...state };
+			for (const key of owned.touchedKeys) {
+				if (typeof key === "string" && key in isolated) {
+					isolated[key] = structuredClone(isolated[key]);
+				}
+			}
+			state = isolated as unknown as HubState;
+			if (diff) {
+				diff = {
+					messages:
+						diff.messages.upsert.length || diff.messages.deleteIds.length
+							? structuredClone(diff.messages)
+							: diff.messages,
+					tasks: diff.tasks.upsert.length || diff.tasks.deleteIds.length ? structuredClone(diff.tasks) : diff.tasks,
+					conversationMessages:
+						diff.conversationMessages.upsert.length || diff.conversationMessages.deleteIds.length
+							? structuredClone(diff.conversationMessages)
+							: diff.conversationMessages,
+				};
+			}
+		} else {
+			state = structuredClone(state);
+			if (diff) diff = structuredClone(diff);
+		}
 
 		if (this.projectionFailed) {
 			this.logs.messages.invalidateCache();
@@ -731,6 +875,7 @@ export class DeviceHubStore {
 		}
 		try {
 			await this.commitLogs(state);
+			if (diff) this.trimConversationMessagesMemory();
 			await this.persistIndex(state, checkpointSeq);
 			await this.wal.checkpoint(checkpointSeq);
 			this.checkpointSeq = checkpointSeq;
@@ -750,6 +895,46 @@ export class DeviceHubStore {
 				});
 			}
 			if (!diff) throw projectionError;
+		}
+	}
+	/**
+	 * 仅裁剪内存热窗口：在 commitLogs 落盘成功后，将超出单会话内存上限的最老消息移出内存，
+	 * 并通知日志层标记为冷归档（不写 del、不 rewrite 删盘），确保零数据丢失。
+	 */
+	private trimConversationMessagesMemory(): void {
+		const counts = new Map<string, number>();
+		let hasOverflow = false;
+		for (const message of this.state.conversationMessages) {
+			const count = (counts.get(message.conversationId) ?? 0) + 1;
+			counts.set(message.conversationId, count);
+			if (count > CONVERSATION_MESSAGE_MEMORY_RETENTION) hasOverflow = true;
+		}
+		if (!hasOverflow) return;
+		const dropRemaining = new Map<string, number>();
+		for (const [conversationId, count] of counts) {
+			if (count > CONVERSATION_MESSAGE_MEMORY_RETENTION) {
+				dropRemaining.set(conversationId, count - CONVERSATION_MESSAGE_MEMORY_RETENTION);
+			}
+		}
+		const kept: ConversationMessage[] = [];
+		const evictedByConversation = new Map<string, string[]>();
+		for (const message of this.state.conversationMessages) {
+			const remain = dropRemaining.get(message.conversationId) ?? 0;
+			if (remain > 0) {
+				dropRemaining.set(message.conversationId, remain - 1);
+				let bucket = evictedByConversation.get(message.conversationId);
+				if (!bucket) {
+					bucket = [];
+					evictedByConversation.set(message.conversationId, bucket);
+				}
+				bucket.push(message.id);
+			} else {
+				kept.push(message);
+			}
+		}
+		this.state = { ...this.state, conversationMessages: kept };
+		for (const [conversationId, ids] of evictedByConversation) {
+			this.logs.conversationMessages.markArchived(conversationId, ids);
 		}
 	}
 	private async commitLogs(state: HubState): Promise<void> {

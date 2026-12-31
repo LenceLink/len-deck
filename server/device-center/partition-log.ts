@@ -23,6 +23,8 @@ export interface PartitionedLogOptions<T> {
 	partition: (value: T) => string;
 	id: (value: T) => string;
 	retention?: number;
+	/** 仅裁剪内存保留视图的上限，不触发 rewrite 删盘（冷归档模式） */
+	archiveRetention?: number;
 	protect?: (value: T) => boolean;
 	maxDeletes?: number;
 }
@@ -34,9 +36,12 @@ export class PartitionedAppendLog<T> {
 	private readonly partitionOf: (value: T) => string;
 	private readonly idOf: (value: T) => string;
 	private readonly retention?: number;
+	private readonly archiveRetention?: number;
 	private readonly protect?: (value: T) => boolean;
 	private readonly maxDeletes: number;
 	private cache = new Map<string, Map<string, string>>();
+	/** 已冷归档（已落盘但从内存热窗口移出）的记录 id，commit 时不写入 del 且禁止 rewrite 删盘 */
+	private archivedIds = new Map<string, Set<string>>();
 	private deletes = new Map<string, number>();
 	private lines = new Map<string, number>();
 	/**
@@ -53,6 +58,7 @@ export class PartitionedAppendLog<T> {
 		this.partitionOf = options.partition;
 		this.idOf = options.id;
 		this.retention = options.retention;
+		this.archiveRetention = options.archiveRetention;
 		this.protect = options.protect;
 		this.maxDeletes = options.maxDeletes ?? LOG_MAX_DELETES;
 	}
@@ -178,7 +184,17 @@ export class PartitionedAppendLog<T> {
 			forgetStorageIssue(file);
 		}
 		const rawValues = [...live.values()];
-		const values = this.withRetention(rawValues);
+		let values: T[];
+		if (this.archiveRetention !== undefined && rawValues.length > this.archiveRetention) {
+			const cutoff = rawValues.length - this.archiveRetention;
+			const archived = new Set<string>();
+			for (let i = 0; i < cutoff; i++) archived.add(this.idOf(rawValues[i]));
+			this.archivedIds.set(partition, archived);
+			values = rawValues.slice(cutoff);
+		} else {
+			this.archivedIds.delete(partition);
+			values = this.withRetention(rawValues);
+		}
 		const cache = new Map<string, string>();
 		for (const value of values) cache.set(this.idOf(value), this.digest(value));
 		this.cache.set(partition, cache);
@@ -215,6 +231,7 @@ export class PartitionedAppendLog<T> {
 						if (error.code !== "ENOENT") throw error;
 					});
 				this.cache.delete(partition);
+				this.archivedIds.delete(partition);
 				this.deletes.delete(partition);
 				this.lines.delete(partition);
 			}
@@ -233,10 +250,11 @@ export class PartitionedAppendLog<T> {
 					}
 				}
 				const previous = this.cache.get(partition) ?? new Map<string, string>();
+				const archived = this.archivedIds.get(partition);
 				const bucket = grouped.get(partition) ?? [];
 				const present = new Set(bucket.map((entry) => this.idOf(entry.value)));
 				const added = bucket.filter((entry) => previous.get(this.idOf(entry.value)) !== entry.digest);
-				const removed = [...previous.keys()].filter((id) => !present.has(id));
+				const removed = [...previous.keys()].filter((id) => !present.has(id) && !archived?.has(id));
 				if (!added.length && !removed.length) continue;
 				rollback.set(file, await this.size(file));
 				const handle = await open(file, "a");
@@ -256,7 +274,8 @@ export class PartitionedAppendLog<T> {
 				const lines = (this.lines.get(partition) ?? previous.size) + added.length + (removed.length ? 1 : 0);
 				this.deletes.set(partition, deletes);
 				this.lines.set(partition, lines);
-				if (deletes >= this.maxDeletes || (this.retention && lines > this.retention * 2)) {
+				const hasArchivedRows = this.archiveRetention !== undefined || (archived !== undefined && archived.size > 0);
+				if (!hasArchivedRows && (deletes >= this.maxDeletes || (this.retention && lines > this.retention * 2))) {
 					rollback.delete(file);
 					await this.rewrite(
 						partition,
@@ -267,6 +286,7 @@ export class PartitionedAppendLog<T> {
 		} catch (error) {
 			for (const [file, size] of rollback) await this.truncate(file, size).catch(() => {});
 			this.cache.clear();
+			this.archivedIds.clear();
 			this.deletes.clear();
 			this.lines.clear();
 			throw error;
@@ -319,9 +339,66 @@ export class PartitionedAppendLog<T> {
 		this.lines.set(partition, values.length);
 	}
 
+	/** 标记已落盘记录进入冷归档，仅从内存热窗口移除而不触发磁盘 del */
+	markArchived(partition: string, ids: Iterable<string>): void {
+		let set = this.archivedIds.get(partition);
+		const cached = this.cache.get(partition);
+		for (const id of ids) {
+			if (!set) {
+				set = new Set<string>();
+				this.archivedIds.set(partition, set);
+			}
+			set.add(id);
+			cached?.delete(id);
+		}
+	}
+
+	hasArchived(partition: string): boolean {
+		return (this.archivedIds.get(partition)?.size ?? 0) > 0;
+	}
+
+	/** 纯只读加载单分区磁盘全部未删记录（含冷归档），不修改内部 cache 且不触发 rewrite */
+	async readPartitionValues(partition: string): Promise<T[]> {
+		const file = this.file(partition);
+		if (!file) return [];
+		let raw: string;
+		try {
+			raw = await readFile(file, "utf8");
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+			throw error;
+		}
+		let complete = raw;
+		if (raw.length && !raw.endsWith("\n")) {
+			const cut = raw.lastIndexOf("\n");
+			complete = cut >= 0 ? raw.slice(0, cut + 1) : "";
+		}
+		const live = new Map<string, T>();
+		for (const line of complete.split("\n")) {
+			if (!line) continue;
+			let parsed: Line<T>;
+			try {
+				parsed = JSON.parse(line) as Line<T>;
+			} catch {
+				continue;
+			}
+			if (!parsed || parsed.v !== 1) continue;
+			if (parsed.op === "del" && Array.isArray(parsed.ids)) {
+				for (const id of parsed.ids) if (typeof id === "string") live.delete(id);
+				continue;
+			}
+			if (parsed.op === "upsert" && parsed.value && typeof parsed.value === "object") {
+				const id = this.idOf(parsed.value);
+				if (typeof id === "string" && id) live.set(id, parsed.value);
+			}
+		}
+		return [...live.values()];
+	}
+
 	async reload(partitions: Iterable<string>): Promise<void> {
 		for (const partition of partitions) {
 			this.cache.delete(partition);
+			this.archivedIds.delete(partition);
 			this.deletes.delete(partition);
 			this.lines.delete(partition);
 		}
@@ -329,6 +406,7 @@ export class PartitionedAppendLog<T> {
 
 	invalidateCache(): void {
 		this.cache.clear();
+		this.archivedIds.clear();
 		this.deletes.clear();
 		this.lines.clear();
 	}

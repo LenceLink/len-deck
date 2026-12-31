@@ -90,8 +90,13 @@ export function trimConversationHistory(state: HubState, roomId: string, limit =
 	state.conversationMessages = state.conversationMessages.filter((m) => !remove.has(m.taskId));
 }
 
-export function conversationPage(state: HubState, conversationId: string, before?: string) {
-	const all = state.conversationMessages.filter((m) => m.conversationId === conversationId);
+export function conversationPage(
+	state: HubState,
+	conversationId: string,
+	before?: string,
+	allMessages?: readonly HubState["conversationMessages"][number][],
+) {
+	const all = allMessages ?? state.conversationMessages.filter((m) => m.conversationId === conversationId);
 	const end = before === undefined ? all.length : all.findIndex((m) => m.id === before);
 	if (end < 0) throw Object.assign(new Error("Invalid conversation cursor"), { status: 400 });
 	const messages: typeof all = [];
