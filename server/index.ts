@@ -344,8 +344,9 @@ const engineRuntime = createEngineRuntime({
 	runningRegistry: globalRunningRegistry,
 });
 const { ensureEngine, resolveClientEngine, setClientEngine, activeEngines, getEffectiveDefaultEngine } = engineRuntime;
-unifiedSessionIndex.setUnreadBroadcaster((unreadKeys) => {
-	const payload = JSON.stringify({ type: "unread_state", unreadKeys });
+/** 统一向全部在线 WS 客户端广播消息（保留背压跳过与单端异常隔离）。 */
+function broadcastToWsClients(msg: unknown): void {
+	const payload = JSON.stringify(msg);
 	for (const client of wss.clients) {
 		if (client.readyState !== WebSocket.OPEN) continue;
 		if (client.bufferedAmount > BROADCAST_BACKPRESSURE_MAX_BYTES) continue;
@@ -353,6 +354,10 @@ unifiedSessionIndex.setUnreadBroadcaster((unreadKeys) => {
 			client.send(payload);
 		} catch {}
 	}
+}
+
+unifiedSessionIndex.setUnreadBroadcaster((unreadKeys) => {
+	broadcastToWsClients({ type: "unread_state", unreadKeys });
 });
 unifiedSessionIndex.attachRunningRegistry(globalRunningRegistry);
 void Promise.resolve(sharedStateStore.getRecentProjects("")).then((projs) =>
@@ -780,25 +785,11 @@ pluginMgr.provideService("host", "remoteSsh", remoteSshService);
 const canvasOrchestrator = new CanvasOrchestrator(CWD, DATA_DIR, (eng) => ensureEngine(eng));
 setCanvasRuntime(canvasOrchestrator);
 const broadcastCanvas: Parameters<CanvasOrchestrator["setBroadcaster"]>[0] = (msg) => {
-	const payload = JSON.stringify(msg);
-	for (const client of wss.clients) {
-		if (client.readyState !== WebSocket.OPEN) continue;
-		if (client.bufferedAmount > BROADCAST_BACKPRESSURE_MAX_BYTES) continue;
-		try {
-			client.send(payload);
-		} catch {}
-	}
+	broadcastToWsClients(msg);
 };
 setCanvasBroadcaster((msg) => broadcastCanvas(msg as never));
 canvasOrchestrator.setBroadcaster((msg) => {
-	const payload = JSON.stringify(msg);
-	for (const client of wss.clients) {
-		if (client.readyState !== WebSocket.OPEN) continue;
-		if (client.bufferedAmount > BROADCAST_BACKPRESSURE_MAX_BYTES) continue;
-		try {
-			client.send(payload);
-		} catch {}
-	}
+	broadcastToWsClients(msg);
 });
 
 /**
@@ -892,26 +883,12 @@ const scheduler = new SchedulerStore(DATA_DIR, {
 // 这样它的启用时机、失败与健康快照和其它常驻执行者一致。
 function pushSchedulerTasks(): void {
 	try {
-		const payload = JSON.stringify({ type: "scheduler_tasks", tasks: scheduler.list() });
-		for (const client of wss.clients) {
-			if (client.readyState !== WebSocket.OPEN) continue;
-			if (client.bufferedAmount > BROADCAST_BACKPRESSURE_MAX_BYTES) continue;
-			try {
-				client.send(payload);
-			} catch {}
-		}
+		broadcastToWsClients({ type: "scheduler_tasks", tasks: scheduler.list() });
 	} catch {}
 }
 
 function pushNoticeToAll(level: "info" | "warning" | "error", text: string, textEn: string): void {
-	const payload = JSON.stringify({ type: "notice", level, text, textEn });
-	for (const client of wss.clients) {
-		if (client.readyState !== WebSocket.OPEN) continue;
-		if (client.bufferedAmount > BROADCAST_BACKPRESSURE_MAX_BYTES) continue;
-		try {
-			client.send(payload);
-		} catch {}
-	}
+	broadcastToWsClients({ type: "notice", level, text, textEn });
 }
 
 const mcpProjects = new McpProjectRuntimeRegistry({

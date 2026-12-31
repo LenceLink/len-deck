@@ -87,7 +87,7 @@ const LEGACY_SERVER_LINE_BASELINE: Record<string, number> = {
 	"server/agent-service.ts": 16225,
 	"server/universal/universal-session.ts": 4257,
 	"server/dsh/dsh-agent-service.ts": 4848,
-	"server/index.ts": 1086,
+	"server/index.ts": 1061,
 	"server/agent-service-daemon.ts": 1645,
 	"server/plugins.ts": 3983,
 	"server/device-center/hub.ts": 3221,

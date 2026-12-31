@@ -15,6 +15,7 @@ import { normalizePathKey } from "./domains/project-registry.js";
 import type { DispatchSession, EngineService } from "./engine-service.js";
 import type { GlobalRunningRegistry } from "./domains/running-registry.js";
 import {
+	computeStructuredDigest,
 	mergeConversationsList,
 	mergeProjectsList,
 	mergeSearchResults,
@@ -500,7 +501,7 @@ export class MultiEngineBroker {
 			...(elsewhere.length > 0 ? { elsewhere } : {}),
 		};
 		// 与上次下发内容完全一致时跳过重复广播，避免多引擎初始化/轮询期间前端高频重渲染
-		const digest = JSON.stringify(payload);
+		const digest = computeStructuredDigest(payload);
 		if (digest === this.lastMergedConversationsDigest) return;
 		this.lastMergedConversationsDigest = digest;
 		this.options.send(payload);
@@ -510,7 +511,7 @@ export class MultiEngineBroker {
 		const merged = mergeProjectsList(this.projectsByEngine, this.options.getRemovedProjects?.());
 		const payload: ServerMessage = { type: "projects", projects: merged };
 		// 项目列表内容未变化时跳过重复推送，减少侧栏项目树无意义重绘
-		const digest = JSON.stringify(payload);
+		const digest = computeStructuredDigest(payload);
 		if (digest === this.lastMergedProjectsDigest) return;
 		this.lastMergedProjectsDigest = digest;
 		this.options.send(payload);
@@ -776,6 +777,14 @@ export class MultiEngineBroker {
 			availableEngines: this.options.allEngines,
 			explicit,
 		});
+	}
+
+	/**
+	 * 将外部引擎级状态变更操作（如 `switch_engine`）纳入与 `routeMessage` 相同的串行协调通道，
+	 * 消除与在途 `switch_session` / `prompt` 并发修改 `activeEngine` 的竞态。
+	 */
+	runSerialized<T>(run: () => Promise<T>): Promise<T> {
+		return this.enqueueRoute(run);
 	}
 
 	private enqueueRoute<T>(run: () => Promise<T>): Promise<T> {

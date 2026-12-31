@@ -3,6 +3,7 @@
  * 只做确定性计算，零副作用、不修改入参，也不依赖任何具体引擎名称；
  * 引擎差异策略全部由调用方通过参数或回调注入。
  */
+import { createHash, type Hash } from "node:crypto";
 import { buildRemovedProjectKeys, mergeProjectLists, normalizePathKey } from "./domains/project-registry.js";
 import { normalizeSessionKey } from "./domains/session-identity.js";
 import type {
@@ -268,4 +269,51 @@ export function mergeSearchResults(
 	for (const r of liveResults) pushResult(r);
 	for (const r of indexedResults) pushResult(r);
 	return Array.from(deduped.values()).sort((a, b) => (b.modified ?? 0) - (a.modified ?? 0));
+}
+
+function updateDigestHash(hash: Hash, value: unknown): void {
+	if (value === null) {
+		hash.update("n;");
+		return;
+	}
+	const t = typeof value;
+	if (t === "undefined") {
+		hash.update("u;");
+		return;
+	}
+	if (t === "string") {
+		hash.update(`s:${(value as string).length}:`);
+		hash.update(value as string);
+		hash.update(";");
+		return;
+	}
+	if (t === "number" || t === "boolean" || t === "bigint") {
+		hash.update(`${t[0]}:${String(value)};`);
+		return;
+	}
+	if (Array.isArray(value)) {
+		hash.update(`a:${value.length}[`);
+		for (let i = 0; i < value.length; i++) updateDigestHash(hash, value[i]);
+		hash.update("]");
+		return;
+	}
+	if (t === "object") {
+		hash.update("o{");
+		for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+			if (v === undefined) continue;
+			hash.update(`k:${k.length}:${k}=`);
+			updateDigestHash(hash, v);
+		}
+		hash.update("}");
+	}
+}
+
+/**
+ * 计算归并列表的结构化内容摘要（流式 sha1，避免全量 JSON.stringify 大字符串分配）。
+ * 跳过对象上值为 undefined 的属性，与 JSON.stringify 的等价判重语义保持一致。
+ */
+export function computeStructuredDigest(value: unknown): string {
+	const hash = createHash("sha1");
+	updateDigestHash(hash, value);
+	return hash.digest("hex");
 }

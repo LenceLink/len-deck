@@ -279,6 +279,7 @@ export const CLIENT_COMMAND_ROUTING: Record<ClientMessage["type"], CommandRoutin
 export const CONCURRENT_HOST_READ_COMMANDS: ReadonlySet<ClientMessage["type"]> = new Set([
 	"list_sessions",
 	"search_sessions",
+	"list_projects",
 ]);
 
 export function classifyClientCommand(type: ClientMessage["type"]): CommandRoutingScope {

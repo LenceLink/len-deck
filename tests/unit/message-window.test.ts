@@ -4,6 +4,7 @@ import {
 	DEFAULT_HISTORY_CHARS,
 	DEFAULT_HISTORY_WINDOW,
 	estimateMessageChars,
+	MAX_CACHED_CONVERSATIONS,
 	MessageWindowTap,
 	MOBILE_HISTORY_CHARS,
 	MOBILE_HISTORY_WINDOW,
@@ -507,5 +508,28 @@ describe("resolveClientMessageWindowConfig（移动端自适应收窄）", () =>
 		expect(page.resyncRequired).toBeUndefined();
 		expect(page.historyStart).toBe(1);
 		expect(page.messages.map((m) => m.id)).toEqual(["dup-id", "m2"]);
+	});
+
+	it("超过 MAX_CACHED_CONVERSATIONS(8) 淘汰最旧会话后，loadEarlier 返回 false，rehydrate 后可正常翻页", () => {
+		expect(MAX_CACHED_CONVERSATIONS).toBe(8);
+		const out: ServerMessage[] = [];
+		const tap = new MessageWindowTap((m) => out.push(m), { windowSize: 2, charBudget: 0, pageSize: 2 });
+		const fullC0 = [msg("m0"), msg("m1"), msg("m2"), msg("m3"), msg("m4")];
+		tap.accept(snapshot("c0", fullC0));
+		// 再写入 MAX_CACHED_CONVERSATIONS 个不同会话，将最旧的 c0 挤出 LRU 缓存
+		for (let i = 1; i <= MAX_CACHED_CONVERSATIONS; i++) {
+			tap.accept(snapshot(`c${i}`, [msg(`x${i}-0`), msg(`x${i}-1`), msg(`x${i}-2`)]));
+		}
+		// c0 已被淘汰，直接 loadEarlier 返回 false
+		expect(tap.loadEarlier({ conversationId: "c0", count: 2, before: 3 })).toBe(false);
+		// 回退 rehydrate 后，loadEarlier 恢复正常并准确返回更早页
+		out.length = 0;
+		tap.rehydrate("c0", fullC0, 3);
+		expect(tap.loadEarlier({ conversationId: "c0", count: 2, before: 3 })).toBe(true);
+		const page = out[0] as Extract<ServerMessage, { type: "earlier_messages" }>;
+		expect(page.type).toBe("earlier_messages");
+		expect(page.conversationId).toBe("c0");
+		expect(page.historyStart).toBe(1);
+		expect(page.messages.map((m) => m.id)).toEqual(["m1", "m2"]);
 	});
 });

@@ -8,7 +8,7 @@ export const MOBILE_VIEWPORT_MAX_WIDTH = 768;
 export const MOBILE_HISTORY_WINDOW = 200;
 export const MOBILE_HISTORY_CHARS = 900_000;
 const MAX_PAGE = 2000;
-const MAX_CACHED_CONVERSATIONS = 64;
+export const MAX_CACHED_CONVERSATIONS = 8;
 
 export interface LoadEarlierOptions {
 	count?: number;

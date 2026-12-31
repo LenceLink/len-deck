@@ -71,7 +71,7 @@ const UNBIND_SHARED_MSG_TYPES = new Set(
 	),
 );
 const BROKER_ROUTED_MSG_TYPES = new Set(
-	"prompt,new_chat,new_cli_chat,switch_conversation,switch_session,take_over_conversation,open_shared_conversation,attach_conversation,set_room_mode,dismiss_conversation,rename_conversation,pin_conversation,delete_session,rename_session,pin_session,list_sessions,search_sessions,set_cwd,remove_project".split(
+	"prompt,new_chat,new_cli_chat,switch_conversation,switch_session,take_over_conversation,open_shared_conversation,attach_conversation,set_room_mode,dismiss_conversation,rename_conversation,pin_conversation,delete_session,rename_session,pin_session,list_sessions,search_sessions,set_cwd,list_projects,remove_project".split(
 		",",
 	),
 );
@@ -171,9 +171,18 @@ export function createWsHelloDispatch(
 		}
 
 		if (msg.type === "switch_engine") {
-			// 切引擎前先解除任意引擎上的共享会话绑定，防止残留只读视图锁死页面
-			service.closeSharedConversation?.(ctx.clientId);
-			void engineRoutes.handleSwitchEngine(msg);
+			// 切引擎纳入 broker 串行协调通道，消除 switchActiveEngine 与在途 switch_session/prompt 并发改 activeEngine 的竞态
+			const runSwitch = async () => {
+				if (ctx.closed || ws.readyState !== WebSocket.OPEN) return;
+				// 切引擎前先解除任意引擎上的共享会话绑定，防止残留只读视图锁死页面
+				service.closeSharedConversation?.(clientId);
+				await engineRoutes.handleSwitchEngine(msg);
+			};
+			if (ctx.broker) {
+				void ctx.broker.runSerialized(runSwitch);
+			} else {
+				void runSwitch();
+			}
 			return;
 		}
 
