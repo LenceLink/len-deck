@@ -138,4 +138,36 @@ describe("DF-10 路 A：chat-domain-stores 四域隔离", () => {
 			unsubscribe();
 		}
 	});
+
+	it("sessions 域覆盖 chat.state 低频会话元字段，且仅在元字段变化时通知", () => {
+		const chat = baseChat();
+		syncChatDomainStores(chat);
+		const { counts, unsubscribe } = subscribeAll();
+		try {
+			const nextState = {
+				...(chat.state ?? {}),
+				cwd: "/repo",
+				sessionFile: "/repo/s1.jsonl",
+				isStreaming: true,
+				thinkingLevel: "high",
+				historyStart: 12,
+			} as unknown as ChatState["state"];
+			syncChatDomainStores({ ...chat, state: nextState });
+			expect(counts).toEqual({ connection: 0, sessions: 1, overlays: 0, catalog: 0 });
+			const snap = chatSessionsStore.getSnapshot();
+			expect(snap.cwd).toBe("/repo");
+			expect(snap.sessionFile).toBe("/repo/s1.jsonl");
+			expect(snap.isStreaming).toBe(true);
+			expect(snap.thinkingLevel).toBe("high");
+			expect(snap.historyStart).toBe(12);
+			// 仅 messages 引用变化而会话元字段未变，不应误触发 sessions 域通知
+			syncChatDomainStores({
+				...chat,
+				state: { ...nextState!, messages: [{ id: "m1" }] } as unknown as ChatState["state"],
+			});
+			expect(counts).toEqual({ connection: 0, sessions: 1, overlays: 0, catalog: 0 });
+		} finally {
+			unsubscribe();
+		}
+	});
 });

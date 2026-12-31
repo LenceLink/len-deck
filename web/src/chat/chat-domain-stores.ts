@@ -29,14 +29,22 @@ function selectConnection(chat: ChatState) {
 	};
 }
 
-/** 会话与工作区列表域快照（cwd 从当前 UiState 派生，避免整个 state 引用变化放大通知）。 */
+/** 会话与工作区列表域快照（从当前 UiState 派生低频会话元字段，高频消息体由 messages-store 独立承担）。 */
 function selectSessions(chat: ChatState) {
+	const s = chat.state;
 	return {
 		conversations: chat.conversations,
 		activeConversationId: chat.activeConversationId,
 		sessions: chat.sessions,
 		projects: chat.projects,
-		cwd: chat.state?.cwd ?? "",
+		cwd: s?.cwd ?? "",
+		sessionFile: s?.sessionFile ?? null,
+		isStreaming: s?.isStreaming ?? false,
+		model: s?.model ?? null,
+		thinkingLevel: s?.thinkingLevel ?? null,
+		queue: s?.queue ?? null,
+		historyStart: s?.historyStart ?? 0,
+		turnTiming: s?.turnTiming ?? null,
 		projectSessions: chat.projectSessions,
 		projectSessionsHasMore: chat.projectSessionsHasMore,
 		projectSessionsTotal: chat.projectSessionsTotal,
@@ -167,11 +175,32 @@ function shallowEqualRecord<S extends object>(a: S, b: S): boolean {
 	return true;
 }
 
-/** 创建单域外部 store：仅在浅比较发现字段引用变更时才通知本域订阅者。 */
-function createDomainStore<S extends object>(initial: S, select: (chat: ChatState) => S): DomainStore<S> {
-	let snapshot = initial;
+/** 值级浅比较：兼容内联 selector 返回新对象/数组时的稳定引用缓存，防 useSyncExternalStore 无限循环。 */
+function shallowEqualValue(a: unknown, b: unknown): boolean {
+	if (Object.is(a, b)) return true;
+	if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
+	if (Array.isArray(a) || Array.isArray(b)) {
+		if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+		for (let i = 0; i < a.length; i++) if (!Object.is(a[i], b[i])) return false;
+		return true;
+	}
+	if (Object.getPrototypeOf(a) !== Object.prototype || Object.getPrototypeOf(b) !== Object.prototype) return false;
+	return shallowEqualRecord(a as Record<string, unknown>, b as Record<string, unknown>);
+}
+
+/** 创建单域外部 store：惰性初始化（避免模块导入期 localStorage 副作用），仅在浅比较发现变化时通知订阅者。 */
+function createDomainStore<S extends object>(select: (chat: ChatState) => S): DomainStore<S> {
+	let initial: S | null = null;
+	let snapshot: S | null = null;
 	const listeners = new Set<() => void>();
-	const getSnapshot = (): S => snapshot;
+	const getInitial = (): S => {
+		if (!initial) initial = select(createInitialChatState() as ChatState);
+		return initial;
+	};
+	const getSnapshot = (): S => {
+		if (!snapshot) snapshot = getInitial();
+		return snapshot;
+	};
 	const subscribe = (listener: () => void): (() => void) => {
 		listeners.add(listener);
 		return () => {
@@ -179,19 +208,18 @@ function createDomainStore<S extends object>(initial: S, select: (chat: ChatStat
 		};
 	};
 	const sync = (next: S): void => {
-		if (shallowEqualRecord(snapshot, next)) return;
+		const prev = getSnapshot();
+		if (shallowEqualRecord(prev, next)) return;
 		snapshot = next;
 		for (const listener of [...listeners]) listener();
 	};
-	return { getSnapshot, subscribe, sync, reset: () => sync(select(INITIAL_CHAT)) };
+	return { getSnapshot, subscribe, sync, reset: () => sync(getInitial()) };
 }
 
-const INITIAL_CHAT = createInitialChatState() as ChatState;
-
-const connectionCore = createDomainStore(selectConnection(INITIAL_CHAT), selectConnection);
-const sessionsCore = createDomainStore(selectSessions(INITIAL_CHAT), selectSessions);
-const overlaysCore = createDomainStore(selectOverlays(INITIAL_CHAT), selectOverlays);
-const catalogCore = createDomainStore(selectCatalog(INITIAL_CHAT), selectCatalog);
+const connectionCore = createDomainStore(selectConnection);
+const sessionsCore = createDomainStore(selectSessions);
+const overlaysCore = createDomainStore(selectOverlays);
+const catalogCore = createDomainStore(selectCatalog);
 
 export const chatConnectionStore = {
 	getSnapshot: connectionCore.getSnapshot,
@@ -213,16 +241,20 @@ export const chatCatalogStore = {
 	subscribe: catalogCore.subscribe,
 };
 
-/** 通用选择器 hook：快照未变且选择器未变时复用缓存值，避免渲染期返回新对象导致循环渲染。 */
+/** 通用选择器 hook：快照未变或选中结果浅相等时复用旧引用，彻底免疫内联 selector 导致的循环渲染。 */
 function useDomainSelection<S extends object, R>(store: DomainStore<S>, selector?: (state: S) => R): R {
 	const cacheRef = useRef<{ snapshot: S; selector?: (state: S) => R; value: R } | null>(null);
 	const getSelection = (): R => {
 		const snapshot = store.getSnapshot();
 		const cached = cacheRef.current;
 		if (cached && Object.is(cached.snapshot, snapshot) && cached.selector === selector) return cached.value;
-		const value = selector ? selector(snapshot) : (snapshot as unknown as R);
-		cacheRef.current = { snapshot, selector, value };
-		return value;
+		const nextValue = selector ? selector(snapshot) : (snapshot as unknown as R);
+		if (cached && shallowEqualValue(cached.value, nextValue)) {
+			cacheRef.current = { snapshot, selector, value: cached.value };
+			return cached.value;
+		}
+		cacheRef.current = { snapshot, selector, value: nextValue };
+		return nextValue;
 	};
 	return useSyncExternalStore(store.subscribe, getSelection, getSelection);
 }
