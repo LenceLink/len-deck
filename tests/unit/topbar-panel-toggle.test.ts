@@ -546,9 +546,12 @@ describe("TopBar 槽位渲染（顺序即 slot 顺序，插件条目与宿主条
 describe("TopBar 实测宽度溢出（放不下的自动进「⋯」）", () => {
 	const realOffset = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetWidth");
 	const realClient = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientWidth");
+	const realScroll = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollWidth");
 	const realRO = (globalThis as { ResizeObserver?: unknown }).ResizeObserver;
+	let lastROCallback: (() => void) | null = null;
 
-	const stubLayout = (itemWidth: number, flowWidth: number) => {
+	const stubLayout = (itemWidth: number, flowWidth: number, scrollWidthFn?: (el: HTMLElement) => number) => {
+		lastROCallback = null;
 		Object.defineProperty(HTMLElement.prototype, "offsetWidth", {
 			configurable: true,
 			get() {
@@ -561,7 +564,18 @@ describe("TopBar 实测宽度溢出（放不下的自动进「⋯」）", () => 
 				return flowWidth;
 			},
 		});
+		if (scrollWidthFn) {
+			Object.defineProperty(HTMLElement.prototype, "scrollWidth", {
+				configurable: true,
+				get() {
+					return scrollWidthFn(this as HTMLElement);
+				},
+			});
+		}
 		(globalThis as { ResizeObserver?: unknown }).ResizeObserver = class {
+			constructor(cb: () => void) {
+				lastROCallback = cb;
+			}
 			observe() {}
 			disconnect() {}
 		};
@@ -570,7 +584,9 @@ describe("TopBar 实测宽度溢出（放不下的自动进「⋯」）", () => 
 	afterEach(() => {
 		if (realOffset) Object.defineProperty(HTMLElement.prototype, "offsetWidth", realOffset);
 		if (realClient) Object.defineProperty(HTMLElement.prototype, "clientWidth", realClient);
+		if (realScroll) Object.defineProperty(HTMLElement.prototype, "scrollWidth", realScroll);
 		(globalThis as { ResizeObserver?: unknown }).ResizeObserver = realRO;
+		lastROCallback = null;
 	});
 
 	it("宽度不足：尾部条目退出主栏、进「⋯」菜单，窗口变宽后回来", () => {
@@ -591,6 +607,36 @@ describe("TopBar 实测宽度溢出（放不下的自动进「⋯」）", () => 
 		const menuItems = document.querySelectorAll(".plugin-topbar-menu .plugin-topbar-menu-keep");
 		expect(menuItems.length).toBe(3);
 		expect(document.querySelectorAll(".plugin-topbar-menu .plugin-topbar-menu-keep > .tb-tab").length).toBe(2);
+	});
+
+	it("兜底 scrollWidth 溢出收起条目后不震荡（防 React #185），容器变宽后恢复", () => {
+		let currentFlowWidth = 210;
+		stubLayout(50, 210, (el) => {
+			if (!el.classList.contains("topbar-flow")) return 50;
+			const count = Array.from(el.children).filter((c) => !c.classList.contains("tb-spacer")).length;
+			// 4 项理论宽 200 <= 210，但模拟亚像素/额外宽度使真实 scrollWidth 溢出到 220
+			return count >= 4 ? 220 : count * 50;
+		});
+		Object.defineProperty(HTMLElement.prototype, "clientWidth", {
+			configurable: true,
+			get() {
+				return currentFlowWidth;
+			},
+		});
+		const rows = [
+			hostEntry("host:brand"),
+			hostEntry("host:open-project"),
+			hostEntry("host:canvas"),
+			hostEntry("host:terminal"),
+		];
+		const { container } = mount("canvas", rows);
+		expect(flowItems(container).length).toBe(3);
+		// 窗口变宽到足以容纳全部 4 项后，应放开兜底锁并恢复
+		currentFlowWidth = 280;
+		act(() => {
+			lastROCallback?.();
+		});
+		expect(flowItems(container).length).toBe(4);
 	});
 });
 

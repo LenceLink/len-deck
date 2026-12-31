@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
-import { FiDownload, FiGlobe, FiRefreshCw, FiTrash2, FiX } from "react-icons/fi";
+import { FiDownload, FiGlobe, FiRefreshCw, FiTrash2 } from "react-icons/fi";
 import { unregisterLocale, useI18n, useT, type LocalePackStatus } from "../i18n";
 import { apiFetch } from "../api-client";
-import { useEscapeKey } from "../shortcut-stack";
+import { Modal } from "./Modal";
 
 export function LocaleModal({ onClose }: { onClose: () => void }) {
 	const t = useT();
@@ -10,7 +10,6 @@ export function LocaleModal({ onClose }: { onClose: () => void }) {
 	const [packs, setPacks] = useState<LocalePackStatus[] | null>(null);
 	const [error, setError] = useState("");
 	const [busy, setBusy] = useState("");
-	useEscapeKey(onClose);
 
 	async function load() {
 		try {
@@ -68,34 +67,25 @@ export function LocaleModal({ onClose }: { onClose: () => void }) {
 	}
 
 	return (
-		<div className="modal-backdrop" onClick={onClose}>
-			<div className="bg-task-modal" onClick={(e) => e.stopPropagation()}>
-				<div className="bg-task-head">
-					<span className="bg-task-title">
-						<FiGlobe /> {t("localePacks")}
-					</span>
-					<button type="button" className="btn" title={t("close")} onClick={onClose}>
-						<FiX />
-					</button>
-				</div>
-
-				{error && <div className="bg-task-empty">{error}</div>}
+		<Modal className="locale-modal" onClose={onClose} title={t("localePacks")} icon={<FiGlobe />}>
+			<div className="locale-modal-body">
+				{error && <div className="locale-modal-status is-error">{error}</div>}
 
 				{packs === null && !error ? (
-					<div className="bg-task-empty">{t("loading")}</div>
+					<div className="locale-modal-status">{t("loading")}</div>
 				) : (
-					<ul className="bg-task-list">
+					<ul className="locale-modal-list">
 						{(packs ?? []).map((p) => {
 							const working = busy === p.code;
 							return (
-								<li key={p.code} className="bg-task-item">
-									<div className="bg-task-info">
-										<div className="bg-task-line1">
-											<span className="bg-task-port">{p.nativeName}</span>
-											{p.installed && p.version && <span className="bg-task-name">v{p.version}</span>}
+								<li key={p.code} className="locale-modal-item">
+									<div className="locale-modal-info">
+										<div className="locale-modal-line1">
+											<span className="locale-modal-name">{p.nativeName}</span>
+											{p.installed && p.version && <span className="locale-modal-version">v{p.version}</span>}
 										</div>
-										<div className="bg-task-line2">
-											<span>{p.code}</span>
+										<div className="locale-modal-line2">
+											<span className="locale-modal-code">{p.code}</span>
 											{p.installed ? (
 												<span>
 													{t("localeInstalled")} · {t("localeRemoveHint")}
@@ -108,7 +98,7 @@ export function LocaleModal({ onClose }: { onClose: () => void }) {
 									{p.installed ? (
 										<button
 											type="button"
-											className="btn bg-task-stop"
+											className="btn locale-modal-action is-danger"
 											disabled={working}
 											title={t("localeRemove")}
 											onClick={() => void remove(p.code)}
@@ -119,7 +109,7 @@ export function LocaleModal({ onClose }: { onClose: () => void }) {
 									) : (
 										<button
 											type="button"
-											className="btn"
+											className="btn locale-modal-action"
 											disabled={working}
 											title={t("localeInstall")}
 											onClick={() => void install(p.code)}
@@ -133,14 +123,19 @@ export function LocaleModal({ onClose }: { onClose: () => void }) {
 						})}
 					</ul>
 				)}
-
-				<div className="bg-task-foot">
-					<button type="button" className="btn" title={t("bgTaskRefresh")} onClick={() => void load()}>
-						<FiRefreshCw />
-						<span>{t("bgTaskRefresh")}</span>
-					</button>
-				</div>
 			</div>
-		</div>
+
+			<div className="locale-modal-foot">
+				<button
+					type="button"
+					className="btn locale-modal-action"
+					title={t("bgTaskRefresh")}
+					onClick={() => void load()}
+				>
+					<FiRefreshCw />
+					<span>{t("bgTaskRefresh")}</span>
+				</button>
+			</div>
+		</Modal>
 	);
 }

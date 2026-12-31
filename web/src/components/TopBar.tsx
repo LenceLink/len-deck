@@ -719,6 +719,7 @@ export const TopBar = memo(function TopBar({
 				<DropdownItem
 					onClick={() => {
 						setLangOpen(false);
+						setTopbarMenuOpen(false);
 						setLocaleModalOpen(true);
 					}}
 				>
@@ -1009,7 +1010,10 @@ export const TopBar = memo(function TopBar({
 						themes,
 						onThemeChange,
 						reloadThemes,
-						onLocaleModalOpen: () => setLocaleModalOpen(true),
+						onLocaleModalOpen: () => {
+							setTopbarMenuOpen(false);
+							setLocaleModalOpen(true);
+						},
 						renderUpdateBody,
 						renderAllUpdatesBody,
 						updatesCount,
@@ -1048,6 +1052,12 @@ export const TopBar = memo(function TopBar({
 	const [droppedIds, setDroppedIds] = useState<ReadonlySet<string>>(() => new Set<string>());
 	const flowRef = useRef<HTMLDivElement>(null);
 	const widthCacheRef = useRef(new Map<string, number>());
+	// 记录因真实 scrollWidth 溢出而被兜底强收起的条目，避免卸载后不再溢出导致下一帧放回、形成 React #185 震荡
+	const forcedDropRef = useRef<{ flowWidth: number; ids: Set<string>; remainingSum: number }>({
+		flowWidth: 0,
+		ids: new Set(),
+		remainingSum: 0,
+	});
 	const keptItems = flowItems.filter((it) => !droppedIds.has(it.id));
 	const mobileAsideItems = isMobile ? keptItems.filter((it) => MOBILE_ASIDE_TOPBAR_IDS.has(it.id)) : [];
 	const flowKeptItems = isMobile ? keptItems.filter((it) => !MOBILE_ASIDE_TOPBAR_IDS.has(it.id)) : keptItems;
@@ -1072,9 +1082,13 @@ export const TopBar = memo(function TopBar({
 		const kept = keptVisualRef.current;
 		// 优先按 data-ui-id 精确回填；拖拽标记尚未写入时按 kept 顺序回填，
 		// 避免新出现的条目因缓存缺 0 被误判成「放得下」而裁成窄条。
+		// 用 getBoundingClientRect().width 向上取整，避免 offsetWidth 整数截断低估亚像素宽度。
 		kids.forEach((el, i) => {
-			const id = (el as HTMLElement).dataset.uiId ?? kept[i]?.id;
-			if (id) widthCacheRef.current.set(id, (el as HTMLElement).offsetWidth);
+			const htmlEl = el as HTMLElement;
+			const id = htmlEl.dataset.uiId ?? kept[i]?.id;
+			if (!id) return;
+			const rectWidth = htmlEl.getBoundingClientRect().width;
+			widthCacheRef.current.set(id, rectWidth > 0 ? Math.ceil(rectWidth) : htmlEl.offsetWidth);
 		});
 		for (const child of kids) {
 			const el = child as HTMLElement;
@@ -1090,35 +1104,68 @@ export const TopBar = memo(function TopBar({
 		}
 		const gap = Number.parseFloat(getComputedStyle(flow).columnGap) || 0;
 		const fitInput = visualAllRef.current;
+		const requiredSet = new Set(REQUIRED_TOPBAR_ITEM_IDS);
+		const fitEntries = fitInput.map((it) => ({
+			id: it.id,
+			width: it.entry ? (widthCacheRef.current.get(it.id) ?? -1) : -1,
+		}));
 		const next = fitTopbar(
 			// -1 = 尚未测量：先保留，等 DOM 宽度回填后再决定是否进「更多」；
 			// 无 slot 元数据的回退条目同样不参与溢出。
-			fitInput.map((it) => ({ id: it.id, width: it.entry ? (widthCacheRef.current.get(it.id) ?? -1) : -1 })),
+			fitEntries,
 			flow.clientWidth,
 			gap,
 			0,
-			new Set(REQUIRED_TOPBAR_ITEM_IDS),
+			requiredSet,
 		);
-		// 兜底：若真实内容仍超出主栏可用宽度（如字体延迟加载或子项宽度突变），从可视顺序尾部继续收起非固定项
-		if (flow.clientWidth > 0 && flow.scrollWidth > flow.clientWidth + 1) {
+		const forcedGuard = forcedDropRef.current;
+		if (forcedGuard.ids.size > 0) {
+			// 容器变宽，或当前未被收起项总宽变窄（例如角标消失/移除按钮）时，放开兜底锁重新探测
+			const currentRemainingSum = fitEntries.reduce(
+				(sum, it) => sum + (next.has(it.id) || forcedGuard.ids.has(it.id) ? 0 : Math.max(0, it.width)),
+				0,
+			);
+			if (
+				Math.abs(flow.clientWidth - forcedGuard.flowWidth) > 1 ||
+				currentRemainingSum < forcedGuard.remainingSum - 1
+			) {
+				forcedGuard.flowWidth = flow.clientWidth;
+				forcedGuard.ids.clear();
+				forcedGuard.remainingSum = 0;
+			} else {
+				for (const it of fitInput) {
+					if (!requiredSet.has(it.id) && forcedGuard.ids.has(it.id)) next.add(it.id);
+				}
+			}
+		}
+		// 兜底：若真实内容仍超出主栏可用宽度（如字体延迟加载或子项宽度突变），从可视顺序尾部继续收起非固定项；
+		// 仅当 fitTopbar 尚未收起新的可见项时记录进 forcedDropRef，确保卸载后不会立刻放回造成无限循环。
+		if (flow.clientWidth > 0 && flow.scrollWidth > flow.clientWidth + 1 && kept.every((it) => !next.has(it.id))) {
 			for (let i = kept.length - 1; i >= 0; i--) {
 				const cand = kept[i];
-				if (!cand || REQUIRED_TOPBAR_ITEM_IDS.has(cand.id) || next.has(cand.id)) continue;
+				if (!cand || requiredSet.has(cand.id) || next.has(cand.id)) continue;
 				next.add(cand.id);
+				forcedGuard.flowWidth = flow.clientWidth;
+				forcedGuard.ids.add(cand.id);
+				forcedGuard.remainingSum = fitEntries.reduce(
+					(sum, it) => sum + (next.has(it.id) ? 0 : Math.max(0, it.width)),
+					0,
+				);
 				break;
 			}
 		}
 		setDroppedIds((prev) => (prev.size === next.size && [...next].every((id) => prev.has(id)) ? prev : next));
 	};
 	const hideTopbarText = chat.settings?.uiLayout?.topbarText === false;
-	const layoutScaleKey = `${hideTopbarText ? "nl" : "lb"}|${isMobile ? "m" : "d"}`;
+	const layoutScaleKey = `${hideTopbarText ? "nl" : "lb"}|${isMobile ? "m" : "d"}|${locale}`;
 	const prevLayoutScaleKeyRef = useRef(layoutScaleKey);
 	useLayoutEffect(() => {
-		// 顶栏文字显隐、移动端断点或字号缩放变化时，旧的按钮宽度缓存已失真；
-		// 必须清空缓存并暂时恢复全部按钮参与重测，避免首屏 settings 晚到导致按钮被永久锁在下拉菜单里。
+		// 顶栏文字显隐、移动端断点或语言变化时，旧的按钮宽度缓存与溢出兜底锁已失真；
+		// 必须清空缓存并暂时恢复全部按钮参与重测，避免旧语言宽度锁定按钮或触发错误溢出。
 		if (prevLayoutScaleKeyRef.current !== layoutScaleKey) {
 			prevLayoutScaleKeyRef.current = layoutScaleKey;
 			widthCacheRef.current.clear();
+			forcedDropRef.current = { flowWidth: 0, ids: new Set(), remainingSum: 0 };
 			setDroppedIds((prev) => (prev.size === 0 ? prev : new Set<string>()));
 		}
 	}, [layoutScaleKey]);
