@@ -30,6 +30,7 @@ import {
 } from "./relay.js";
 
 import { validInteractionAnswer } from "./human-interaction.js";
+import { resolveConnectorHeartbeatConfig } from "./protocol-constants.js";
 import type { SanitizedToolLifecycle } from "./task-progress.js";
 export interface DeviceConnectorOptions {
 	hubUrl: string;
@@ -62,6 +63,7 @@ export interface DeviceConnectorOptions {
 }
 export function createDeviceConnector(options: DeviceConnectorOptions) {
 	const connectorLog = createLogger("device-connector");
+	const heartbeatConfig = resolveConnectorHeartbeatConfig();
 	const hub = checkedUrl(options.hubUrl);
 	const local = new URL(options.localOrigin);
 	if (
@@ -1031,7 +1033,7 @@ export function createDeviceConnector(options: DeviceConnectorOptions) {
 	}
 	const heartbeat = setInterval(() => {
 		if (socket?.readyState === WebSocket.OPEN) {
-			if (Date.now() - lastPong > 45_000) {
+			if (Date.now() - lastPong > heartbeatConfig.timeoutMs) {
 				connectorLog.warn("connector_heartbeat_timeout", {
 					hubUrl: hub.origin,
 					deviceId: options.deviceId,
@@ -1062,7 +1064,7 @@ export function createDeviceConnector(options: DeviceConnectorOptions) {
 				}
 			}
 		}
-	}, 15_000);
+	}, heartbeatConfig.intervalMs);
 	heartbeat.unref();
 	connect();
 	return {

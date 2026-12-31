@@ -107,6 +107,7 @@ export interface HubTask {
 	resultOfTaskId?: string;
 	botId: string;
 	botRevision: number;
+	botConfigSnapshot?: import("./task-bot-snapshot.js").TaskBotConfigSnapshot;
 	sourceBotId?: string;
 	id: string;
 	attemptId: string;

@@ -11,6 +11,7 @@ import type { HubLockManager } from "./hub-locks.js";
 import { isTerminal, type DeviceHubStore, type HubState, type HubTask } from "./store.js";
 import { validateTaskPlan } from "./task-plan.js";
 import { hasTaskLease, isRecoveringTask } from "./task-settlement.js";
+import { isTaskBotExecutionAllowed } from "./task-bot-snapshot.js";
 import type { createTaskJournalManager } from "./task-journal.js";
 
 /** 工具生命周期序号防重放表上限（避免 Hub 长驻无限膨胀，D-04）。 */
@@ -95,7 +96,7 @@ export function createHubTaskLifecycleHandlers(deps: HubTaskLifecycleDeps) {
 			const bot = draft.bots.find(
 				(b) => b.id === task.botId && b.deviceId === deviceId && b.accountId === device.accountId,
 			);
-			if (!bot || !bot.enabled || bot.revision !== task.botRevision) {
+			if (!isTaskBotExecutionAllowed(task, bot)) {
 				return {
 					taskId: claim.taskId,
 					attemptId: claim.attemptId,
@@ -198,7 +199,7 @@ export function createHubTaskLifecycleHandlers(deps: HubTaskLifecycleDeps) {
 			const bot = draft.bots.find(
 				(b) => b.id === task.botId && b.deviceId === deviceId && b.accountId === device.accountId,
 			);
-			if (!bot || !bot.enabled || bot.revision !== task.botRevision) {
+			if (!isTaskBotExecutionAllowed(task, bot)) {
 				return {
 					taskId: renew.taskId,
 					attemptId: renew.attemptId,
@@ -325,7 +326,7 @@ export function createHubTaskLifecycleHandlers(deps: HubTaskLifecycleDeps) {
 			const bot = draft.bots.find(
 				(b) => b.id === frame.botId && b.deviceId === deviceId && b.accountId === device.accountId,
 			);
-			if (!bot || !bot.enabled || bot.revision !== task.botRevision) return false;
+			if (!bot || !isTaskBotExecutionAllowed(task, bot)) return false;
 			const room = draft.rooms.find(
 				(r) => r.id === task.roomId && r.accountId === task.accountId && r.botIds.includes(bot.id),
 			);
