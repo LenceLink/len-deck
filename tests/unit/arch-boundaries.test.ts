@@ -18,14 +18,14 @@ const MAX_NEW_MODULE_LINES = 600;
 /** web/src 普通单文件硬上限（600 行起仅 warn 提醒，超过 800 行阻断 CI，避免小改动被逐行卡死） */
 const MAX_WEB_NEW_MODULE_HARD_LINES = 800;
 
-/** 存量超标前端文件缓冲上限：允许 +5% 或至少 +50 行缓冲（超基线先 warn，超缓冲才阻断） */
+/** 存量超标前端文件硬上限：零缓冲（冻结当前有效行数，只降不升） */
 function legacyHardLimit(baseline: number): number {
-	return baseline + Math.max(50, Math.ceil(baseline * 0.05));
+	return baseline;
 }
 
-/** 存量后端巨型文件缓冲上限：基线 + 30 行精确小缓冲（只降不升，封死慢性膨胀） */
+/** 存量后端巨型文件硬上限：零缓冲（冻结当前有效行数，只降不升） */
 function legacyServerHardLimit(baseline: number): number {
-	return baseline + 30;
+	return baseline;
 }
 
 /** 禁止被前端子模块反向引用的顶层入口/巨型组件 */
@@ -38,44 +38,44 @@ const FORBIDDEN_FRONTEND_GOD_TARGETS = new Set([
 
 /** 尚未拆完的存量超标前端文件有效代码行数基线（排除空行与注释，只降不升） */
 const LEGACY_FRONTEND_LINE_BASELINE: Record<string, number> = {
-	"web/src/App.tsx": 1765,
-	"web/src/components/BarItem.tsx": 1152,
+	"web/src/App.tsx": 1794,
+	"web/src/components/BarItem.tsx": 1163,
 	"web/src/components/ChatInput.tsx": 1296,
 	"web/src/components/DeviceCenter.tsx": 823,
 	"web/src/components/DeviceExecutionSettings.tsx": 855,
 	"web/src/components/DeviceGroupManager.tsx": 730,
 	"web/src/components/DirectoryBrowser.tsx": 1171,
-	"web/src/components/FilePreview.tsx": 1363,
-	"web/src/components/GlobalSearchModal.tsx": 777,
+	"web/src/components/FilePreview.tsx": 1387,
+	"web/src/components/GlobalSearchModal.tsx": 789,
 	"web/src/components/GroupConversation.tsx": 955,
 	"web/src/components/GroupDeliveries.tsx": 606,
 	"web/src/components/GroupIntegration.tsx": 810,
 	"web/src/components/GroupWebhooks.tsx": 827,
-	"web/src/components/LeftPanel.tsx": 1201,
+	"web/src/components/LeftPanel.tsx": 1224,
 	"web/src/components/LocalBots.tsx": 683,
-	"web/src/components/McpServersPanel.tsx": 1017,
-	"web/src/components/Message.tsx": 1478,
-	"web/src/components/MessageList.tsx": 1276,
+	"web/src/components/McpServersPanel.tsx": 1031,
+	"web/src/components/Message.tsx": 1483,
+	"web/src/components/MessageList.tsx": 1278,
 	"web/src/components/MessageListStatusCards.tsx": 641,
-	"web/src/components/ModelConfigModal.tsx": 1573,
-	"web/src/components/PresetShareModal.tsx": 859,
-	"web/src/components/PromptTemplates.tsx": 846,
-	"web/src/components/QuickAskPopover.tsx": 786,
+	"web/src/components/ModelConfigModal.tsx": 1625,
+	"web/src/components/PresetShareModal.tsx": 891,
+	"web/src/components/PromptTemplates.tsx": 849,
+	"web/src/components/QuickAskPopover.tsx": 802,
 	"web/src/components/RightPanel.tsx": 1181,
 	"web/src/components/SCMPanel.tsx": 1660,
 	"web/src/components/SchedulerPanel.tsx": 761,
 	"web/src/components/SettingsModal.tsx": 1525,
-	"web/src/components/SubagentInspectorView.tsx": 645,
-	"web/src/components/TerminalPanel.tsx": 1089,
+	"web/src/components/SubagentInspectorView.tsx": 667,
+	"web/src/components/TerminalPanel.tsx": 1130,
 	"web/src/components/TopBar.tsx": 1386,
 	"web/src/components/canvas/CanvasNodeCard.tsx": 776,
 	"web/src/components/canvas/CanvasNodeDrawer.tsx": 1041,
-	"web/src/components/canvas/CanvasStudio.tsx": 1400,
+	"web/src/components/canvas/CanvasStudio.tsx": 1446,
 	"web/src/components/canvas/CanvasTypes.ts": 997,
 	"web/src/components/use-chat-scroll.ts": 651,
 	"web/src/file-diff.ts": 654,
 	"web/src/plugin-host.ts": 1112,
-	"web/src/ui-slots.ts": 825,
+	"web/src/ui-slots.ts": 826,
 	"web/src/use-chat.ts": 886,
 };
 
@@ -86,10 +86,10 @@ const STYLES_CSS_LINE_BASELINE = 34;
 const LEGACY_SERVER_LINE_BASELINE: Record<string, number> = {
 	"server/agent-service.ts": 16225,
 	"server/universal/universal-session.ts": 4257,
-	"server/dsh/dsh-agent-service.ts": 4829,
-	"server/index.ts": 1066,
-	"server/agent-service-daemon.ts": 1638,
-	"server/plugins.ts": 3975,
+	"server/dsh/dsh-agent-service.ts": 4848,
+	"server/index.ts": 1086,
+	"server/agent-service-daemon.ts": 1645,
+	"server/plugins.ts": 3983,
 	"server/device-center/hub.ts": 3221,
 };
 
@@ -311,21 +311,24 @@ describe("architecture boundaries", () => {
 		expect(importViolations).toEqual([]);
 	});
 
-	it("server/domains/session-core/room-hub-core.ts 零引擎依赖（禁引用 agent-service* / universal / dsh / index）", () => {
-		const fileAbs = join(serverDir, "domains/session-core/room-hub-core.ts");
-		expect(existsSync(fileAbs), "room-hub-core.ts 必须存在").toBe(true);
-		const src = readFileSync(fileAbs, "utf8");
+	it("server/domains/session-core/room-hub-{core,types}.ts 零引擎依赖（禁引用 agent-service* / universal / dsh / index）", () => {
+		const targets = ["domains/session-core/room-hub-core.ts", "domains/session-core/room-hub-types.ts"];
 		const violations: string[] = [];
-		for (const imp of extractImports(src)) {
-			const target = resolveRepoImport(fileAbs, imp.specifier);
-			if (!target) continue;
-			if (
-				target.startsWith("server/agent-service") ||
-				target.startsWith("server/universal/") ||
-				target.startsWith("server/dsh/") ||
-				target === "server/index.ts"
-			) {
-				violations.push(`${target}`);
+		for (const sub of targets) {
+			const fileAbs = join(serverDir, sub);
+			expect(existsSync(fileAbs), `${sub} 必须存在`).toBe(true);
+			const src = readFileSync(fileAbs, "utf8");
+			for (const imp of extractImports(src)) {
+				const target = resolveRepoImport(fileAbs, imp.specifier);
+				if (!target) continue;
+				if (
+					target.startsWith("server/agent-service") ||
+					target.startsWith("server/universal/") ||
+					target.startsWith("server/dsh/") ||
+					target === "server/index.ts"
+				) {
+					violations.push(`${sub} -> ${target}`);
+				}
 			}
 		}
 		expect(violations).toEqual([]);

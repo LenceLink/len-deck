@@ -16,7 +16,6 @@ import type {
 	RoomHubConversationMeta,
 	RoomHubCoreAdapter,
 	RoomHubCoreOptions,
-	RoomHubFreshness,
 	RoomHubPayloadBase,
 	RoomHubTarget,
 	RoomHubViewerState,
