@@ -1,7 +1,7 @@
 /** 乐观队列的纯函数对账层：把权威快照与本地乐观墓碑/回显对齐（无副作用、无 store 依赖）。 */
 import type { PromptAttachment, UiMessage, UiState } from "./types";
-import { formatQueuedPromptDisplay } from "../../server/text-quote";
-import { removeQueuedByIndexOrText } from "../../server/queue-utils";
+import { formatQueuedPromptDisplay } from "../../shared/text-quote.js";
+import { removeQueuedByIndexOrText } from "../../shared/queue-utils.js";
 import {
 	buildEchoAttachmentMessages,
 	buildEchoMessages,

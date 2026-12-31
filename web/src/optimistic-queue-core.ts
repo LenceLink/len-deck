@@ -5,7 +5,7 @@ import {
 	readHistoryTextQuote,
 	readTextQuote,
 	splitQuotedPrompt,
-} from "../../server/text-quote";
+} from "../../shared/text-quote.js";
 import { buildAttachmentUiMessage } from "../../shared/attachment-ui";
 import {
 	isEchoMessageId,

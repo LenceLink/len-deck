@@ -11,7 +11,7 @@ import type {
 	UiSlotId,
 } from "./types";
 import { LP_SECTION_ENTRY_ID } from "./left-sections";
-import { excludeBuiltinModules } from "../../server/builtin-modules";
+import { excludeBuiltinModules } from "../../shared/builtin-modules.js";
 import { isZhLocale } from "./pick-locale";
 import { BUILTIN_UI_ITEMS_CHROME } from "./ui-slot-items/chrome";
 import { BUILTIN_UI_ITEMS_PANELS } from "./ui-slot-items/panels";

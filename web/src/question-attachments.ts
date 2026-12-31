@@ -1,4 +1,4 @@
-import { readHistoryTextQuote, readTextQuote } from "../../server/text-quote.js";
+import { readHistoryTextQuote, readTextQuote } from "../../shared/text-quote.js";
 
 export interface EditPromptAttachment {
 	path: string;

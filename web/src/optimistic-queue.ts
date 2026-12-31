@@ -9,8 +9,8 @@
  */
 import type { PromptAttachment, UiState } from "./types";
 import { hasSendableContent } from "./composer-gate";
-import { removeQueuedByIndexOrText } from "../../server/queue-utils";
-import { splitQuotedPrompt } from "../../server/text-quote";
+import { removeQueuedByIndexOrText } from "../../shared/queue-utils.js";
+import { splitQuotedPrompt } from "../../shared/text-quote.js";
 import { getServerNow } from "./server-clock";
 import {
 	buildEchoMessages,

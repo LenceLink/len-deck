@@ -23,7 +23,7 @@ import type {
 	ToolStatus,
 	UiMessage,
 } from "../types";
-import { readHistoryTextQuote, readTextQuote } from "../../../server/text-quote.js";
+import { readHistoryTextQuote, readTextQuote } from "../../../shared/text-quote.js";
 import { TextQuoteCard } from "./TextQuoteCard";
 import { Markdown, PluginWidgetBlock } from "./Markdown";
 import { appResourceCrossOrigin, appResourceUrl } from "../base-url";
