@@ -29,6 +29,7 @@ import { BASH_DESCRIPTION, BASH_PARAMETERS, BASH_PROMPT_GUIDELINES, BASH_PROMPT_
 import { withDefaultBashTimeout } from "./bash-timeout.js";
 import { splitConptyDa1, stripTerminalQueryRequests, isTerminalQueryResponse } from "./terminal-query.js";
 import { resolveDataDir } from "./data-dir.js";
+import { resolveMaxTerminals } from "./resource-quotas.js";
 import { pick, type ServerLang } from "./i18n.js";
 import { armDelay } from "./plugin-schedule.js";
 import { isInsideRoots } from "./path-boundary.js";
@@ -223,7 +224,6 @@ interface NativeCliRun {
 }
 
 const isWindows = process.platform === "win32";
-const MAX_TERMINALS = 16;
 const OUTPUT_FLUSH_MS = 16;
 /** ConPTY 启动期 DA1 一般随首包到达；等不到就说明没有这个握手，别把后续真实查询永远扣住。 */
 const CONPTY_HANDSHAKE_TIMEOUT_MS = 3_000;
@@ -1715,8 +1715,9 @@ export class TerminalManager {
 		if (agentBash) return true;
 		const pendingUser = [...this.pendingNativeCli.keys()].filter((key) => key !== id && !this.terms.has(key)).length;
 		const liveUser = [...this.terms.values()].filter((t) => !t.agentBash).length + pendingUser;
-		if (liveUser >= MAX_TERMINALS) {
-			this.fail(id, `终端数量已达上限（${MAX_TERMINALS}）`, `Terminal limit reached (${MAX_TERMINALS})`);
+		const maxTerminals = resolveMaxTerminals();
+		if (liveUser >= maxTerminals) {
+			this.fail(id, `终端数量已达上限（${maxTerminals}）`, `Terminal limit reached (${maxTerminals})`);
 			return false;
 		}
 		return true;
