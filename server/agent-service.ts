@@ -738,6 +738,52 @@ import {
 	runPiRollbackSession,
 	type PiSessionLifecycleDeps,
 } from "./pi/pi-session-lifecycle.js";
+import {
+	cleanupNativeCliResources,
+	configureNativeCliRuntime,
+	ensureNativeCliBinding,
+	handleNativeCliEvent,
+	nativeCliOwner,
+	publishNativeCliHistory,
+	runPiControlNativeCli,
+	runPiNewCliChat,
+	saveNativeCliBinding,
+	startNativeCliTerminal,
+	stopNativeCliConversation,
+	updateNativeCliStatus,
+	type PiNativeCliDeps,
+} from "./pi/pi-native-cli.js";
+import {
+	ensureApprovalPolicy,
+	pendingApprovalForSnapshot,
+	pendingApprovalsForSnapshot,
+	runPiApprovalPolicyState,
+	runPiAskApproval,
+	runPiAutoApprovePendingApprovals,
+	runPiCancelPendingApprovals,
+	runPiResolveToolApproval,
+	runPiSetApprovalPolicy,
+	type PiApprovalDeps,
+} from "./pi/pi-interaction-approval.js";
+import {
+	armPageCallTimeout,
+	findPendingUserQuestion,
+	pendingQuestionForSnapshot,
+	runPiAskUser,
+	runPiCancelPendingPageCalls,
+	runPiCancelPendingPhoneCalls,
+	runPiCancelPendingQuestions,
+	runPiGetQuestionNavigation,
+	runPiPageCall,
+	runPiPhoneCall,
+	runPiRegisterQuestion,
+	runPiResolvePageCall,
+	runPiResolvePhoneCall,
+	runPiResolveQuestion,
+	runPiSettlePendingsForConv,
+	runPiTranscribeToolImage,
+	type PiInteractionBridgeDeps,
+} from "./pi/pi-interaction-bridge.js";
 import { resolveCwdTarget } from "./process-utils.js";
 export { processTreeKillPlan, resolveCwdTarget } from "./process-utils.js";
 
@@ -1198,201 +1244,79 @@ export class ClientSession implements DispatchSession {
 		return mgr;
 	}
 
-	private nativeCliOwner(conversationId: string, manager: TerminalManager): Conversation | undefined {
-		const conv = this.convs.get(conversationId) ?? this.pendingNativeCliConversations.get(conversationId);
-		return conv?.nativeCli && conv.terminals === manager ? conv : void 0;
-	}
-
-	private saveNativeCliBinding(conv: Conversation, binding: NativeCliBinding): void {
-		persistNativeCliBinding(conv.session.sessionManager, binding);
-		// 本端写入原生 CLI 绑定元数据后立即同步磁盘转录指纹，避免切回会话时被误判为外部陈旧修改而销毁重建
-		this.refreshTranscriptSig(conv);
-	}
-
-	private ensureNativeCliBinding(conv: Conversation): NativeCliBinding {
-		if (!conv.nativeCli) throw new Error("Not a native CLI conversation");
-		return (conv.nativeCliBinding ??=
-			readNativeCliBinding(conv.session.sessionManager, conv.nativeCli.config, conv.cwd) ??
-			createNativeCliBinding(conv.nativeCli.config, conv.cwd));
-	}
-
-	private configureNativeCliRuntime(conversationId: string, manager: TerminalManager, fallback?: Conversation): void {
-		const owner = () =>
-			this.nativeCliOwner(conversationId, manager) ??
-			(fallback?.nativeCli && !fallback.nativeCliClosed && fallback.terminals === manager ? fallback : void 0);
-		manager.nativeCliRuntime = {
-			reference: () => {
-				const conv = owner();
-				if (!conv) return void 0;
-				const binding = this.ensureNativeCliBinding(conv);
-				return { key: binding.key, nativeId: binding.nativeId };
+	private buildPiNativeCliDeps(): PiNativeCliDeps {
+		return {
+			agentDir: this.agentDir,
+			convs: this.convs,
+			pendingNativeCliConversations: this.pendingNativeCliConversations,
+			pendingCliManagers: this.pendingCliManagers,
+			stateStore: this.stateStore,
+			planManager: this.planManager,
+			getSettings: () => this.settingsSvc.current,
+			getActiveId: () => this.activeId,
+			setActiveId: (id) => {
+				this.activeId = id;
 			},
-			prepare: async (_id, config, cwd, signal, onEvent, observeOnly) => {
-				const conv = owner();
-				if (!conv) throw new Error("CLI conversation is no longer owned by this client");
-				const binding = this.ensureNativeCliBinding(conv);
-				this.saveNativeCliBinding(conv, binding);
-				const prepared = await prepareNativeCliSessionLaunch(
-					config,
-					{ key: binding.key, nativeId: binding.nativeId },
-					{
-						cwd,
-						dataDir: resolveDataDir(this.stateStore?.dataDir),
-						...(isRemoteWorkspaceUri(cwd) ? { service: getGlobalRemoteSshService() ?? void 0 } : {}),
-						signal,
-						lastEventId: binding.lastEventId,
-						observeOnly,
-						onEvent,
-					},
-				);
-				if (prepared.ref.nativeId) binding.nativeId = prepared.ref.nativeId;
-				this.saveNativeCliBinding(conv, binding);
-				return prepared;
+			getCwd: () => this.cwd,
+			setCwdField: (cwd) => {
+				this.cwd = cwd;
 			},
-			onEvent: (terminalId, event) => {
-				const conv = owner();
-				if (conv?.nativeCli?.terminalId === terminalId) this.handleNativeCliEvent(conv, event);
-			},
-			onStatus: (terminalId, status) => {
-				const conv = owner();
-				if (conv?.nativeCli?.terminalId === terminalId) this.updateNativeCliStatus(conv, status);
-			},
-			onRetainFiles: (terminalId, paths) => {
-				const conv = owner();
-				if (!conv?.nativeCli?.config.keepAlive || conv.nativeCli.terminalId !== terminalId) return;
-				if (paths.some((path) => !isNativeCliStagingPath(path)))
-					throw new Error("Invalid remote CLI staging directory");
-				const binding = this.ensureNativeCliBinding(conv);
-				const all = [...new Set([...(binding.stagingPaths ?? []), ...paths])];
-				if (all.length > 2048) throw new Error("Too many remote CLI staging directories");
-				binding.stagingPaths = all;
-				this.saveNativeCliBinding(conv, binding);
-			},
-			onProcess: (terminalId, created) => {
-				const conv = owner();
-				if (conv?.nativeCli?.terminalId !== terminalId) return void 0;
-				const binding = this.ensureNativeCliBinding(conv);
-				if (created || !binding.processId) {
-					binding.processId = randomUUID();
-					if (created) void this.cleanupNativeCliResources(conv);
-					this.saveNativeCliBinding(conv, binding);
-				}
-				return binding.processId;
-			},
+			isDisposed: () => this.disposed,
+			quiesceBlocked: () => this.quiesceBlocked(),
+			refreshTranscriptSig: (conv) => this.refreshTranscriptSig(conv),
+			scheduleSnapshot: () => this.scheduleSnapshot(),
+			flushSnapshot: (forceFull) => this.flushSnapshot(forceFull),
+			emit: (msg) => this.emit(msg),
+			emitConversations: () => this.emitConversations(),
+			notifyMobile: (conv, kind, eventId, sessionId, createdAt) =>
+				this.notifyMobile(conv, kind, eventId, sessionId, createdAt),
+			makeRoomForConversation: (cwd, needed) => this.makeRoomForConversation(cwd, needed),
+			maxOpenConversationsNotice: (limit) => this.maxOpenConversationsNotice(limit),
+			reserveConversationSlot: (cwd) => this.reserveConversationSlot(cwd),
+			nextConversationId: () => this.nextConversationId(),
+			makeTerminalManager: (id, cwd) => this.makeTerminalManager(id, cwd),
+			makeRuntimeFactory: (terminals, conversationId) =>
+				this.makeRuntimeFactory(terminals, undefined, conversationId),
+			makeConversation: (runtime, id, terminals) => this.makeConversation(runtime, id, terminals),
+			bindSession: (conv) => this.bindSession(conv),
+			displaceActive: () => this.displaceActive() ?? undefined,
+			removeConversation: (id, ...rest) => this.removeConversation(id, ...rest),
+			unwatchGit: () => this.files.unwatchGit(),
+			applyCwdSideEffects: (cwd) => this.applyCwdSideEffects(cwd),
+			invalidateSessionInfos: (filePath) => this.invalidateSessionInfos(filePath),
+			pushTerminals: () => this.pushTerminals(),
+			notifyConversationChanged: () => this.notifyConversationChanged(),
+			pushSettings: () => this.pushSettings(),
+			pushSessionsForCwd: (cwd) => this.pushSessionsForCwd(cwd),
 		};
 	}
 
+	private nativeCliOwner(conversationId: string, manager: TerminalManager): Conversation | undefined {
+		return nativeCliOwner(this.buildPiNativeCliDeps(), conversationId, manager);
+	}
+
+	private saveNativeCliBinding(conv: Conversation, binding: NativeCliBinding): void {
+		saveNativeCliBinding(this.buildPiNativeCliDeps(), conv, binding);
+	}
+
+	private ensureNativeCliBinding(conv: Conversation): NativeCliBinding {
+		return ensureNativeCliBinding(conv);
+	}
+
+	private configureNativeCliRuntime(conversationId: string, manager: TerminalManager, fallback?: Conversation): void {
+		configureNativeCliRuntime(this.buildPiNativeCliDeps(), conversationId, manager, fallback);
+	}
+
 	private updateNativeCliStatus(conv: Conversation, patch: Partial<NativeCliStatus>): void {
-		if (!conv.nativeCli) return;
-		const status = { phase: "starting", updatedAt: Date.now(), ...conv.nativeCli.status, ...patch } as NativeCliStatus;
-		if (status.error) status.error = status.error.replace(/[\x00-\x1f\x7f-\x9f]/g, " ").slice(0, 512);
-		conv.nativeCli = { ...conv.nativeCli, status };
-		if (status.phase === "exited") void this.cleanupNativeCliResources(conv);
-		if (this.convs.get(conv.id) === conv) {
-			this.scheduleSnapshot();
-			this.emitConversations();
-		}
+		updateNativeCliStatus(this.buildPiNativeCliDeps(), conv, patch);
 	}
 
 	private handleNativeCliEvent(conv: Conversation, event: NativeCliSessionEvent): void {
-		if (!conv.nativeCli || conv.nativeCliClosed || this.disposed) return;
-		if (event.type === "error" && event.code === "event_observer") {
-			this.updateNativeCliStatus(conv, {
-				nativeEvents: false,
-				error: event.message,
-				activity: void 0,
-				phase: conv.terminals.getNativeCliTerminal(conv.nativeCli.terminalId)
-					? "running"
-					: (conv.nativeCli.status?.phase ?? "disconnected"),
-			});
-			return;
-		}
-		const binding = this.ensureNativeCliBinding(conv);
-		const synthetic = event.type === "error" && event.code === "process_exit";
-		if (
-			event.type !== "working" &&
-			!acceptNativeCliEvent(
-				binding,
-				event.eventId,
-				!synthetic && (event.type !== "session" || Boolean(event.cursor)),
-				event.type === "session" ? event.cursor : event.eventId,
-			)
-		)
-			return;
-		if (event.type === "session") binding.nativeId = event.nativeId;
-		if (event.type !== "working") this.saveNativeCliBinding(conv, binding);
-		if (event.type === "session") {
-			this.updateNativeCliStatus(conv, { sessionId: event.nativeId, resumable: true });
-			return;
-		}
-		const activity =
-			event.type === "working" || event.type === "submitted"
-				? "working"
-				: event.type === "question"
-					? "waiting_input"
-					: event.type === "approval"
-						? "waiting_approval"
-						: "idle";
-		const phase = conv.nativeCli.status?.phase;
-		const disconnected = phase === "disconnected" || phase === "exited";
-		this.updateNativeCliStatus(conv, {
-			phase: disconnected ? phase : activity === "idle" ? "running" : activity,
-			activity,
-			lastActivityAt: Date.now(),
-			updatedAt: Date.now(),
-			...(synthetic ? {} : { nativeEvents: true }),
-			error: event.type === "error" ? event.message : void 0,
-		});
-		if (event.type === "submitted") {
-			if (this.convs.get(conv.id) === conv)
-				this.emit({
-					type: "native_cli_prompt_submitted",
-					eventId: event.eventId,
-					conversationId: conv.id,
-					sessionId: conv.session.sessionId,
-					occurredAt: Date.now(),
-				});
-			return;
-		}
-		if (event.type === "working" || (event.type === "done" && event.aborted)) return;
-		if (this.convs.get(conv.id) !== conv || this.disposed) return;
-		// Only the four terminal kinds fan out to clients and mobile. tool / notification / compact /
-		// subagent / end stay status-only until the protocol carries them, so a new hook event can
-		// never be emitted as an unknown kind.
-		const kind =
-			event.type === "approval" || event.type === "done" || event.type === "error" || event.type === "question"
-				? event.type
-				: undefined;
-		if (!kind) return;
-		const sessionId = conv.session.sessionId;
-		this.notifyMobile(conv, kind, `${binding.key}:${event.eventId}`);
-		this.emit({
-			type: "native_cli_event",
-			eventId: `${sessionId}:${binding.key}:${event.eventId}`,
-			kind,
-			conversationId: conv.id,
-			sessionId,
-			occurredAt: Date.now(),
-		});
+		handleNativeCliEvent(this.buildPiNativeCliDeps(), conv, event);
 	}
 
 	private async cleanupNativeCliResources(conv: Conversation): Promise<void> {
-		const binding = conv.nativeCliBinding;
-		const paths = [...(binding?.stagingPaths ?? [])];
-		const service = getGlobalRemoteSshService();
-		if (!binding || !paths.length || !service || !isRemoteWorkspaceUri(conv.cwd)) return;
-		const removed: string[] = [];
-		for (let index = 0; index < paths.length; index += 32) {
-			const batch = paths.slice(index, index + 32);
-			try {
-				await cleanupRemoteNativeCliFiles(service, conv.cwd, batch);
-				removed.push(...batch);
-			} catch {
-				remoteNativeCliCleanupQueue.enqueue(service, conv.cwd, batch);
-			}
-		}
-		binding.stagingPaths = binding.stagingPaths?.filter((path) => !removed.includes(path));
-		if (this.convs.get(conv.id) === conv) this.saveNativeCliBinding(conv, binding);
+		await cleanupNativeCliResources(this.buildPiNativeCliDeps(), conv);
 	}
 
 	async controlNativeCli(
@@ -1400,23 +1324,11 @@ export class ClientSession implements DispatchSession {
 		terminalId: string,
 		action: "detach" | "reconnect" | "stop",
 	): Promise<void> {
-		const conv = this.convs.get(conversationId);
-		if (!conv?.nativeCli || conv.nativeCli.terminalId !== terminalId)
-			throw new Error("CLI terminal does not belong to this conversation");
-		if (action === "detach") conv.terminals.detachNativeCli(terminalId);
-		else if (action === "reconnect") await this.startNativeCliTerminal(conv);
-		else await this.stopNativeCliConversation(conv);
-		this.scheduleSnapshot();
+		await runPiControlNativeCli(this.buildPiNativeCliDeps(), conversationId, terminalId, action);
 	}
 
 	private async stopNativeCliConversation(conv: Conversation): Promise<void> {
-		if (!conv.nativeCli) return;
-		if (conv.nativeCli.config.keepAlive && !conv.terminals.hasPersistentNativeCli(conv.nativeCli.terminalId)) {
-			const service = getGlobalRemoteSshService();
-			if (!service) throw new Error("SSH service is unavailable; remote stop could not be confirmed");
-			await terminatePersistentRemoteNativeCli(service, conv.cwd, this.ensureNativeCliBinding(conv).key);
-		}
-		await conv.terminals.stopNativeCli(conv.nativeCli.terminalId);
+		await stopNativeCliConversation(conv);
 	}
 
 	private notifyTerminalIdle(
@@ -6196,6 +6108,58 @@ export class ClientSession implements DispatchSession {
 		};
 	}
 
+	private buildPiInteractionBridgeDeps(): PiInteractionBridgeDeps {
+		return {
+			convs: this.convs,
+			pendingQuestions: this.pendingQuestions,
+			pendingPageCalls: this.pendingPageCalls,
+			pendingPhoneCalls: this.pendingPhoneCalls,
+			sinksSize: () => this.sinks.size,
+			nextPageSeq: () => ++this.pageSeq,
+			nextPhoneSeq: () => ++this.phoneSeq,
+			getClientId: () => this.clientId,
+			getActiveId: () => this.activeId,
+			getActiveConv: () => this.conv,
+			getSettings: () => this.settingsSvc.current,
+			getLang: () => this.getLang?.() ?? "en",
+			isDisposed: () => this.disposed,
+			emit: (msg) => this.emit(msg),
+			notifyUserQuestion: (request) => this.notifyUserQuestion(request),
+			questionsChanged: () => this.questionsChanged(),
+			scheduleSubagentCompletionNotice: (conv) => this.scheduleSubagentCompletionNotice(conv),
+			parentExecution: (conv) => this.parentExecution(conv),
+			escalateChildConsults: (parentId) => this.escalateChildConsults(parentId),
+			communicate: (convId, action, args) => this.communicate(convId, action as never, args as never),
+		};
+	}
+
+	private buildPiApprovalDeps(): PiApprovalDeps {
+		return {
+			convs: this.convs,
+			auditLogger: this.auditLogger,
+			getClientId: () => this.clientId,
+			getActiveId: () => this.activeId,
+			getActiveConv: () => this.conv,
+			getSettings: () => this.settingsSvc.current,
+			isDisposed: () => this.disposed,
+			emit: (msg) => this.emit(msg),
+			emitNotice: (level, text, textEn) => this.emitNotice(level, text, textEn),
+			flushSnapshot: (forceFull) => this.flushSnapshot(forceFull),
+			pushSettings: () => this.settingsSvc.push(),
+			notifyMobile: (conv, kind, eventId, sessionId, createdAt) =>
+				this.notifyMobile(conv, kind, eventId, sessionId, createdAt),
+			emitApprovalResolvedOnHome: (approvalSession, id) => {
+				const home = this.findConversationHome?.(approvalSession);
+				(home?.session ?? this).emit({ type: "tool_approval_resolved", id });
+				(home?.session ?? this).flushSnapshot();
+			},
+			ensurePendingApprovals: (conv) => this.ensurePendingApprovals(conv),
+			findPendingApproval: (id) =>
+				typeof this.findPendingApproval === "function" ? this.findPendingApproval(id) : undefined,
+			getLegacyPendingApprovals: () => (this as any).pendingApprovals,
+		};
+	}
+
 	askUser(
 		questions: UiQuestion[],
 		sig: {
@@ -6205,56 +6169,16 @@ export class ClientSession implements DispatchSession {
 		},
 		conversationId = this.activeId,
 	): Promise<QuestionResult> {
-		if (sig?.aborted || this.disposed) return Promise.reject(new Error("ask_user_question aborted"));
-		if (
-			this.settingsSvc.current.questionnaireEnabled === false ||
-			(this.settingsSvc.current.disabledAgentTools ?? []).includes(ASK_USER_QUESTION_TOOL_NAME)
-		) {
-			return Promise.reject(new Error("Questionnaire is disabled"));
-		}
-		const conv = this.convs.get(conversationId);
-		// 无人值守（伪客户端）与子代理一样按 questionTimeoutSeconds 超时；有人盯着的普通会话保持永不超时。
-		const unattended = conv?.isSubagent || isPseudoClientId(this.clientId ?? "");
-		const request = new PendingQuestion(
-			questions,
-			conversationId,
-			"user",
-			unattended ? (this.settingsSvc.current.questionTimeoutSeconds ?? 240) : 0,
-			sig as AbortSignal,
-		);
-		this.registerQuestion(request);
-		this.questionsChanged();
-		return request.promise;
+		return runPiAskUser(this.buildPiInteractionBridgeDeps(), questions, sig, conversationId);
 	}
 
 	private registerQuestion(request: PendingQuestion): void {
-		if (request.settled) return;
-		this.pendingQuestions.set(request.id, request);
-		this.notifyUserQuestion(request);
-		request.onSettled = () => {
-			this.pendingQuestions.delete(request.id);
-			this.emit({ type: "question_retracted", id: request.id, owner: this.clientId });
-			this.questionsChanged();
-			const source = this.convs.get(request.conversationId);
-			if (source?.notifyOnDone === "manual") this.scheduleSubagentCompletionNotice(source);
-		};
+		runPiRegisterQuestion(this.buildPiInteractionBridgeDeps(), request);
 	}
 
 	/** Rebuild from live holders; neither client-provided metadata nor global cwd is authoritative. */
 	getQuestionNavigation(id: string): { conversationId: string; rootConversationId: string; cwd: string } | null {
-		const request = this.pendingQuestions.get(id);
-		if (!request || request.settled || request.audience !== "user") return null;
-		const conv = this.convs.get(request.conversationId);
-		if (!conv) return null;
-		let root = conv;
-		const seen = new Set<Conversation>();
-		while (root.parentId && !seen.has(root)) {
-			seen.add(root);
-			const parent = this.parentExecution(root)?.conv;
-			if (!parent || !sameCwd(parent.cwd, conv.cwd)) break;
-			root = parent;
-		}
-		return { conversationId: conv.id, rootConversationId: root.id, cwd: conv.cwd };
+		return runPiGetQuestionNavigation(this.buildPiInteractionBridgeDeps(), id);
 	}
 
 	private emitQuestionQueue(): void {
@@ -6751,41 +6675,15 @@ export class ClientSession implements DispatchSession {
 	}
 
 	resolveQuestion(id: string, answers: QuestionAnswer[], cancelled?: boolean, cancelReason?: string): boolean {
-		const pending = this.pendingQuestions.get(id);
-		if (!pending || pending.settled || pending.audience !== "user") return false;
-		if (cancelled) {
-			pending.resolve(cancelReason?.trim() ? { cancelled: true, reason: cancelReason.trim() } : null);
-		} else {
-			pending.resolve(answers);
-		}
-		return true;
+		return runPiResolveQuestion(this.buildPiInteractionBridgeDeps(), id, answers, cancelled, cancelReason);
 	}
 
 	private findPendingUserQuestion(conversationId: string): PendingQuestion | undefined {
-		for (const question of this.pendingQuestions.values()) {
-			if (
-				question.audience === "user" &&
-				!question.settled &&
-				(question.conversationId === undefined || question.conversationId === conversationId)
-			) {
-				return question;
-			}
-		}
-		return undefined;
+		return findPendingUserQuestion(this.pendingQuestions, conversationId);
 	}
 
 	private pendingQuestionForSnapshot(conversation = this.conv): UiState["pendingQuestion"] {
-		const question = this.findPendingUserQuestion(conversation.id);
-		if (!question) return null;
-		const conv = question.conversationId !== undefined ? this.convs.get(question.conversationId) : this.conv;
-		const conversationTitle = conv?.title;
-		return {
-			id: question.id,
-			questions: question.questions,
-			...(question.deadline !== undefined ? { deadline: question.deadline } : {}),
-			...(question.conversationId !== undefined ? { conversationId: question.conversationId } : {}),
-			...(conversationTitle ? { conversationTitle } : {}),
-		};
+		return pendingQuestionForSnapshot(this.buildPiInteractionBridgeDeps(), conversation);
 	}
 
 	private isWaitingOnUser(conversationId: string): boolean {
@@ -6841,142 +6739,18 @@ export class ClientSession implements DispatchSession {
 		hits?: UiApprovalHit[],
 		signal?: AbortSignal,
 	): Promise<ToolApprovalResolution> {
-		return new Promise((resolve) => {
-			if (this.disposed || signal?.aborted) {
-				resolve({ decision: "deny", reason: "会话已关闭" });
-				return;
-			}
-			const id = `appr-${randomUUID()}`;
-			const targetConv = conversationId ? this.convs.get(conversationId) : this.conv;
-			const resolvedConvId = conversationId ?? targetConv?.id ?? this.activeId;
-			const conv = (resolvedConvId ? this.convs.get(resolvedConvId) : undefined) ?? targetConv;
-			if (!conv) {
-				resolve({ decision: "deny", reason: "目标对话不存在" });
-				return;
-			}
-			const perm =
-				conv?.permissionPreset ?? this.settingsSvc.current.defaultPermissionPreset ?? "workspace-write-never";
-			const approvalEnabled = perm !== "danger-full-access" && this.settingsSvc.current.toolApprovalEnabled !== false;
-			const suppression = approvalSuppressionReason(
-				conv?.approvalPolicy,
-				approvalEnabled,
-				category?.id,
-				toolName,
-				params,
-			);
-			if (suppression) {
-				this.auditLogger.record({
-					conversationId: resolvedConvId,
-					toolName,
-					params,
-					decision: "approved",
-					decisionSource:
-						suppression === "disabled"
-							? "suppressed_disabled"
-							: suppression === "allow-all"
-								? "suppressed_all"
-								: "suppressed_category",
-					categoryId: category?.id,
-					reason,
-				});
-				resolve({ decision: "approve" });
-				return;
-			}
-			const conversationTitle = conv?.title;
-			let parentTool: string | undefined;
-			if (conv?.activeToolCalls) {
-				for (const [id, name] of conv.activeToolCalls.entries()) {
-					if (name === "codemode" && id !== toolCallId) {
-						parentTool = "codemode";
-						break;
-					}
-				}
-			}
-			const approvalSession = conv.session;
-			let settled = false;
-			let unattendedTimer: ReturnType<typeof setTimeout> | null = null;
-			const onAbort = () => {
-				if (settled) return;
-				finish({ decision: "deny", reason: "Operation canceled" });
-				const home = this.findConversationHome?.(approvalSession);
-				(home?.session ?? this).emit({ type: "tool_approval_resolved", id: entry.id });
-				(home?.session ?? this).flushSnapshot();
-			};
-			const finish = (result: ToolApprovalResolution) => {
-				if (settled) return;
-				settled = true;
-				if (unattendedTimer) {
-					clearTimeout(unattendedTimer);
-					unattendedTimer = null;
-				}
-				settledApprovalRequests.add(entry);
-				signal?.removeEventListener("abort", onAbort);
-				if (conv.pendingApprovals?.get(entry.id) === entry) conv.pendingApprovals.delete(entry.id);
-				resolve(result);
-			};
-			const entry: PendingApprovalEntry = {
-				id,
-				toolCallId,
-				toolName,
-				params: params as Record<string, unknown>,
-				reason,
-				reasonEn,
-				...(category ? { category } : {}),
-				...(hits && hits.length > 0 ? { hits } : {}),
-				...(parentTool ? { parentTool } : {}),
-				conversationId: conv.id,
-				conversationTitle,
-				resolve: finish,
-				createdAt: Date.now(),
-			};
-			this.ensurePendingApprovals(conv).set(id, entry);
-			signal?.addEventListener("abort", onAbort, { once: true });
-			if (signal?.aborted) {
-				onAbort();
-				return;
-			}
-			// 无人值守（plugin:/scheduler:/canvas: —— 没人能点 UI）：超时后安全拒绝，
-			// 并在会话里留一条可解释的 notice（渠道侧会把它当成 run 事件回给用户）。
-			const unattendedApprovalMs = unattendedApprovalTimeoutMs(this.clientId ?? "");
-			if (unattendedApprovalMs !== null) {
-				unattendedTimer = setTimeout(() => {
-					if (settled) return;
-					const seconds = Math.round(unattendedApprovalMs / 1000);
-					this.emitNotice(
-						"warning",
-						`无人值守审批超时（${seconds}s）：已拒绝工具 ${toolName}。如需自动放行请调整审批策略或该会话的白名单。`,
-						`Unattended approval timed out after ${seconds}s: tool ${toolName} was denied. Adjust the approval policy to allow it.`,
-					);
-					this.auditLogger.record({
-						conversationId: conv.id,
-						toolName,
-						params,
-						decision: "denied",
-						decisionSource: "unattended_timeout",
-						...(category ? { categoryId: category.id } : {}),
-						reason: "unattended approval timeout",
-					});
-					finish({ decision: "deny", reason: "Unattended approval timeout" });
-				}, unattendedApprovalMs);
-				unattendedTimer.unref?.();
-			}
-			this.notifyMobile(conv, "approval", id, conv.session?.sessionId, entry.createdAt);
-			this.emit({
-				type: "tool_approval_pending",
-				id,
-				toolCallId,
-				toolName,
-				params: params as Record<string, unknown>,
-				reason,
-				reasonEn,
-				...(category ? { category } : {}),
-				...(hits && hits.length > 0 ? { hits } : {}),
-				...(parentTool ? { parentTool } : {}),
-				conversationId: conv.id,
-				...(conversationTitle ? { conversationTitle } : {}),
-			});
-			this.flushSnapshot();
-		});
+		return runPiAskApproval(
+			this.buildPiApprovalDeps(),
+			toolCallId,
+			toolName,
+			params,
+			reason,
+			reasonEn,
+			conversationId,
+			category,
+			hits,
+			signal,
+		);
 	}
 
 	resolveToolApproval(
@@ -6986,137 +6760,19 @@ export class ClientSession implements DispatchSession {
 		reason?: string,
 		scope?: "once" | "category" | "all",
 	): boolean {
-		let found = typeof this.findPendingApproval === "function" ? this.findPendingApproval(id) : undefined;
-		if (!found) {
-			const legacyPending = (this as any).pendingApprovals?.get?.(id);
-			if (legacyPending) {
-				const convId = legacyPending.conversationId ?? this.activeId;
-				const conv = convId ? this.convs.get(convId) : undefined;
-				if (conv) found = { conv, entry: legacyPending };
-			}
-		}
-		if (!found) return false;
-		const { conv, entry: pending } = found;
-		const convId = conv.id;
-		conv.pendingApprovals?.delete(id);
-		(this as any).pendingApprovals?.delete?.(id);
-		this.auditLogger.record({
-			conversationId: convId,
-			toolName: pending.toolName,
-			params: decision === "edit" ? editedParams : pending.params,
-			decision: decision === "approve" ? "approved" : decision === "edit" ? "edited" : "denied",
-			decisionSource: "user_dialog",
-			scope: decision === "approve" ? scope : undefined,
-			userEdited: decision === "edit",
-			categoryId: pending.category?.id,
-			reason: decision === "deny" ? reason : pending.reason,
-		});
-		conv.autonomousTurnsWithoutUser = 0;
-		conv.consecutiveIdleWakeTurns = 0;
-		conv.recentWakeSubagentIds = [];
-		pending.resolve({ decision, editedParams, reason });
-		this.emit({ type: "tool_approval_resolved", id });
-		if (decision === "approve" && scope && scope !== "once") {
-			const policy = this.ensureApprovalPolicy(conv);
-			if (scope === "all") policy.allowAll = true;
-			else if (pending.category) policy.categories.set(pending.category.id, pending.category);
-			this.emitApprovalPolicyNotice(scope, pending.category, this.approveCoveredPending(conv, policy));
-			this.settingsSvc.push();
-		}
-		this.flushSnapshot();
-		return true;
+		return runPiResolveToolApproval(this.buildPiApprovalDeps(), id, decision, editedParams, reason, scope);
 	}
 
 	private ensureApprovalPolicy(conv: Conversation): ApprovalPolicy {
-		if (!conv.approvalPolicy) conv.approvalPolicy = { allowAll: false, categories: new Map() };
-		return conv.approvalPolicy;
-	}
-
-	private approveCoveredPending(conv: Conversation, policy: ApprovalPolicy): number {
-		let n = 0;
-		if (!conv.pendingApprovals || conv.pendingApprovals.size === 0) return 0;
-		// eslint-disable-next-line unicorn/no-useless-spread -- 快照：循环里会从 map 删项（迭代中改集合）
-		for (const [oid, o] of [...conv.pendingApprovals]) {
-			if (!approvalSuppressionReason(policy, true, o.category?.id, o.toolName, o.params)) continue;
-			conv.pendingApprovals.delete(oid);
-			this.auditLogger.record({
-				conversationId: conv.id,
-				toolName: o.toolName,
-				params: o.params,
-				decision: "approved",
-				decisionSource: "batch_approved_policy",
-				categoryId: o.category?.id,
-				reason: o.reason,
-			});
-			o.resolve({ decision: "approve" });
-			this.emit({ type: "tool_approval_resolved", id: oid });
-			n++;
-		}
-		return n;
-	}
-
-	private emitApprovalPolicyNotice(scope: "category" | "all", category?: UiApprovalCategory, auto = 0): void {
-		const tailZh = auto > 0 ? `，并已自动放行另外 ${auto} 项待审批` : "";
-		const tailEn = auto > 0 ? ` (auto-approved ${auto} other pending request(s))` : "";
-		if (scope === "all") {
-			this.emit({
-				type: "notice",
-				level: "info",
-				text: `本对话已允许全部工具审批，后续高危操作不再询问${tailZh}；可在 设置 →「工具」页撤销。`,
-				textEn: `All tool approvals are now allowed in this conversation${tailEn}; revoke it under Settings → Tools.`,
-			});
-			return;
-		}
-		const label = category?.label ?? "同类";
-		const labelEn = category?.labelEn ?? "this category";
-		this.emit({
-			type: "notice",
-			level: "info",
-			text: `本对话已允许「${label}」类操作，后续同类不再询问${tailZh}；可在 设置 →「工具」页撤销。`,
-			textEn: `Allowed "${labelEn}" in this conversation${tailEn}; revoke it under Settings → Tools.`,
-		});
+		return ensureApprovalPolicy(conv);
 	}
 
 	autoApprovePendingApprovals(reasonZh: string, reasonEn: string): void {
-		let n = 0;
-		for (const conv of this.convs.values()) {
-			if (!conv.pendingApprovals || conv.pendingApprovals.size === 0) continue;
-			// eslint-disable-next-line unicorn/no-useless-spread -- 快照：循环里会从 map 删项（迭代中改集合）
-			for (const [oid, o] of [...conv.pendingApprovals]) {
-				conv.pendingApprovals.delete(oid);
-				this.auditLogger.record({
-					conversationId: o.conversationId,
-					toolName: o.toolName,
-					params: o.params,
-					decision: "approved",
-					decisionSource: "batch_approved_disabled",
-					categoryId: o.category?.id,
-					reason: o.reason,
-				});
-				o.resolve({ decision: "approve" });
-				this.emit({ type: "tool_approval_resolved", id: oid });
-				n++;
-			}
-		}
-		if (n > 0) {
-			this.emit({
-				type: "notice",
-				level: "info",
-				text: `${reasonZh}，已自动放行 ${n} 项待审批。`,
-				textEn: `${reasonEn} — auto-approved ${n} pending request(s).`,
-			});
-			this.flushSnapshot();
-		}
+		runPiAutoApprovePendingApprovals(this.buildPiApprovalDeps(), reasonZh, reasonEn);
 	}
 
 	approvalPolicyState(): UiApprovalPolicyState {
-		const conv = this.convs.get(this.activeId);
-		const policy = conv?.approvalPolicy;
-		return {
-			conversationId: this.activeId,
-			allowAll: policy?.allowAll ?? false,
-			categories: policy ? [...policy.categories.values()] : [],
-		};
+		return runPiApprovalPolicyState(this.buildPiApprovalDeps());
 	}
 
 	getAuditLogger(): ApprovalAuditLogger {
@@ -7124,63 +6780,15 @@ export class ClientSession implements DispatchSession {
 	}
 
 	setApprovalPolicy(partial: { conversationId?: string; allowAll?: boolean; categories?: string[] }): void {
-		const convId = partial.conversationId ?? this.activeId;
-		if (!convId) return;
-		const conv = this.convs.get(convId);
-		if (!conv || conv.isSubagent) return;
-		const cur = conv.approvalPolicy;
-		const next: ApprovalPolicy = {
-			allowAll: partial.allowAll ?? cur?.allowAll ?? false,
-			categories: new Map(cur?.categories ?? []),
-		};
-		if (partial.categories) {
-			const keep = new Set(partial.categories);
-			// eslint-disable-next-line unicorn/no-useless-spread -- 快照：循环里会从 map 删项（迭代中改集合）
-			for (const key of [...next.categories.keys()]) if (!keep.has(key)) next.categories.delete(key);
-		}
-		conv.approvalPolicy = isApprovalPolicyEmpty(next) ? undefined : next;
-		this.settingsSvc.push();
-		this.flushSnapshot();
+		runPiSetApprovalPolicy(this.buildPiApprovalDeps(), partial);
 	}
 
 	private pendingApprovalsForSnapshot(): NonNullable<UiState["pendingApprovals"]> {
-		return [...this.convs.values()]
-			.flatMap((conv) =>
-				[...(conv.pendingApprovals?.values() ?? [])].map((entry) => ({
-					id: entry.id,
-					toolCallId: entry.toolCallId,
-					toolName: entry.toolName,
-					params: entry.params,
-					reason: entry.reason,
-					reasonEn: entry.reasonEn,
-					category: entry.category,
-					hits: entry.hits,
-					parentTool: entry.parentTool,
-					conversationId: entry.conversationId,
-					conversationTitle: entry.conversationTitle,
-					createdAt: entry.createdAt,
-				})),
-			)
-			.sort((a, b) => a.createdAt - b.createdAt);
+		return pendingApprovalsForSnapshot(this.convs);
 	}
 
 	private pendingApprovalForSnapshot(conv = this.conv): UiState["pendingApproval"] {
-		if (!conv?.pendingApprovals || conv.pendingApprovals.size === 0) return null;
-		for (const [id, p] of conv.pendingApprovals) {
-			return {
-				id,
-				toolCallId: p.toolCallId,
-				toolName: p.toolName,
-				params: p.params,
-				reason: p.reason,
-				reasonEn: p.reasonEn,
-				...(p.category ? { category: p.category } : {}),
-				...(p.hits ? { hits: p.hits } : {}),
-				conversationId: p.conversationId,
-				conversationTitle: p.conversationTitle,
-			};
-		}
-		return null;
+		return pendingApprovalForSnapshot(conv);
 	}
 
 	/**
@@ -7283,68 +6891,15 @@ export class ClientSession implements DispatchSession {
 	}
 
 	cancelPendingQuestions(): void {
-		for (const id of this.convs.keys()) this.escalateChildConsults(id);
-		for (const [, p] of this.pendingQuestions) {
-			p.resolve(null);
-		}
-		this.pendingQuestions.clear();
+		runPiCancelPendingQuestions(this.buildPiInteractionBridgeDeps());
 	}
 
 	private settlePendingsForConv(convId: string): void {
-		const endpoint = this.convs.get(convId);
-		if (endpoint) {
-			for (const request of conversationCommunication.incomingRequests(endpoint)) {
-				void this.communicate(endpoint.id, "escalate", { requestId: request.requestId }).catch(() => {});
-			}
-			conversationCommunication.cancel(endpoint);
-		}
-		this.escalateChildConsults(convId);
-		for (const [id, q] of this.pendingQuestions) {
-			if (q.conversationId !== convId) continue;
-			this.pendingQuestions.delete(id);
-			try {
-				q.resolve(null);
-			} catch {}
-		}
-		const conv = this.convs.get(convId);
-		if (conv?.pendingApprovals && conv.pendingApprovals.size > 0) {
-			for (const [id, a] of conv.pendingApprovals) {
-				try {
-					a.resolve({ decision: "deny", reason: "运行已停止" });
-				} catch {}
-				this.emit({ type: "tool_approval_resolved", id });
-			}
-			conv.pendingApprovals.clear();
-		}
-		for (const [id, p] of this.pendingPhoneCalls) {
-			if (p.conversationId !== convId) continue;
-			this.pendingPhoneCalls.delete(id);
-			clearTimeout(p.timer);
-			try {
-				p.resolve({ ok: false, error: "会话已重置或停止，挂起中的手机操控已取消。" });
-			} catch {}
-		}
-		for (const [id, p] of this.pendingPageCalls) {
-			if (p.conversationId !== convId) continue;
-			this.pendingPageCalls.delete(id);
-			clearTimeout(p.timer);
-			try {
-				p.resolve({ ok: false, error: "会话已重置或停止，挂起中的页面调用已取消。" });
-			} catch {}
-		}
+		runPiSettlePendingsForConv(this.buildPiInteractionBridgeDeps(), convId);
 	}
 
 	cancelPendingApprovals(): void {
-		for (const conv of this.convs.values()) {
-			if (!conv.pendingApprovals || conv.pendingApprovals.size === 0) continue;
-			for (const [id, a] of conv.pendingApprovals) {
-				try {
-					a.resolve({ decision: "deny", reason: "会话已关闭" });
-				} catch {}
-				this.emit({ type: "tool_approval_resolved", id });
-			}
-			conv.pendingApprovals.clear();
-		}
+		runPiCancelPendingApprovals(this.buildPiApprovalDeps());
 	}
 
 	canSeeImages(): boolean {
@@ -7355,42 +6910,7 @@ export class ClientSession implements DispatchSession {
 		image: { data: string; mimeType: string },
 		signal?: AbortSignal,
 	): Promise<{ text?: string; reason?: string }> {
-		const settings = this.settingsSvc.current;
-		if (settings.visionBridgeEnabled === false) {
-			return { reason: "视觉桥已在设置里关闭（设置 → 视觉桥）" };
-		}
-		const runtime = this.session?.modelRuntime;
-		if (!runtime) return { reason: "拿不到模型运行时" };
-		const lang = this.getLang?.() ?? "en";
-		let chosen = findVisionModels(runtime)[0] ?? null;
-		const pref = settings.visionBridgeModel;
-		if (pref) {
-			const spec = parseModelSpec(pref);
-			if (spec) {
-				const pm = runtime.getModel(spec.provider, spec.id);
-				if (pm?.input?.includes("image")) {
-					chosen = { provider: spec.provider, id: spec.id, label: `${pm.name ?? pm.id} (${spec.provider})` };
-				}
-			}
-		}
-		if (!chosen) return { reason: "没有可用的视觉模型（在模型配置里加一个支持图片的模型即可）" };
-		const model = runtime.getModel(chosen.provider, chosen.id);
-		if (!model) return { reason: "视觉模型已不可用" };
-		try {
-			const text = await transcribeImages(
-				runtime,
-				[{ data: image.data, mimeType: image.mimeType, name: "page-shot.jpg" }],
-				{
-					model,
-					...(signal ? { signal } : {}),
-					lang,
-					systemPrompt: buildVisionBridgePrompt(settings.visionBridgePromptMode, settings.visionBridgePrompt, lang),
-				},
-			);
-			return text.trim() ? { text } : { reason: "视觉桥返回了空转写" };
-		} catch (err) {
-			return { reason: `视觉桥转写失败：${err instanceof Error ? err.message : String(err)}` };
-		}
+		return runPiTranscribeToolImage(this.buildPiInteractionBridgeDeps(), image, signal);
 	}
 
 	private armPageCallTimeout(
@@ -7398,36 +6918,11 @@ export class ClientSession implements DispatchSession {
 		resolve: (r: PageCallResult) => void,
 		timeoutMs: number,
 	): ReturnType<typeof setTimeout> {
-		return setTimeout(() => {
-			if (this.pendingPageCalls.delete(id)) {
-				resolve({
-					ok: false,
-					error: `${Math.round(timeoutMs / 1000)} 秒内没有收到浏览器响应（timeout ${timeoutMs}ms）。请确认 pi-web-ui 页面已打开且 page-picker 扩展已启用。`,
-				});
-			}
-		}, timeoutMs);
+		return armPageCallTimeout(this.pendingPageCalls, id, resolve, timeoutMs);
 	}
 
 	pageCall(req: PageCallRequest, sig: { aborted?: boolean }, conversationId?: string): Promise<PageCallResult> {
-		return new Promise((resolve) => {
-			if (sig?.aborted || this.disposed) {
-				resolve({ ok: false, error: "页面调用已中止（browser_page aborted）。" });
-				return;
-			}
-			if (this.sinks.size === 0) {
-				resolve({
-					ok: false,
-					error:
-						"没有已连接的 pi-web-ui 页面（no browser connected）。请打开 pi-web-ui 页面，并确认 page-picker 扩展已启用且已与该页面配对。",
-				});
-				return;
-			}
-			const id = `p-${++this.pageSeq}`;
-			const timeoutMs = normalizePageCallTimeoutMs(req.timeoutMs);
-			const timer = this.armPageCallTimeout(id, resolve, timeoutMs);
-			this.pendingPageCalls.set(id, { resolve, timer, conversationId, req, timeoutMs });
-			this.emit({ type: "page_request", id, op: req.op, args: req.args, target: req.target, timeoutMs });
-		});
+		return runPiPageCall(this.buildPiInteractionBridgeDeps(), req, sig, conversationId);
 	}
 
 	/** 手机操控调用：与 pageCall 同一套「服务端发起 → 客户端执行 → 回来兑现 Promise」的桥。 */
@@ -7436,75 +6931,23 @@ export class ClientSession implements DispatchSession {
 		sig: { aborted?: boolean },
 		conversationId?: string,
 	): Promise<PhoneCallResult> {
-		return new Promise((resolve) => {
-			if (sig?.aborted || this.disposed) {
-				resolve({ ok: false, error: "手机操控已中止（phone aborted）。" });
-				return;
-			}
-			if (this.sinks.size === 0) {
-				resolve({
-					ok: false,
-					error: "没有已连接的手机客户端（no phone connected）。请在手机上打开 pi，并确认无障碍服务已开启。",
-				});
-				return;
-			}
-			const id = `ph-${++this.phoneSeq}`;
-			const timeoutMs = normalizePhoneCallTimeoutMs(req.timeoutMs);
-			const timer = setTimeout(() => {
-				if (this.pendingPhoneCalls.delete(id)) {
-					resolve({
-						ok: false,
-						error: `${Math.round(timeoutMs / 1000)} 秒内没有收到手机响应（timeout ${timeoutMs}ms）。请确认 pi 手机端在前台且无障碍服务已开启。`,
-					});
-				}
-			}, timeoutMs);
-			// 挂起等待不应阻止进程退出（与其它后台定时器一致）。
-			timer.unref?.();
-			this.pendingPhoneCalls.set(id, { resolve, timer, conversationId, timeoutMs });
-			this.emit({ type: "phone_request", id, op: req.op, args: req.args, timeoutMs });
-		});
+		return runPiPhoneCall(this.buildPiInteractionBridgeDeps(), req, sig, conversationId);
 	}
 
 	resolvePhoneCall(id: string, ok: boolean, result?: unknown, error?: string, conversationId?: string): void {
-		const pending = this.pendingPhoneCalls.get(id);
-		if (!pending) return;
-		if (conversationId && pending.conversationId !== conversationId)
-			throw new Error("Phone request does not belong to the shared conversation");
-		this.pendingPhoneCalls.delete(id);
-		clearTimeout(pending.timer);
-		pending.resolve(
-			ok ? { ok: true, result } : { ok: false, error: error?.trim() || "手机操作失败（no error message）" },
-		);
+		runPiResolvePhoneCall(this.buildPiInteractionBridgeDeps(), id, ok, result, error, conversationId);
 	}
 
 	resolvePageCall(id: string, ok: boolean, result?: unknown, error?: string, conversationId?: string): void {
-		const pending = this.pendingPageCalls.get(id);
-		if (!pending) return;
-		if (conversationId && pending.conversationId !== conversationId)
-			throw new Error("Page request does not belong to the shared conversation");
-		this.pendingPageCalls.delete(id);
-		clearTimeout(pending.timer);
-		pending.resolve(
-			ok
-				? { ok: true, result }
-				: { ok: false, error: error?.trim() || "浏览器操作失败（no error message from the page）" },
-		);
+		runPiResolvePageCall(this.buildPiInteractionBridgeDeps(), id, ok, result, error, conversationId);
 	}
 
 	cancelPendingPageCalls(): void {
-		for (const [, p] of this.pendingPageCalls) {
-			clearTimeout(p.timer);
-			p.resolve({ ok: false, error: "会话已关闭，挂起中的页面调用被取消（conversation closed）。" });
-		}
-		this.pendingPageCalls.clear();
+		runPiCancelPendingPageCalls(this.pendingPageCalls);
 	}
 
 	cancelPendingPhoneCalls(): void {
-		for (const [, p] of this.pendingPhoneCalls) {
-			clearTimeout(p.timer);
-			p.resolve({ ok: false, error: "会话已关闭，挂起中的手机操控被取消（conversation closed）。" });
-		}
-		this.pendingPhoneCalls.clear();
+		runPiCancelPendingPhoneCalls(this.pendingPhoneCalls);
 	}
 
 	isPiConfigured(): boolean {
@@ -9967,165 +9410,15 @@ export class ClientSession implements DispatchSession {
 	}
 
 	private async startNativeCliTerminal(conv: Conversation, cols = 100, rows = 30): Promise<void> {
-		const cli = conv.nativeCli;
-		const conversationId = conv.id;
-		if (!cli) throw new Error("Not a native CLI conversation");
-		this.pendingCliManagers.add(conv.terminals);
-		const alreadyPending = this.pendingNativeCliConversations.has(conversationId);
-		this.pendingNativeCliConversations.set(conversationId, conv);
-		try {
-			this.ensureNativeCliBinding(conv);
-			this.configureNativeCliRuntime(conversationId, conv.terminals, conv);
-			const terminal = await conv.terminals.createNativeCli(
-				cli.terminalId,
-				conv.cwd,
-				cols,
-				rows,
-				conv.cwd,
-				conv.title,
-				{
-					nativeCli: cli.config,
-				},
-			);
-			if (!terminal) throw new Error("Native CLI process could not be created");
-		} finally {
-			this.pendingCliManagers.delete(conv.terminals);
-			if (!alreadyPending) this.pendingNativeCliConversations.delete(conversationId);
-		}
+		await startNativeCliTerminal(this.buildPiNativeCliDeps(), conv, cols, rows);
 	}
 
 	async newCliChat(config: NativeCliConfig, cwd?: string, onReady?: (id: string) => void): Promise<boolean> {
-		if (this.quiesceBlocked()) return false;
-		let terminals: TerminalManager | undefined;
-		let runtime: AgentSessionRuntime | undefined;
-		let created: Conversation | undefined;
-		let manager: SessionManager | undefined;
-		let releaseSlot: (() => void) | undefined;
-		let committed = false;
-		let startupExpired = false;
-		let startupDeadline: ReturnType<typeof setTimeout> | undefined;
-		try {
-			const checked = validateNativeCliConfig(config);
-			delete checked.model;
-			if (checked.preset !== "custom" && this.settingsSvc.current.nativeCliInheritModel?.[checked.preset]) {
-				const source = this.convs.get(this.activeId);
-				const model = source?.nativeCli?.config.model ?? source?.session.model;
-				if (model) checked.model = { provider: model.provider, id: model.id };
-			}
-			if (
-				cwd !== undefined &&
-				(typeof cwd !== "string" || !cwd || cwd.length > 4096 || /[\x00-\x1f\x7f-\x9f]/.test(cwd))
-			)
-				throw new Error("Invalid CLI working directory");
-			const requestedCwd = cwd ?? this.cwd;
-			const remote = isRemoteWorkspaceUri(requestedCwd);
-			if (checked.keepAlive && !remote) throw new Error("CLI keep-alive requires an SSH workspace");
-			const parsed = remote ? parseRemoteWorkspaceUri(requestedCwd) : null;
-			if (remote && (!parsed || parsed.port < 1 || parsed.port > 65535)) throw new Error("Invalid SSH workspace URI");
-			const targetCwd = parsed
-				? formatRemoteWorkspaceUri(parsed.username, parsed.host, parsed.port, parsed.remotePath)
-				: resolve(requestedCwd);
-			if (parsed) {
-				startupDeadline = setTimeout(() => {
-					startupExpired = true;
-					terminals?.killAll();
-				}, 90_000);
-				startupDeadline.unref?.();
-				const service = getGlobalRemoteSshService();
-				if (!service) throw new Error("SSH service is unavailable");
-				if (!(await service.sftpStat(targetCwd, parsed.remotePath)).isDirectory)
-					throw new Error("CLI working directory is not a remote directory");
-			} else if (!statSync(targetCwd).isDirectory()) throw new Error("CLI working directory is not a directory");
-			if (startupExpired) throw new Error("Remote CLI startup timed out");
-			if (this.disposed) throw new Error("Client session closed while preparing CLI workspace");
-			if (!this.makeRoomForConversation(targetCwd, 1)) {
-				const notice = this.maxOpenConversationsNotice(getMaxOpenConversations());
-				this.emit({ type: "notice", level: "warning", ...notice });
-				return false;
-			}
-			releaseSlot = this.reserveConversationSlot(targetCwd);
-			const id = this.nextConversationId();
-			terminals = this.makeTerminalManager(id, targetCwd);
-			const sessionBaseDir = resolveWorkspaceSessionDir(this.stateStore?.dataDir, targetCwd);
-			manager = SessionManager.create(sessionBaseDir);
-			runtime = await createAgentSessionRuntime(this.makeRuntimeFactory(terminals, undefined, id), {
-				cwd: sessionBaseDir,
-				agentDir: this.agentDir,
-				sessionManager: manager,
-			});
-			if (startupExpired) throw new Error("Remote CLI startup timed out");
-			if (this.disposed) throw new Error("Client session closed while creating CLI");
-			const conv = this.makeConversation(runtime, id, terminals);
-			created = conv;
-			conv.cwd = targetCwd;
-			conv.nativeCli = { config: checked, terminalId: `cli-${id}` };
-			conv.title = checked.preset === "custom" ? basename(checked.executable!) : `${checked.preset} CLI`;
-			conv.listed = true;
-			conv.independent = true;
-			this.pendingNativeCliConversations.set(id, conv);
-			if (checked.keepAlive) {
-				persistNativeCliConfig(manager, checked, conv.title);
-				persistNativeCliBinding(manager, this.ensureNativeCliBinding(conv));
-			}
-			await this.startNativeCliTerminal(conv);
-			if (!checked.keepAlive) persistNativeCliConfig(manager, checked, conv.title);
-			persistNativeCliBinding(manager, this.ensureNativeCliBinding(conv));
-			await this.bindSession(conv);
-			if (startupExpired) throw new Error("Remote CLI startup timed out");
-			if (this.disposed) throw new Error("Client session closed while creating CLI");
-			const displaced = this.displaceActive();
-			this.convs.set(id, conv);
-			this.activeId = id;
-			committed = true;
-			if (displaced) this.removeConversation(displaced.id);
-			if (this.cwd !== targetCwd) {
-				this.cwd = targetCwd;
-				this.files.unwatchGit();
-				this.applyCwdSideEffects(targetCwd);
-			}
-			this.invalidateSessionInfos();
-			this.emitConversations();
-			this.pushTerminals();
-			this.notifyConversationChanged();
-			this.pushSettings();
-			this.flushSnapshot(true);
-			onReady?.(id);
-			void this.publishNativeCliHistory(targetCwd);
-			return true;
-		} catch (err) {
-			if (!committed) {
-				created?.unsubscribe?.();
-				if (created?.nativeCli) created.nativeCliClosed = true;
-				if (created) this.planManager.unbindConversation(created.id);
-				terminals?.killAll();
-				try {
-					await runtime?.dispose();
-				} catch {}
-				const file = manager?.getSessionFile();
-				if (file && !created?.nativeCli?.config.keepAlive) {
-					try {
-						rmSync(file, { force: true });
-					} catch {}
-				}
-			}
-			this.emit({
-				type: "notice",
-				level: "error",
-				text: `新建 CLI 对话失败：${(err as Error).message}`,
-				textEn: `Failed to create CLI conversation: ${(err as Error).message}`,
-			});
-			return false;
-		} finally {
-			if (created) this.pendingNativeCliConversations.delete(created.id);
-			if (startupDeadline) clearTimeout(startupDeadline);
-			releaseSlot?.();
-		}
+		return runPiNewCliChat(this.buildPiNativeCliDeps(), config, cwd, onReady);
 	}
 
 	private async publishNativeCliHistory(cwd: string): Promise<void> {
-		await piSessionCatalog.awaitInFlight(cwd);
-		this.invalidateSessionInfos();
-		await this.pushSessionsForCwd(cwd);
+		await publishNativeCliHistory(this.buildPiNativeCliDeps(), cwd);
 	}
 
 	/**
