@@ -308,7 +308,9 @@ export function LeftPanelHistoryRow(props: LeftPanelHistoryRowProps) {
 									title={
 										cliPhase === "waiting_approval"
 											? t("nativeCliSession.waitingApproval")
-											: t("nativeCliSession.waitingInput") || t("waitingQuestionBadge")
+											: isCliWaiting
+												? t("nativeCliSession.waitingInput")
+												: t("waitingQuestionBadge")
 									}
 								>
 									?
@@ -318,7 +320,11 @@ export function LeftPanelHistoryRow(props: LeftPanelHistoryRowProps) {
 							) : hasError || cliPhase === "error" ? (
 								<span
 									className="status-error-right"
-									title={runInfo?.error || runInfo?.conv?.nativeCli?.status?.error || t("nativeCliSession.error")}
+									title={
+										runInfo?.error ||
+										runInfo?.conv?.nativeCli?.status?.error ||
+										(isCli ? t("nativeCliSession.error") : t("error"))
+									}
 								>
 									!
 								</span>

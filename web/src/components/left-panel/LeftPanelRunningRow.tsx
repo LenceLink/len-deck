@@ -365,7 +365,9 @@ export function LeftPanelRunningRow(props: LeftPanelRunningRowProps) {
 								title={
 									cliPhase === "waiting_approval"
 										? t("nativeCliSession.waitingApproval")
-										: t("nativeCliSession.waitingInput") || t("waitingQuestionBadge")
+										: isCliWaiting
+											? t("nativeCliSession.waitingInput")
+											: t("waitingQuestionBadge")
 								}
 							>
 								?
@@ -375,7 +377,7 @@ export function LeftPanelRunningRow(props: LeftPanelRunningRowProps) {
 						) : c.error || cliPhase === "error" ? (
 							<span
 								className="status-error-right"
-								title={c.error || c.nativeCli?.status?.error || t("nativeCliSession.error")}
+								title={c.error || c.nativeCli?.status?.error || (isCli ? t("nativeCliSession.error") : t("error"))}
 							>
 								!
 							</span>
