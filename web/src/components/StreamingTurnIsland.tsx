@@ -216,9 +216,9 @@ export const StreamingTurnIsland = memo(function StreamingTurnIsland({
 
 	const tailMessages = useMemo(() => {
 		if (!visibleStreamingMessage) return tailCommittedMessages;
-		if (liveMessages.some((m) => m.id === visibleStreamingMessage.id)) return tailCommittedMessages;
+		if (tailCommittedMessages.some((m) => m.id === visibleStreamingMessage.id)) return tailCommittedMessages;
 		return [...tailCommittedMessages, visibleStreamingMessage];
-	}, [tailCommittedMessages, visibleStreamingMessage, liveMessages]);
+	}, [tailCommittedMessages, visibleStreamingMessage]);
 
 	const tailLastId = useMemo(() => {
 		for (let i = tailMessages.length - 1; i >= 0; i--) {
@@ -235,7 +235,7 @@ export const StreamingTurnIsland = memo(function StreamingTurnIsland({
 	);
 	const tailClusteredItems = useMemo(() => {
 		const items =
-			visibleStreamingMessage && !liveMessages.some((m) => m.id === visibleStreamingMessage.id)
+			visibleStreamingMessage && !tailCommittedMessages.some((m) => m.id === visibleStreamingMessage.id)
 				? appendClusterMessage(persistedTailClustered, visibleStreamingMessage, clusterOptions)
 				: persistedTailClustered;
 		if (!quietActive) return items;
@@ -246,7 +246,7 @@ export const StreamingTurnIsland = memo(function StreamingTurnIsland({
 	}, [
 		persistedTailClustered,
 		visibleStreamingMessage,
-		liveMessages,
+		tailCommittedMessages,
 		clusterOptions,
 		quietActive,
 		quietStreamingId,

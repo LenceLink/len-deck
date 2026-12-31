@@ -227,5 +227,24 @@ describe("DF-05 StreamingTurnIsland memo isolation", () => {
 			streaming: false,
 			hasRetry: true,
 		});
+
+		// P1-2 回归：定稿后再发送新一轮 user 消息，上一轮 assistant 回复保持同一 DOM 节点（零 remount）
+		const prevFinalNode = container.querySelector('[data-msg-id="assistant-final-101"]');
+		expect(prevFinalNode).not.toBeNull();
+		const nextUser: UiMessage = {
+			id: "u-turn-102",
+			role: "user",
+			timestamp: 1_700_002_000_000,
+			content: [{ type: "text", text: "next turn question" }],
+		};
+		const nextTurnState = makeUiState([...initialMessages, finalizedAssistant, nextUser], {
+			isStreaming: true,
+			streamingMessage: null,
+		});
+		syncMessagesFromState(nextTurnState);
+		act(() => {
+			root.render(createElement(LanguageProvider, null, createElement(MessageList, { state: nextTurnState, onRetry })));
+		});
+		expect(container.querySelector('[data-msg-id="assistant-final-101"]')).toBe(prevFinalNode);
 	});
 });

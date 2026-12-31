@@ -71,7 +71,7 @@ function isAssistantLike(m: UiMessage): boolean {
  * 子代理的派发/进度/通知在协议里是 role:"user" + 协作信封，绝不能被当成 turn 边界，
  * 否则会把真正的最终回复判成「中间消息」并藏掉。
  */
-function isTurnBoundary(m: UiMessage): boolean {
+export function isTurnBoundary(m: UiMessage): boolean {
 	if (m.customType) return false;
 	if (m.role !== "user") return false;
 	return !collabOf(m);

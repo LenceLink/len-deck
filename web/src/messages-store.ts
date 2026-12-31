@@ -252,14 +252,15 @@ export function syncMessagesFromState(state: UiState | null): void {
 		return;
 	}
 	const switchingConv = snapshot.conversationId !== state.conversationId;
+	if (snapshot.messages !== state.messages) {
+		committedIdSet = rebuildCommittedIdSet(state.messages);
+	}
+	let flushedPending = false;
 	if (switchingConv) {
 		cancelPendingMessageDeltas();
 	} else if (pendingDeltas.length > 0) {
 		// 同会话结构性快照到达前先合批落入 pending delta，避免本地尚未 flush 的进度被误判丢弃
-		flushPendingMessageDeltas({ silent: true });
-	}
-	if (snapshot.messages !== state.messages) {
-		committedIdSet = rebuildCommittedIdSet(state.messages);
+		flushedPending = flushPendingMessageDeltas({ silent: true });
 	}
 	const stateStreaming = state.streamingMessage ?? null;
 	const stateTokens = state.stats?.tokens ?? null;
@@ -285,6 +286,8 @@ export function syncMessagesFromState(state: UiState | null): void {
 		snapshot.tokens === nextTokens
 	) {
 		updatePresence(nextStreaming);
+		// 刚才若把同帧 pending delta 静默合入过 snapshot，必须补发一次 emit，避免订阅者被早退分支吞帧
+		if (flushedPending) emit();
 		return;
 	}
 	snapshot = {

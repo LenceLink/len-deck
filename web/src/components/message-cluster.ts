@@ -1,6 +1,7 @@
 import type { UiMessage } from "../types";
 import { asText } from "./Message";
 import { reviewFoldKind } from "../goal-review-fold";
+import { isTurnBoundary } from "../quiet-fold";
 
 // 消息聚类 / 流式渲染 key 同步 / 回合工作区拆分的纯逻辑，与 MessageList 的渲染状态无关。
 // 拆出后 MessageList 只做 re-export，既有导入方（App / quiet-fold / 单测）无需改动。
@@ -10,17 +11,36 @@ export interface StreamKeyTracker {
 	finalizedMap: Map<string, string>;
 }
 
-export function splitTailTurnMessages(liveMessages: UiMessage[]): {
+/**
+ * 将已提交消息列表拆分为「历史前缀」与「末尾轮次孤岛」：
+ * - 严格按真实用户轮次边界（排除协作信封与 customType）切分；
+ * - 支持传入同一会话已锁定的 anchorUserId，避免用户发送新一轮消息时把上一轮已挂载回复从孤岛迁回前缀导致整棵 DOM remount。
+ */
+export function splitTailTurnMessages(
+	liveMessages: UiMessage[],
+	anchorUserId?: string | null,
+): {
 	prefixMessages: UiMessage[];
 	tailCommittedMessages: UiMessage[];
 	tailPrevUserTs: number | undefined;
 	lastUserMessageId: string | null;
+	anchorUserId: string | null;
 } {
 	let idx = -1;
-	for (let i = liveMessages.length - 1; i >= 0; i--) {
-		if (liveMessages[i].role === "user") {
-			idx = i;
-			break;
+	if (anchorUserId) {
+		for (let i = liveMessages.length - 1; i >= 0; i--) {
+			if (liveMessages[i].id === anchorUserId && isTurnBoundary(liveMessages[i])) {
+				idx = i;
+				break;
+			}
+		}
+	}
+	if (idx < 0) {
+		for (let i = liveMessages.length - 1; i >= 0; i--) {
+			if (isTurnBoundary(liveMessages[i])) {
+				idx = i;
+				break;
+			}
 		}
 	}
 	if (idx < 0) {
@@ -29,6 +49,7 @@ export function splitTailTurnMessages(liveMessages: UiMessage[]): {
 			tailCommittedMessages: liveMessages,
 			tailPrevUserTs: undefined,
 			lastUserMessageId: null,
+			anchorUserId: null,
 		};
 	}
 	const userMsg = liveMessages[idx];
@@ -37,6 +58,7 @@ export function splitTailTurnMessages(liveMessages: UiMessage[]): {
 		tailCommittedMessages: liveMessages.slice(idx + 1),
 		tailPrevUserTs: typeof userMsg.timestamp === "number" ? userMsg.timestamp : undefined,
 		lastUserMessageId: userMsg.id,
+		anchorUserId: userMsg.id,
 	};
 }
 

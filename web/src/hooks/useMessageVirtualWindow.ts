@@ -75,7 +75,9 @@ export function useMessageVirtualWindow(opts: UseMessageVirtualWindowOptions): U
 
 	const [viewport, setViewport] = useState<{ scrollTop: number; height: number }>(() => ({
 		scrollTop: 0,
-		height: 0,
+		// 首帧按视口高度估算（长会话立即可虚拟化，避免首帧先全量挂 300 条再卸载）；
+		// 仅当 useLayoutEffect 实测容器 clientHeight === 0（隐藏/jsdom）时再降级为 0 关闭裁剪
+		height: typeof window !== "undefined" && window.innerHeight > 0 ? window.innerHeight : 900,
 	}));
 	const [measureEpoch, setMeasureEpoch] = useState(0);
 	const measureFlushRafRef = useRef<number | null>(null);

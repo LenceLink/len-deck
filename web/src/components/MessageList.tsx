@@ -80,6 +80,7 @@ import {
 	clusterMessages,
 	isPureToolMessage,
 	splitTailTurnMessages,
+	syncStreamRenderKeys,
 	type ClusterOptions,
 	type StreamKeyTracker,
 } from "./message-cluster";
@@ -200,11 +201,20 @@ export function MessageList({
 	const [searchOpen, setSearchOpen] = useState(false);
 	const [searchQuery, setSearchQuery] = useState("");
 	const hasSearchQuery = searchOpen && searchQuery.length > 0;
-	// 按最后一条用户消息拆分「历史已定稿前缀」与「末尾轮次孤岛」
-	const { prefixMessages, tailCommittedMessages, tailPrevUserTs, lastUserMessageId } = useMemo(
-		() => splitTailTurnMessages(liveMessages),
+	const convKey = `${state.conversationId ?? ""}:${state.sessionFile ?? ""}`;
+	// 按最后一条真实用户消息拆分「历史已定稿前缀」与「末尾轮次孤岛」；
+	// 同一会话内锁定初始 anchorUserId，确保发送新一轮消息时上一轮已挂载回复不从孤岛迁回前缀而发生整棵 DOM remount。
+	const islandAnchorRef = useRef<{ convKey: string; anchorUserId: string | null }>({ convKey, anchorUserId: null });
+	if (islandAnchorRef.current.convKey !== convKey || liveMessages.length === 0) {
+		islandAnchorRef.current = { convKey, anchorUserId: null };
+	}
+	const { prefixMessages, tailCommittedMessages, tailPrevUserTs, lastUserMessageId, anchorUserId } = useMemo(
+		() => splitTailTurnMessages(liveMessages, islandAnchorRef.current.anchorUserId),
 		[liveMessages],
 	);
+	if (anchorUserId && islandAnchorRef.current.anchorUserId !== anchorUserId) {
+		islandAnchorRef.current.anchorUserId = anchorUserId;
+	}
 	const messages = liveMessages;
 	const lastMessage = messages[messages.length - 1];
 	// 空闲态刚发送普通消息时，前端会立即插入 echo- 乐观用户气泡；带附件时尾部是 custom 卡片，需跳过它们再判断。
@@ -273,8 +283,9 @@ export function MessageList({
 		() => (editingMessageId ? collectAdjacentFileCardIds(liveMessages, editingMessageId) : EMPTY_HIDDEN_IDS),
 		[editingMessageId, liveMessages],
 	);
-	// 历史前缀仅在末尾轮次尚无任何助手/工具输出且无流式消息时才拥有 lastId（承接末尾 user 气泡状态）
-	const prefixHasTail = tailCommittedMessages.length > 0 || streamingPresence.hasVisible;
+	// 历史前缀仅在末尾轮次尚无任何可渲染助手/用户输出且无流式消息时才拥有 lastId，与 tailLastId 判定严格同源
+	const prefixHasTail =
+		tailCommittedMessages.some((m) => m.role !== "system" && m.role !== "toolResult") || streamingPresence.hasVisible;
 	const lastId = useMemo(() => {
 		if (prefixHasTail) return null;
 		for (let i = prefixMessages.length - 1; i >= 0; i--) {
@@ -317,7 +328,6 @@ export function MessageList({
 	const elsRef = useRef(new Map<string, HTMLDivElement>());
 
 	const earlierPageSize = windowConfig.preloadStep;
-	const convKey = `${state.conversationId ?? ""}:${state.sessionFile ?? ""}`;
 	const convResetKey = `${convKey}:${preview ? "1" : "0"}`;
 	// 会话切换/重挂时清理编辑态归属，避免残留旧消息的隐藏集合
 	useEffect(() => {
@@ -544,7 +554,12 @@ export function MessageList({
 		streamKeyTrackerRef.current.pending = null;
 		streamKeyTrackerRef.current.finalizedMap.clear();
 	}
-	const stableKeyMap = streamKeyTrackerRef.current.finalizedMap;
+	const stableKeyMap = syncStreamRenderKeys(
+		streamKeyTrackerRef.current,
+		convKey,
+		liveMessages,
+		streamingPresence.id ? { id: streamingPresence.id, role: streamingPresence.role ?? "assistant" } : null,
+	);
 
 	const attachEl = useCallback((el: HTMLDivElement | null) => {
 		if (el) elsRef.current.set(el.dataset.lazyId ?? "", el);

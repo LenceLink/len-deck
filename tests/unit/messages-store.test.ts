@@ -234,6 +234,23 @@ describe("messages-store", () => {
 		expect(getLiveMessagesSnapshot().conversationId).toBe("conv-2");
 		expect(getLiveMessagesSnapshot().streamingMessage).toBeNull();
 
+		// P1-1 回归：同帧 pending delta 入队后，在 RAF 触发前发生同会话无关字段更新，不能因早退吞帧
+		const baseConv3 = makeState({ conversationId: "conv-3", isStreaming: true });
+		syncMessagesFromState(baseConv3);
+		const callsBeforeUnrelated = listener.mock.calls.length;
+		pushMessageDelta({
+			type: "message_delta",
+			conversationId: "conv-3",
+			seq: 1,
+			messageId: "a3",
+			usage: null,
+			assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: "hello" },
+		});
+		// 模拟同会话无关字段浅拷贝更新（messages / streamingMessage / stats 引用均未变）
+		syncMessagesFromState({ ...baseConv3, queue: { steering: [], followUp: [] } });
+		expect(listener.mock.calls.length).toBe(callsBeforeUnrelated + 1);
+		expect(getLiveMessagesSnapshot().streamingMessage?.content).toEqual([{ type: "text", text: "hello" }]);
+
 		unsub();
 	});
 });
