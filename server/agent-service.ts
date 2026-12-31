@@ -849,6 +849,31 @@ import {
 	type PiSandboxOwnerLike,
 	type PiWorkspaceCwdDeps,
 } from "./pi/pi-workspace-cwd.js";
+import {
+	appendPiPlanEvent,
+	notifyPiModePersistFailure,
+	notifyPiModeTransient,
+	runPiAddPlanStep,
+	runPiDeletePlanStep,
+	runPiPlanCleanHandoff,
+	runPiReloadPromptForPlanMode,
+	runPiSetPlanMode,
+	runPiSyncSolUpdatePlan,
+	runPiUpdatePlan,
+	runPiUpdatePlanStep,
+	writePiPlan,
+	type PiGoalPlanDeps,
+} from "./pi/pi-goal-plan.js";
+import {
+	runPiGetCompactedMessages,
+	runPiGetTurnDiff,
+	runPiListHistoryForPlugins,
+	runPiReadConversationForPlugins,
+	runPiScmGenCommitMessage,
+	runPiSearchForPlugins,
+	runPiSearchSessions,
+	type PiHistoryOpsDeps,
+} from "./pi/pi-history-ops.js";
 import { resolveCwdTarget } from "./process-utils.js";
 export { processTreeKillPlan, resolveCwdTarget } from "./process-utils.js";
 
@@ -4854,51 +4879,39 @@ export class ClientSession implements DispatchSession {
 		}
 	}
 
+	private buildPiHistoryOpsDeps(): PiHistoryOpsDeps {
+		return {
+			convs: this.convs,
+			stateStore: this.stateStore,
+			getClientId: () => this.clientId,
+			getCwd: () => this.cwd,
+			getActiveId: () => this.activeId,
+			getActiveConv: () => this.conv,
+			getLang: () => this.getLang(),
+			getCommitPromptSettings: () => {
+				const s = this.settingsSvc.current;
+				return {
+					mode: s.scmCommitMsgPromptMode === "replace" ? "replace" : "append",
+					prompt: s.scmCommitMsgPrompt ?? "",
+				};
+			},
+			getSearchController: () => this.sessionSearchController,
+			setSearchController: (controller) => {
+				this.sessionSearchController = controller;
+			},
+			emit: (msg) => this.emit(msg),
+			messagesOf: (conv) => this.messagesOf(conv),
+			uiMessageKey: (conv, m) => this.uiMessageKey(conv, m),
+			getTurnDiffs: (conv) => this.getTurnDiffs(conv),
+			loadSessionInfos: (cwd, opts) => this.loadSessionInfos(cwd, opts),
+		};
+	}
+
 	readConversationForPlugins(opts?: {
 		preferActive?: boolean;
 		includeSubagents?: boolean;
 	}): PluginConversationSnapshot | null {
-		try {
-			const target = pickClientConversation(this.convs.values(), {
-				active: opts?.preferActive ? this.convs.get(this.activeId) : undefined,
-				includeSubagents: opts?.includeSubagents,
-			});
-			if (!target) return null;
-			const state = target.session.agent.state;
-			let stats: PluginConversationSnapshot["stats"] = {
-				totalMessages: 0,
-				tokens: { input: 0, output: 0, total: 0 },
-				cost: 0,
-			};
-			try {
-				const s = target.session.getSessionStats();
-				stats = { totalMessages: s.totalMessages, tokens: s.tokens, cost: s.cost };
-			} catch {}
-			let streamingMessage: UiMessage | null = null;
-			try {
-				streamingMessage = state.streamingMessage ? serializeStreamingMessage(state.streamingMessage) : null;
-			} catch {}
-			const curModel = target.session.model;
-			const modelId = curModel ? `${curModel.provider}/${curModel.id}` : undefined;
-			return {
-				clientId: this.clientId,
-				conversationId: target.id,
-				isSubagent: target.isSubagent,
-				sessionId: target.session.sessionId,
-				sessionFile: target.session.sessionFile,
-				sessionDir: target.session.sessionManager?.getSessionDir?.(),
-				title: target.title,
-				model: modelId,
-				at: target.lastActiveAt,
-				isStreaming: target.session.isStreaming,
-				messages: this.messagesOf(target),
-				streamingMessage,
-				stats,
-			};
-		} catch (err) {
-			console.error("[agent-service] readConversationForPlugins failed:", err);
-			return null;
-		}
+		return runPiReadConversationForPlugins(this.buildPiHistoryOpsDeps(), opts);
 	}
 
 	listRunningForPlugins(): { id: string; title: string; cwd: string; kind: "running"; isStreaming: boolean }[] {
@@ -4916,40 +4929,11 @@ export class ClientSession implements DispatchSession {
 	async listHistoryForPlugins(
 		limit = 50,
 	): Promise<{ id: string; title: string; cwd: string; kind: "history"; isStreaming: false }[]> {
-		try {
-			const infos = await this.loadSessionInfos(undefined, { listOnly: limit <= 200 });
-			return infos.slice(0, Math.max(0, limit)).map((s) => ({
-				id: s.path,
-				title: (s.name?.trim() || s.firstMessage.trim() || basename(s.path)).slice(0, 60),
-				cwd: this.cwd,
-				kind: "history" as const,
-				isStreaming: false as const,
-			}));
-		} catch {
-			return [];
-		}
+		return runPiListHistoryForPlugins(this.buildPiHistoryOpsDeps(), limit);
 	}
 
 	async searchForPlugins(query: string, limit = 20): Promise<{ id: string; title: string }[]> {
-		const q = query.trim().toLowerCase();
-		if (!q) return [];
-		const out: { id: string; title: string }[] = [];
-		for (const conv of this.convs.values()) {
-			if (conv.title.toLowerCase().includes(q)) out.push({ id: conv.id, title: conv.title });
-			if (out.length >= limit) return out;
-		}
-		try {
-			const infos = await this.loadSessionInfos();
-			const matched = (await searchSessionTranscripts(infos, q, { anchorCap: 0 })).map((r) => r.session);
-			for (const s of matched) {
-				out.push({
-					id: s.path,
-					title: (s.name?.trim() || s.firstMessage.trim() || basename(s.path)).slice(0, 60),
-				});
-				if (out.length >= limit) break;
-			}
-		} catch {}
-		return out;
+		return runPiSearchForPlugins(this.buildPiHistoryOpsDeps(), query, limit);
 	}
 
 	async writeForPlugins(id: string, text: string): Promise<{ ok: boolean; error?: string }> {
@@ -6022,99 +6006,55 @@ export class ClientSession implements DispatchSession {
 	 * 计划事件唯一落盘处（分支真值）：`plan/update` 只允许从这里 append。
 	 * 返回事件 id（= `readPlanFromSession()` 读回的 `sourceEntryId` 游标）。
 	 */
-	private appendPlanEvent(conv: Conversation | undefined, plan: import("./protocol.js").PlanState): string | undefined {
-		try {
-			const sm = conv?.session?.sessionManager as
-				{ appendCustomEntry?: (type: string, data: unknown) => string } | undefined;
-			const id = sm?.appendCustomEntry?.("plan/update", { plan });
-			return typeof id === "string" ? id : undefined;
-		} catch (error) {
-			// 写不进转录就不能假装成功：可见失败 + 本次只在内存/缓存生效（下次恢复按事件对齐）。
-			this.emit({
-				type: "notice",
-				level: "warning",
-				text: `计划写入会话转录失败，本次只在内存中生效：${String(error)}`,
-				textEn: `Failed to persist the plan to the session transcript; it only lives in memory: ${String(error)}`,
-			});
-			return undefined;
-		}
+	private buildPiGoalPlanDeps(): PiGoalPlanDeps {
+		return {
+			convs: this.convs,
+			planManager: this.planManager,
+			getActiveId: () => this.activeId,
+			getActiveConv: () => this.conv,
+			emit: (msg) => this.emit(msg),
+			flushSnapshot: (forceFull) => this.flushSnapshot(forceFull),
+			newChat: () => this.newChat(),
+			setGoal: (goal, opts) => this.goalSvc.setGoal(goal, opts),
+			prompt: (text) => this.prompt(text),
+			applyToolGating: (session, preset) => this.applyToolGating(session, preset),
+		};
 	}
 
-	/** 计划唯一写者：事件 → 公告。面板动作与工具链全部走这里，禁再各自 append。 */
+	private appendPlanEvent(conv: Conversation | undefined, plan: import("./protocol.js").PlanState): string | undefined {
+		return appendPiPlanEvent(this.buildPiGoalPlanDeps(), conv, plan);
+	}
+
 	private writePlan(
 		conv: Conversation | undefined,
 		plan: import("./protocol.js").PlanState | null,
 		conversationId?: string,
 	): void {
-		const convId = conversationId ?? conv?.id ?? this.activeId;
-		if (plan) {
-			// 先落盘事件、再回写缓存游标：缓存是投影，不反过来当真值（issue #979）。
-			const eventId = this.appendPlanEvent(conv, plan);
-			if (eventId) this.planManager.markSourceEntry(convId, eventId);
-		}
-		this.emit({
-			type: "plan_updated",
-			conversationId: convId,
-			plan,
-		});
-		this.flushSnapshot();
+		writePiPlan(this.buildPiGoalPlanDeps(), conv, plan, conversationId);
 	}
 
 	updatePlan(steps: import("./protocol.js").PlanStep[], activeStepId?: string | null, conversationId?: string): void {
-		const convId = conversationId ?? this.activeId;
-		const conv = this.convs.get(convId);
-		const plan = this.planManager.setPlan(convId, steps, activeStepId, conv?.session?.sessionId);
-		this.writePlan(conv, plan, convId);
+		runPiUpdatePlan(this.buildPiGoalPlanDeps(), steps, activeStepId, conversationId);
 	}
 
 	updatePlanStep(stepId: string, patch: Partial<import("./protocol.js").PlanStep>, conversationId?: string): void {
-		const convId = conversationId ?? this.activeId;
-		const plan = this.planManager.updateStep(convId, stepId, patch);
-		this.writePlan(this.convs.get(convId), plan, convId);
+		runPiUpdatePlanStep(this.buildPiGoalPlanDeps(), stepId, patch, conversationId);
 	}
 
 	deletePlanStep(stepId: string, conversationId?: string): void {
-		const convId = conversationId ?? this.activeId;
-		const plan = this.planManager.deleteStep(convId, stepId);
-		this.writePlan(this.convs.get(convId), plan, convId);
+		runPiDeletePlanStep(this.buildPiGoalPlanDeps(), stepId, conversationId);
 	}
 
 	addPlanStep(step: import("./protocol.js").PlanStep, afterStepId?: string, conversationId?: string): void {
-		const convId = conversationId ?? this.activeId;
-		const plan = this.planManager.addStep(convId, step, afterStepId);
-		this.writePlan(this.convs.get(convId), plan, convId);
+		runPiAddPlanStep(this.buildPiGoalPlanDeps(), step, afterStepId, conversationId);
 	}
 
 	private syncSolUpdatePlan(conv: Conversation, params: unknown): void {
-		if (!params || typeof params !== "object") return;
-		const p = params as { steps?: unknown[] };
-		if (!Array.isArray(p.steps) || p.steps.length === 0) return;
-		const normalized = normalizeSolPlanToPlanSteps(p.steps);
-		if (normalized.steps.length === 0) return;
-		const sessionId = conv.session.sessionId;
-		const plan = this.planManager.setPlan(conv.id, normalized.steps, normalized.activeStepId ?? null, sessionId);
-		this.writePlan(conv, plan);
+		runPiSyncSolUpdatePlan(this.buildPiGoalPlanDeps(), conv, params);
 	}
 
 	async planCleanHandoff(steps: import("./protocol.js").PlanStep[], promptText: string): Promise<void> {
-		const sourceConv = this.conv;
-		if (sourceConv?.planMode) {
-			await this.setPlanMode(false, sourceConv.id);
-		}
-		const sourceGoal = sourceConv?.goal?.goal;
-
-		await this.newChat();
-		const targetConv = this.conv;
-		if (!targetConv || targetConv === sourceConv) return;
-		const plan = this.planManager.setPlan(targetConv.id, steps, undefined, targetConv?.session?.sessionId);
-		this.writePlan(targetConv, plan);
-		if (sourceGoal) {
-			try {
-				await this.goalSvc.setGoal(sourceGoal, { targetConvId: targetConv.id, autoStart: false });
-			} catch {}
-		}
-		this.flushSnapshot();
-		await this.prompt(promptText);
+		return runPiPlanCleanHandoff(this.buildPiGoalPlanDeps(), steps, promptText);
 	}
 
 	cancelPendingQuestions(): void {
@@ -7674,65 +7614,19 @@ export class ClientSession implements DispatchSession {
 	}
 
 	async setPlanMode(enabled: boolean, conversationId?: string): Promise<void> {
-		const target = conversationId ? this.convs.get(conversationId) : this.conv;
-		if (!target) return;
-		const unchanged = target.planMode === enabled;
-		// 提交顺序（#968）：条目先落盘（同值也试），失败就保持旧值——绝不先改内存再吞掉写错误。
-		const persisted = appendModeEntry(target.session.sessionManager, MODE_ENTRY_TYPES.plan, { enabled });
-		if (persisted === "failed") {
-			this.notifyModePersistFailure("plan");
-			this.flushSnapshot();
-			return;
-		}
-		if (unchanged) {
-			if (persisted === "transient") this.notifyModeTransient("plan");
-			this.flushSnapshot();
-			return;
-		}
-		target.planMode = enabled;
-		this.applyToolGating(target.session);
-		const notice = planModeNoticeText(enabled);
-		this.emit({ type: "notice", level: "info", text: notice.text, textEn: notice.textEn });
-		if (persisted === "transient") this.notifyModeTransient("plan");
-		this.flushSnapshot();
-		void this.reloadPromptForPlanMode(target);
+		return runPiSetPlanMode(this.buildPiGoalPlanDeps(), enabled, conversationId);
 	}
 
-	/** 模式条目写不进去：不扣内存、不报成功，只说清楚为什么。 */
 	private notifyModePersistFailure(kind: "plan" | "delegate" | "permission"): void {
-		const names = {
-			plan: { zh: "计划模式", en: "plan mode" },
-			delegate: { zh: "审查者模式", en: "reviewer mode" },
-			permission: { zh: "权限预设", en: "permission preset" },
-		} as const;
-		this.emit({
-			type: "notice",
-			level: "warning",
-			text: `${names[kind].zh}没能写入对话记录（切换未生效）：重启或重载后会回到旧值。可重试一次。`,
-			textEn: `${names[kind].en} could not be written to the conversation transcript, so the switch did not take effect. Retry, or it will fall back to the old value after a restart.`,
-		});
+		notifyPiModePersistFailure((msg) => this.emit(msg), kind);
 	}
 
-	/** 未落盘的会话：不报错，但必须说「不保存」，不能把「没写盘」装成「已保存」。 */
 	private notifyModeTransient(kind: "plan" | "delegate" | "permission"): void {
-		const names = {
-			plan: { zh: "计划模式", en: "Plan mode" },
-			delegate: { zh: "审查者模式", en: "Reviewer mode" },
-			permission: { zh: "权限预设", en: "Permission preset" },
-		} as const;
-		this.emit({
-			type: "notice",
-			level: "info",
-			text: `${names[kind].zh}已在本次运行生效；该对话未落盘（临时/内联会话），所以不保存。`,
-			textEn: `${names[kind].en} applies to this run only; this conversation is not persisted (temporary/inline session), so the setting is not saved.`,
-		});
+		notifyPiModeTransient((msg) => this.emit(msg), kind);
 	}
 
 	private async reloadPromptForPlanMode(conv: Conversation): Promise<void> {
-		try {
-			await conv.session.reload?.();
-			this.applyToolGating(conv.session);
-		} catch {}
+		return runPiReloadPromptForPlanMode(this.buildPiGoalPlanDeps(), conv);
 	}
 
 	async setDefaultPermissionPreset(preset: string): Promise<void> {
@@ -10748,39 +10642,12 @@ export class ClientSession implements DispatchSession {
 	}
 
 	getCompactedMessages(compactionMessageId: string, targetConvId?: string, send = this.emit.bind(this)): void {
-		const targetConv = targetConvId ? this.convs.get(targetConvId) : this.conv;
-		if (!targetConv) throw new Error("Conversation no longer available");
-		const sm = targetConv.session.sessionManager as SessionManagerLike;
-		const result = getCompactedMessages(sm, compactionMessageId, (m) => this.uiMessageKey(targetConv, m).n);
-
-		send({
-			type: "compacted_messages_result",
-			compactionMessageId,
-			conversationId: targetConv.id,
-			messages: result.messages,
-			error: result.error,
-		});
+		runPiGetCompactedMessages(this.buildPiHistoryOpsDeps(), compactionMessageId, targetConvId, send);
 	}
 
 	/** 按需返回单轮完整 UiTurnDiff（含各文件完整 patch），供审查抽屉展开时加载。 */
 	getTurnDiff(turnId: string, targetConvId?: string, send = this.emit.bind(this)): void {
-		const targetConv = targetConvId ? this.convs.get(targetConvId) : this.conv;
-		if (!targetConv) {
-			send({
-				type: "turn_diff_result",
-				turnId,
-				conversationId: targetConvId ?? "",
-				error: "Conversation no longer available",
-			});
-			return;
-		}
-		const found = this.getTurnDiffs(targetConv).find((d) => d.turnId === turnId);
-		send({
-			type: "turn_diff_result",
-			turnId,
-			conversationId: targetConv.id,
-			...(found ? { turnDiff: found } : { error: "Turn diff not found" }),
-		});
+		runPiGetTurnDiff(this.buildPiHistoryOpsDeps(), turnId, targetConvId, send);
 	}
 
 	private buildPiSessionLifecycleDeps(): PiSessionLifecycleDeps {
@@ -10898,90 +10765,11 @@ export class ClientSession implements DispatchSession {
 
 	private sessionSearchController?: AbortController;
 	async searchSessions(query: string, reqId: number): Promise<void> {
-		this.sessionSearchController?.abort();
-		const controller = new AbortController();
-		this.sessionSearchController = controller;
-		const cwd = this.cwd;
-		const q = query.trim().toLowerCase();
-		if (!q) {
-			this.sessionSearchController = undefined;
-			emitSessionSearchResults((m) => this.emit(m), reqId, query, true, []);
-			return;
-		}
-		try {
-			const infos = await this.loadSessionInfos(cwd);
-			controller.signal.throwIfAborted();
-			const matched = await searchSessionTranscripts(infos, q, { signal: controller.signal });
-			if (controller.signal.aborted || this.cwd !== cwd) return;
-			const results = finalizeSessionSearchResults(
-				matched
-					.sort((a, b) => b.session.modified.getTime() - a.session.modified.getTime())
-					.slice(0, 50)
-					.map(({ session: s, anchors }) => {
-						const isPinned = this.stateStore?.isSessionPinned(cwd, s.path);
-						const displayName = sessionDisplayName(s.name, s.firstMessage);
-						const base: SessionSummary = {
-							path: s.path,
-							...(s.id ? { sessionId: s.id } : {}),
-							name: s.name,
-							displayName,
-							firstMessage: s.firstMessage,
-							messageCount: s.messageCount,
-							modified: s.modified.getTime(),
-							source: "web",
-							...(isPinned ? { pinned: true } : {}),
-						};
-						return { ...base, anchors };
-					}),
-			);
-			emitSessionSearchResults((m) => this.emit(m), reqId, query, true, results);
-		} catch {
-			if (!controller.signal.aborted && this.cwd === cwd)
-				emitSessionSearchResults((m) => this.emit(m), reqId, query, false, []);
-		} finally {
-			if (this.sessionSearchController === controller) this.sessionSearchController = undefined;
-		}
+		return runPiSearchSessions(this.buildPiHistoryOpsDeps(), query, reqId);
 	}
 
 	async scmGenCommitMessage(reqId: number, conv = this.conv, send = this.emit.bind(this)): Promise<void> {
-		const lang = this.getLang();
-		const cwd = conv.cwd;
-		const reply = (ok: boolean, extra: { text?: string; error?: string }) => {
-			send({ type: "scm_data", reqId, kind: "commitmsg", ok, ...extra });
-		};
-		const fail = (err: unknown) => {
-			reply(false, { error: err instanceof Error ? err.message : String(err) });
-		};
-		try {
-			const runtime = conv.runtime.services.modelRuntime;
-			const model = conv.session?.model;
-			if (!model) {
-				throw new Error(
-					pick(
-						lang,
-						"当前没有可用模型——先在顶栏选择一个模型再生成",
-						"No model available — pick one in the top bar first",
-						"scm.commitmsg.no.model",
-					),
-				);
-			}
-			const commitSettings = this.settingsSvc.current;
-			const res = await generateScmCommitMessage({
-				cwd,
-				model,
-				runtime,
-				lang,
-				promptMode: commitSettings.scmCommitMsgPromptMode === "replace" ? "replace" : "append",
-				customPrompt: commitSettings.scmCommitMsgPrompt ?? "",
-			});
-			if (res.ok) {
-				reply(true, { text: res.text });
-			} else {
-				reply(false, { error: res.error });
-			}
-		} catch (err) {
-			fail(err);
-		}
+		return runPiScmGenCommitMessage(this.buildPiHistoryOpsDeps(), reqId, conv, send);
 	}
 
 	createConversationFiles(conv: Conversation, send: (message: ServerMessage) => void): FilesService {

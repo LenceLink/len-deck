@@ -90,15 +90,19 @@ describe("appendModeEntry：写结果三态（issues #968）", () => {
 	});
 
 	it("三个 setter 都是「先写条目，再改内存」", () => {
-		const source = readFileSync(join(process.cwd(), "server", "agent-service.ts"), "utf8");
-		for (const [setter, memoryWrite, entry] of [
-			["async setPermissionPreset(", "this.conv.permissionPreset = hit.value;", "MODE_ENTRY_TYPES.permission"],
-			["async setDelegateMode(", "target.delegateMode = enabled;", "MODE_ENTRY_TYPES.delegate"],
-			["async setPlanMode(", "target.planMode = enabled;", "MODE_ENTRY_TYPES.plan"],
+		const sources = {
+			agent: readFileSync(join(process.cwd(), "server", "agent-service.ts"), "utf8"),
+			tools: readFileSync(join(process.cwd(), "server", "pi", "pi-tool-registry.ts"), "utf8"),
+			goalPlan: readFileSync(join(process.cwd(), "server", "pi", "pi-goal-plan.ts"), "utf8"),
+		};
+		for (const [source, setter, endMarker, memoryWrite, entry] of [
+			[sources.tools, "async setPermissionPreset(", "\n\t}", "conv.permissionPreset = hit.value;", "MODE_ENTRY_TYPES.permission"],
+			[sources.agent, "async setDelegateMode(", "\n\t}", "target.delegateMode = enabled;", "MODE_ENTRY_TYPES.delegate"],
+			[sources.goalPlan, "export async function runPiSetPlanMode(", "\n}", "target.planMode = enabled;", "MODE_ENTRY_TYPES.plan"],
 		] as const) {
 			const start = source.indexOf(setter);
 			expect(start, `${setter} 不存在`).toBeGreaterThan(-1);
-			const body = source.slice(start, source.indexOf("\n\t}", start));
+			const body = source.slice(start, source.indexOf(endMarker, start));
 			expect(body).toContain(entry);
 			expect(body.indexOf("appendModeEntry(")).toBeGreaterThan(-1);
 			// 条目写盘必须先于内存投影：否则「写失败但界面已变」的老问题会回来。
@@ -107,11 +111,11 @@ describe("appendModeEntry：写结果三态（issues #968）", () => {
 	});
 
 	it("setPermissionPreset 切换时同步保存 defaultPermissionPreset 供新建会话沿用", () => {
-		const source = readFileSync(join(process.cwd(), "server", "agent-service.ts"), "utf8");
+		const source = readFileSync(join(process.cwd(), "server", "pi", "pi-tool-registry.ts"), "utf8");
 		const start = source.indexOf("async setPermissionPreset(");
 		expect(start).toBeGreaterThan(-1);
 		const body = source.slice(start, source.indexOf("\n\t}", start));
-		expect(body).toContain("this.stateStore.saveSettings(this.clientId, { defaultPermissionPreset: hit.value })");
+		expect(body).toContain("this.deps.stateStore.saveSettings(this.deps.getClientId(), { defaultPermissionPreset: hit.value })");
 		expect(body).toContain("this.refreshPermission()");
 	});
 });
