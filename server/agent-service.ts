@@ -413,7 +413,6 @@ import {
 	compactionBanner,
 	compactionStartReason,
 	deliveryMode,
-	isCompactionRejection,
 	runningCompaction,
 	type DeliveryHost,
 	type DeliveryIntent,
@@ -765,6 +764,44 @@ import {
 	runPiSetApprovalPolicy,
 	type PiApprovalDeps,
 } from "./pi/pi-interaction-approval.js";
+import {
+	runPiRecoverSubagentRuns,
+	runPiResumeSubagentRun,
+	runPiSpawnSubagentConversation,
+	runPiSpawnSubagentViaHost,
+	type PiSubagentHolderLike,
+	type PiSubagentSpawnDeps,
+} from "./pi/pi-subagent-spawn.js";
+import {
+	checkSubagentWakeCircuitBreaker,
+	drainSuspendedSubagents,
+	runPiAssertSubagentWorktreeAdmission,
+	runPiDetachSubagentNotice,
+	runPiFinalizeSubagentWorktree,
+	runPiFlushSubagentNoticeTimer,
+	runPiParkSubagentNotice,
+	runPiScheduleSubagentCompletionNotice,
+	runPiStartSubagentRound,
+	runPiSteerSubagentRound,
+	runPiStopSubagentTask,
+	runPiSubagentWorktreeHasHolders,
+	type PiSubagentLifecycleDeps,
+	type PiSubagentLifecycleOwnerLike,
+} from "./pi/pi-subagent-lifecycle.js";
+import {
+	runPiAnswerConsult,
+	runPiBuildCommunicationHost,
+	runPiCommunicate,
+	runPiCommunicationHome,
+	runPiCommunicationProject,
+	runPiConsultParent,
+	runPiDeliverCommunication,
+	runPiEscalateChildConsults,
+	runPiGetPendingConsults,
+	runPiResolveCommunicationTarget,
+	type PiSubagentCommDeps,
+	type PiSubagentCommOwnerLike,
+} from "./pi/pi-subagent-comm.js";
 import {
 	armPageCallTimeout,
 	findPendingUserQuestion,
@@ -1475,6 +1512,182 @@ export class ClientSession implements DispatchSession {
 		};
 	}
 
+	private asPiSubagentHolder(session: ClientSession): PiSubagentHolderLike {
+		return {
+			convs: session.convs,
+			get activeId() {
+				return session.activeId;
+			},
+			set activeId(v: string) {
+				session.activeId = v;
+			},
+			nextConversationId: () => session.nextConversationId(),
+			onEvent: (conv, event) => session.onEvent(conv, event),
+			applySessionOverrides: (conv) => session.applySessionOverrides(conv),
+			assertSubagentWorktreeAdmission: (target) => session.assertSubagentWorktreeAdmission(target),
+			emit: (msg) => session.emit(msg),
+			scheduleSubagentCompletionNotice: (conv) => session.scheduleSubagentCompletionNotice(conv),
+			emitConversations: () => session.emitConversations(),
+			pushProjects: () => session.pushProjects(),
+			removeConversation: (id, ...rest) => session.removeConversation(id, ...rest),
+			subagentTaskPending: (conv) => session.subagentTaskPending(conv),
+		};
+	}
+
+	private buildPiSubagentSpawnDeps(): PiSubagentSpawnDeps {
+		return {
+			agentDir: this.agentDir,
+			selfHolder: this.asPiSubagentHolder(this),
+			convs: this.convs,
+			sandboxes: this.sandboxes,
+			stateStore: this.stateStore,
+			subagentSpawnBudget: this.subagentSpawnBudget,
+			subagentLedger: this.subagentLedger,
+			subagentTemplates: this.subagentTemplates,
+			pendingNotices: this.pendingNotices,
+			sinksSize: () => this.sinks?.size ?? 0,
+			getCwd: () => this.cwd,
+			getActiveId: () => this.activeId,
+			getActiveSession: () => this.session,
+			getLang: () => this.getLang(),
+			getSettings: () => this.settingsSvc.current,
+			getSpawningSubagents: () => this.spawningSubagents,
+			setSpawningSubagents: (n) => {
+				this.spawningSubagents = n;
+			},
+			getSharedModel: (provider, id) => this.sharedModelRuntime?.getModel(provider, id),
+			findConversationHolder: (s) => {
+				const h = this.findConversationHome?.(s)?.session;
+				return h ? this.asPiSubagentHolder(h) : undefined;
+			},
+			resolveExecutionHolder: (id) => {
+				const f = this.resolveExecution(id);
+				return f ? { session: this.asPiSubagentHolder(f.session), convId: f.convId } : undefined;
+			},
+			countOpenConversations: (cwd) => this.countOpenConversations(cwd),
+			reserveConversationSlot: (cwd) => this.reserveConversationSlot(cwd),
+			subagentRootId: (parentId) => this.subagentRootId(parentId),
+			subagentAtDepthLimit: (parentId) => this.subagentAtDepthLimit(parentId),
+			subagentSnapshotAnywhere: (convId) => this.subagentSnapshotAnywhere(convId),
+			subagentCurrentId: (convId) => this.subagentCurrentId(convId),
+			makeTerminalManager: (id, cwd) => this.makeTerminalManager(id, cwd),
+			makeRuntimeFactory: (terminals, template, conversationId, noSpawnTools) =>
+				this.makeRuntimeFactory(terminals, template, conversationId, undefined, undefined, noSpawnTools),
+			makeConversation: (runtime, id, terminals) => this.makeConversation(runtime, id, terminals),
+			makeExtensionErrorReporter: (prefix, conversationId) =>
+				this.makeExtensionErrorReporter(prefix, conversationId),
+			restoreKeyForModel: (modelSpec, cwd) => this.restoreKeyForModel(modelSpec, cwd),
+			applySessionModel: (session, model) => this.applySessionModel(session, model as never),
+			recordSubagentRunStart: (conv, meta) => this.recordSubagentRunStart(conv, meta),
+			syncSubagentLedger: (conv, patch) => this.syncSubagentLedger(conv, patch as never),
+			emit: (msg) => this.emit(msg),
+		};
+	}
+
+	private asPiSubagentLifecycleOwner(session: ClientSession): PiSubagentLifecycleOwnerLike {
+		return {
+			convs: session.convs,
+			get spawningSubagents() {
+				return session.spawningSubagents;
+			},
+			pendingQuestions: session.pendingQuestions,
+			getLang: () => session.getLang(),
+			getSubagentAutoWakeMaxTurns: () => session.settingsSvc?.current?.subagentAutoWakeMaxTurns,
+			settlePendingsForConv: (convId) => session.settlePendingsForConv(convId),
+			interruptRun: (conv, reason) => session.interruptRun(conv, reason),
+			scheduleSubagentCompletionNotice: (conv) => session.scheduleSubagentCompletionNotice(conv),
+			emitConversations: () => session.emitConversations(),
+			emit: (msg) => session.emit(msg),
+			finalizeSubagentWorktree: (conv) => session.finalizeSubagentWorktree(conv),
+			conversationStreaming: (conv) => session.conversationStreaming(conv),
+			communicationPending: (conv) => session.communicationPending?.(conv) ?? false,
+			parkSubagentNotice: (parent, children) => session.parkSubagentNotice(parent, children),
+			resolveExecutionConv: (id) => session.resolveExecution?.(id)?.conv,
+		};
+	}
+
+	private buildPiSubagentLifecycleDeps(): PiSubagentLifecycleDeps {
+		const wrapOwner = (s: ClientSession) => ClientSession.prototype.asPiSubagentLifecycleOwner.call(this, s);
+		return {
+			convs: this.convs,
+			subagentSettle: this.subagentSettle,
+			subagentNoticeTimers: this.subagentNoticeTimers,
+			getLang: () => this.getLang?.() ?? "zh",
+			allOwners: () => [...new Set([this, ...(this.allSubagentSessions?.() ?? [])])].map(wrapOwner),
+			subagentOwnerOf: (convId) => wrapOwner(this.subagentOwnerOf ? this.subagentOwnerOf(convId) : this),
+			subagentCurrentId: (convId) => this.subagentCurrentId?.(convId) ?? convId,
+			resolveExecutionOwner: (id) => {
+				const s = this.resolveExecution?.(id)?.session;
+				return s ? wrapOwner(s) : undefined;
+			},
+			parentExecutionConv: (child) => this.parentExecution?.(child)?.conv,
+			parentExecutionKey: (child) => (this.parentExecutionKey ? this.parentExecutionKey(child) : child.parentId),
+			subagentTaskPending: (conv) => this.subagentTaskPending?.(conv) ?? false,
+			syncSubagentLedger: (conv, patch) => this.syncSubagentLedger?.(conv, patch as never),
+			deliveryModeOf: (conv) => this.deliveryModeOf(conv),
+			deliveryQueue: (conv) => this.deliveryQueue(conv),
+			drainDeliveries: (conv) => this.drainDeliveries(conv),
+			submitText: (conv, text, mode) => this.submitText(conv, text, mode),
+			parkSteer: (conv, message) => this.parkSteer(conv, message),
+			emit: (msg) => this.emit(msg),
+			emitConversations: () => this.emitConversations?.(),
+			flushSubagentNoticeTimer: (parentKey) =>
+				(this.flushSubagentNoticeTimer ?? ClientSession.prototype.flushSubagentNoticeTimer).call(this, parentKey),
+			refreshCompletionState: (parentId) => this.refreshCompletionState?.(parentId),
+			subagentNoticeStillWanted: (child, generation) =>
+				(this.subagentNoticeStillWanted ?? ClientSession.prototype.subagentNoticeStillWanted).call(
+					this,
+					child,
+					generation,
+				),
+		};
+	}
+
+	private asPiSubagentCommOwner(session: ClientSession): PiSubagentCommOwnerLike {
+		return {
+			convs: session.convs,
+			pendingQuestions: session.pendingQuestions,
+			get disposed() {
+				return session.disposed;
+			},
+			get botExecution() {
+				return session.botExecution;
+			},
+			sandboxes: session.sandboxes,
+			getQuestionTimeoutSeconds: () => session.settingsSvc.current.questionTimeoutSeconds ?? 240,
+			parentExecutionConv: (child) => session.parentExecution(child)?.conv,
+			subagentOwnerOf: (convId) => this.asPiSubagentCommOwner(session.subagentOwnerOf(convId)),
+			subagentCurrentId: (convId) => session.subagentCurrentId(convId),
+			registerQuestion: (q) => session.registerQuestion(q),
+			questionsChanged: () => session.questionsChanged(),
+			scheduleSubagentCompletionNotice: (conv) => session.scheduleSubagentCompletionNotice(conv),
+			checkWakeCircuitBreaker: (conv, source) => session.checkSubagentWakeCircuitBreaker(conv, session, [source]),
+			isWaitingOnUser: (convId) => session.isWaitingOnUser(convId),
+			sendNotice: (msg) => session.sendNotice(msg),
+			deliveryModeOf: (conv) => session.deliveryModeOf(conv),
+			deliveryQueue: (conv) => session.deliveryQueue(conv),
+			drainDeliveries: (conv) => session.drainDeliveries(conv),
+			assertSubagentWorktreeAdmission: (conv) => session.assertSubagentWorktreeAdmission(conv),
+			emitConversations: () => session.emitConversations(),
+			askUser: (questions, sig, convId) => session.askUser(questions, sig, convId),
+			communicate: (selfId, action, args, signal) => session.communicate(selfId, action, args, signal),
+			resolveCommunicationTarget: (senderId, to) => session.resolveCommunicationTarget(senderId, to),
+		};
+	}
+
+	private buildPiSubagentCommDeps(): PiSubagentCommDeps {
+		return {
+			convs: this.convs,
+			allOwners: () =>
+				[...new Set([this, ...(this.allSubagentSessions?.() ?? [])])].map((s) => this.asPiSubagentCommOwner(s)),
+			subagentOwnerOf: (convId) => this.asPiSubagentCommOwner(this.subagentOwnerOf(convId)),
+			subagentCurrentId: (convId) => this.subagentCurrentId(convId),
+			parentExecutionConv: (child) => this.parentExecution(child)?.conv,
+			submitText: (conv, text, mode) => this.submitText(conv, text, mode),
+			commitCommunication: (conv, envelope) => this.commitCommunication(conv, envelope),
+		};
+	}
+
 	private async spawnSubagentConversation(
 		prompt: string,
 		type: string,
@@ -1490,373 +1703,22 @@ export class ClientSession implements DispatchSession {
 		extra?: SubagentSpawnExtra,
 		signal?: AbortSignal,
 	): Promise<string> {
-		signal?.throwIfAborted();
-		const parent = parentId ? this.convs.get(parentId) : undefined;
-		const parentRuntime = parent?.runtime;
-		const parentSession = parent?.session;
-		const inheritedSandbox = this.sandboxes.getExecutionIdentity(parent?.cwd ?? this.cwd);
-		if (inheritedSandbox) {
-			const requestedCwd = cwd ? resolve(parent?.cwd ?? this.cwd, cwd) : (parent?.cwd ?? this.cwd);
-			if (!isSameOrSubpath(requestedCwd, inheritedSandbox.path) || isolation === "worktree") {
-				throw new Error("Subagents must remain inside their parent's sandbox; worktrees are unavailable");
-			}
-			this.sandboxes.getExecutionIdentity(requestedCwd, inheritedSandbox);
-		}
-		const assertCurrent = () => {
-			signal?.throwIfAborted();
-			this.assertSubagentWorktreeAdmission(cwd ? resolve(parent?.cwd ?? this.cwd, cwd) : (parent?.cwd ?? this.cwd));
-			if (parent?.subagentTaskStopped) throw new Error("Subagent parent task is stopped");
-			if (inheritedSandbox) this.sandboxes.getExecutionIdentity(parent?.cwd ?? this.cwd, inheritedSandbox);
-			const home = parentSession && this.findConversationHome?.(parentSession);
-			const holder = home?.session ?? this;
-			if (parentId && (!parent || holder.convs.get(parent.id) !== parent || parent.runtime !== parentRuntime)) {
-				throw new Error("Subagent parent runtime is no longer current");
-			}
-		};
-		assertCurrent();
-		if (persist) {
-			const baseCwdForLimit = parentId ? (this.convs.get(parentId)?.cwd ?? this.cwd) : this.cwd;
-			const resolvedCwdForLimit = cwd ? resolve(baseCwdForLimit, cwd) : baseCwdForLimit;
-			const openInProject = this.countOpenConversations(resolvedCwdForLimit);
-			const maxOpenConversations = getMaxOpenConversations();
-			if (openInProject >= maxOpenConversations) {
-				throw new Error(
-					pick(
-						this.getLang(),
-						`目标项目运行的普通对话已达上限（${maxOpenConversations} 个），无法创建持久化对话。请先关闭不需要的对话，或以轻量子代理（persist=false）方式运行`,
-						`The project already has max open regular conversations (${maxOpenConversations}). Please close some or run as a lightweight subagent (persist=false)`,
-						"agent.conv.limit.reached",
-						{ limit: maxOpenConversations },
-					),
-				);
-			}
-		} else {
-			const maxSubagents = getMaxSubagents();
-			const liveSubagents = countActiveSubagents(this.convs.values(), this.spawningSubagents);
-			if (liveSubagents >= maxSubagents) {
-				throw new Error(
-					pick(
-						this.getLang(),
-						`同时运行的子代理数量已达上限（${maxSubagents} 个），请先用 conversation(action="wait_all") 等一部分完成、或用 conversation(action="stop") 停掉不需要的再派发`,
-						`Active subagent limit reached (${maxSubagents} live). Wait for some with conversation(action="wait_all") or stop unneeded ones with conversation(action="stop") before spawning more`,
-						"agent.subagent.limit.reached",
-						{ limit: maxSubagents },
-					),
-				);
-			}
-		}
-		const quotaBase = parentId ? (this.convs.get(parentId)?.cwd ?? this.cwd) : this.cwd;
-		const quotaCwd = isRemoteWorkspaceUri(quotaBase) ? quotaBase : cwd ? resolve(quotaBase, cwd) : quotaBase;
-		const releaseSlot = persist ? this.reserveConversationSlot(quotaCwd) : undefined;
-		const isEphemeralSubagent = !persist;
-		if (isEphemeralSubagent) {
-			this.spawningSubagents++;
-		}
-		// 运行树累计预算：并发与深度之外再压一道，扇出→收口→再扇出也不会无限烧钱。
-		const budgetRoot = this.subagentRootId(parentId);
-		const budgetReservation = this.subagentSpawnBudget.reserve(budgetRoot);
-		if (!budgetReservation.ok) {
-			releaseSlot?.();
-			if (isEphemeralSubagent) this.spawningSubagents = Math.max(0, this.spawningSubagents - 1);
-			throw new Error(
-				pick(
-					this.getLang(),
-					`本次运行树累计已派发 ${budgetReservation.count} 个子代理（上限 ${budgetReservation.limit}），已拒绝继续派发。先收口已有结果；确实需要更多就把 PI_WEB_SUBAGENT_MAX_SPAWNS_PER_RUN 调大，或在新的顶层对话里开一批。`,
-					`This run tree already spawned ${budgetReservation.count} subagents (limit ${budgetReservation.limit}); further spawns are refused. Collect the results you have; raise PI_WEB_SUBAGENT_MAX_SPAWNS_PER_RUN or start a new top-level conversation for another batch.`,
-					"agent.subagent.budget.reached",
-					{ count: budgetReservation.count, limit: budgetReservation.limit },
-				),
-			);
-		}
-		let handedOffToConv = false;
-		let pendingRuntime: AgentSessionRuntime | undefined;
-		let pendingTerminals: TerminalManager | undefined;
-		let registered: Conversation | undefined;
-		let createdWorktree: import("./worktree-service.js").SubagentWorktreeContext | undefined;
-		let ephemeralDir: string | undefined;
-		try {
-			const spawner = parentId ? this.convs.get(parentId) : undefined;
-			const spawnerSession = spawner?.session ?? this.session;
-			const baseCwd = spawner?.cwd ?? this.cwd;
-			const resolvedCwd = isRemoteWorkspaceUri(baseCwd) ? baseCwd : cwd ? resolve(baseCwd, cwd) : baseCwd;
-			const conversationId = persist ? `conv-${randomUUID().slice(0, 8)}` : `sa-${randomUUID().slice(0, 8)}`;
-			if (inheritedSandbox) {
-				if (!isSameOrSubpath(resolvedCwd, inheritedSandbox.path) || isolation === "worktree") {
-					throw new Error("Subagents must remain inside their parent's sandbox; worktrees are unavailable");
-				}
-				this.sandboxes.getExecutionIdentity(resolvedCwd, inheritedSandbox);
-			}
-			let effectiveCwd = resolvedCwd;
-			let worktreeContext: import("./worktree-service.js").SubagentWorktreeContext | undefined;
-
-			if (isolation === "worktree") {
-				if (isRemoteWorkspaceUri(resolvedCwd)) {
-					throw new Error(
-						pick(
-							this.getLang(),
-							"远程 SSH 工作区暂不支持工作树物理隔离",
-							"Worktree isolation is not supported in remote SSH workspaces",
-							"agent.subagent.worktree.remote_unsupported",
-						),
-					);
-				}
-				const { createSubagentWorktree } = await import("./worktree-service.js");
-				worktreeContext = await createSubagentWorktree(resolvedCwd, conversationId, () => this.getLang());
-				createdWorktree = worktreeContext;
-				effectiveCwd = worktreeContext.subagentCwd;
-			}
-			assertCurrent();
-
-			const sessionBaseDir = resolveWorkspaceSessionDir(this.stateStore?.dataDir, effectiveCwd);
-			const terminals = this.makeTerminalManager(conversationId, effectiveCwd);
-			pendingTerminals = terminals;
-			const sessionManager = persist ? SessionManager.create(sessionBaseDir) : SessionManager.inMemory(sessionBaseDir);
-			if (!persist) {
-				ephemeralDir = join(this.agentDir, "subagent-sessions", conversationId);
-				try {
-					mkdirSync(ephemeralDir, { recursive: true });
-					(sessionManager as unknown as { sessionDir: string }).sessionDir = ephemeralDir;
-				} catch {}
-			}
-			const noSpawnTools = !persist && this.subagentAtDepthLimit(parentId ?? this.activeId ?? undefined);
-			const runtime = await createAgentSessionRuntime(
-				this.makeRuntimeFactory(terminals, apply, conversationId, undefined, undefined, noSpawnTools),
-				{
-					cwd: sessionBaseDir,
-					agentDir: this.agentDir,
-					sessionManager,
-				},
-			);
-			pendingRuntime = runtime;
-			assertCurrent();
-			const conv = this.makeConversation(runtime, conversationId, terminals);
-			const assertChildCurrent = () => {
-				assertCurrent();
-				const home = this.findConversationHome?.(runtime.session);
-				const holder = home?.session ?? this;
-				if (holder.convs.get(conv.id) !== conv || conv.runtime !== runtime)
-					throw new Error("Subagent was removed during initialization");
-				return holder;
-			};
-			conv.cwd = effectiveCwd;
-			if (worktreeContext) {
-				conv.subagentWorktree = worktreeContext;
-			}
-			conv.isSubagent = !persist;
-			if (conv.isSubagent) {
-				conv.promptInFlight = true;
-			}
-			conv.parentId = parent?.id ?? parentId;
-			bindConversationParent(conv, parent);
-			conv.subagentType = type;
-			conv.subagentPrompt = prompt;
-			conv.subagentThinking = thinking;
-			conv.notifyOnDone = notifyOnDone ?? true;
-			conv.subagentTask = createSubagentTask(conv.notifyOnDone);
-			conv.subagentTaskPending = () =>
-				this.resolveExecution(conversationIdentity(conv))?.session.subagentTaskPending(conv) ?? false;
-			const securityMode = extra?.securityMode ?? resolveSecurityMode(type, apply);
-			conv.subagentSecurityMode = securityMode;
-			if (extra?.allowedTools && extra.allowedTools.length > 0) {
-				conv.subagentAllowedTools = new Set(extra.allowedTools);
-			}
-			if (securityMode === "readonly" && !conv.permissionPreset) {
-				conv.permissionPreset = "read-only";
-			}
-			conv.subagentTemplate = apply;
-			conv.subagentBarsPluginTools = !!apply && apply.enabledExtensions.length > 0;
-			conv.listed = true;
-			conv.title = title ?? subagentTitle(prompt);
-			const spawnOwner = (parentSession && this.findConversationHome?.(parentSession)?.session) || this;
-			if (spawnOwner.convs.has(conv.id)) conv.id = spawnOwner.nextConversationId();
-			spawnOwner.convs.set(conv.id, conv);
-			registered = conv;
-			releaseSlot?.();
-			if (isEphemeralSubagent) {
-				handedOffToConv = true;
-				this.spawningSubagents = Math.max(0, this.spawningSubagents - 1);
-			}
-			conv.unsubscribe = runtime.session.subscribe((event) => {
-				const owner = this.findConversationHome?.(runtime.session)?.session ?? spawnOwner;
-				if (owner.convs.get(conv.id) === conv && conv.runtime === runtime && conv.session === runtime.session) {
-					owner.onEvent(conv, event);
-				}
-			});
-			try {
-				await conv.session.bindExtensions({
-					mode: "rpc",
-					uiContext: WebUIContext.headless(),
-					onError: this.makeExtensionErrorReporter(
-						{
-							text: `子代理 ${conversationId}：`,
-							textEn: `Subagent ${conversationId}: `,
-						},
-						conversationId,
-					),
-				});
-			} catch {}
-			assertChildCurrent();
-			const explicitModel = model?.trim() || apply?.model?.trim() || null;
-			const resolvedModel = explicitModel ?? (this.settingsSvc.current.subagentDefaultModel || null);
-			const followModel = resolvedModel
-				? resolvedModel
-				: spawnerSession.model
-					? `${spawnerSession.model.provider}/${spawnerSession.model.id}`
-					: null;
-			if (followModel) {
-				const slash = followModel.indexOf("/");
-				const m =
-					slash > 0 && slash < followModel.length - 1
-						? this.sharedModelRuntime?.getModel(followModel.slice(0, slash), followModel.slice(slash + 1))
-						: undefined;
-				if (m) {
-					try {
-						await this.restoreKeyForModel(followModel, resolvedCwd);
-						assertChildCurrent();
-						await this.applySessionModel(runtime.session, m);
-					} catch (err) {
-						if (explicitModel) {
-							throw new Error(
-								pick(
-									this.getLang(),
-									`子代理模型切换失败：${followModel}（${(err as Error).message}）`,
-									`Failed to set subagent model: ${followModel} (${(err as Error).message})`,
-									"agent.subagent.model.failed",
-									{ model: followModel, error: (err as Error).message },
-								),
-							);
-						}
-						this.emit({
-							type: "notice",
-							level: "warning",
-							text: `子代理模型切换失败（将按默认模型运行）：${followModel}（${(err as Error).message}）`,
-							textEn: `Failed to set subagent model, running with default: ${followModel} (${(err as Error).message})`,
-						});
-					}
-				} else {
-					if (explicitModel) {
-						throw new Error(
-							pick(
-								this.getLang(),
-								`子代理指定的模型不存在：${followModel}，请检查 provider/id 格式或通过 /models 确认可用模型`,
-								`Subagent model not found: ${followModel}. Please check provider/id format or use /models to confirm available models`,
-								"agent.subagent.model.not.found",
-								{ model: followModel },
-							),
-						);
-					}
-					this.emit({
-						type: "notice",
-						level: "warning",
-						text: `子代理模型不存在，将按默认模型运行：${followModel}`,
-						textEn: `Subagent model not found, running with default: ${followModel}`,
-					});
-				}
-			}
-			assertChildCurrent();
-			const thinkingLevel = thinking?.trim() || apply?.thinkingLevel?.trim() || spawnerSession.thinkingLevel;
-			if (thinkingLevel) {
-				try {
-					conv.session.setThinkingLevel(thinkingLevel as Parameters<AgentSession["setThinkingLevel"]>[0]);
-				} catch (err) {
-					this.emit({
-						type: "notice",
-						level: "warning",
-						text: `子代理思考强度设置失败（将按当前档位运行）：${thinkingLevel}（${(err as Error).message}）`,
-						textEn: `Failed to set subagent thinking level, keeping the current one: ${thinkingLevel} (${(err as Error).message})`,
-					});
-				}
-			}
-			const holder = assertChildCurrent();
-			holder.applySessionOverrides(conv);
-			assertChildCurrent();
-			const generation = conv.subagentRunGeneration ?? 0;
-			const currentHolder = () => {
-				const owner = this.findConversationHome?.(runtime.session)?.session ?? this;
-				return owner.convs.get(conv.id) === conv &&
-					conv.runtime === runtime &&
-					conv.session === runtime.session &&
-					(conv.subagentRunGeneration ?? 0) === generation
-					? owner
-					: undefined;
-			};
-			const onSpawnAbort = () => {
-				if (currentHolder()) void runtime.session.abort().catch(() => {});
-			};
-			signal?.addEventListener("abort", onSpawnAbort, { once: true });
-			holder.assertSubagentWorktreeAdmission(conv);
-			this.recordSubagentRunStart(conv, { prompt, template: apply?.name, persist: Boolean(persist) });
-			conv.kickoff = promptSession(runtime.session, prompt)
-				.catch((err) => {
-					currentHolder()?.emit({
-						type: "notice",
-						level: "error",
-						text: `子代理 ${conversationId} 启动失败: ${err instanceof Error ? err.message : String(err)}`,
-						textEn: `Subagent ${conversationId} failed to start: ${err instanceof Error ? err.message : String(err)}`,
-					});
-				})
-				.finally(() => {
-					signal?.removeEventListener("abort", onSpawnAbort);
-					const owner = currentHolder();
-					if (!owner) return;
-					conv.promptInFlight = false;
-					if (conv.isSubagent) owner.scheduleSubagentCompletionNotice(conv);
-					owner.emitConversations();
-				});
-			signal?.removeEventListener("abort", onSpawnAbort);
-			if (persist) {
-				holder.pushProjects().catch(() => {});
-			}
-			holder.emitConversations();
-			return conv.id;
-		} catch (error) {
-			this.subagentSpawnBudget.refund(budgetRoot);
-			if (registered) this.syncSubagentLedger(registered, { state: "failed", event: "spawn_failed" });
-			if (registered) {
-				const home = pendingRuntime && this.findConversationHome?.(pendingRuntime.session);
-				const holder = home?.session ?? this;
-				if (holder.convs.get(registered.id) === registered && registered.runtime === pendingRuntime) {
-					registered.promptInFlight = false;
-					if (holder.activeId === registered.id) {
-						const fallback =
-							holder.convs.get(registered.parentId ?? "") ?? [...holder.convs.values()].find((c) => c !== registered);
-						if (fallback) holder.activeId = fallback.id;
-					}
-					holder.removeConversation(registered.id);
-					if (registered.isSubagent) {
-						createdWorktree = undefined;
-						ephemeralDir = undefined;
-					}
-				} else {
-					createdWorktree = undefined;
-					ephemeralDir = undefined;
-				}
-			} else {
-				try {
-					await pendingRuntime?.dispose();
-				} catch {}
-				try {
-					pendingTerminals?.killAll();
-				} catch {}
-			}
-			if (createdWorktree) {
-				try {
-					const { finalizeSubagentWorktree } = await import("./worktree-service.js");
-					await finalizeSubagentWorktree(createdWorktree, () => this.getLang());
-				} catch {}
-			}
-			if (ephemeralDir) {
-				try {
-					await (await import("node:fs/promises")).rm(ephemeralDir, { recursive: true, force: true });
-				} catch {}
-			}
-			throw error;
-		} finally {
-			releaseSlot?.();
-			if (isEphemeralSubagent && !handedOffToConv) {
-				this.spawningSubagents = Math.max(0, this.spawningSubagents - 1);
-			}
-		}
+		return runPiSpawnSubagentConversation(
+			this.buildPiSubagentSpawnDeps(),
+			prompt,
+			type,
+			cwd,
+			apply,
+			model,
+			parentId,
+			persist,
+			title,
+			thinking,
+			notifyOnDone,
+			isolation,
+			extra,
+			signal,
+		);
 	}
 
 	private getSubagentSnapshot(convId: string): SubagentSnapshot | undefined {
@@ -2011,85 +1873,12 @@ export class ClientSession implements DispatchSession {
 		return false;
 	}
 
-	/**
-	 * 续跑一条账本运行：进程内子代理会话不落盘，接不上原转录，所以这是「带已知进度重派」。
-	 * 工作树若仍保留，就直接在旧工作树里跑（不新建），未提交的改动不丢。
-	 */
 	async resumeSubagentRun(selfId: string, runId: string, message?: string): Promise<SubagentResumeResult> {
-		const ledger = this.subagentLedger;
-		await ledger.ready();
-		const record = ledger.read(runId);
-		if (!record) return { ok: false, error: "not_found" };
-		const live = this.subagentSnapshotAnywhere(runId);
-		if (live && !isSubagentTerminal(live)) return { ok: false, error: "running", runId };
-		if (record.resumedBy) return { ok: false, error: "already_resumed", runId: record.resumedBy };
-		const parentId = this.subagentCurrentId(selfId);
-		if (!this.convs.get(parentId)) return { ok: false, error: "parent_missing" };
-		const recordedTemplate = record.template ? this.subagentTemplates.get(record.template) : undefined;
-		// 模板可能被删/停用：续跑不假装还带着原角色，明确降级并告知子代理。
-		const template = recordedTemplate && recordedTemplate.enabled !== false ? recordedTemplate : undefined;
-		const templateNote =
-			record.template && !template
-				? `\n\nNote: the original role template "${record.template}" is gone or disabled; you run with the default role.`
-				: "";
-		const cwd = record.worktree && !record.worktree.cleanedUp ? record.worktree.path : record.cwd;
-		const title = pick(
-			this.getLang(),
-			`续跑：${record.title}`,
-			`Resumed: ${record.title}`,
-			"agent.subagent.resume.title",
-			{ title: record.title },
-		);
-		const convId = await this.spawnSubagentConversation(
-			`${buildResumePrompt(record, message)}${templateNote}`,
-			record.type,
-			cwd,
-			template,
-			record.model ?? undefined,
-			parentId,
-			record.persisted,
-			title,
-			record.thinking,
-			true,
-			"none",
-		);
-		const conv = this.convs.get(convId);
-		const executionId = conv ? conversationIdentity(conv) : undefined;
-		const newRunId = executionId ?? convId;
-		const fresh = ledger.read(newRunId);
-		if (fresh) ledger.upsert({ ...fresh, resumedFrom: runId, updatedAt: Date.now() });
-		ledger.markResumed(runId, newRunId);
-		return {
-			ok: true,
-			runId,
-			convId,
-			executionId,
-			mode: "relaunch",
-			previousState: record.state,
-			sessionFile: record.sessionFile,
-		};
+		return runPiResumeSubagentRun(this.buildPiSubagentSpawnDeps(), selfId, runId, message);
 	}
 
-	/** 启动对账：把上一次进程留下的 running 标成 interrupted，并提示可以续跑。 */
 	async recoverSubagentRuns(): Promise<void> {
-		const ledger = this.subagentLedger;
-		if (!ledger.enabled) return;
-		const recovered = await ledger.recover();
-		if (recovered.length === 0) return;
-		const shown = recovered
-			.slice(0, 5)
-			.map((record) => `${record.title || record.type}（${record.runId.slice(0, 8)}）`)
-			.join("、");
-		const more = recovered.length > 5 ? ` 等 ${recovered.length} 个` : "";
-		const notice: ServerMessage = {
-			type: "notice",
-			level: "warning",
-			text: `上次服务重启中断了 ${recovered.length} 个子代理运行：${shown}${more}。用 conversation(action="resume", runId="…") 带已知进度续跑，或 get_result 取已产出的证据。`,
-			textEn: `${recovered.length} subagent run(s) were interrupted by the last restart: ${shown}${more}. Use conversation(action="resume", runId="…") to relaunch with the recorded progress, or get_result for the evidence already produced.`,
-		};
-		// 对账是异步的：已有客户端就直发，否则排队到下次 attach（别只塞 pendingNotices 等下一次连接）。
-		if (this.sinks?.size === 0) this.pendingNotices.push(notice);
-		else this.emit(notice);
+		await runPiRecoverSubagentRuns(this.buildPiSubagentSpawnDeps());
 	}
 
 	async spawnSubagentViaHost(
@@ -2106,30 +1895,15 @@ export class ClientSession implements DispatchSession {
 		extra?: SubagentSpawnExtra,
 		signal?: AbortSignal,
 	): Promise<string> {
-		const tpl = templateName ? this.subagentTemplates.get(templateName) : undefined;
-		if (templateName && (!tpl || !tpl.enabled)) {
-			throw new Error(
-				pick(
-					this.getLang(),
-					`子代理模板不可用：${templateName}（不存在或已停用）`,
-					`Subagent template unavailable: ${templateName} (missing or disabled)`,
-					"agent.subagent.template.unavailable",
-					{ templateName: templateName },
-				),
-			);
-		}
-		// Runtime-bound callers already supply an id in this holder. A global alias
-		const canonParent = parentId ? this.resolveExecution(parentId)?.convId : undefined;
-		if (parentId && !canonParent) throw new Error("Subagent parent is unavailable or ambiguous");
-		return this.spawnSubagentConversation(
+		return runPiSpawnSubagentViaHost(
+			this.buildPiSubagentSpawnDeps(),
 			prompt,
 			type,
 			cwd,
-			tpl,
+			templateName,
 			model,
-			canonParent,
+			parentId,
 			persist,
-			undefined,
 			thinking,
 			notifyOnDone,
 			isolation,
@@ -2153,196 +1927,31 @@ export class ClientSession implements DispatchSession {
 	async finalizeSubagentWorktree(
 		conv: Conversation,
 	): Promise<import("./worktree-service.js").SubagentWorktreeContext | undefined> {
-		if (this.subagentTaskPending?.(conv)) return conv.subagentWorktree;
-		const wt = conv.subagentWorktree;
-		if (!wt) return undefined;
-		if (wt.finalized) return wt;
-		if (conv.subagentWorktreePromise) return conv.subagentWorktreePromise;
-		const generation = conv.subagentRunGeneration ?? 0;
-		const canCleanup = () => {
-			if ((conv.subagentRunGeneration ?? 0) !== generation || this.subagentWorktreeHasHolders(conv)) return false;
-			return true;
-		};
-		if (!canCleanup()) return wt;
-
-		conv.subagentWorktreePromise = (async () => {
-			try {
-				try {
-					conv.terminals.killAll();
-				} catch {}
-				const { finalizeSubagentWorktree } = await import("./worktree-service.js");
-				return await finalizeSubagentWorktree(wt, () => this.getLang(), canCleanup);
-			} finally {
-				conv.subagentWorktreePromise = undefined;
-			}
-		})();
-		void conv.subagentWorktreePromise.finally(() => this.syncSubagentLedger(conv, { event: "worktree_finalized" }));
-		return conv.subagentWorktreePromise;
+		return runPiFinalizeSubagentWorktree(this.buildPiSubagentLifecycleDeps(), conv);
 	}
 
 	private async stopSubagentTask(convId: string): Promise<void> {
-		const owner = this.subagentOwnerOf(convId);
-		const conv = owner.convs.get(this.subagentCurrentId(convId));
-		if (!conv) return;
-		conv.subagentTaskStopped = true;
-		conv.promptInFlight = false;
-		owner.settlePendingsForConv(conv.id);
-		if (conv.session.isStreaming || !conv.session.isIdle) {
-			await owner.interruptRun(
-				conv,
-				pick(owner.getLang(), "用户停止子代理", "User stopped the subagent", "agent.subagent.stop.user"),
-			);
-		}
-		const currentOwner = this.resolveExecution(conversationIdentity(conv))?.session;
-		this.syncSubagentLedger(conv, { state: "canceled", event: "stopped" });
-		this.subagentSettle.notify(conv.id);
-		if (!currentOwner) return;
-		currentOwner.scheduleSubagentCompletionNotice(conv);
-		currentOwner.emitConversations();
-		if (conv.subagentWorktree && !conv.subagentWorktree.finalized) {
-			void currentOwner.finalizeSubagentWorktree(conv).catch(() => {});
-		}
+		await runPiStopSubagentTask(this.buildPiSubagentLifecycleDeps(), convId);
 	}
 
 	assertSubagentWorktreeAdmission(target: Conversation | string): void {
-		const cwd = typeof target === "string" ? target : target.cwd;
-		for (const owner of new Set([this, ...(this.allSubagentSessions?.() ?? [])])) {
-			for (const holder of owner.convs.values()) {
-				const wt = holder.subagentWorktree;
-				if (wt && isSameOrSubpath(cwd, wt.worktreePath) && (holder.subagentWorktreePromise || wt.cleanedUp)) {
-					throw new Error("Subagent worktree is being finalized or has been removed");
-				}
-			}
-		}
+		runPiAssertSubagentWorktreeAdmission(this.buildPiSubagentLifecycleDeps(), target);
 	}
 
 	private subagentWorktreeHasHolders(conv: Conversation): boolean {
-		const path = conv.subagentWorktree?.worktreePath;
-		if (!path) return false;
-		for (const owner of new Set([this, ...(this.allSubagentSessions?.() ?? [])])) {
-			if (owner.spawningSubagents > 0) return true;
-			for (const holder of owner.convs.values()) {
-				if (!holder.cwd || !isSameOrSubpath(holder.cwd, path)) continue;
-				if (
-					holder.promptInFlight ||
-					owner.conversationStreaming(holder) ||
-					holder.queueSteering?.length ||
-					holder.queueFollowUp?.length ||
-					owner.communicationPending?.(holder)
-				)
-					return true;
-				for (const request of owner.pendingQuestions?.values() ?? []) {
-					if (!request.settled && request.conversationId === holder.id) return true;
-				}
-			}
-		}
-		return false;
+		return runPiSubagentWorktreeHasHolders(this.buildPiSubagentLifecycleDeps(), conv);
 	}
 
 	private async steerSubagentRound(conv: Conversation, message: string): Promise<SubagentSteerReceipt> {
-		this.assertSubagentWorktreeAdmission(conv);
-		const mode = this.deliveryModeOf(conv);
-		if (mode === "closed") return { state: "missed" };
-		if (mode === "live") {
-			// 只投给活着的一轮：SDK 的 steering 队列由这一轮自己取走。
-			try {
-				await this.submitText(conv, message, mode);
-			} catch (err) {
-				// 会话刚被 dispose（#958）：这一轮已经不存在，回执如实报 missed。
-				if (err instanceof SessionRetiredError) return { state: "missed" };
-				throw err;
-			}
-			return { state: "delivered" };
-		}
-		if (mode === "gated") {
-			// 门关着（压缩 / 等回话 / 过户）：入队，门一开就按「空闲」路径开新一轮。
-			// 回执 `queued` 从此是承诺，不是把消息丢进一个不会被取走的队列。
-			this.parkSteer(conv, message);
-			return { state: "queued" };
-		}
-
-		this.startSubagentRound(conv, message);
-		return { state: "restarted" };
+		return runPiSteerSubagentRound(this.buildPiSubagentLifecycleDeps(), conv, message);
 	}
 
-	/**
-	 * 真的开新一轮（空闲时直调，门开时由投递队列调）。
-	 * 只在这里写「轮次 +1 / 清已通知」——这些是开轮的因，不是「已通知」的果。
-	 */
 	private startSubagentRound(conv: Conversation, message: string): void {
-		this.detachSubagentNotice(conv);
-		const session = conv.session;
-		const generation = (conv.subagentRunGeneration ?? 0) + 1;
-		conv.subagentRunGeneration = generation;
-		conv.subagentTaskStopped = false;
-		if (conv.subagentTask) conv.subagentTask = restartSubagentTask(conv.subagentTask);
-		conv.subagentDoneNotified = false;
-		conv.subagentConsumedByParent = false;
-		conv.subagentError = undefined;
-		conv.subagentErrorNotified = undefined;
-		this.syncSubagentLedger(conv, { state: "running", event: "steer_restart", restart: true });
-		this.parentExecution(conv)?.conv.suspendedSubagents?.delete(conv);
-		conv.promptInFlight = true;
-		const isCurrent = () => conv.session === session && conv.subagentRunGeneration === generation;
-		let requeued = false;
-		conv.kickoff = (async () => {
-			try {
-				await promptSession(session, message);
-			} catch (err) {
-				if (!isCurrent()) return;
-				// 门在开轮的瞬间又关上了（例如刚进来一轮压缩）：转回队列，不当作失败。
-				if (isCompactionRejection(err)) {
-					requeued = true;
-					this.parkSteer(conv, message);
-					return;
-				}
-				const error = err instanceof Error ? err.message : String(err);
-				conv.subagentError = error;
-				conv.subagentErrorNotified = error;
-				const holder = this.resolveExecution(conversationIdentity(conv))?.session;
-				if (!holder) return;
-				holder.emit({
-					type: "notice",
-					level: "error",
-					text: `子代理 ${conv.id.slice(0, 8)} 返工失败：${error}`,
-					textEn: `Subagent ${conv.id.slice(0, 8)} revision failed: ${error}`,
-				});
-			} finally {
-				if (isCurrent()) {
-					conv.promptInFlight = false;
-					const holder = this.resolveExecution(conversationIdentity(conv))?.session;
-					if (holder?.convs.get(conv.id) === conv) {
-						// 没真的开成（转回队列了）就不算一轮结束，别发完成通知。
-						if (!requeued) holder.scheduleSubagentCompletionNotice(conv);
-						holder.emitConversations();
-					}
-				}
-			}
-		})();
-		this.emitConversations();
+		runPiStartSubagentRound(this.buildPiSubagentLifecycleDeps(), conv, message);
 	}
 
 	scheduleSubagentCompletionNotice(conv: Conversation): void {
-		const parentId = this.parentExecutionKey ? this.parentExecutionKey(conv) : conv.parentId;
-		if (!parentId || conv.notifyOnDone === false || this.subagentTaskPending?.(conv)) return;
-		if (conv.subagentDoneNotified || conv.subagentConsumedByParent) return;
-
-		let entry = this.subagentNoticeTimers.get(parentId);
-		if (!entry) {
-			entry = {
-				timer: null as any,
-				subagents: new Set(),
-			};
-			this.subagentNoticeTimers.set(parentId, entry);
-		}
-		entry.subagents.add(conv);
-		if (entry.timer) clearTimeout(entry.timer);
-		// 400ms 去抖只为等这一轮「真的结束」（stop 后紧接重试/续跑不计为完成）。
-		// 之后一律交给投递门：能投就投，不能投就留着，不存在「重试 10 次后放弃」。
-		entry.timer = setTimeout(() => {
-			this.flushSubagentNoticeTimer(parentId);
-		}, 400);
-		this.refreshCompletionState(parentId);
+		runPiScheduleSubagentCompletionNotice(ClientSession.prototype.buildPiSubagentLifecycleDeps.call(this), conv);
 	}
 
 	private refreshCompletionState(parentId: string): void {
@@ -2353,70 +1962,15 @@ export class ClientSession implements DispatchSession {
 	}
 
 	private drainSuspendedSubagents(conv: Conversation): Conversation[] {
-		if (!conv.suspendedSubagents || conv.suspendedSubagents.size === 0) return [];
-		const buffered = Array.from(conv.suspendedSubagents).filter(
-			(c) => !c.subagentConsumedByParent && !c.subagentDoneNotified,
-		);
-		conv.suspendedSubagents.clear();
-		for (const c of buffered) {
-			c.subagentDoneNotified = true;
-		}
-		return buffered;
+		return drainSuspendedSubagents(conv);
 	}
 
 	private checkSubagentWakeCircuitBreaker(
 		targetConv: Conversation,
 		parentOwner: ClientSession,
 		_toNotify: Conversation[],
-	): {
-		suspend: boolean;
-		reason: "idle_loop" | "single_agent_oscillation" | "max_turns";
-		messageZh: (count: number) => string;
-		messageEn: (count: number) => string;
-	} | null {
-		const idleTurns = targetConv.consecutiveIdleWakeTurns ?? 0;
-		if (idleTurns >= 2) {
-			return {
-				suspend: true,
-				reason: "idle_loop",
-				messageZh: (count) =>
-					`子代理协作检测到父对话已连续 ${idleTurns} 轮未执行任何操作（处于空转/等待状态），已挂起后续自动唤醒（${count} 个完成通知已暂存）。请查看结果并输入新指令。`,
-				messageEn: (count) =>
-					`Subagent orchestration detected ${idleTurns} consecutive idle wake turns (no tool actions performed); auto-wake suspended (${count} notice(s) buffered). Please inspect and reply.`,
-			};
-		}
-
-		const recentIds = targetConv.recentWakeSubagentIds ?? [];
-		if (recentIds.length >= 4) {
-			const tail = recentIds.slice(-4);
-			const first = tail[0];
-			if (tail.every((id) => id === first)) {
-				const short = first.slice(0, 8);
-				return {
-					suspend: true,
-					reason: "single_agent_oscillation",
-					messageZh: (count) =>
-						`检测到同一个子代理 ${short} 连续反复唤醒父对话达到 4 次，可能陷入修改死循环，已挂起自动唤醒（${count} 个完成通知已暂存）。请查看结果并介入。`,
-					messageEn: (count) =>
-						`Subagent ${short} consecutively woke parent conversation 4 times (potential oscillation loop); auto-wake suspended (${count} notice(s) buffered). Please inspect.`,
-				};
-			}
-		}
-
-		const autoTurns = targetConv.autonomousTurnsWithoutUser ?? 0;
-		const maxTurns = parentOwner?.settingsSvc?.current?.subagentAutoWakeMaxTurns ?? defaultSubagentAutoWakeMaxTurns();
-		if (maxTurns > 0 && autoTurns >= maxTurns) {
-			return {
-				suspend: true,
-				reason: "max_turns",
-				messageZh: (count) =>
-					`子代理协作已自动推进 ${autoTurns} 轮，已触发防死循环熔断（上限 ${maxTurns} 轮），已暂停自动唤醒（${count} 个完成通知已暂存）。请查看结果或输入新指令继续。`,
-				messageEn: (count) =>
-					`Subagent orchestration advanced ${autoTurns} autonomous rounds (limit ${maxTurns}); auto-wake suspended to prevent loops (${count} notice(s) buffered). Please inspect or reply to continue.`,
-			};
-		}
-
-		return null;
+	) {
+		return checkSubagentWakeCircuitBreaker(targetConv, parentOwner?.settingsSvc?.current?.subagentAutoWakeMaxTurns);
 	}
 
 	// ── 投递门 / 意图队列（issues/929：唯一出口，见 conversation-delivery.ts） ─────────
@@ -2905,92 +2459,16 @@ export class ClientSession implements DispatchSession {
 		console.warn(`[delivery] dropped ${intent.kind}: ${message}`);
 	}
 
-	/**
-	 * 400ms 去抖到点：把这一批子代理交给投递门。
-	 * 「父对话此刻能不能收」不在这里判断——那是 deliveryMode() 的事。
-	 */
 	private flushSubagentNoticeTimer(parentKey: string): void {
-		const entry = this.subagentNoticeTimers.get(parentKey);
-		if (!entry) return;
-		this.subagentNoticeTimers.delete(parentKey);
-		if (entry.timer) clearTimeout(entry.timer);
-		const owner = this.subagentOwnerOf(parentKey);
-		const parent =
-			owner.convs.get(this.subagentCurrentId?.(parentKey) ?? parentKey) ??
-			owner.convs.get(parentKey) ??
-			owner.resolveExecution?.(parentKey)?.conv;
-		if (!parent) {
-			// 作废的那一批（已重新开工 / 已被父取走）不必再报「完成」。
-			const children = [...entry.subagents].filter((child) =>
-				this.subagentNoticeStillWanted(child, child.subagentRunGeneration ?? 0),
-			);
-			for (const child of children) child.subagentDoneNotified = true;
-			const ids = children.map((child) => child.id.slice(0, 8)).join(", ");
-			if (ids) {
-				this.emit({
-					type: "notice",
-					level: "info",
-					text: `子代理 ${ids} 已执行完毕（原父对话已关闭）。`,
-					textEn: `Subagents ${ids} completed (originating conversation is closed).`,
-				});
-			}
-			return;
-		}
-		owner.parkSubagentNotice(parent, [...entry.subagents]);
-		this.refreshCompletionState(parentKey);
+		runPiFlushSubagentNoticeTimer(ClientSession.prototype.buildPiSubagentLifecycleDeps.call(this), parentKey);
 	}
 
 	private parkSubagentNotice(parent: Conversation, children: Conversation[]): void {
-		if (children.length === 0) return;
-		const queue = this.deliveryQueue(parent);
-		const wrappers: SubagentNoticeItem[] = children.map((conv) => ({
-			conv,
-			generation: conv.subagentRunGeneration ?? 0,
-		}));
-		const existing = queue.pending.find((intent) => intent.kind === "subagent-notice");
-		if (existing) {
-			const items = (existing.items ??= []) as SubagentNoticeItem[];
-			for (const wrapper of wrappers) {
-				const hit = items.find((item) => item.conv === wrapper.conv);
-				if (hit) hit.generation = wrapper.generation;
-				else items.push(wrapper);
-			}
-		} else if (
-			!queue.park({ tag: "subagent-notice", kind: "subagent-notice", items: wrappers, createdAt: Date.now() })
-		) {
-			this.emit({
-				type: "notice",
-				level: "warning",
-				text: "子代理完成通知积压过多，最新一条未能入队。",
-				textEn: "Too many pending subagent notices; the newest one was not queued.",
-			});
-			return;
-		}
-		void this.drainDeliveries(parent);
+		runPiParkSubagentNotice(ClientSession.prototype.buildPiSubagentLifecycleDeps.call(this), parent, children);
 	}
 
-	/** 子代理重新开工：它这一轮的「完成」作废，把它从父对话的待发通知里摘掉。 */
 	private detachSubagentNotice(child: Conversation): void {
-		const parentKey = this.parentExecutionKey(child);
-		if (parentKey) {
-			const timer = this.subagentNoticeTimers.get(parentKey);
-			if (timer) {
-				timer.subagents.delete(child);
-				if (timer.subagents.size === 0) {
-					clearTimeout(timer.timer);
-					this.subagentNoticeTimers.delete(parentKey);
-				}
-			}
-		}
-		const parent = this.parentExecution(child)?.conv;
-		if (!parent?.delivery) return;
-		const queue = parent.delivery;
-		for (const intent of queue.pending) {
-			const items = (intent.items ?? []) as SubagentNoticeItem[];
-			if (!items.some((item) => item.conv === child)) continue;
-			intent.items = items.filter((item) => item.conv !== child);
-		}
-		queue.removeKind("subagent-notice", (intent) => ((intent.items ?? []) as SubagentNoticeItem[]).length === 0);
+		runPiDetachSubagentNotice(ClientSession.prototype.buildPiSubagentLifecycleDeps.call(this), child);
 	}
 
 	private parkSteer(conv: Conversation, message: string): void {
@@ -6219,32 +5697,7 @@ export class ClientSession implements DispatchSession {
 	}
 
 	private getPendingConsults(parentId: string): Array<{ runId: string; requestId: string; questions: UiQuestion[] }> {
-		const parentOwner = this.subagentOwnerOf(parentId);
-		const currentParentId = this.subagentCurrentId(parentId);
-		const parent = parentOwner.convs.get(currentParentId);
-		if (!parent) return [];
-		const result: Array<{ runId: string; requestId: string; questions: UiQuestion[] }> = conversationCommunication
-			.incomingRequests(parent)
-			.map((request) => {
-				const source = conversationCommunication.requestSource(request.requestId);
-				return { ...request, runId: source ? conversationIdentity(source) : request.runId };
-			});
-		for (const owner of new Set([this, ...(this.allSubagentSessions?.() ?? [])])) {
-			for (const request of owner.pendingQuestions.values()) {
-				const child = owner.convs.get(request.conversationId);
-				if (conversationCommunication.pendingQuestion(request.id)) continue;
-				if (
-					!request.settled &&
-					request.audience === "parent" &&
-					child &&
-					owner.parentExecution(child)?.conv === parent &&
-					sameCwd(child.cwd, parent.cwd)
-				) {
-					result.push({ runId: conversationIdentity(child), requestId: request.id, questions: request.questions });
-				}
-			}
-		}
-		return result;
+		return runPiGetPendingConsults(this.buildPiSubagentCommDeps(), parentId);
 	}
 
 	private communicationHome(endpoint: CommunicationEndpoint): { owner: ClientSession; conv: Conversation } {
@@ -6256,39 +5709,7 @@ export class ClientSession implements DispatchSession {
 	}
 
 	private resolveCommunicationTarget(senderId: string, to: string): Conversation | undefined {
-		const owner = this.subagentOwnerOf(senderId);
-		const sender = owner.convs.get(this.subagentCurrentId(senderId));
-		if (!sender) return undefined;
-		if (to === "parent") {
-			return owner.parentExecution(sender)?.conv;
-		}
-		if (to === "root") {
-			let root = sender;
-			const seen = new Set<Conversation>();
-			while (root.parentId && !seen.has(root)) {
-				seen.add(root);
-				const parent = owner.parentExecution(root)?.conv;
-				if (!parent) break;
-				root = parent;
-			}
-			return root;
-		}
-		if (to.startsWith("exec-")) {
-			for (const candidate of new Set([this, ...(this.allSubagentSessions?.() ?? [])])) {
-				for (const conv of candidate.convs.values()) if (communicationAddress(conv) === to) return conv;
-			}
-			return undefined;
-		}
-		const local = owner.convs.get(to);
-		if (local) return local;
-		const matches = [...new Set([this, ...(this.allSubagentSessions?.() ?? [])])].flatMap((candidate) =>
-			[...candidate.convs.values()].filter((conv) => conv.id === to),
-		);
-		if (matches.length > 1)
-			throw new Error("Ambiguous conversation ID; use the communication address from the received message");
-		if (matches.length === 1) return matches[0];
-		const targetOwner = owner.subagentOwnerOf(to);
-		return targetOwner.convs.get(targetOwner.subagentCurrentId(to));
+		return runPiResolveCommunicationTarget(this.buildPiSubagentCommDeps(), senderId, to);
 	}
 
 	private communicationBoundSubagentHost(anchor: { session?: AgentSession }): SubagentToolHost {
@@ -6407,19 +5828,7 @@ export class ClientSession implements DispatchSession {
 	}
 
 	private communicationProject(endpoint: CommunicationEndpoint): string {
-		const home = this.communicationHome(endpoint);
-		let conv = home.conv;
-		const seen = new Set<Conversation>();
-		while (!seen.has(conv)) {
-			seen.add(conv);
-			if (!conv.parentId) break;
-			const parent = this.parentExecution(conv)?.conv;
-			if (!parent) break;
-			conv = parent;
-		}
-		if (conv.subagentWorktree && isSameOrSubpath(conv.cwd, conv.subagentWorktree.worktreePath))
-			return normalizePathKey(conv.subagentWorktree.mainRepoPath);
-		return normalizePathKey(conv.cwd);
+		return runPiCommunicationProject(this.buildPiSubagentCommDeps(), endpoint);
 	}
 
 	private communicationPending(conv: Conversation): boolean {
@@ -6427,56 +5836,7 @@ export class ClientSession implements DispatchSession {
 	}
 
 	private communicationHost(): CommunicationHost {
-		return {
-			projectKey: (endpoint) => this.communicationProject(endpoint),
-			address: (endpoint) => communicationAddress(endpoint),
-			listRecipients: (sender) => {
-				const result: { address: string; id: string; title?: string }[] = [];
-				for (const owner of new Set([this, ...(this.allSubagentSessions?.() ?? [])])) {
-					for (const conv of owner.convs.values()) {
-						try {
-							this.communicationHost().authorize(sender, conv, "send");
-						} catch {
-							continue;
-						}
-						result.push({ address: communicationAddress(conv), id: conv.id, title: conv.title });
-						if (result.length >= 256) return result;
-					}
-				}
-				return result;
-			},
-			resolveTarget: (senderId, to) => this.resolveCommunicationTarget(senderId, to),
-			authorize: (sender, target) => {
-				const from = this.communicationHome(sender);
-				const to = this.communicationHome(target);
-				if (!sameCwd(this.communicationProject(sender), this.communicationProject(target)))
-					throw new Error("Cross-project communication is not allowed");
-				if (from.owner.botExecution !== to.owner.botExecution)
-					throw new Error("Communication cannot cross Bot execution boundaries");
-				const fromSandbox = from.owner.sandboxes.getExecutionIdentity(from.conv.cwd);
-				const toSandbox = to.owner.sandboxes.getExecutionIdentity(to.conv.cwd);
-				if (fromSandbox?.id !== toSandbox?.id) throw new Error("Communication cannot cross sandbox boundaries");
-			},
-			deliver: (target, envelope, signal, sender) => this.deliverCommunication(target, envelope, signal, sender),
-			askUser: (sender, question) => {
-				const home = this.communicationHome(sender);
-				question.conversationId = home.conv.id;
-				question.audience = "user";
-				home.owner.registerQuestion(question);
-				home.owner.questionsChanged();
-			},
-			onRequest: (sender, _target, question) => {
-				const home = this.communicationHome(sender);
-				home.owner.registerQuestion(question);
-				question.subscribeSettled(() => {
-					try {
-						const receiver = this.communicationHome(_target);
-						if (receiver.conv.notifyOnDone === "manual") receiver.owner.scheduleSubagentCompletionNotice(receiver.conv);
-					} catch {}
-				});
-				home.owner.questionsChanged();
-			},
-		};
+		return runPiBuildCommunicationHost(this.buildPiSubagentCommDeps());
 	}
 
 	private async communicate(
@@ -6485,24 +5845,7 @@ export class ClientSession implements DispatchSession {
 		args: CommunicationArgs,
 		signal?: AbortSignal,
 	) {
-		const senderOwner = this.subagentOwnerOf(selfId);
-		const sender = senderOwner.convs.get(senderOwner.subagentCurrentId(selfId));
-		if (!sender) throw new Error("Communication sender is no longer available");
-		const result = await conversationCommunication.communicate(
-			this.communicationHost(),
-			sender,
-			action,
-			{
-				...args,
-				...(action === "request" && args.timeoutSeconds === undefined
-					? { timeoutSeconds: this.communicationHome(sender).owner.settingsSvc.current.questionTimeoutSeconds ?? 240 }
-					: {}),
-			},
-			signal,
-		);
-		if (action === "read" && sender.notifyOnDone === "manual")
-			this.communicationHome(sender).owner.scheduleSubagentCompletionNotice(sender);
-		return result;
+		return runPiCommunicate(this.buildPiSubagentCommDeps(), selfId, action, args, signal);
 	}
 
 	private async deliverCommunication(
@@ -6511,82 +5854,7 @@ export class ClientSession implements DispatchSession {
 		signal?: AbortSignal,
 		sender?: CommunicationEndpoint,
 	): Promise<"queued" | "delivered"> {
-		if (signal?.aborted) throw new Error("Communication aborted");
-		const { owner, conv } = this.communicationHome(target);
-		const source = sender
-			? this.communicationHome(sender).conv
-			: this.resolveCommunicationTarget(conv.id, envelope.senderId);
-		if (!source) throw new Error("Communication sender is no longer available");
-		this.communicationHost().authorize(source, conv, envelope.action);
-		if (envelope.action === "request" && consultWaitingParents.has(conv)) return "queued";
-		const circuit = owner.checkSubagentWakeCircuitBreaker(conv, owner, [source]);
-		// 熔断 / 等用户回答：这是「故意不唤醒」，消息留在收件箱等对方读取，不是投递失败。
-		if (circuit || owner.isWaitingOnUser(conv.id)) {
-			if (envelope.requestId)
-				await conversationCommunication.communicate(this.communicationHost(), conv, "escalate", {
-					requestId: envelope.requestId,
-				});
-			else
-				owner.sendNotice({
-					type: "notice",
-					level: "info",
-					text: "对话收到一条待处理协作消息，自动唤醒已暂停。",
-					textEn: "A conversation has a queued collaboration message; automatic wake is paused.",
-				});
-			return "queued";
-		}
-		const mode = owner.deliveryModeOf(conv);
-		if (mode === "closed") throw new Error("Communication target conversation is gone");
-		const text = formatCommunicationMessage(envelope, source);
-		if (envelope.requestId) {
-			conv.queuedSteeringRequestIds = conv.queuedSteeringRequestIds ?? new Set<string>();
-			conv.queuedSteeringRequestIds.add(envelope.requestId);
-		}
-		if (mode === "gated") {
-			// 压缩 / 等回话 / 过户：不是「不唤醒」，是「现在投不进去」。
-			// 入投递队列，compaction_end 一到自动唤醒；收件箱同时保留原文作 durable 记录。
-			const queue = owner.deliveryQueue(conv);
-			if (
-				!queue.park({
-					tag: `comm:${envelope.id}`,
-					kind: "communication",
-					text,
-					items: [envelope],
-					createdAt: Date.now(),
-				})
-			)
-				throw new Error("Communication target is not accepting messages");
-			void owner.drainDeliveries(conv);
-			return "queued";
-		}
-		owner.assertSubagentWorktreeAdmission(conv);
-		if (conv.subagentTaskStopped) throw new Error("Communication target task was stopped");
-		if (mode === "idle") {
-			if (conv.isSubagent && (conv.subagentDoneNotified || conv.subagentConsumedByParent)) {
-				conv.subagentDoneNotified = false;
-				conv.subagentConsumedByParent = false;
-				conv.subagentRunGeneration = (conv.subagentRunGeneration ?? 0) + 1;
-				if (conv.subagentTask) conv.subagentTask = restartSubagentTask(conv.subagentTask);
-			}
-			conv.autonomousTurnsWithoutUser = (conv.autonomousTurnsWithoutUser ?? 0) + 1;
-			conv.wakeReason = "other";
-			conv.wakeTurnHadAction = false;
-		}
-		void this.submitText(conv, text, mode).then(
-			() => this.commitCommunication(conv, envelope),
-			(error) => {
-				owner.sendNotice({
-					type: "notice",
-					level: "warning",
-					text: "协作消息投递失败，已保留在收件箱。",
-					textEn: "Collaboration delivery failed; the message remains in the inbox.",
-				});
-				console.warn("[communication] delivery failed", error);
-				if (envelope.requestId) conv.queuedSteeringRequestIds?.delete(envelope.requestId);
-			},
-		);
-		owner.emitConversations();
-		return "queued";
+		return runPiDeliverCommunication(this.buildPiSubagentCommDeps(), target, envelope, signal, sender);
 	}
 
 	private answerConsult(
@@ -6596,72 +5864,15 @@ export class ClientSession implements DispatchSession {
 		answers?: QuestionAnswer[],
 		message?: string,
 	): unknown {
-		const parentOwner = this.subagentOwnerOf(selfId);
-		const parent = parentOwner.convs.get(this.subagentCurrentId(selfId));
-		const owner = this.subagentOwnerOf(runId);
-		const child = owner.convs.get(this.subagentCurrentId(runId));
-		const text = typeof message === "string" && message.trim() ? message : undefined;
-		if (parent && child && conversationCommunication.requestSource(requestId) === child) {
-			if (owner.parentExecution(child)?.conv !== parent)
-				return { ok: false, error: "Only the direct parent may use the compatibility answer action." };
-			if (answers === undefined && !text) return this.communicate(parent.id, "escalate", { requestId });
-			return this.communicate(parent.id, "reply", {
-				requestId,
-				...(answers === undefined ? { message: text } : { answers }),
-			});
-		}
-		const request = owner.pendingQuestions.get(requestId);
-		if (
-			!parent ||
-			!child ||
-			owner.parentExecution(child)?.conv !== parent ||
-			!sameCwd(parent.cwd, child.cwd) ||
-			!request ||
-			request.settled ||
-			request.conversationId !== child.id ||
-			request.audience !== "parent"
-		) {
-			return { ok: false, error: "Only the direct parent may answer or escalate its pending consult." };
-		}
-		if (answers !== undefined) request.resolve(answers);
-		else if (text) request.resolve(answersFromMessage(text, request.questions) ?? null);
-		else {
-			request.audience = "user";
-			owner.questionsChanged();
-		}
-		return { ok: true };
+		return runPiAnswerConsult(this.buildPiSubagentCommDeps(), selfId, runId, requestId, answers, message);
 	}
 
 	private async consultParent(selfId: string, questions: UiQuestion[], signal?: AbortSignal): Promise<QuestionResult> {
-		const owner = this.subagentOwnerOf(selfId);
-		const child = owner.convs.get(this.subagentCurrentId(selfId));
-		if (!child?.isSubagent || owner.disposed || signal?.aborted) return Promise.resolve(null);
-		const parent = child.parentId ? owner.resolveCommunicationTarget(child.id, "parent") : undefined;
-		if (!parent) return owner.askUser(questions, signal ?? { aborted: false }, child.id);
-		const result = await owner.communicate(child.id, "request", { to: "parent", questions }, signal);
-		return "result" in result ? result.result : null;
+		return runPiConsultParent(this.buildPiSubagentCommDeps(), selfId, questions, signal);
 	}
 
 	private escalateChildConsults(parentId: string): void {
-		const parent = this.convs.get(parentId);
-		if (!parent) return;
-		for (const owner of new Set([this, ...(this.allSubagentSessions?.() ?? [])])) {
-			let changed = false;
-			for (const request of owner.pendingQuestions.values()) {
-				const child = owner.convs.get(request.conversationId);
-				if (
-					!request.settled &&
-					request.audience === "parent" &&
-					child &&
-					owner.parentExecution(child)?.conv === parent &&
-					sameCwd(parent.cwd, child.cwd)
-				) {
-					request.audience = "user";
-					changed = true;
-				}
-			}
-			if (changed) owner.questionsChanged();
-		}
+		runPiEscalateChildConsults(this.buildPiSubagentCommDeps(), parentId);
 	}
 
 	private questionsChanged(): void {
@@ -6760,7 +5971,14 @@ export class ClientSession implements DispatchSession {
 		reason?: string,
 		scope?: "once" | "category" | "all",
 	): boolean {
-		return runPiResolveToolApproval(this.buildPiApprovalDeps(), id, decision, editedParams, reason, scope);
+		return runPiResolveToolApproval(
+			ClientSession.prototype.buildPiApprovalDeps.call(this),
+			id,
+			decision,
+			editedParams,
+			reason,
+			scope,
+		);
 	}
 
 	private ensureApprovalPolicy(conv: Conversation): ApprovalPolicy {

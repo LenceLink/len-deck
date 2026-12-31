@@ -14,6 +14,7 @@ const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const serviceSource = [
 	readFileSync(`${ROOT}server/agent-service.ts`, "utf8"),
 	readFileSync(`${ROOT}server/pi/pi-prompt-runner.ts`, "utf8"),
+	readFileSync(`${ROOT}server/pi/pi-subagent-lifecycle.ts`, "utf8"),
 ].join("\n");
 const deliverySource = readFileSync(`${ROOT}server/conversation-delivery.ts`, "utf8");
 
