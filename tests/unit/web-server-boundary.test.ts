@@ -103,6 +103,8 @@ function scanRuntimeSpecifiersFromSource(fileName: string, source: string): stri
 		target: "esnext",
 		jsx: "preserve",
 		sourcefile: fileName,
+		// 与 tsconfig.server.json / web/tsconfig.json 保持一致：未标 type 的导入即使只用于类型位也必须保留为运行时导入，防止漏检。
+		tsconfigRaw: { compilerOptions: { verbatimModuleSyntax: true } },
 	}).code;
 	const patterns = [
 		// 静态 import：`import x from "..."` / `import { a } from "..."` / `import "..."`（多行命名导入也可匹配）
@@ -125,11 +127,15 @@ function scanFile(filePath: string): string[] {
 	return scanRuntimeSpecifiersFromSource(filePath, readFileSync(filePath, "utf8"));
 }
 
-/** 将相对说明符按所属文件目录归一为仓库相对路径（去掉 .js/.ts/.tsx 扩展名）。 */
+/** 将相对说明符按所属文件目录归一为仓库相对路径（去掉常见 TS/JS 扩展名）。 */
 function normalizeRelativeTarget(fromRepoRel: string, specifier: string): string | null {
 	if (!specifier.startsWith(".")) return null;
 	const joined = posix.normalize(posix.join(posix.dirname(fromRepoRel), specifier));
-	return joined.replace(/\.(js|ts|tsx)$/, "");
+	return joined.replace(/\.(js|mjs|cjs|ts|mts|cts|tsx)$/, "");
+}
+
+function isServerTarget(target: string | null): boolean {
+	return target === "server" || Boolean(target?.startsWith("server/"));
 }
 
 function isNodeBuiltin(specifier: string): boolean {
@@ -144,27 +150,33 @@ function collectWebServerImports(): Set<string> {
 		const rel = toRepoRel(file);
 		for (const specifier of scanFile(file)) {
 			const target = normalizeRelativeTarget(rel, specifier);
-			if (target?.startsWith("server/")) entries.add(`${rel} -> ${target}`);
+			if (isServerTarget(target)) entries.add(`${rel} -> ${target}`);
 		}
 	}
 	return entries;
 }
 
 describe("web/src → server 边界守卫", () => {
-	it("扫描器能区分类型导入与运行时值导入（含混合导入）", () => {
+	it("扫描器能区分类型导入与运行时值导入（含混合导入与未标 type 的仅类型用法）", () => {
 		const sample = `import { type A, b } from "x";
 import { type C } from "y";
 import type { D } from "z";
+import { TypeOnlyWithoutKeyword } from "bare-value-import";
 import "side";
 export type { E } from "w";
 export { type F } from "v";
 export { g } from "re";
 const t: import("q").T = 1 as any;
+const u: TypeOnlyWithoutKeyword = 1 as any;
 async function f() {
 	await import("dyn");
 }
-export { b };`;
-		expect(scanRuntimeSpecifiersFromSource("sample.ts", sample).sort()).toEqual(["dyn", "re", "side", "x"].sort());
+export { b, t, u };`;
+		// verbatimModuleSyntax: true 下，仅 import type / export type / 类型位 import().T 会被擦除；
+		// import { type C } / export { type F } 会退化为运行时空导入，同样应被捕获。
+		expect(scanRuntimeSpecifiersFromSource("sample.ts", sample).sort()).toEqual(
+			["bare-value-import", "dyn", "re", "side", "v", "x", "y"].sort(),
+		);
 	});
 
 	it("不存在白名单之外的 web/src -> server/ 运行时值导入", () => {
@@ -185,18 +197,18 @@ export { b };`;
 		expect(violations).toEqual([]);
 	});
 
-	it("shared/*.ts（除 Node API 白名单外）零 node:* 与 server/ 运行时值导入", () => {
+	it("shared/*.ts 零 server/ 运行时值导入，且除 Node API 白名单外零 node:* 导入", () => {
 		const violations: string[] = [];
 		for (const file of listSourceFiles(SHARED_DIR)) {
 			const rel = toRepoRel(file);
-			if (SHARED_NODE_ALLOWED.has(rel)) continue;
+			const allowNode = SHARED_NODE_ALLOWED.has(rel);
 			for (const specifier of scanFile(file)) {
 				if (isNodeBuiltin(specifier)) {
-					violations.push(`${rel} -> ${specifier}（node 内置模块）`);
+					if (!allowNode) violations.push(`${rel} -> ${specifier}（node 内置模块）`);
 					continue;
 				}
 				const target = normalizeRelativeTarget(rel, specifier);
-				if (target?.startsWith("server/")) {
+				if (isServerTarget(target)) {
 					violations.push(`${rel} -> ${specifier}（server 运行时值导入）`);
 				}
 			}
