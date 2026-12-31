@@ -90,13 +90,6 @@ function hostCandidates(method: string, args: unknown[]): string[] {
 	const first = args[0];
 	if (typeof first === "string") {
 		add(first);
-		if (method === "getOrConnectHost") {
-			const port = typeof args[1] === "number" ? args[1] : 22;
-			const user = typeof args[2] === "string" ? args[2] : "";
-			if (user) out.add(`${user}@${first}`);
-			out.add(`${first}:${port}`);
-			if (user) out.add(`${user}@${first}:${port}`);
-		}
 	} else if (first && typeof first === "object") {
 		const record = first as Record<string, unknown>;
 		for (const key of ["host", "hostId", "hostname", "uri", "connectionId", "name"]) add(record[key]);
@@ -112,9 +105,10 @@ export function createScopedPluginSshProxy<T extends object>(service: T, policy:
 	const allowRead = policy.allowRead !== false;
 	const allowWrite = policy.allowWrite === true;
 	const allowExec = policy.allowExec === true;
-	const whitelist = policy.allowedHostIds?.length
-		? new Set(policy.allowedHostIds.map((id) => id.trim().toLowerCase()).filter(Boolean))
-		: null;
+	const whitelist =
+		policy.allowedHostIds !== undefined
+			? new Set(policy.allowedHostIds.map((id) => id.trim().toLowerCase()).filter(Boolean))
+			: null;
 
 	return new Proxy(service, {
 		get(target, prop, receiver) {

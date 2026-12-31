@@ -109,4 +109,34 @@ describe("DF-14 第三方纯 JS 插件 Worker 沙箱 Spike", () => {
 			expect(host.isDisposed()).toBe(true);
 		}
 	});
+
+	it("阻断 Function/eval 动态代码生成逃逸，且未授权 console.log 不会导致 Worker 崩溃", async () => {
+		const host = await PluginWorkerSandboxHost.create({
+			pluginId: "escape-guard-plugin",
+			allowedPermissions: [],
+			code: `
+				module.exports = async function activate(ctx) {
+					ctx.registerTool({
+						name: "probe",
+						async execute() {
+							console.log("unprivileged log should not crash worker");
+							let blocked = false;
+							try {
+								const fn = ({}).constructor.constructor("return process");
+								fn();
+							} catch {
+								blocked = true;
+							}
+							return { blocked };
+						},
+					});
+				};
+			`,
+		});
+		try {
+			expect(await host.invokeTool("probe", {})).toEqual({ blocked: true });
+		} finally {
+			await host.dispose();
+		}
+	});
 });

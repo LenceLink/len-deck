@@ -125,32 +125,19 @@ async function bootstrap() {
 	try {
 		const sandbox = {
 			console: Object.freeze({
-				log: (...args) => void ctx.log("info", args.join(" ")),
-				warn: (...args) => void ctx.log("warn", args.join(" ")),
-				error: (...args) => void ctx.log("error", args.join(" ")),
+				log: (...args) => void ctx.log("info", args.join(" ")).catch(() => {}),
+				warn: (...args) => void ctx.log("warn", args.join(" ")).catch(() => {}),
+				error: (...args) => void ctx.log("error", args.join(" ")).catch(() => {}),
 			}),
-			Promise,
-			JSON,
-			Math,
-			Date,
-			Array,
-			Object,
-			Map,
-			Set,
-			RegExp,
-			Error,
-			TypeError,
-			RangeError,
-			Number,
-			String,
-			Boolean,
 			setTimeout,
 			clearTimeout,
 			exports: {},
 			module: { exports: {} },
 		};
 		sandbox.globalThis = sandbox;
-		const vmCtx = vm.createContext(sandbox);
+		const vmCtx = vm.createContext(sandbox, {
+			codeGeneration: { strings: false, wasm: false },
+		});
 		const script = new vm.Script(workerData.code, { filename: "sandbox-plugin:" + workerData.pluginId });
 		script.runInContext(vmCtx);
 		const activate =
@@ -322,6 +309,8 @@ export class PluginWorkerSandboxHost {
 			});
 
 			worker.on("exit", (exitCode) => {
+				this.disposed = true;
+				this.worker = null;
 				const err = new Error(`Plugin "${this.pluginId}" worker exited with code ${exitCode}`);
 				this.rejectAllPending(err);
 				if (!settled) finish(err);
@@ -385,7 +374,13 @@ export class PluginWorkerSandboxHost {
 			}, timeoutMs);
 			timer.unref?.();
 			this.pending.set(reqId, { resolve: resolveFn, reject: rejectFn, timer });
-			this.worker!.postMessage({ kind: "invoke_tool", reqId, name, params });
+			try {
+				this.worker!.postMessage({ kind: "invoke_tool", reqId, name, params });
+			} catch (err) {
+				clearTimeout(timer);
+				this.pending.delete(reqId);
+				rejectFn(err instanceof Error ? err : new Error(String(err)));
+			}
 		});
 	}
 

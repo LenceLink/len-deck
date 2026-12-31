@@ -45,6 +45,8 @@ const SENSITIVE_KEYS = [
 	"PI_WEB_TOKEN",
 	"MY_PRIVATE_KEY",
 	"SESSION_COOKIE",
+	"STRIPE_SECRET_KEY",
+	"JWT_SECRET_KEY",
 ];
 
 describe("DF-12 MCP 环境净化", () => {

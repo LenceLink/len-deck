@@ -6,7 +6,7 @@
 
 /** 敏感环境变量键名模式：按后缀匹配（前缀边界为字符串开头或下划线） */
 const SENSITIVE_ENV_KEY_RE =
-	/(?:^|_)(?:API_?KEY|SECRET|TOKEN|PASSWORD|PASSWD|CREDENTIAL|PRIVATE_?KEY|ACCESS_?KEY(?:_?ID)?|AUTH_?TOKEN|COOKIE|BEARER)$/i;
+	/(?:^|_)(?:API_?KEY|SECRET(?:_?KEY)?|TOKEN|PASSWORD|PASSWD|CREDENTIAL|PRIVATE_?KEY|ACCESS_?KEY(?:_?ID)?|AUTH_?TOKEN|COOKIE|BEARER)$/i;
 
 /** 是否属于敏感环境变量键名（如 OPENAI_API_KEY / AWS_SECRET_ACCESS_KEY / PI_WEB_TOKEN） */
 export function isSensitiveEnvKey(key: string): boolean {

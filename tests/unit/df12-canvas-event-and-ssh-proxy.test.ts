@@ -169,6 +169,9 @@ describe("DF-12 插件侧权限裁剪 SSH Proxy", () => {
 		await expect(proxy.sftpReadFile("ssh://u@good.example:22/x")).resolves.toBeTruthy();
 		expect(() => proxy.getHostStatus("bad.example")).toThrow(PluginSshPermissionError);
 		expect(() => proxy.sftpReadFile("ssh://u@bad.example:22/x")).toThrow(PluginSshPermissionError);
+		// 显式传空数组 allowedHostIds: [] 必须 fail-closed，拒绝所有绑定主机的操作
+		const emptyWhitelist = createScopedPluginSshProxy(service, { allowedHostIds: [] });
+		expect(() => emptyWhitelist.getHostStatus("good.example")).toThrow(PluginSshPermissionError);
 	});
 
 	it("显式 allowWrite / allowExec 放开后允许对应操作", async () => {
