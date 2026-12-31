@@ -1,5 +1,5 @@
 /// <reference lib="dom" />
-import { readTextQuote } from "../../server/text-quote.js";
+import { readTextQuote } from "../../shared/text-quote.js";
 import type { TextQuote } from "./types";
 
 /**

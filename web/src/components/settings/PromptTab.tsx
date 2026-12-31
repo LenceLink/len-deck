@@ -14,7 +14,7 @@ import {
 	effectiveTemplate,
 	estimatePromptTokens,
 	overrideOf,
-} from "../../../../server/prompt-composer.js";
+} from "../../../../shared/prompt-token-estimate.js";
 import { useT } from "../../i18n";
 import type { UiSettingsState } from "../../types";
 import { CopyButton } from "../copy-button";

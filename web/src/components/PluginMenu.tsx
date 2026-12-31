@@ -12,7 +12,7 @@ import { PiPushPinFill, PiPushPinSlash } from "./extra-icons";
 import { PluginIcon } from "../plugin-icon";
 import { useI18n } from "../i18n";
 import { useFloatingPanel } from "../use-floating-panel";
-import { excludeBuiltinModules } from "../../../server/builtin-modules";
+import { excludeBuiltinModules } from "../../../shared/builtin-modules.js";
 
 export interface PluginMenuRow {
 	id: string;

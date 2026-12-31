@@ -48,7 +48,7 @@ import { DesktopAppSettings } from "./DesktopAppSettings";
 import { isDesktopShell } from "../desktop";
 import { useOverlayZIndex } from "../overlay-stack";
 import { getMobileRuntime } from "../mobile-runtime";
-import { excludeBuiltinModules, isBuiltinModule } from "../../../server/builtin-modules";
+import { excludeBuiltinModules, isBuiltinModule } from "../../../shared/builtin-modules.js";
 
 import { Markdown } from "./Markdown";
 import type {
@@ -112,7 +112,7 @@ import type {
 import { PresetShareModal, type PresetShareTab } from "./PresetShareModal";
 import { appSend, useAppGlobals, useEngineStatuses } from "../app-globals";
 import { reconcileOverrideDraft, releaseConfirmedDrafts, useSettingsSync } from "../settings-sync";
-import { estimatePromptTokens } from "../../../server/prompt-composer.js";
+import { estimatePromptTokens } from "../../../shared/prompt-token-estimate.js";
 
 import { AGENT_TOOL_CATALOG, filterToolsByPreset } from "../../../shared/tool-names.js";
 

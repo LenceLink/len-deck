@@ -8,7 +8,7 @@ import { appResourceUrl } from "../base-url";
 import { openImageLightbox } from "../image-lightbox-bridge";
 import { openFilePreview } from "../file-preview-bridge";
 import { TextQuoteCard } from "./TextQuoteCard";
-import { readHistoryTextQuote, readTextQuote, splitQuotedPrompt, type TextQuote } from "../../../server/text-quote.js";
+import { readHistoryTextQuote, readTextQuote, splitQuotedPrompt, type TextQuote } from "../../../shared/text-quote.js";
 import { useT } from "../i18n";
 import { useAppField } from "../app-globals";
 import { useUserMessageFold } from "../hooks/useUserMessageFold";

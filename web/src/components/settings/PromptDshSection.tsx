@@ -1,6 +1,6 @@
 import { useMemo, useState, type MutableRefObject } from "react";
 import { FiChevronDown, FiChevronUp, FiFileText } from "react-icons/fi";
-import { estimatePromptTokens } from "../../../../server/prompt-composer.js";
+import { estimatePromptTokens } from "../../../../shared/prompt-token-estimate.js";
 import { useT } from "../../i18n";
 import type { UiSettingsState } from "../../types";
 import { CopyButton } from "../copy-button";

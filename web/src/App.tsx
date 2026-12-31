@@ -80,7 +80,7 @@ import { ContextMenu } from "./components/ContextMenu";
 const IconEditor = lazy(() => import("./components/IconEditor").then((m) => ({ default: m.IconEditor })));
 import { focusComposer } from "./composer-bridge";
 import { appendDraftAttachments } from "./composer-draft";
-import { splitQuotedPrompt } from "../../server/text-quote.js";
+import { splitQuotedPrompt } from "../../shared/text-quote.js";
 const PluginPage = lazy(() => import("./components/PluginPage").then((m) => ({ default: m.PluginPage })));
 
 const NativeCliCreateModal = lazy(() =>

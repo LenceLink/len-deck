@@ -11,7 +11,7 @@
  * 页面 chip 仍跟着走：否则模型不知道这段话出自哪个页面。
  */
 
-import { readTextQuote } from "../../server/text-quote.js";
+import { readTextQuote } from "../../shared/text-quote.js";
 import { pageCitation } from "./browser-control";
 import type { DraftAttachment } from "./composer-draft";
 import { translateForLocale } from "./i18n";

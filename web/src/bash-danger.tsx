@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import type { Translate } from "./i18n";
 import type { UiApprovalHit } from "./types";
-import { DEFAULT_APPROVAL_RULES } from "../../server/approval-default-rules.js";
+import { DEFAULT_APPROVAL_RULES } from "../../shared/approval-default-rules.js";
 
 export interface DangerousSegment {
 	start: number;

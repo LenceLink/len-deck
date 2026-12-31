@@ -1,6 +1,9 @@
 import { Type } from "typebox";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { PHONE_FILES_TOOL_NAME } from "../shared/tool-names.js";
+import { PHONE_FILES_APPROVAL_GROUPS, phoneFilesOpRulePattern } from "../shared/phone-approval-groups.js";
+
+export { PHONE_FILES_APPROVAL_GROUPS, phoneFilesOpRulePattern };
 import { formatPhoneCallResult, normalizePhoneCallTimeoutMs, type PhoneCallResult } from "./phone-tool.js";
 
 /** `op` 的枚举：与手机壳的 `files_*` 桥一一对应。 */
@@ -13,40 +16,6 @@ export const PHONE_FILES_READ_OPS = ["roots", "list", "read"] as const;
 
 /** 修改档：写文件、新建目录、删除、重命名，每次都要用户审批（按 `PHONE_FILES_APPROVAL_GROUPS` 分档）。 */
 export const PHONE_FILES_CONTROL_OPS = ["write", "mkdir", "delete", "rename"] as const;
-
-/** 修改档按风险拆档；读档不拦截，直接执行。 */
-export const PHONE_FILES_APPROVAL_GROUPS = [
-	{
-		id: "phone-files.write",
-		ops: ["write", "mkdir"],
-		label: "手机文件：写入 / 新建目录",
-		labelEn: "Phone files: write / create folder",
-		reason: "模型要修改手机授权目录里的文件或新建目录",
-		reasonEn: "The model wants to write files or create folders in an authorized phone folder",
-	},
-	{
-		id: "phone-files.delete",
-		ops: ["delete"],
-		label: "手机文件：删除",
-		labelEn: "Phone files: delete",
-		reason: "模型要删除手机授权目录里的文件或目录",
-		reasonEn: "The model wants to delete a file or folder in an authorized phone folder",
-	},
-	{
-		id: "phone-files.rename",
-		ops: ["rename"],
-		label: "手机文件：重命名",
-		labelEn: "Phone files: rename",
-		reason: "模型要重命名手机授权目录里的文件或目录",
-		reasonEn: "The model wants to rename a file or folder in an authorized phone folder",
-	},
-] as const;
-
-/** 审批规则的 `params` 正则（规则按 `JSON.stringify(params)` 匹配，见 `server/approval-rules.ts`）。 */
-export function phoneFilesOpRulePattern(ops: readonly string[]): string {
-	const escaped = ops.map((op) => op.replace(/[.*+?^${}()|[\]\\]/g, (m) => `\\${m}`));
-	return `"op"\\s*:\\s*"\\s*(?:${escaped.join("|")})\\s*"`;
-}
 
 const PHONE_FILES_ARG_KEYS = ["root", "path", "content", "append", "newName", "maxBytes"] as const;
 

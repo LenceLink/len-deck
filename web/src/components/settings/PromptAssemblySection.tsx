@@ -8,7 +8,7 @@ import {
 	isLegacyPromptToken,
 	isReadonlyPromptSource,
 	PROMPT_TOKENS,
-} from "../../../../server/prompt-composer.js";
+} from "../../../../shared/prompt-token-estimate.js";
 import { useT } from "../../i18n";
 import type { UiSettingsState } from "../../types";
 import { HintTip } from "../HintTip";
