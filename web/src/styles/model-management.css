@@ -35,7 +35,7 @@
 	font-weight: 500;
 	cursor: pointer;
 	user-select: none;
-	transition: all 0.15s ease;
+	transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.15s ease;
 }
 
 .quick-chip:hover {
@@ -193,7 +193,7 @@
 	border-radius: 8px;
 	background: var(--bg-elev2);
 	border: 1px solid transparent;
-	transition: all 0.12s ease;
+	transition: background-color 0.12s ease, border-color 0.12s ease;
 	cursor: pointer;
 	user-select: none;
 }
@@ -408,7 +408,7 @@
 	border-radius: 20px;
 	padding: 2px;
 	box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
-	transition: all 0.15s ease;
+	transition: background-color 0.15s ease, border-color 0.15s ease;
 	user-select: none;
 
 	max-width: 100%;
@@ -751,7 +751,7 @@
 	color: var(--text-dim);
 	cursor: pointer;
 	user-select: none;
-	transition: all 0.12s ease;
+	transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
 }
 
 .param-pill:hover {
@@ -914,7 +914,7 @@
 	background: var(--bg-elev2);
 	color: var(--text-dim);
 	cursor: pointer;
-	transition: all 0.12s ease;
+	transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease, opacity 0.12s ease;
 	box-sizing: border-box;
 }
 
@@ -940,7 +940,7 @@
 	background: transparent;
 	color: var(--text-dim);
 	cursor: pointer;
-	transition: all 0.12s ease;
+	transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
 	font-size: calc(14px * var(--ui-font-scale, 1));
 	box-sizing: border-box;
 	flex-shrink: 0;
@@ -1008,7 +1008,7 @@
 	color: var(--text-dim);
 	cursor: pointer;
 	user-select: none;
-	transition: all 0.12s ease;
+	transition: background-color 0.12s ease, border-color 0.12s ease, box-shadow 0.12s ease, color 0.12s ease;
 	border: 1px solid transparent;
 }
 
@@ -1237,7 +1237,7 @@
 	display: flex;
 	flex-direction: column;
 	gap: 8px;
-	transition: all 0.15s ease;
+	transition: border-color 0.15s ease, box-shadow 0.15s ease;
 	position: relative;
 }
 
@@ -1265,7 +1265,7 @@
 	border: 1px solid var(--border);
 	border-radius: 8px;
 	padding: 0 8px;
-	transition: all 0.15s ease;
+	transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .matrix-input-group:focus-within {
@@ -1332,7 +1332,7 @@
 	font-weight: 500;
 	cursor: pointer;
 	user-select: none;
-	transition: all 0.15s ease;
+	transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 	border: 1px solid var(--border);
 	background: var(--bg-elev2);
 	color: var(--text-dim);
@@ -1366,7 +1366,7 @@
 	background: transparent;
 	color: var(--text-faint);
 	cursor: pointer;
-	transition: all 0.12s ease;
+	transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
 }
 
 .matrix-delete-btn:hover {
@@ -1387,7 +1387,7 @@
 	color: var(--text-faint);
 	font-size: calc(11.5px * var(--ui-font-scale, 1));
 	cursor: pointer;
-	transition: all 0.12s ease;
+	transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
 	user-select: none;
 }
 
@@ -1421,7 +1421,7 @@
 	cursor: pointer;
 	font-size: calc(13px * var(--ui-font-scale, 1));
 	opacity: 0.3;
-	transition: all 0.12s ease;
+	transition: color 0.12s ease, opacity 0.12s ease, transform 0.12s ease;
 	margin-left: auto;
 }
 
@@ -1495,7 +1495,7 @@
 	font-size: calc(10.5px * var(--ui-font-scale, 1));
 	cursor: pointer;
 	flex-shrink: 0;
-	transition: all 0.12s ease;
+	transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
 }
 
 .dd-default-banner-clear:hover {
@@ -1524,7 +1524,7 @@
 	border-radius: 6px;
 	padding: 2px 6px;
 	font-size: calc(11.5px * var(--ui-font-scale, 1));
-	transition: all 0.12s ease;
+	transition: border-color 0.12s ease;
 }
 
 .spec-combobox:focus-within {
@@ -1643,7 +1643,7 @@
 	background: var(--bg);
 	border: 1px solid var(--border);
 	border-radius: 6px;
-	transition: all 0.12s ease;
+	transition: opacity 0.12s ease;
 }
 
 .thinking-level-col.disabled {

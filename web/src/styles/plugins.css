@@ -76,7 +76,10 @@
 		color: var(--text-dim);
 		font-size: calc(11px * var(--ui-font-scale, 1));
 		cursor: pointer;
-		transition: all 0.15s;
+		transition:
+			background-color 0.15s,
+			border-color 0.15s,
+			color 0.15s;
 	}
 
 	.pm-head-btn:hover {
@@ -266,7 +269,9 @@
 		background: transparent;
 		color: var(--text-faint);
 		cursor: pointer;
-		transition: all 0.15s;
+		transition:
+			background-color 0.15s,
+			color 0.15s;
 	}
 
 	.pm-action-btn:hover {
@@ -337,7 +342,10 @@
 		font: inherit;
 		font-size: calc(12px * var(--ui-font-scale, 1));
 		cursor: pointer;
-		transition: all 0.15s;
+		transition:
+			background-color 0.15s,
+			border-color 0.15s,
+			color 0.15s;
 		white-space: nowrap;
 		overflow: hidden;
 		text-overflow: ellipsis;
@@ -452,7 +460,10 @@
 		font-size: calc(12px * var(--ui-font-scale, 1));
 		font-weight: 500;
 		cursor: pointer;
-		transition: all 0.15s;
+		transition:
+			background-color 0.15s,
+			border-color 0.15s,
+			color 0.15s;
 		white-space: nowrap;
 	}
 
@@ -478,7 +489,10 @@
 		background: transparent;
 		color: var(--text-dim);
 		cursor: pointer;
-		transition: all 0.15s;
+		transition:
+			background-color 0.15s,
+			border-color 0.15s,
+			color 0.15s;
 		font-size: calc(15px * var(--ui-font-scale, 1));
 	}
 
@@ -576,7 +590,10 @@
 		font-size: calc(12px * var(--ui-font-scale, 1));
 		font-weight: 500;
 		cursor: pointer;
-		transition: all 0.15s;
+		transition:
+			background-color 0.15s,
+			border-color 0.15s,
+			color 0.15s;
 		white-space: nowrap;
 		flex: none;
 	}
@@ -632,7 +649,10 @@
 		color: var(--text-dim);
 		font-size: calc(11.5px * var(--ui-font-scale, 1));
 		cursor: pointer;
-		transition: all 0.15s;
+		transition:
+			background-color 0.15s,
+			border-color 0.15s,
+			color 0.15s;
 		white-space: nowrap;
 	}
 
@@ -838,7 +858,10 @@
 		background: transparent;
 		color: var(--text-dim);
 		text-decoration: none;
-		transition: all 0.15s;
+		transition:
+			background-color 0.15s,
+			border-color 0.15s,
+			color 0.15s;
 	}
 
 	.plugin-mgr-icon-btn:hover {
@@ -859,7 +882,10 @@
 		color: var(--text);
 		font-size: calc(11.5px * var(--ui-font-scale, 1));
 		cursor: pointer;
-		transition: all 0.15s;
+		transition:
+			background-color 0.15s,
+			border-color 0.15s,
+			color 0.15s;
 	}
 
 	.plugin-mgr-btn-open-view:hover {
@@ -953,7 +979,9 @@
 		font-size: calc(12px * var(--ui-font-scale, 1));
 		cursor: pointer;
 		text-align: left;
-		transition: all 0.15s;
+		transition:
+			background-color 0.15s,
+			border-color 0.15s;
 	}
 
 	.plugin-mgr-settings-toggle:hover {
@@ -1091,7 +1119,10 @@
 		border: 1px solid var(--border-soft);
 		border-radius: 6px;
 		cursor: pointer;
-		transition: all 0.15s ease;
+		transition:
+			background-color 0.15s ease,
+			border-color 0.15s ease,
+			color 0.15s ease;
 	}
 
 	.mcp-scope-btn:hover {
@@ -1205,7 +1236,9 @@
 		border-radius: 6px;
 		color: var(--text-dim);
 		cursor: pointer;
-		transition: all 0.15s ease;
+		transition:
+			border-color 0.15s ease,
+			color 0.15s ease;
 	}
 
 	.mcp-quick-btn:hover {
@@ -1545,7 +1578,9 @@
 		border: 1px solid var(--border-soft);
 		border-radius: 6px;
 		cursor: pointer;
-		transition: all 0.15s ease;
+		transition:
+			background-color 0.15s ease,
+			border-color 0.15s ease;
 	}
 
 	.mcp-scope-radio:hover {
@@ -1596,7 +1631,10 @@
 		border-radius: 6px;
 		color: var(--text-dim);
 		cursor: pointer;
-		transition: all 0.15s ease;
+		transition:
+			background-color 0.15s ease,
+			border-color 0.15s ease,
+			color 0.15s ease;
 	}
 
 	.mcp-transport-btn:hover {
@@ -1681,7 +1719,10 @@
 		border: 1px solid transparent;
 		border-radius: 6px;
 		cursor: pointer;
-		transition: all 0.15s ease;
+		transition:
+			background-color 0.15s ease,
+			border-color 0.15s ease,
+			color 0.15s ease;
 	}
 
 	.mcp-tab-btn:hover {
@@ -1707,7 +1748,9 @@
 		border: 1px solid var(--accent);
 		border-radius: 6px;
 		cursor: pointer;
-		transition: all 0.15s ease;
+		transition:
+			background-color 0.15s ease,
+			color 0.15s ease;
 	}
 
 	.mcp-goto-market-btn:hover {
@@ -1852,7 +1895,10 @@
 		border: 1px solid var(--border-soft);
 		border-radius: 12px;
 		cursor: pointer;
-		transition: all 0.15s ease;
+		transition:
+			background-color 0.15s ease,
+			border-color 0.15s ease,
+			color 0.15s ease;
 	}
 
 	.mcp-cat-chip:hover {
@@ -1992,7 +2038,10 @@
 		font-size: calc(11px * var(--ui-font-scale, 1));
 		border-radius: 4px;
 		cursor: pointer;
-		transition: all 0.15s ease;
+		transition:
+			background-color 0.15s ease,
+			border-color 0.15s ease,
+			color 0.15s ease;
 	}
 
 	.mcp-btn-add.global {

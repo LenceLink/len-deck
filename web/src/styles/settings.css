@@ -34,7 +34,10 @@
 		background: transparent;
 		color: var(--text-dim);
 		cursor: pointer;
-		transition: all 0.15s ease;
+		transition:
+			background-color 0.15s ease,
+			border-color 0.15s ease,
+			color 0.15s ease;
 	}
 
 	.set-engine-hidden-toggle:hover,
@@ -885,7 +888,10 @@
 		cursor: pointer;
 		text-align: left;
 		min-height: 100px;
-		transition: all 0.18s cubic-bezier(0.16, 1, 0.3, 1);
+		transition:
+			background-color 0.18s cubic-bezier(0.16, 1, 0.3, 1),
+			border-color 0.18s cubic-bezier(0.16, 1, 0.3, 1),
+			box-shadow 0.18s cubic-bezier(0.16, 1, 0.3, 1);
 		position: relative;
 		overflow: hidden;
 	}
@@ -2055,7 +2061,10 @@
 		display: inline-flex;
 		align-items: center;
 		gap: 6px;
-		transition: all 0.15s ease;
+		transition:
+			background-color 0.15s ease,
+			border-color 0.15s ease,
+			color 0.15s ease;
 	}
 
 	.set-catalog-tab-btn:hover {

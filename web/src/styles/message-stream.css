@@ -418,10 +418,17 @@ body.has-wallpaper .panel-rail:hover {
 	contain-intrinsic-size: auto 180px;
 }
 
+/* 长历史静态已定稿消息外层：离屏跳过渲染，滚动时由浏览器按需恢复 */
+.msg-cv-auto {
+	content-visibility: auto;
+	contain-intrinsic-size: auto 120px;
+}
+
 /* 触屏设备：快速惯性滚动时 180px 估算高度与真实高度的差会引起跳动，改为始终参与布局 */
 @media (pointer: coarse) {
 	.msg:not(.msg-streaming):not(:nth-last-child(-n + 16)),
-	.msg-collapsed {
+	.msg-collapsed,
+	.msg-cv-auto {
 		content-visibility: visible;
 	}
 }
@@ -2664,7 +2671,10 @@ div.chead[role="button"]:focus-visible,
 	background: var(--bg-elev);
 	color: var(--text-dim);
 	cursor: pointer;
-	transition: all 0.15s;
+	transition:
+		background-color 0.15s,
+		border-color 0.15s,
+		color 0.15s;
 }
 .file-diff-action-btn:hover {
 	border-color: var(--accent);
@@ -4588,7 +4598,10 @@ div.chead[role="button"]:focus-visible,
 	color: var(--text-dim);
 	font-size: calc(12px * var(--ui-font-scale, 1));
 	cursor: pointer;
-	transition: all 0.15s ease;
+	transition:
+		background-color 0.15s ease,
+		border-color 0.15s ease,
+		color 0.15s ease;
 	max-width: 100%;
 	min-width: 0;
 }

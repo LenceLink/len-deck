@@ -1368,7 +1368,9 @@ body.is-desktop-mac:not(.is-desktop-fullscreen) .topbar {
 	cursor: pointer;
 	flex-shrink: 0;
 	line-height: 1;
-	transition: all 0.12s ease;
+	transition:
+		background-color 0.12s ease,
+		color 0.12s ease;
 }
 
 .dd-header-default-clear:hover {
@@ -1391,7 +1393,10 @@ body.is-desktop-mac:not(.is-desktop-fullscreen) .topbar {
 	font-size: calc(12.5px * var(--ui-font-scale, 1));
 	flex-shrink: 0;
 	line-height: 1;
-	transition: all 0.12s ease;
+	transition:
+		background-color 0.12s ease,
+		border-color 0.12s ease,
+		color 0.12s ease;
 }
 
 .dd-header-btn:hover {
@@ -1418,7 +1423,10 @@ body.is-desktop-mac:not(.is-desktop-fullscreen) .topbar {
 	cursor: pointer;
 	text-transform: none;
 	letter-spacing: normal;
-	transition: all 0.15s ease;
+	transition:
+		background-color 0.15s ease,
+		border-color 0.15s ease,
+		color 0.15s ease;
 	line-height: 1.5;
 }
 
@@ -1443,7 +1451,9 @@ body.is-desktop-mac:not(.is-desktop-fullscreen) .topbar {
 	color: var(--accent);
 	font-size: calc(12px * var(--ui-font-scale, 1));
 	cursor: pointer;
-	transition: all 0.15s ease;
+	transition:
+		background-color 0.15s ease,
+		border-color 0.15s ease;
 }
 
 .dd-scope-switch-link:hover {

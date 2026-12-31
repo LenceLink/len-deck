@@ -294,7 +294,10 @@
 		font-weight: 500;
 		border-radius: 6px;
 		cursor: pointer;
-		transition: all 0.15s ease;
+		transition:
+			background-color 0.15s ease,
+			box-shadow 0.15s ease,
+			color 0.15s ease;
 	}
 	@media (hover: hover) and (pointer: fine) {
 		.scheduler-seg-btn:hover {
@@ -322,7 +325,10 @@
 		cursor: pointer;
 		display: inline-flex;
 		align-items: center;
-		transition: all 0.15s ease;
+		transition:
+			background-color 0.15s ease,
+			border-color 0.15s ease,
+			color 0.15s ease;
 	}
 	@media (hover: hover) and (pointer: fine) {
 		.scheduler-pill-btn:hover {
@@ -408,7 +414,10 @@
 		border: 1px solid var(--border-soft);
 		color: var(--text-dim);
 		cursor: pointer;
-		transition: all 0.15s ease;
+		transition:
+			background-color 0.15s ease,
+			border-color 0.15s ease,
+			color 0.15s ease;
 	}
 	@media (hover: hover) and (pointer: fine) {
 		.scheduler-tpl-chip:hover {
