@@ -8,6 +8,7 @@ import { queueParentResult, trimConversationHistory, trimRoomReceipts } from "./
 import type { DeviceExecutionSettings } from "./execution-settings.js";
 import { computeOutcomeFingerprint, computeLegacyOutcomeFingerprint, deepFreeze } from "./task-outcome.js";
 import { validateCodeArtifactOutcome, validateDeviceArtifact } from "./work-contract.js";
+import { isTaskBotExecutionAllowed } from "./task-bot-snapshot.js";
 
 export interface TaskSettlementContext {
 	settings: DeviceExecutionSettings;
@@ -470,7 +471,7 @@ export function settleTaskTerminalOutcome(
 		if (!task.outcomeCanonicalFingerprint) task.outcomeCanonicalFingerprint = canonical;
 		return { accepted: true, duplicate: true, fingerprint: existing, task };
 	}
-	if (event.status !== "interrupted" && (!bot.enabled || bot.revision !== task.botRevision))
+	if (event.status !== "interrupted" && !isTaskBotExecutionAllowed(task, bot))
 		return reject("Bot configuration changed");
 	if (
 		task.status !== "running" &&

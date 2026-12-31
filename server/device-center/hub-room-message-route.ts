@@ -17,6 +17,7 @@ import {
 	trimRoomReceipts,
 } from "./hub-conversations.js";
 import { validateResourceLocks } from "./hub-locks.js";
+import { taskBotIdentity } from "./task-bot-snapshot.js";
 import { dispatchGroupWebhook } from "./hub-webhooks.js";
 import {
 	hashSecret,
@@ -487,7 +488,7 @@ export function createPostRoomMessageHandler(deps: RoomMessageRouteDeps) {
 					accountId: owner.id,
 					botId,
 					deviceId: targetBot.deviceId,
-					botRevision: targetBot.revision,
+					...taskBotIdentity(targetBot),
 					...(source ? { sourceBotId: source.id } : {}),
 					text: content,
 					status: isWaitingInPipeline

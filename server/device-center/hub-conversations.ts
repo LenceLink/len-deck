@@ -8,6 +8,7 @@ import {
 	type HubConversation,
 } from "./store.js";
 import { createLogger } from "../logger.js";
+import { taskBotIdentity } from "./task-bot-snapshot.js";
 
 const hubConvLog = createLogger("device-center");
 
@@ -319,7 +320,7 @@ export function queueParentResult(
 		accountId: child.accountId,
 		roomId: child.roomId,
 		botId: bot.id,
-		botRevision: bot.revision,
+		...taskBotIdentity(bot),
 		deviceId: bot.deviceId,
 		sourceBotId: child.botId,
 		conversationId: conversation.id,

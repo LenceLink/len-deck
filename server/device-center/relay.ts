@@ -13,6 +13,7 @@ import { createLogger } from "../logger.js";
 import { DEVICE_P2P_SIGNAL_TIMEOUT_MS, validDeviceP2PSignal } from "./device-p2p-protocol.js";
 import { desktopDownloadLimit } from "./desktop-files-protocol.js";
 import { desktopDeviceChoices } from "./desktop-device-choices.js";
+import { COMMANDS, RELAY_LIMITS, resolveRelayHeartbeatConfig, type DeviceCommand } from "./protocol-constants.js";
 
 import {
 	capabilityBase,
@@ -55,21 +56,9 @@ import {
 } from "./tunnel-access.js";
 
 export { cleanHeaders, safePath, type RelayAccessScope };
+export { COMMANDS, RELAY_LIMITS, type DeviceCommand } from "./protocol-constants.js";
 
 const relayLog = createLogger("device-relay");
-
-export const RELAY_LIMITS = {
-	frame: 512 * 1024,
-	chunk: 32 * 1024,
-	queue: 4 * 1024 * 1024,
-	body: 64 * 1024 * 1024,
-	// HTTP/2 浏览器首屏并行拉取 JS/CSS/字体/API 可超 40 个并发流，放宽至 128 避免静态资源 503
-	streams: 128,
-	cancellations: 16,
-	steerings: 16,
-	devices: 128,
-	sessions: 2048,
-};
 /** 访客 tunnel capability 在无任何活跃流/WS 且无流量交互时的空闲回收阈值（90 秒，防强关标签页占满 maxSessions）。 */
 const TUNNEL_CAPABILITY_IDLE_MS = 90_000;
 /** The hub owns the browser P2P session lifetime; the device's grant is only an upper bound. */
@@ -191,28 +180,6 @@ export function sendChunks(ws: WebSocket, type: string, id: string, data: Buffer
 	return true;
 }
 
-export const COMMANDS = [
-	"device_lan",
-	"device_p2p",
-	"device_browser_p2p",
-	"group_router_models",
-	"transfer_stage",
-	"transfer_preview",
-	"transfer_apply",
-	"transfer_init",
-	"transfer_chunk",
-	"transfer_status",
-	"transfer_abort",
-	"transfer_prepare_export",
-	"transfer_read_chunk",
-	"transfer_fence",
-	"integration_prepare",
-	"integration_verify",
-	"integration_confirm",
-	"integration_publication_status",
-	"integration_cancel",
-] as const;
-export type DeviceCommand = (typeof COMMANDS)[number];
 const RPC_BYTES = 12 * 1024 * 1024;
 /** Bounded chunked RPC, scoped to exactly one authenticated connection. */
 export function createCommandChannel(
@@ -771,7 +738,8 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 	let closed = false;
 	let revision = 0;
 	let authenticating = 0;
-	const alive = new WeakSet<WebSocket>();
+	const heartbeatConfig = resolveRelayHeartbeatConfig();
+	const missedPongs = new WeakMap<WebSocket, number>();
 	const origin = (id: string) =>
 		options.deviceOrigins?.().get(id) ?? (domain ? `${hub.protocol}//${id}.${domain}` : undefined);
 	const deviceCookie = (id: string) =>
@@ -2126,7 +2094,7 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 					messages: createWsMessageChannel(ws),
 				};
 				devices.set(device, entry);
-				alive.add(ws);
+				missedPongs.set(ws, 0);
 				if (managedScope && tunnelLinks) {
 					sendFrame(ws, {
 						type: "tunnel_ready",
@@ -2136,7 +2104,7 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 						links: tunnelLinks.listDeviceLinks(managedScope, device),
 					});
 				}
-				ws.on("pong", () => alive.add(ws));
+				ws.on("pong", () => missedPongs.set(ws, 0));
 				ws.on("message", (raw) => {
 					try {
 						if (devices.get(device) !== entry) return;
@@ -2693,15 +2661,16 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 			}
 		}
 		for (const [deviceId, entry] of devices) {
-			if (!alive.has(entry.ws)) {
-				relayLog.warn("relay_heartbeat_timeout", { deviceId, generation: entry.generation });
+			const missed = missedPongs.get(entry.ws) ?? 0;
+			if (missed >= heartbeatConfig.missedLimit) {
+				relayLog.warn("relay_heartbeat_timeout", { deviceId, generation: entry.generation, missedPongs: missed });
 				entry.ws.terminate();
 				continue;
 			}
-			alive.delete(entry.ws);
+			missedPongs.set(entry.ws, missed + 1);
 			entry.ws.ping();
 		}
-	}, 15_000);
+	}, heartbeatConfig.intervalMs);
 	heartbeat.unref();
 	return {
 		async createNativeCapability(request: NativeCapabilityRequest): Promise<string | null> {

@@ -113,7 +113,8 @@ import {
 	type TaskSettlementEffects,
 } from "./task-settlement.js";
 import type { DeviceTaskEventFrame } from "../protocol.js";
-import { RELAY_LIMITS } from "./relay.js";
+import { RELAY_LIMITS, type DeviceCommand } from "./protocol-constants.js";
+import { isTaskBotExecutionAllowed, taskBotIdentity } from "./task-bot-snapshot.js";
 import { createHubMobileApp, acceptMobileNotification, type NativeCapabilityProvider } from "./hub-mobile.js";
 import { createMobilePushService } from "../mobile-push.js";
 import { HubUpgradeError, type HubUpgradeManager } from "./hub-upgrade.js";
@@ -148,7 +149,7 @@ export interface LocalTaskExecutor {
 export interface HubRelay extends NativeCapabilityProvider {
 	callDevice?: (
 		deviceId: string,
-		action: import("./relay.js").DeviceCommand,
+		action: DeviceCommand,
 		payload: unknown,
 		options?: { signal?: AbortSignal },
 	) => Promise<unknown>;
@@ -1347,7 +1348,7 @@ export async function createDeviceHub(options: DeviceHubOptions) {
 					accountId: activeRoom.accountId,
 					botId,
 					deviceId: targetBot.deviceId,
-					botRevision: targetBot.revision,
+					...taskBotIdentity(targetBot),
 					text: content,
 					status: "queued" as const,
 					createdAt: now,
@@ -1589,7 +1590,7 @@ export async function createDeviceHub(options: DeviceHubOptions) {
 				accountId: acc.id,
 				botId: task.botId,
 				deviceId: task.deviceId,
-				botRevision: task.botRevision,
+				...taskBotIdentity(validBot(draft, task.botId, acc.id)!),
 				text: `Approved plan for: ${task.text}\n\n${task.plan.steps.map((step) => `${step.id}. ${step.title}${step.description ? ` — ${step.description}` : ""}`).join("\n")}\n\nBegin execution of these approved steps.`,
 				status: "queued",
 				createdAt: now,
@@ -1759,7 +1760,7 @@ export async function createDeviceHub(options: DeviceHubOptions) {
 		const bot = state.bots.find(
 			(b) => b.id === task.botId && b.accountId === agent.account.id && b.deviceId === agent.device.id,
 		);
-		if (!bot || !bot.enabled || bot.revision !== task.botRevision) fail(409, "Bot revision changed");
+		if (!isTaskBotExecutionAllowed(task, bot)) fail(409, "Bot revision changed");
 
 		if (typeof body.text !== "string") fail(400, "Missing report text");
 		const chunkIndex = typeof body.chunkIndex === "number" ? body.chunkIndex : 0;
@@ -2980,7 +2981,7 @@ export async function createDeviceHub(options: DeviceHubOptions) {
 			if (
 				latest.tasks.find((t) => t.id === task.id)?.cancelRequested ||
 				latest.conversations.find((c) => c.id === task.conversationId)?.closed ||
-				validBot(latest, task.botId, task.accountId)?.revision !== task.botRevision ||
+				!isTaskBotExecutionAllowed(task, validBot(latest, task.botId, task.accountId)) ||
 				!latest.rooms.some((r) => r.id === task.roomId && r.botIds.includes(task.botId))
 			)
 				throw new Error("Bot no longer available");
@@ -3149,7 +3150,7 @@ export async function createDeviceHub(options: DeviceHubOptions) {
 			)
 				fail(409, "Attempt or lease mismatch");
 			if (isSupersededContractTask(draft, task)) fail(409, "Contract revision superseded");
-			if (!bot.enabled || bot.revision !== task.botRevision || task.cancelRequested || task.stopConfirmed)
+			if (!isTaskBotExecutionAllowed(task, bot) || task.cancelRequested || task.stopConfirmed)
 				fail(409, "Task unavailable");
 			if (task.recoveryUntil !== undefined && Date.now() > task.recoveryUntil) fail(409, "Recovery window expired");
 			// 设备收到任务后的第一帧就是这个 running 事件，且发生在本地调度入队之前：
