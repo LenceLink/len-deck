@@ -31,7 +31,6 @@ const READ_METHODS = new Set([
 	"getHostStatus",
 	"listProfiles",
 	"listDir",
-	"closeConnection",
 	"sftpStat",
 	"sftpReaddir",
 	"sftpReadDir",
@@ -39,7 +38,11 @@ const READ_METHODS = new Set([
 	"sftpCreateReadStream",
 ]);
 
+/** 不绑定特定主机的全局只读列举方法；其余方法在启用 allowedHostIds 白名单时必须能解析出授权主机 */
+const HOSTLESS_READ_METHODS = new Set(["listHosts", "listProfiles"]);
+
 const WRITE_METHODS = new Set([
+	"closeConnection",
 	"saveProfile",
 	"deleteProfile",
 	"sftpWriteFile",
@@ -128,11 +131,11 @@ export function createScopedPluginSshProxy<T extends object>(service: T, policy:
 				if (!allowed) {
 					throw new PluginSshPermissionError(`插件 SSH 权限不足：不允许 ${action} 操作（${prop}）`, prop);
 				}
-				if (whitelist) {
+				if (whitelist && !HOSTLESS_READ_METHODS.has(prop)) {
 					const candidates = hostCandidates(prop, args);
-					if (candidates.length > 0 && !candidates.some((id) => whitelist.has(id.toLowerCase()))) {
+					if (candidates.length === 0 || !candidates.some((id) => whitelist.has(id.toLowerCase()))) {
 						throw new PluginSshPermissionError(
-							`插件 SSH 主机未授权：${candidates.join(", ")}（${prop}）`,
+							`插件 SSH 主机未授权：${candidates.join(", ") || "<missing>"}（${prop}）`,
 							prop,
 							candidates[0],
 						);

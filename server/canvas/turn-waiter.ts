@@ -88,7 +88,7 @@ export async function waitForCanvasTurnComplete(
 			}
 			const after = Date.now() - startedAt;
 			if (!state.isStreaming && (reason === "event" || after >= minSettleMs)) return;
-			if (after > maxWaitMs) throw timeoutError();
+			if (after >= maxWaitMs) throw timeoutError();
 		}
 	} finally {
 		try {
