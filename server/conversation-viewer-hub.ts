@@ -31,6 +31,14 @@ export class ConversationViewerHub<TConv extends object, TState extends UiState 
 		return Boolean(entry && entry.pushers.size > 0);
 	}
 
+	/** 仅使基础快照缓存失效而不触发推送（用于 draft_update 等静默变更） */
+	invalidate(conv: TConv): void {
+		const entry = this.entries.get(conv);
+		if (!entry) return;
+		entry.epoch++;
+		entry.cachedState = null;
+	}
+
 	/** 标记会话状态已变更：递增 epoch、清空基础快照缓存并触发所有订阅者防抖推送 */
 	notify(conv: TConv): void {
 		const entry = this.entries.get(conv);
@@ -49,7 +57,21 @@ export class ConversationViewerHub<TConv extends object, TState extends UiState 
 
 	/** 移除会话条目并释放缓存 */
 	delete(conv: TConv): void {
+		const entry = this.entries.get(conv);
+		if (entry) {
+			entry.epoch++;
+			entry.cachedState = null;
+		}
 		this.entries.delete(conv);
+	}
+
+	/** 清理所有会话条目与缓存（用于 ClientSession.dispose） */
+	clear(): void {
+		for (const entry of this.entries.values()) {
+			entry.epoch++;
+			entry.cachedState = null;
+		}
+		this.entries.clear();
 	}
 
 	subscribe(conv: TConv, opts: SubscribeViewerOptions<TState>): () => void {
@@ -106,7 +128,9 @@ export class ConversationViewerHub<TConv extends object, TState extends UiState 
 			entry.pushers.delete(push);
 			if (!entry.pushers.size) {
 				entry.cachedState = null;
-				this.entries.delete(conv);
+				if (this.entries.get(conv) === entry) {
+					this.entries.delete(conv);
+				}
 			}
 		};
 	}

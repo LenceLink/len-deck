@@ -92,4 +92,56 @@ describe("DF-06 ConversationViewerHub 多 viewer 快照共享", () => {
 		unsub3();
 		expect(hub.has(conv)).toBe(false);
 	});
+
+	it("invalidate 仅失效共享缓存不触发推送，新接入 viewer 会拿到最新快照且 delete 后旧退订不误删新条目", () => {
+		vi.useFakeTimers();
+		const hub = new ConversationViewerHub<{ id: string }, UiState>();
+		const conv = { id: "conv-shared-2" };
+
+		let rev = 1;
+		const buildSnapshot = vi.fn(() => makeUiState(rev, "sess-a", []));
+		const received1: ServerMessage[] = [];
+		const received2: ServerMessage[] = [];
+
+		const unsub1 = hub.subscribe(conv, {
+			conversationId: conv.id,
+			isAlive: () => true,
+			buildSnapshot,
+			send: (m) => received1.push(m),
+		});
+		expect(buildSnapshot).toHaveBeenCalledTimes(1);
+
+		// 静默草稿更新：只失效缓存，不推送给已有 viewer
+		rev = 2;
+		hub.invalidate(conv);
+		vi.advanceTimersByTime(100);
+		expect(received1).toHaveLength(1);
+		expect(buildSnapshot).toHaveBeenCalledTimes(1);
+
+		// 新接入 viewer 必须重建拿到 rev=2 最新快照
+		const unsub2 = hub.subscribe(conv, {
+			conversationId: conv.id,
+			isAlive: () => true,
+			buildSnapshot,
+			send: (m) => received2.push(m),
+		});
+		expect(buildSnapshot).toHaveBeenCalledTimes(2);
+		expect(received2).toHaveLength(1);
+		expect((received2[0] as { state?: { rev?: number } }).state?.rev).toBe(2);
+
+		// delete 后重新订阅，旧退订不能误删新条目
+		hub.delete(conv);
+		const unsub3 = hub.subscribe(conv, {
+			conversationId: conv.id,
+			isAlive: () => true,
+			buildSnapshot,
+			send: () => {},
+		});
+		unsub1();
+		unsub2();
+		expect(hub.has(conv)).toBe(true);
+		hub.clear();
+		expect(hub.has(conv)).toBe(false);
+		unsub3();
+	});
 });

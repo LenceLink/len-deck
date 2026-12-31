@@ -11717,6 +11717,7 @@ export class ClientSession implements DispatchSession {
 			}
 			try {
 				this.drafts.clear(conv.session.sessionId);
+				this.conversationViewers.invalidate(conv);
 			} catch {
 				this.emitNotice(
 					"warning",
@@ -12391,6 +12392,13 @@ export class ClientSession implements DispatchSession {
 			)
 				throw new Error("Draft conversation is no longer available or does not match the session");
 			await this.drafts.save(sessionId, text, ts);
+			if (targetConversation) {
+				this.conversationViewers.invalidate(targetConversation);
+			} else {
+				for (const conv of this.convs.values()) {
+					if (conv.session.sessionId === sessionId) this.conversationViewers.invalidate(conv);
+				}
+			}
 		} catch {
 			this.emitNotice(
 				"error",
@@ -17473,6 +17481,7 @@ export class ClientSession implements DispatchSession {
 		// dispose 是终态（`disposed = true` 已置位）：此前只遍历不清理，整张 convs 表连同 runtime 引用
 		// 被服务实例继续吊着；只增不减的去重容器同理（C-06 / C-09）。必须放在所有遍历之后。
 		this.convs.clear();
+		this.conversationViewers.clear();
 		this.notifiedQuestions.clear();
 		this.turnDiffsBySession.clear();
 	}
