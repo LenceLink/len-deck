@@ -198,7 +198,7 @@ export function dispatchGroupWebhook(
 	data: unknown,
 ): void {
 	try {
-		const state = store.snapshot();
+		const state = store.readView();
 		const room = state.rooms.find((r) => r.id === roomId);
 		if (!room || !room.webhooks || !room.webhooks.length) return;
 

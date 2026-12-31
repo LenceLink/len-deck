@@ -14,7 +14,7 @@ export function nativeOrigin(value: unknown): value is NativeOrigin {
 const NATIVE_TOKEN_PREFIX = "native.";
 export function createNativeAccountAuth(store: DeviceHubStore) {
 	function session(hash: string) {
-		const state = store.snapshot();
+		const state = store.readView();
 		const current = state.sessions.find((entry) => entry.hash === hash && entry.expiresAt > Date.now());
 		const account = current && state.accounts.find((entry) => entry.id === current.accountId);
 		return account ? { account: { id: account.id, username: account.username }, hash } : null;
@@ -62,7 +62,7 @@ export function createAccountAuth(store: DeviceHubStore, publicUrl: string) {
 		getAccount(req: IncomingMessage): { id: string; username: string } | null {
 			const token = this.getToken(req);
 			if (!token || token.length > 256 || token.startsWith(NATIVE_TOKEN_PREFIX)) return null;
-			const state = store.snapshot();
+			const state = store.readView();
 			const session = state.sessions.find((entry) => entry.hash === hashSecret(token) && entry.expiresAt > Date.now());
 			const account = session && state.accounts.find((entry) => entry.id === session.accountId);
 			return account ? { id: account.id, username: account.username } : null;

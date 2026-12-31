@@ -99,7 +99,7 @@ export function conversationPage(
 	const all = allMessages ?? state.conversationMessages.filter((m) => m.conversationId === conversationId);
 	const end = before === undefined ? all.length : all.findIndex((m) => m.id === before);
 	if (end < 0) throw Object.assign(new Error("Invalid conversation cursor"), { status: 400 });
-	const messages: typeof all = [];
+	const messages: HubState["conversationMessages"][number][] = [];
 	const tasks: HubTask[] = [];
 	let bytes = 0;
 	let truncated = false;
