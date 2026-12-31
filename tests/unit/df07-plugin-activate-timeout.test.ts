@@ -73,13 +73,14 @@ describe("DF-07 单插件激活超时与拓扑顺序保护", () => {
 		const dataDir = mkdtempSync(join(tmpdir(), "len-df07-plugins-"));
 		dirs.push(dataDir);
 
-		// 1) 挂起插件：先注册一个定时器副作用，然后永久挂起
+		// 1) 挂起插件：先注册一个消息监听副作用，然后永久挂起
+		(globalThis as { __df07HangMsgCalls?: number }).__df07HangMsgCalls = 0;
 		writePlugin(
 			dataDir,
 			"hang-plugin",
 			{},
 			`export default async function activate(host) {
-				host.onMessage(() => {});
+				host.onMessage(() => { globalThis.__df07HangMsgCalls = (globalThis.__df07HangMsgCalls || 0) + 1; });
 				await new Promise(() => {});
 			}`,
 		);
@@ -114,8 +115,14 @@ describe("DF-07 单插件激活超时与拓扑顺序保护", () => {
 		const healthy = list.find((p) => p.id === "healthy-plugin");
 
 		expect(hang?.error).toContain("timed out after 80ms");
+		expect(hang?.active).toBe(false);
 		expect(downstream?.error).toBeTruthy();
+		expect(downstream?.active).toBe(false);
 		expect(healthy?.active).toBe(true);
 		expect(healthy?.error).toBeUndefined();
+		// 超时插件的 messageHandlers 已被彻底清理，不再接收消息
+		pm.handleMessage("hang-plugin", { ping: 1 });
+		expect((globalThis as { __df07HangMsgCalls?: number }).__df07HangMsgCalls).toBe(0);
+		delete (globalThis as { __df07HangMsgCalls?: number }).__df07HangMsgCalls;
 	});
 });

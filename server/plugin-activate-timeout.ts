@@ -1,17 +1,24 @@
 /** 单插件激活默认超时（毫秒）：防止坏插件挂起阻塞整个 loadGeneration 队列 */
 export const DEFAULT_PLUGIN_ACTIVATE_TIMEOUT_MS = 15_000;
 
+/** Node setTimeout 上限（32 位有符号整数最大值），防止 TimeoutOverflowWarning 被钳成 1ms */
+const MAX_TIMEOUT_MS = 2_147_483_647;
+
+function clampTimeoutMs(ms: number): number {
+	return Math.min(MAX_TIMEOUT_MS, Math.max(1, Math.floor(ms)));
+}
+
 /**
  * 解析单插件激活超时时长：优先实例级覆写，其次环境变量 PI_WEB_PLUGIN_ACTIVATE_TIMEOUT_MS，默认 15s。
  */
 export function resolvePluginActivateTimeoutMs(overrideMs?: number): number {
 	if (typeof overrideMs === "number" && Number.isFinite(overrideMs) && overrideMs > 0) {
-		return Math.floor(overrideMs);
+		return clampTimeoutMs(overrideMs);
 	}
 	const raw = process.env.PI_WEB_PLUGIN_ACTIVATE_TIMEOUT_MS?.trim();
 	if (raw) {
 		const parsed = Number(raw);
-		if (Number.isFinite(parsed) && parsed > 0) return Math.floor(parsed);
+		if (Number.isFinite(parsed) && parsed > 0) return clampTimeoutMs(parsed);
 	}
 	return DEFAULT_PLUGIN_ACTIVATE_TIMEOUT_MS;
 }
@@ -47,7 +54,11 @@ export async function runPluginActivationWithTimeout<T>(opts: {
 	// 迟到 resolve 时把返回值交给调用方（如回收插件返回的 deactivate 清理函数）。
 	void task.then(
 		(val) => {
-			if (timedOut) opts.onLateResolve?.(val);
+			if (timedOut) {
+				try {
+					opts.onLateResolve?.(val);
+				} catch {}
+			}
 		},
 		() => {},
 	);

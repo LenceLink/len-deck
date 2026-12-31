@@ -1550,7 +1550,7 @@ export class PluginManager {
 			const ui = this.uiOf(f.id);
 			const withPhase: UiPluginInfo = {
 				...base,
-				active: this.loaded.has(f.id),
+				active: this.loaded.has(f.id) && !base.error,
 				...(ui ? { ui } : {}),
 			};
 			if (!ui) delete withPhase.ui;
@@ -1688,8 +1688,14 @@ export class PluginManager {
 		}
 		this.cascadeRequiresRefusals(found, lang);
 		// 整批加载结束后的结构化汇总（只读统计，不改变加载结果）。
-		const active = found.filter((f) => this.loaded.has(f.id)).length;
-		const failed = found.filter((f) => !this.loaded.has(f.id) && this.attempted.has(f.id)).length;
+		const active = found.filter((f) => {
+			const entry = this.loaded.get(f.id);
+			return Boolean(entry && !entry.info.error);
+		}).length;
+		const failed = found.filter((f) => {
+			const entry = this.loaded.get(f.id);
+			return (!entry || Boolean(entry.info.error)) && this.attempted.has(f.id);
+		}).length;
 		const loadedFields = {
 			generation,
 			pluginScope: scope,
@@ -1702,7 +1708,7 @@ export class PluginManager {
 		else pluginLog.debug("plugins_loaded", loadedFields);
 		return found.map((f) => {
 			const base = this.loaded.get(f.id)?.info ?? f;
-			const withPhase = { ...base, active: this.loaded.has(f.id) };
+			const withPhase = { ...base, active: this.loaded.has(f.id) && !base.error };
 			const agentTools = this.agentToolsSnapshot(f.id);
 			if (agentTools.length) return { ...withPhase, agentTools };
 			const { agentTools: _drop, ...rest } = withPhase as UiPluginInfo & { agentTools?: unknown };
@@ -2293,15 +2299,16 @@ export class PluginManager {
 		const dir = pluginCodeDir(this.dataDir, info.id);
 		const stateDir = pluginStateDir(this.dataDir, info.id);
 		migratePluginState(this.dataDir, info.id);
-		const recordFailed = (errorMsg: string, h?: Partial<LoadedPlugin>) => {
+		const recordFailed = (errorMsg: string) => {
+			this.messageHandlers.delete(info.id);
 			this.loaded.set(info.id, {
 				info: { ...info, error: errorMsg, diagnostics: this.diagnosticsOf(info.id) },
-				toolHandlers: h?.toolHandlers ?? new Set(),
-				runHandlers: h?.runHandlers ?? new Set(),
-				convChangeHandlers: h?.convChangeHandlers ?? new Set(),
-				attachHandlers: h?.attachHandlers ?? new Set(),
-				cwdHandlers: h?.cwdHandlers ?? new Set(),
-				httpRoutes: h?.httpRoutes ?? new Map(),
+				toolHandlers: new Set(),
+				runHandlers: new Set(),
+				convChangeHandlers: new Set(),
+				attachHandlers: new Set(),
+				cwdHandlers: new Set(),
+				httpRoutes: new Map(),
 				settingsHandlers: new Set(),
 			});
 		};
@@ -2374,7 +2381,7 @@ export class PluginManager {
 				info.id,
 				`requires host API v${apiVersion} but host is v${PLUGIN_API_VERSION} — please upgrade pi-web-ui`,
 			);
-			recordFailed(msg, { toolHandlers, runHandlers, convChangeHandlers, attachHandlers, cwdHandlers, httpRoutes });
+			recordFailed(msg);
 			return;
 		}
 		const permsDeclared = (info.permissions ?? []).slice();
@@ -2386,7 +2393,7 @@ export class PluginManager {
 				const msg = pick(l, zh, en, key, vars);
 				console.error(`[plugin:${info.id}] ${msg}`);
 				this.pushRuntimeDiag(info.id, en);
-				recordFailed(msg, { toolHandlers, runHandlers, convChangeHandlers, attachHandlers, cwdHandlers, httpRoutes });
+				recordFailed(msg);
 				return true;
 			};
 			if (req.hostApi !== undefined && req.hostApi > PLUGIN_API_VERSION) {
@@ -3929,7 +3936,9 @@ export class PluginManager {
 					return await activateFn?.(guardedHost);
 				},
 				onLateResolve: (lateRet) => {
-					if (typeof lateRet === "function") this.runDeactivate(info.id, lateRet);
+					if (generation === this.lifecycleGeneration && typeof lateRet === "function") {
+						this.runDeactivate(info.id, lateRet);
+					}
 				},
 			});
 			if (!isCurrent()) {
@@ -3974,14 +3983,7 @@ export class PluginManager {
 					info.id,
 					`activate failed with ${failed.length} effect(s) not cleaned: ${failed.join(", ")}`,
 				);
-			recordFailed((err as Error).message, {
-				toolHandlers,
-				runHandlers,
-				convChangeHandlers,
-				attachHandlers,
-				cwdHandlers,
-				httpRoutes,
-			});
+			recordFailed((err as Error).message);
 			console.error(`[plugin:${info.id}] activate failed:`, err);
 		} finally {
 			this.activatingEffects.delete(effects);
