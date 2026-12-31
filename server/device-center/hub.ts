@@ -91,7 +91,7 @@ import {
 	advanceConversationTask,
 	recordConversationTurn,
 	conversationStatus,
-	conversationPage,
+	conversationPageWithArchive,
 	trimConversationHistory,
 	conversationStale,
 	conversationHasAuditRecords,
@@ -2563,15 +2563,9 @@ export async function createDeviceHub(options: DeviceHubOptions) {
 		if (!conversation) fail(404, "Conversation missing");
 		if (req.query.before !== undefined && typeof req.query.before !== "string")
 			fail(400, "Invalid conversation cursor");
-		const before = req.query.before as string | undefined;
-		const memoryMessages = state.conversationMessages.filter((m) => m.conversationId === conversation.id);
-		const needColdArchive =
-			store.hasArchivedConversationMessages(conversation.id) ||
-			(before !== undefined && !memoryMessages.some((m) => m.id === before));
-		const allMessages = needColdArchive ? await store.readConversationMessages(conversation.id) : memoryMessages;
 		res.json({
 			conversation,
-			...conversationPage(state, conversation.id, before, allMessages),
+			...(await conversationPageWithArchive(store, state, conversation.id, req.query.before as string | undefined)),
 			...deliveryHistory(state, conversation.id),
 		});
 	});

@@ -138,6 +138,23 @@ export function conversationPage(
 	};
 }
 
+export async function conversationPageWithArchive(
+	store: {
+		hasArchivedConversationMessages(conversationId: string): boolean;
+		readConversationMessages(conversationId: string): Promise<HubState["conversationMessages"]>;
+	},
+	state: HubState,
+	conversationId: string,
+	before?: string,
+) {
+	const memoryMessages = state.conversationMessages.filter((m) => m.conversationId === conversationId);
+	const needColdArchive =
+		store.hasArchivedConversationMessages(conversationId) ||
+		(before !== undefined && !memoryMessages.some((m) => m.id === before));
+	const allMessages = needColdArchive ? await store.readConversationMessages(conversationId) : memoryMessages;
+	return conversationPage(state, conversationId, before, allMessages);
+}
+
 export function nextConversationTask(state: HubState, conversationId: string): HubTask | undefined {
 	const conversation = state.conversations.find((entry) => entry.id === conversationId);
 	if (!conversation || conversation.closed) return;

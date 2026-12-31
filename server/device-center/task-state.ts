@@ -311,10 +311,14 @@ export function reconcileConversationState(previous: HubState, next: HubState): 
 				!before ||
 				!before.taskState ||
 				!before.events ||
+				!conversation.taskState ||
+				!conversation.events ||
 				conversation.closed !== before.closed ||
 				conversation.latestTaskId !== before.latestTaskId ||
 				conversation.attention?.id !== before.attention?.id ||
 				conversation.attention?.question !== before.attention?.question ||
+				conversation.attention?.taskId !== before.attention?.taskId ||
+				conversation.attention?.kind !== before.attention?.kind ||
 				JSON.stringify(conversation.taskState?.reported) !== JSON.stringify(before.taskState?.reported)
 			) {
 				dirtyIds.add(conversation.id);
@@ -336,17 +340,18 @@ export function reconcileConversationState(previous: HubState, next: HubState): 
 		for (const task of next.tasks) {
 			nextTaskIds.add(task.id);
 			const old = oldTasks.get(task.id);
-			if (
-				task.conversationId &&
-				(!old ||
-					old.status !== task.status ||
-					old.attemptId !== task.attemptId ||
-					old.report !== task.report ||
-					old.updatedAt !== task.updatedAt ||
-					old.text !== task.text ||
-					old.conversationId !== task.conversationId)
-			) {
-				dirtyIds.add(task.conversationId);
+			const changed =
+				!old ||
+				old.status !== task.status ||
+				old.attemptId !== task.attemptId ||
+				old.report !== task.report ||
+				old.updatedAt !== task.updatedAt ||
+				old.createdAt !== task.createdAt ||
+				old.text !== task.text ||
+				old.conversationId !== task.conversationId;
+			if (changed) {
+				if (task.conversationId) dirtyIds.add(task.conversationId);
+				if (old?.conversationId && old.conversationId !== task.conversationId) dirtyIds.add(old.conversationId);
 			}
 		}
 		for (const task of previous.tasks) {

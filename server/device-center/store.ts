@@ -805,7 +805,7 @@ export class DeviceHubStore {
 			if (draft.rooms !== this.state.rooms) {
 				assertRoomWriteInvariants(this.state.rooms, draft.rooms);
 			}
-			const detachedResult = structuredClone(result);
+			const detachedResult = structuredClone((result === draftHandle.proxy ? draft : result) as T);
 
 			const nextSeq = this.lastSeq + 1;
 			const diff: HubTransactionDiff = {

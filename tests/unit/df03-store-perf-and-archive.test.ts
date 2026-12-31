@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { appendFile, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -265,4 +265,46 @@ describe("DF-03 store 事务回滚、消息冷归档与性能基线", () => {
 		expect(median).toBeGreaterThan(0);
 		await store.close();
 	}, 180_000);
+
+	it("transact 回调直接返回 draft Proxy 时正常解包克隆，不抛 DataCloneError", async () => {
+		const dir = await dataDir();
+		const store = await DeviceHubStore.open(dir);
+		const returned = await store.transact((draft) => {
+			draft.accounts.push({ id: "owner", username: "owner", passwordHash: "", createdAt: 1 });
+			return draft;
+		});
+		expect(returned.accounts).toHaveLength(1);
+		returned.accounts[0]!.username = "mutated-outside";
+		expect(store.snapshot().accounts[0]!.username).toBe("owner");
+		await store.close();
+	});
+
+	it("冷归档分区出现 torn tail 半行并在重启修复 rewrite 时保留全部冷归档记录", async () => {
+		const dir = await dataDir();
+		const store = await DeviceHubStore.open(dir);
+		const convId = "conv-torn-archive";
+		const total = CONVERSATION_MESSAGE_MEMORY_RETENTION + 30;
+		await store.transact((draft) => {
+			draft.accounts.push({ id: "account-1", username: "alice", passwordHash: "", createdAt: 1 });
+			draft.rooms.push({ id: "room-1", accountId: "account-1", name: "R", botIds: ["bot-1"], createdAt: 1 });
+			draft.conversations.push(conversationFixture(convId));
+			for (let i = 1; i <= total; i++) draft.conversationMessages.push(conversationMessage(convId, i));
+		});
+		await store.close();
+
+		// 模拟崩溃残留半行，触发重启 load() 内的 needsRepair -> rewrite
+		const partitionFile = join(dir, "hub-log", "conversation-messages", `${convId}.jsonl`);
+		await appendFile(partitionFile, '{"v":1,"op":"upsert","value":{"id":"torn-partial"', "utf8");
+
+		const reopened = await DeviceHubStore.open(dir);
+		expect(reopened.snapshot().conversationMessages.filter((m) => m.conversationId === convId)).toHaveLength(
+			CONVERSATION_MESSAGE_MEMORY_RETENTION,
+		);
+		expect(reopened.hasArchivedConversationMessages(convId)).toBe(true);
+		const all = await reopened.readConversationMessages(convId);
+		expect(all).toHaveLength(total);
+		expect(all[0]!.id).toBe("msg-0001");
+		expect(all[total - 1]!.id).toBe(`msg-${String(total).padStart(4, "0")}`);
+		await reopened.close();
+	});
 });

@@ -98,7 +98,7 @@ export class PartitionedAppendLog<T> {
 			rows.push(...loaded.values);
 			const overRetention = this.retention !== undefined && loaded.rawRows > this.retention;
 			if (!options.readOnly && (loaded.needsRepair || overRetention || loaded.deletes > this.maxDeletes))
-				await this.rewrite(partition, loaded.values);
+				await this.rewrite(partition, this.archiveRetention !== undefined ? loaded.rawValues : loaded.values);
 		}
 		return rows;
 	}
@@ -116,7 +116,7 @@ export class PartitionedAppendLog<T> {
 
 	private async readPartition(
 		partition: string,
-	): Promise<{ values: T[]; rawRows: number; deletes: number; needsRepair: boolean } | null> {
+	): Promise<{ values: T[]; rawValues: T[]; rawRows: number; deletes: number; needsRepair: boolean } | null> {
 		const file = this.file(partition);
 		if (!file) return null;
 		let raw: string;
@@ -200,7 +200,7 @@ export class PartitionedAppendLog<T> {
 		this.cache.set(partition, cache);
 		this.deletes.set(partition, deletes);
 		this.lines.set(partition, lines);
-		return { values, rawRows: rawValues.length, deletes, needsRepair };
+		return { values, rawValues, rawRows: rawValues.length, deletes, needsRepair };
 	}
 
 	async commit(next: readonly T[], partitions: ReadonlySet<string>): Promise<void> {
@@ -246,7 +246,7 @@ export class PartitionedAppendLog<T> {
 							(this.retention !== undefined && loaded.rawRows > this.retention) ||
 							loaded.deletes > this.maxDeletes)
 					) {
-						await this.rewrite(partition, loaded.values);
+						await this.rewrite(partition, this.archiveRetention !== undefined ? loaded.rawValues : loaded.values);
 					}
 				}
 				const previous = this.cache.get(partition) ?? new Map<string, string>();
@@ -332,8 +332,18 @@ export class PartitionedAppendLog<T> {
 			await handle.close();
 		}
 		await rename(temporary, file);
+		let hotValues = values;
+		if (this.archiveRetention !== undefined && values.length > this.archiveRetention) {
+			const cutoff = values.length - this.archiveRetention;
+			const archived = new Set<string>();
+			for (let i = 0; i < cutoff; i++) archived.add(this.idOf(values[i]));
+			this.archivedIds.set(partition, archived);
+			hotValues = values.slice(cutoff);
+		} else {
+			this.archivedIds.delete(partition);
+		}
 		const cache = new Map<string, string>();
-		for (const value of values) cache.set(this.idOf(value), this.digest(value));
+		for (const value of hotValues) cache.set(this.idOf(value), this.digest(value));
 		this.cache.set(partition, cache);
 		this.deletes.set(partition, 0);
 		this.lines.set(partition, values.length);
