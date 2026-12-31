@@ -724,6 +724,20 @@ import { createPiRuntimeFactory } from "./pi/pi-runtime-factory.js";
 import { PiToolRegistry } from "./pi/pi-tool-registry.js";
 import { handlePiSessionEvent, type PiEventHandlerDeps } from "./pi/pi-event-handlers.js";
 import { runPiAbort, runPiPrompt, runPiRetryLast, type PiPromptRunnerDeps } from "./pi/pi-prompt-runner.js";
+import {
+	runPiDeleteSession,
+	runPiDismissConversation,
+	runPiDismissFinishedSubagents,
+	runPiPersistConversation,
+	type PiSessionDismissDeps,
+} from "./pi/pi-session-dismiss.js";
+import {
+	runPiDeleteMessage,
+	runPiEditMessage,
+	runPiForkSession,
+	runPiRollbackSession,
+	type PiSessionLifecycleDeps,
+} from "./pi/pi-session-lifecycle.js";
 import { resolveCwdTarget } from "./process-utils.js";
 export { processTreeKillPlan, resolveCwdTarget } from "./process-utils.js";
 
@@ -11897,127 +11911,41 @@ export class ClientSession implements DispatchSession {
 		if (nextCwd) await this.setCwd(nextCwd, { forNewChat: true });
 	}
 
+	private buildPiSessionDismissDeps(): PiSessionDismissDeps {
+		return {
+			agentDir: this.agentDir,
+			convs: this.convs,
+			stateStore: this.stateStore,
+			drafts: this.drafts,
+			getCwd: () => this.cwd,
+			getActiveId: () => this.activeId,
+			emit: (msg) => this.emit(msg),
+			emitConversations: () => this.emitConversations(),
+			flushSnapshot: (forceFull) => this.flushSnapshot(forceFull),
+			pushProjects: () => this.pushProjects(),
+			loadSessionInfos: (cwd, opts) => this.loadSessionInfos(cwd, opts),
+			invalidateSessionInfos: (filePath) => this.invalidateSessionInfos(filePath),
+			refreshSessions: (opts) => this.refreshSessions(opts),
+			pushSessionsForCwd: (targetCwd, opts) => this.pushSessionsForCwd(targetCwd, opts),
+			switchSession: (path) => this.switchSession(path),
+			switchConversation: (id) => this.switchConversation(id),
+			newChat: () => this.newChat(),
+			deliveryModeOf: (conv) => this.deliveryModeOf(conv),
+			removeConversation: (id, ...rest) => this.removeConversation(id, ...rest),
+			findSessionOwner: (abs) => this.findSessionOwner?.(abs),
+			shownInRunningList: (conv) => this.shownInRunningList(conv),
+			parentExecutionKey: (conv) => this.parentExecutionKey(conv),
+			resolveExecution: (id) => this.resolveExecution(id),
+			parentExecution: (conv) => this.parentExecution(conv),
+			isDismissableFinishedSubagent: (conv) => this.isDismissableFinishedSubagent(conv),
+			stopNativeCliConversation: (conv) => this.stopNativeCliConversation(conv),
+			stopSubagent: (identity) => this.subagentHost.stopSubagent(identity),
+			interruptRun: (conv, reason) => this.interruptRun(conv, reason),
+		};
+	}
+
 	async deleteSession(path: string): Promise<void> {
-		try {
-			const abs = resolve(path);
-			if (!isInsideSessionsDir(this.agentDir, abs)) {
-				this.emit({
-					type: "notice",
-					level: "error",
-					text: "只能删除会话目录中的对话记录",
-					textEn: "Only transcripts inside the session directory can be deleted",
-				});
-				return;
-			}
-			const holdsTarget = (conv: Conversation): boolean => {
-				const file = conv.session.sessionFile;
-				return file !== undefined && resolve(file) === abs;
-			};
-			const fallbackCwd = this.cwd;
-			let holder = [...this.convs.values()].find(holdsTarget);
-			const targetCwd =
-				holder?.cwd ?? restoreWorkspaceUriFromSessionDir((await readCwdFromSessionHeader(abs)) ?? fallbackCwd);
-			if (holder?.nativeCli) {
-				await this.dismissConversation(holder.id);
-				if ([...this.convs.values()].some(holdsTarget)) return;
-				holder = undefined;
-			}
-			if (holder && holder.id !== this.activeId) {
-				this.emit({
-					type: "notice",
-					level: "warning",
-					text: "该对话正在后台运行，请先停止或关闭该对话再删除",
-					textEn: "This conversation is still running — stop or close it before deleting",
-				});
-				return;
-			}
-			if (holder) {
-				const infos = await this.loadSessionInfos(undefined, { listOnly: true });
-				const next = infos
-					.filter((s) => resolve(s.path) !== abs)
-					.sort((a, b) => b.modified.getTime() - a.modified.getTime())[0];
-				if (next) await this.switchSession(next.path);
-				else await this.newChat();
-				const stillHeld = [...this.convs.values()].find(holdsTarget);
-				if (stillHeld) {
-					let stillRunning: boolean;
-					try {
-						// 跑着 / 压缩中 / 还有待投递意图：都算「不是空闲」，别把会话从脚下抽走。
-						stillRunning = this.deliveryModeOf(stillHeld) !== "idle";
-					} catch {
-						stillRunning = true;
-					}
-					if (stillRunning) {
-						this.emit({
-							type: "notice",
-							level: "warning",
-							text: "对话仍在后台运行，已停止删除；请等待其结束后再删除",
-							textEn:
-								"Conversation is still running in the background; delete aborted — wait for it to finish and retry",
-						});
-						return;
-					}
-					this.removeConversation(stillHeld.id);
-					if ([...this.convs.values()].some(holdsTarget)) {
-						this.emit({
-							type: "notice",
-							level: "warning",
-							text: "该对话仍被占用，无法删除；请先关闭它再重试",
-							textEn: "The conversation is still held; close it and retry the delete",
-						});
-						return;
-					}
-				}
-			}
-			const otherOwner = this.findSessionOwner?.(abs);
-			if (otherOwner) {
-				this.emit({
-					type: "notice",
-					level: "warning",
-					text: otherOwner.isStreaming
-						? `该对话正在另一处运行中（「${otherOwner.title}」），已停止删除；请先回到原窗口停止或关闭它`
-						: `该对话在另一处仍开着（「${otherOwner.title}」），已停止删除；请先在原窗口关闭它再删`,
-					textEn: otherOwner.isStreaming
-						? `This conversation is running in another window ("${otherOwner.title}"); delete aborted — stop or close it there first`
-						: `This conversation is still open in another window ("${otherOwner.title}"); delete aborted — close it there first`,
-				});
-				return;
-			}
-			if (existsSync(abs) && readFileSync(abs, "utf8").includes(NATIVE_CLI_ENTRY)) {
-				const manager = SessionManager.open(abs);
-				const config = readNativeCliConfig(manager);
-				if (config?.keepAlive) {
-					const header = manager.getHeader();
-					if (!header?.cwd) throw new Error("Remote CLI workspace identity is unavailable; history was retained");
-					const cwd = restoreWorkspaceUriFromSessionDir(header.cwd);
-					const binding = readNativeCliBinding(manager, config, cwd);
-					const service = getGlobalRemoteSshService();
-					if (!binding || !service)
-						throw new Error("Remote CLI identity or SSH service is unavailable; history was retained");
-					await terminatePersistentRemoteNativeCli(service, cwd, binding.key);
-					if (binding.stagingPaths?.length) remoteNativeCliCleanupQueue.enqueue(service, cwd, binding.stagingPaths);
-				}
-			}
-			rmSync(abs, { force: true });
-			await removeContextEvidence(abs);
-			this.stateStore?.cleanPinnedSession(abs);
-			removeTouchSidecar(abs);
-			try {
-				this.drafts.pruneSessionFile(abs);
-			} catch {}
-			this.invalidateSessionInfos(abs);
-			await Promise.all([
-				this.refreshSessions(),
-				...(normalizePathKey(targetCwd) !== normalizePathKey(this.cwd) ? [this.pushSessionsForCwd(targetCwd)] : []),
-			]);
-		} catch (err) {
-			this.emit({
-				type: "notice",
-				level: "error",
-				text: `删除会话失败：${(err as Error).message}`,
-				textEn: `Failed to delete session: ${(err as Error).message}`,
-			});
-		}
+		return runPiDeleteSession(this.buildPiSessionDismissDeps(), path);
 	}
 
 	async renameSession(path: string, name: string): Promise<void> {
@@ -12188,455 +12116,15 @@ export class ClientSession implements DispatchSession {
 	}
 
 	async persistConversation(id: string): Promise<void> {
-		const conv = this.convs.get(id);
-		if (!conv) {
-			this.emit({
-				type: "notice",
-				level: "warning",
-				text: "该对话不存在或已关闭",
-				textEn: "This conversation does not exist or is already closed",
-			});
-			return;
-		}
-		const sm = (conv.session as unknown as { sessionManager?: SessionManager }).sessionManager;
-		if (!conv.isSubagent && !conv.isEphemeral && sm?.isPersisted?.()) {
-			this.emit({
-				type: "notice",
-				level: "info",
-				text: `对话「${conv.title}」已是持久化对话，无需固化`,
-				textEn: `Conversation "${conv.title}" is already persistent`,
-			});
-			return;
-		}
-		const wasEphemeral = !!conv.isEphemeral;
-		try {
-			const cwd = conv.cwd || this.cwd;
-			const sessionBaseDir = resolveWorkspaceSessionDir(this.stateStore?.dataDir, cwd);
-			const sampleSm = SessionManager.create(sessionBaseDir);
-			const sessionDir = sampleSm.getSessionDir();
-			if (!existsSync(sessionDir)) {
-				mkdirSync(sessionDir, { recursive: true });
-			}
-			const timestamp = new Date().toISOString();
-			const fileTimestamp = timestamp.replace(/[:.]/g, "-");
-			const sessionId = sm?.getSessionId?.() || randomUUID();
-			const sessionFile = join(sessionDir, `${fileTimestamp}_${sessionId}.jsonl`);
-
-			const entries = (sm as unknown as { fileEntries?: unknown[] })?.fileEntries ?? [];
-			let entriesToWrite = entries;
-			if (!entriesToWrite.some((e: unknown) => (e as { type?: string })?.type === "session")) {
-				const header = {
-					type: "session",
-					version: 3,
-					id: sessionId,
-					timestamp,
-					cwd,
-				};
-				entriesToWrite = [header, ...entriesToWrite];
-			}
-			await writeAtomic(sessionFile, entriesToWrite.map((e) => JSON.stringify(e)).join("\n") + "\n");
-
-			if (sm) {
-				sm.setSessionFile(sessionFile);
-				clearFullHistoryCache(sm);
-				(sm as unknown as { sessionDir: string }).sessionDir = sessionDir;
-				(sm as unknown as { persist: boolean }).persist = true;
-				(sm as unknown as { flushed: boolean }).flushed = true;
-			}
-			conv.isSubagent = false;
-			conv.isEphemeral = false;
-			if (wasEphemeral) {
-				const ephemeralDir = join(this.agentDir, "ephemeral-sessions", conv.id);
-				try {
-					rmSync(ephemeralDir, { recursive: true, force: true });
-				} catch {}
-			}
-
-			this.emitConversations();
-			await this.pushProjects();
-			this.flushSnapshot();
-
-			this.emit({
-				type: "notice",
-				level: "info",
-				text: wasEphemeral
-					? `已将临时对话「${conv.title}」保存为正式对话，并存入历史记录`
-					: `已将子代理「${conv.title}」固化为普通对话，并保存至历史记录`,
-				textEn: wasEphemeral
-					? `Saved ephemeral conversation "${conv.title}" as a regular conversation in history`
-					: `Solidified subagent "${conv.title}" into a regular conversation saved to history`,
-			});
-		} catch (err) {
-			const msg = err instanceof Error ? err.message : String(err);
-			this.emit({
-				type: "notice",
-				level: "error",
-				text: `固化失败：${msg}`,
-				textEn: `Failed to persist conversation: ${msg}`,
-			});
-		}
+		return runPiPersistConversation(this.buildPiSessionDismissDeps(), id);
 	}
 
 	async dismissConversation(id: string, withFinishedSubagents?: boolean, force?: boolean): Promise<void> {
-		const conv = this.convs.get(id);
-		if (!conv) {
-			this.emit({
-				type: "notice",
-				level: "warning",
-				text: "该对话不存在或已关闭",
-				textEn: "This conversation does not exist or is already closed",
-			});
-			return;
-		}
-		if (!this.shownInRunningList(conv)) {
-			this.emitConversations();
-			return;
-		}
-		const isStreaming = (c: Conversation): boolean => {
-			try {
-				return c.session.isStreaming;
-			} catch {
-				return true;
-			}
-		};
-		const descendants = collectSubagentDescendantIds(
-			[...this.convs.values()].map((c) => ({
-				id: conversationIdentity(c),
-				parentId: this.parentExecutionKey(c),
-				isSubagent: c.isSubagent,
-			})),
-			conversationIdentity(conv),
-		)
-			.map((did) => this.resolveExecution(did)?.conv)
-			.filter((c): c is Conversation => !!c);
-		if (force) {
-			await this.forceDismissConversation(conv, descendants, isStreaming);
-			return;
-		}
-		const runningKids = descendants.filter((c) => isStreaming(c));
-		const selfStreaming = (() => {
-			try {
-				return conv.session.isStreaming;
-			} catch {
-				return true;
-			}
-		})();
-		if (selfStreaming) {
-			this.emit({
-				type: "notice",
-				level: "warning",
-				text: `对话「${conv.title}」仍在运行中，请先等待结束或点击停止后再移出`,
-				textEn: `Conversation "${conv.title}" is still running — wait for it to finish or press Stop before removing`,
-			});
-			return;
-		}
-		if (conv.terminals.countUserBlockingLive() > 0) {
-			this.emit({
-				type: "notice",
-				level: "warning",
-				text: `对话「${conv.title}」还有未关闭的终端，请先关闭终端或右键选择「强行关闭」后再移出`,
-				textEn: `Conversation "${conv.title}" still has open terminals — close them or right-click to force-dismiss`,
-			});
-			return;
-		}
-		if (
-			shouldRetainActive({
-				reviewing: conv.goal.reviewing,
-				wizardRunning: conv.wizardRunning,
-				streaming: false,
-				openTerminals: 0,
-				listed: conv.listed,
-				promptedSinceActive: false,
-				promptInFlight: Boolean(conv.promptInFlight),
-				hasActiveSubagentRun: () => hasActiveSubagentRun({ sessionId: conv.session.sessionFile }),
-				hasPendingWake: () => hasPendingWaitSubscription({ sessionId: conv.session.sessionFile }),
-				hasRunningBackgroundTask: () =>
-					hasRunningBackgroundTask({ cwd: conv.cwd, sessionFile: conv.session.sessionFile }),
-			})
-		) {
-			this.emit({
-				type: "notice",
-				level: "warning",
-				text: `对话「${conv.title}」暂时无法移出（存在待处理的后台任务/审查）`,
-				textEn: `Conversation "${conv.title}" cannot be removed right now (pending background task/review)`,
-			});
-			return;
-		}
-		const finishedKids = descendants.filter(
-			(c) => c.listed && c.id !== this.activeId && this.isDismissableFinishedSubagent(c),
-		);
-		if (runningKids.length > 0 && finishedKids.length === 0) {
-			this.emit({
-				type: "notice",
-				level: "warning",
-				text: `对话「${conv.title}」还有 ${runningKids.length} 个运行中的子代理，请先等待结束或停止后再移出`,
-				textEn: `Conversation "${conv.title}" still has ${runningKids.length} running subagent(s) — wait for them to finish or stop them before removing`,
-			});
-			return;
-		}
-		if (finishedKids.length > 0 && !withFinishedSubagents) {
-			this.emit({
-				type: "notice",
-				level: "warning",
-				text: `对话「${conv.title}」下还有 ${finishedKids.length} 个已结束的子代理：连带关闭请确认，仅关闭父级请先在右键菜单清理子代理`,
-				textEn: `Conversation "${conv.title}" still has ${finishedKids.length} finished subagent(s): confirm to dismiss them together, or clear the subagents first (right-click menu) to dismiss only the parent`,
-			});
-			return;
-		}
-		let removedKids = 0;
-		for (const kid of finishedKids) {
-			if (kid.id === this.activeId) continue;
-			if (this.convs.get(kid.id) !== kid) continue;
-			this.removeConversation(kid.id);
-			removedKids++;
-		}
-		if (withFinishedSubagents && removedKids > 0) {
-			const remaining = descendants.filter((c) => this.convs.get(c.id) === c);
-			if (remaining.length > 0) {
-				const stillRunning = remaining.filter((c) => isStreaming(c)).length;
-				this.emit({
-					type: "notice",
-					level: "info",
-					text: `已关闭 ${removedKids} 个已结束的子代理，还有 ${remaining.length} 个子代理未关闭${stillRunning > 0 ? `（${stillRunning} 个运行中）` : ""}，父对话暂留`,
-					textEn: `Dismissed ${removedKids} finished subagent(s); ${remaining.length} subagent(s) remain${stillRunning > 0 ? ` (${stillRunning} running)` : ""}, keeping the parent`,
-				});
-				this.emitConversations();
-				this.flushSnapshot();
-				return;
-			}
-		}
-		if (conv.nativeCli?.config.keepAlive) {
-			try {
-				await this.stopNativeCliConversation(conv);
-			} catch (error) {
-				this.emit({
-					type: "notice",
-					level: "error",
-					text: `Remote CLI stop could not be confirmed: ${(error as Error).message}`,
-				});
-				return;
-			}
-		}
-		if (id === this.activeId) {
-			const vacated = await this.vacateActive(id);
-			if (!vacated) {
-				this.emit({
-					type: "notice",
-					level: "warning",
-					text: `当前对话「${conv.title}」暂时无法移出（无法创建接替对话）`,
-					textEn: `Cannot dismiss the active conversation "${conv.title}" right now (no replacement chat available)`,
-				});
-				this.emitConversations();
-				this.flushSnapshot();
-				return;
-			}
-		}
-		if (this.convs.get(conv.id) === conv && conv.id !== this.activeId) this.removeConversation(conv.id);
-		this.emitConversations();
-		this.flushSnapshot();
+		return runPiDismissConversation(this.buildPiSessionDismissDeps(), id, withFinishedSubagents, force);
 	}
-	private async vacateActive(id: string): Promise<boolean> {
-		if (id !== this.activeId) return true;
-		const other = [...this.convs.values()].find((c) => c.id !== id && c.listed);
-		if (other) {
-			await this.switchConversation(other.id);
-		} else {
-			await this.newChat();
-		}
-		return this.activeId !== id;
-	}
-	private async forceDismissConversation(
-		conv: Conversation,
-		descendants: Conversation[],
-		isStreaming: (c: Conversation) => boolean,
-	): Promise<void> {
-		if (conv.nativeCli?.config.keepAlive) {
-			try {
-				await this.stopNativeCliConversation(conv);
-			} catch (error) {
-				this.emit({
-					type: "notice",
-					level: "error",
-					text: `Remote CLI stop could not be confirmed: ${(error as Error).message}`,
-				});
-				return;
-			}
-		}
-		const title = conv.title;
-		let stopped = 0;
-		for (const d of descendants) {
-			if (d.id === conv.id) continue;
-			if (this.convs.get(d.id) !== d) continue;
-			if (isStreaming(d)) {
-				try {
-					await this.subagentHost.stopSubagent(conversationIdentity(d));
-					stopped++;
-				} catch {}
-			}
-		}
-		let selfAborted = false;
-		if (isStreaming(conv)) {
-			selfAborted = true;
-			await this.interruptRun(conv, "已强行关闭");
-		}
-		let removedKids = 0;
-		const deferred: Conversation[] = [];
-		for (const d of descendants) {
-			const cur = this.convs.get(d.id);
-			if (cur !== d || cur === conv) continue;
-			if (cur.id === this.activeId) {
-				deferred.push(cur);
-				continue;
-			}
-			this.removeConversation(cur.id);
-			removedKids++;
-		}
-		if (conv.id === this.activeId) {
-			const vacated = await this.vacateActive(conv.id);
-			if (!vacated) {
-				this.emit({
-					type: "notice",
-					level: "warning",
-					text: `对话「${title}」暂时无法强行关闭（无法创建接替对话）`,
-					textEn: `Cannot force-dismiss conversation "${title}" right now (no replacement chat available)`,
-				});
-				this.emitConversations();
-				this.flushSnapshot();
-				return;
-			}
-		}
-		for (const d of deferred) {
-			if (this.convs.get(d.id) === d && d.id !== this.activeId) {
-				this.removeConversation(d.id);
-				removedKids++;
-			}
-		}
-		if (this.convs.get(conv.id) === conv && conv.id !== this.activeId) {
-			this.removeConversation(conv.id);
-		}
-		this.emitConversations();
-		this.flushSnapshot();
-		const remaining = descendants.filter((c) => this.convs.get(c.id) === c).length;
-		this.emit({
-			type: "notice",
-			level: "info",
-			text: `已强行关闭对话「${title}」${removedKids > 0 ? `（含 ${removedKids} 个子代理）` : ""}${selfAborted ? "，本轮运行已中止" : ""}${stopped > 0 ? `，${stopped} 个运行中的子代理已中止` : ""}${remaining > 0 ? `；还有 ${remaining} 个子代理未关闭（已切为当前对话）` : ""}`,
-			textEn: `Force-dismissed conversation "${title}"${removedKids > 0 ? ` (incl. ${removedKids} subagent(s))` : ""}${selfAborted ? ", its run was aborted" : ""}${stopped > 0 ? `, ${stopped} running subagent(s) stopped` : ""}${remaining > 0 ? `; ${remaining} subagent(s) remain (now active)` : ""}`,
-		});
-	}
+
 	async dismissFinishedSubagents(parentId?: string): Promise<void> {
-		const root = parentId?.trim() ? parentId.trim() : undefined;
-		if (root && !this.convs.has(root)) {
-			this.emit({
-				type: "notice",
-				level: "warning",
-				text: "该对话不存在或已关闭",
-				textEn: "This conversation does not exist or is already closed",
-			});
-			return;
-		}
-		const depthOf = (id: string): number => {
-			let d = 0;
-			let cur = this.convs.get(id);
-			const seen = new Set<string>([id]);
-			while (cur) {
-				const parent = this.parentExecution(cur);
-				if (!parent || seen.has(conversationIdentity(parent.conv))) break;
-				seen.add(conversationIdentity(parent.conv));
-				d++;
-				cur = parent.conv;
-			}
-			return d;
-		};
-		const inScope = (conv: Conversation): boolean => {
-			if (!conv.isSubagent) return false;
-			if (conv.id === this.activeId) return false;
-			if (!conv.listed) return false;
-			if (!root) return true;
-			if (conv.id === root) return true;
-			let cur: Conversation | undefined = conv;
-			const seen = new Set<string>();
-			while (cur) {
-				const parent = this.parentExecution(cur);
-				if (!parent || seen.has(conversationIdentity(parent.conv))) return false;
-				if (parent.conv === this.convs.get(root)) return true;
-				seen.add(conversationIdentity(parent.conv));
-				cur = parent.conv;
-			}
-			return false;
-		};
-		const isStreaming = (conv: Conversation): boolean => {
-			try {
-				return conv.session.isStreaming;
-			} catch {
-				return true;
-			}
-		};
-		const candidates = [...this.convs.values()]
-			.filter(inScope)
-			.filter((conv) => !isStreaming(conv))
-			.filter(
-				(conv) =>
-					!shouldRetainActive({
-						reviewing: conv.goal.reviewing,
-						wizardRunning: conv.wizardRunning,
-						streaming: false,
-						openTerminals: conv.terminals.countUserBlockingLive(),
-						listed: false,
-						promptInFlight: Boolean(conv.promptInFlight),
-						promptedSinceActive: false,
-						hasActiveSubagentRun: () => hasActiveSubagentRun({ sessionId: conv.session.sessionFile }),
-						hasPendingWake: () => hasPendingWaitSubscription({ sessionId: conv.session.sessionFile }),
-						hasRunningBackgroundTask: () =>
-							hasRunningBackgroundTask({ cwd: conv.cwd, sessionFile: conv.session.sessionFile }),
-					}),
-			)
-			.sort((a, b) => depthOf(b.id) - depthOf(a.id));
-		if (candidates.length === 0) {
-			this.emit({
-				type: "notice",
-				level: "info",
-				text: "没有可关闭的已结束子代理",
-				textEn: "No finished subagents to dismiss",
-			});
-			return;
-		}
-		let removed = 0;
-		let skippedRunning = 0;
-		for (const conv of candidates) {
-			const cur = this.convs.get(conv.id);
-			if (!cur || cur.id === this.activeId) continue;
-			if (isStreaming(cur)) {
-				skippedRunning++;
-				continue;
-			}
-			const liveChild = [...this.convs.values()].some(
-				(child) => this.parentExecution(child)?.conv === cur && isStreaming(child),
-			);
-			if (liveChild) {
-				skippedRunning++;
-				continue;
-			}
-			this.removeConversation(cur.id);
-			removed++;
-		}
-		this.emitConversations();
-		this.flushSnapshot();
-		if (removed > 0) {
-			this.emit({
-				type: "notice",
-				level: "info",
-				text: `已关闭 ${removed} 个已结束的子代理${skippedRunning > 0 ? `（${skippedRunning} 个仍在运行，已跳过）` : ""}`,
-				textEn: `Dismissed ${removed} finished subagent(s)${skippedRunning > 0 ? ` (${skippedRunning} still running, skipped)` : ""}`,
-			});
-		} else {
-			this.emit({
-				type: "notice",
-				level: "info",
-				text: "没有可关闭的已结束子代理（剩余的仍在运行）",
-				textEn: "No finished subagents to dismiss (the rest are still running)",
-			});
-		}
+		return runPiDismissFinishedSubagents(this.buildPiSessionDismissDeps(), parentId);
 	}
 
 	private async resolveSessionPathById(sessionId: string): Promise<string | null> {
@@ -13159,371 +12647,78 @@ export class ClientSession implements DispatchSession {
 		});
 	}
 
+	private buildPiSessionLifecycleDeps(): PiSessionLifecycleDeps {
+		return {
+			agentDir: this.agentDir,
+			convs: this.convs,
+			stateStore: this.stateStore,
+			schedulerStore: this.schedulerStore,
+			getActiveId: () => this.activeId,
+			setActiveId: (id) => {
+				this.activeId = id;
+			},
+			getActiveConv: () => this.conv,
+			getSession: () => this.session,
+			hasSharedModelRuntime: () => Boolean(this.sharedModelRuntime),
+			quiesceBlocked: () => this.quiesceBlocked(),
+			emit: (msg) => this.emit(msg),
+			emitPromptRejected: (conv, clientTurnId, text) => this.emitPromptRejected(conv, clientTurnId, text),
+			emitConversations: () => this.emitConversations(),
+			flushSnapshot: (forceFull) => this.flushSnapshot(forceFull),
+			resetSnapshotEmitter: () => this.snapshotEmitter.reset(),
+			incSnapshotSuppressed: () => {
+				this.snapshotSuppressed++;
+			},
+			decSnapshotSuppressed: () => {
+				this.snapshotSuppressed = Math.max(0, this.snapshotSuppressed - 1);
+			},
+			resolveMessageEntry: (conv, messageId) => this.resolveMessageEntry(conv, messageId),
+			resolveUserMessageEntryId: (messageId, targetConversation) =>
+				this.resolveUserMessageEntryId(messageId, targetConversation),
+			visibleBranchEntries: (conv) => this.visibleBranchEntries(conv),
+			nextConversationId: () => this.nextConversationId(),
+			makeTerminalManager: (conversationId, cwd) => this.makeTerminalManager(conversationId, cwd),
+			makeRuntimeFactory: (terminals, botOverride, ownerId, initialModel) =>
+				this.makeRuntimeFactory(
+					terminals,
+					botOverride as Parameters<ClientSession["makeRuntimeFactory"]>[1],
+					ownerId,
+					initialModel as Parameters<ClientSession["makeRuntimeFactory"]>[3],
+				),
+			makeConversation: (runtime, id, terminals) => this.makeConversation(runtime, id, terminals),
+			displaceActive: () => this.displaceActive(),
+			projectedOpenSlots: (cwd, displaced) => this.projectedOpenSlots(cwd, displaced),
+			maxOpenConversationsNotice: (limit) => this.maxOpenConversationsNotice(limit),
+			bindSession: (target) => this.bindSession(target),
+			removeConversation: (id, ...rest) => this.removeConversation(id, ...rest),
+			invalidateSessionInfos: (filePath) => this.invalidateSessionInfos(filePath),
+			scheduleSessionsRefresh: () => this.scheduleSessionsRefresh(),
+			restoreKeyForModel: (modelId, cwd) => this.restoreKeyForModel(modelId, cwd),
+			applySessionModel: (session, model) =>
+				this.applySessionModel(session, model as Parameters<ClientSession["applySessionModel"]>[1]),
+			applySessionOverrides: (conv) => this.applySessionOverrides(conv),
+			prompt: (text, attachments, queue, targetConversationOrTurnId, samplingOverrides, clientTurnIdOverride) =>
+				this.prompt(
+					text,
+					attachments,
+					queue,
+					targetConversationOrTurnId,
+					samplingOverrides as import("./protocol.js").SamplingOverrides,
+					clientTurnIdOverride,
+				),
+		};
+	}
+
 	async forkSession(messageId: string, position: "before" | "at" = "before", targetConvId?: string): Promise<void> {
-		if (this.quiesceBlocked()) return;
-		const targetConv = (targetConvId ? this.convs.get(targetConvId) : this.conv) ?? this.conv;
-		const entry = this.resolveMessageEntry(targetConv, messageId);
-		if (!entry) {
-			this.emit({
-				type: "notice",
-				level: "error",
-				text: "找不到指定的消息节点（可能已被压缩或不在当前分支）",
-				textEn: "Message node to fork from not found (may have been compacted or is on another branch)",
-			});
-			this.flushSnapshot();
-			return;
-		}
-
-		const targetLeafId =
-			position === "at" ? entry.id : (findTurnBaseEntryId(targetConv.session.sessionManager, entry.id) ?? undefined);
-		let pendingForkFile: string | undefined;
-		let pendingForkRuntime: AgentSessionRuntime | undefined;
-		let pendingForkTerminals: TerminalManager | undefined;
-		let forkedConversationId: string | undefined;
-		let forkPublished = false;
-		const prevActiveId = this.activeId;
-		try {
-			const currentSessionFile = targetConv.session.sessionFile;
-			const isPersisted =
-				targetConv.session.sessionManager.isPersisted() && currentSessionFile && existsSync(currentSessionFile);
-
-			const prevModel = targetConv.session.agent.state.model ?? null;
-			const prevThinking = targetConv.session.thinkingLevel ?? null;
-			const conversationId = this.nextConversationId();
-			forkedConversationId = conversationId;
-			const terminals = this.makeTerminalManager(conversationId, targetConv.cwd);
-			pendingForkTerminals = terminals;
-
-			const sessionBaseDir = resolveWorkspaceSessionDir(this.stateStore?.dataDir, targetConv.cwd);
-			let forkedManager: SessionManager;
-			if (isPersisted) {
-				const sessionDir = targetConv.session.sessionManager.getSessionDir();
-				let forkedSessionPath: string | undefined;
-				if (!targetLeafId) {
-					const sm = SessionManager.create(sessionBaseDir, sessionDir);
-					sm.newSession({ parentSession: currentSessionFile });
-					forkedSessionPath = sm.getSessionFile();
-				} else {
-					assertSupportedTranscriptVersion(currentSessionFile);
-					const sm = SessionManager.open(currentSessionFile, sessionDir);
-					forkedSessionPath = sm.createBranchedSession(targetLeafId);
-				}
-				if (!forkedSessionPath) {
-					throw new Error("Failed to create forked session file");
-				}
-				pendingForkFile = forkedSessionPath;
-				await copyContextEvidence(currentSessionFile, forkedSessionPath);
-				assertSupportedTranscriptVersion(forkedSessionPath);
-				forkedManager = SessionManager.open(forkedSessionPath, sessionDir);
-				calibrateSessionLeaf(forkedManager);
-			} else {
-				forkedManager = SessionManager.create(sessionBaseDir);
-				if (targetLeafId) {
-					const branch = targetConv.session.sessionManager.getBranch(targetLeafId);
-					for (const e of branch) {
-						if (e.type === "message") {
-							try {
-								forkedManager.appendMessage(
-									(e as unknown as { message: Parameters<SessionManager["appendMessage"]>[0] }).message,
-								);
-							} catch {}
-						}
-					}
-				}
-			}
-
-			const runtime = await createAgentSessionRuntime(
-				this.makeRuntimeFactory(terminals, undefined, conversationId, prevModel ?? undefined),
-				{
-					cwd: sessionBaseDir,
-					agentDir: this.agentDir,
-					sessionManager: forkedManager,
-				},
-			);
-
-			pendingForkRuntime = runtime;
-			const newConv = this.makeConversation(runtime, conversationId, terminals);
-			if (targetConv.agentPreset) newConv.agentPreset = targetConv.agentPreset;
-			if (targetConv.permissionPreset) newConv.permissionPreset = targetConv.permissionPreset;
-			newConv.forkFrom = {
-				conversationId: targetConv.id,
-				messageId,
-				title: targetConv.title,
-			};
-
-			const oldListed = this.conv.listed;
-			const displaced = this.displaceActive();
-			const openInProject = this.projectedOpenSlots(targetConv.cwd, displaced);
-			const maxOpenConversations = getMaxOpenConversations();
-			if (openInProject > maxOpenConversations) {
-				this.conv.listed = oldListed;
-				terminals.killAll();
-				await runtime.dispose();
-				if (pendingForkFile) {
-					rmSync(pendingForkFile, { force: true });
-					await removeContextEvidence(pendingForkFile);
-				}
-				const notice = this.maxOpenConversationsNotice(maxOpenConversations);
-				this.emit({
-					type: "notice",
-					level: "warning",
-					text: notice.text,
-					textEn: notice.textEn,
-				});
-				return;
-			}
-
-			this.convs.set(conversationId, newConv);
-			this.activeId = conversationId;
-			await this.bindSession();
-			forkPublished = true;
-			if (displaced) this.removeConversation(displaced.id);
-			this.invalidateSessionInfos();
-			this.scheduleSessionsRefresh();
-
-			if (prevModel && this.sharedModelRuntime) {
-				try {
-					const pm = prevModel as unknown as { provider: string; id: string };
-					await this.restoreKeyForModel(`${pm.provider}/${pm.id}`, targetConv.cwd);
-					await this.applySessionModel(this.session, prevModel);
-				} catch {}
-			}
-			if (prevThinking) {
-				try {
-					this.session.setThinkingLevel(prevThinking as Parameters<AgentSession["setThinkingLevel"]>[0]);
-				} catch {}
-			}
-
-			this.emit({
-				type: "notice",
-				level: "info",
-				text: "🌱 已派生新分支会话并自动切换（原对话保持不变）",
-				textEn: "🌱 Forked new branch session and switched to it (original preserved)",
-			});
-			agentLog.info("session_fork", {
-				convId: forkedConversationId,
-				sourceConvId: targetConv.id,
-				messageId,
-			});
-		} catch (err) {
-			agentLog.warn("session_fork_failed", { sourceConvId: targetConv.id, messageId, err });
-			if (!forkPublished) {
-				if (forkedConversationId) {
-					this.convs.delete(forkedConversationId);
-					if (this.activeId === forkedConversationId) this.activeId = prevActiveId;
-				}
-				await pendingForkRuntime?.dispose().catch(() => {});
-				pendingForkTerminals?.killAll();
-				if (pendingForkFile) {
-					rmSync(pendingForkFile, { force: true });
-					await removeContextEvidence(pendingForkFile).catch(() => {});
-				}
-			}
-			this.emit({
-				type: "notice",
-				level: "error",
-				text: `派生分支会话失败：${(err as Error).message}`,
-				textEn: `Failed to fork branch session: ${(err as Error).message}`,
-			});
-		}
-		this.flushSnapshot();
+		return runPiForkSession(this.buildPiSessionLifecycleDeps(), messageId, position, targetConvId);
 	}
 
 	async rollbackSession(messageId: string, targetConvId?: string, restoreWorkspace?: boolean): Promise<void> {
-		if (this.quiesceBlocked()) return;
-		const targetConv = (targetConvId ? this.convs.get(targetConvId) : this.conv) ?? this.conv;
-		const entry = this.resolveMessageEntry(targetConv, messageId);
-		if (!entry) {
-			this.emit({
-				type: "notice",
-				level: "error",
-				text: "找不到指定的回滚检查点（可能已被压缩或不存在）",
-				textEn: "Rollback checkpoint not found (may have been compacted or not exist)",
-			});
-			this.flushSnapshot();
-			return;
-		}
-
-		try {
-			if (targetConv.session.isStreaming) {
-				await targetConv.session.abort();
-			}
-			let sessionLenAtRollback = -1;
-			try {
-				sessionLenAtRollback = targetConv.session.agent.state.messages.length;
-			} catch {}
-
-			const branchBeforeRollback =
-				typeof targetConv.session.sessionManager.getBranch === "function"
-					? targetConv.session.sessionManager.getBranch()
-					: [];
-			const rollbackEntryIdx = branchBeforeRollback.findIndex((e) => e.id === entry.id);
-			const discardedCompaction =
-				rollbackEntryIdx >= 0 && branchBeforeRollback.slice(rollbackEntryIdx + 1).some((e) => e.type === "compaction");
-
-			targetConv.session.sessionManager.branch(entry.id);
-			clearFullHistoryCache(targetConv.session.sessionManager);
-			const branchedContext = targetConv.session.sessionManager.buildSessionContext();
-			targetConv.session.agent.state.messages = [...branchedContext.messages];
-			if (branchedContext.thinkingLevel) {
-				try {
-					targetConv.session.setThinkingLevel(
-						branchedContext.thinkingLevel as Parameters<AgentSession["setThinkingLevel"]>[0],
-					);
-				} catch {}
-			}
-			await targetConv.session.reload();
-			clearFullHistoryCache(targetConv.session.sessionManager);
-
-			this.applySessionOverrides(targetConv);
-
-			// 保留 msgIds / nextMsgId，避免截断后前置保留消息的 ID 重排导致前端整屏重挂载或旧压缩卡误跳
-			targetConv.uiMessageCache.clear();
-			targetConv.userSeqByTs.clear();
-			targetConv.lastMessagesSig = "";
-			targetConv.lastMessagesArray = [];
-			targetConv.queueSteering = [];
-			targetConv.queueFollowUp = [];
-			targetConv.queuedSteeringEntries = [];
-			targetConv.queuedFollowUpEntries = [];
-			try {
-				targetConv.session.clearQueue?.();
-			} catch {}
-
-			let workspaceRestored = false;
-			if (restoreWorkspace) {
-				if (targetConv.pendingWorkspaceSnapshot) {
-					try {
-						await targetConv.pendingWorkspaceSnapshot;
-					} catch {}
-				}
-				const entryTs =
-					(entry as unknown as { message?: { timestamp?: number }; timestamp?: number }).message?.timestamp ??
-					(entry as unknown as { timestamp?: number }).timestamp ??
-					0;
-
-				const matched = findMatchingWorkspaceSnapshot(targetConv.workspaceSnapshots ?? [], entry.id, entryTs);
-
-				if (matched) {
-					let sessionLenNow = -1;
-					try {
-						sessionLenNow = targetConv.session.agent.state.messages.length;
-					} catch {}
-					if (sessionLenAtRollback >= 0 && sessionLenNow > sessionLenAtRollback) {
-						this.emit({
-							type: "notice",
-							level: "warning",
-							text: "检测到回滚期间已有新对话写入，为保护新改动已跳过工作区物理文件还原（会话历史仍已回滚）。",
-							textEn:
-								"New messages arrived during rollback; skipped workspace file restore to protect new changes (history still rolled back).",
-						});
-					} else {
-						const res = await restoreWorkspaceSnapshot(targetConv.cwd, matched.snapshotRef);
-						if (res.success) {
-							workspaceRestored = true;
-						} else {
-							this.emit({
-								type: "notice",
-								level: "warning",
-								text: `会话已回滚，但工作区物理文件还原失败：${res.error}`,
-								textEn: `Session rolled back, but workspace file restore failed: ${res.error}`,
-							});
-						}
-					}
-				} else {
-					this.emit({
-						type: "notice",
-						level: "warning",
-						text: "未找到对应检查点的工作区快照（可能非 Git 仓库或尚未记录），工作区文件未改动。",
-						textEn:
-							"No workspace snapshot found for this checkpoint (not a Git repo or snapshot unavailable); files left untouched.",
-					});
-				}
-			}
-
-			this.emit({
-				type: "notice",
-				level: "info",
-				text: workspaceRestored
-					? discardedCompaction
-						? "已回滚至选定消息，之后的压缩记录与后续内容已丢弃，工作区物理文件已联动还原至该检查点时刻。"
-						: "已回滚至选定消息，工作区物理文件已联动还原至该检查点时刻。"
-					: discardedCompaction
-						? "已回滚至选定消息，之后的压缩记录与后续内容已丢弃，可直接继续对话。"
-						: "已回滚至选定消息，后续内容已丢弃，可直接继续对话。",
-				textEn: workspaceRestored
-					? discardedCompaction
-						? "Rolled back to selected message; later compactions and content discarded, and workspace files restored."
-						: "Rolled back to selected message; workspace physical files restored to checkpoint state."
-					: discardedCompaction
-						? "Rolled back to selected message; later compactions and content discarded, ready to continue."
-						: "Rolled back to selected message; subsequent content discarded, ready to continue.",
-			});
-			this.snapshotEmitter.reset();
-			agentLog.info("session_rollback", { convId: targetConv.id, messageId, workspaceRestored });
-			this.emitConversations();
-			this.flushSnapshot(true);
-		} catch (err) {
-			agentLog.warn("session_rollback_failed", { convId: targetConv.id, messageId, err });
-			this.emit({
-				type: "notice",
-				level: "error",
-				text: `回滚失败：${(err as Error).message}`,
-				textEn: `Rollback failed: ${(err as Error).message}`,
-			});
-		}
+		return runPiRollbackSession(this.buildPiSessionLifecycleDeps(), messageId, targetConvId, restoreWorkspace);
 	}
 
 	async deleteMessage(messageId: string, conversationId?: string): Promise<void> {
-		if (this.quiesceBlocked()) return;
-		const target = conversationId ? this.convs.get(conversationId) : this.conv;
-		try {
-			if (!target) throw new Error("Conversation is no longer available");
-			const session = target.session;
-			if (session.isStreaming) throw new Error("Stop generation before deleting a message");
-			const manager = session.sessionManager;
-			if (typeof manager.appendContextEdit !== "function")
-				throw new Error("This engine does not support message deletion");
-			const entry = this.resolveMessageEntry(target, messageId);
-			if (!entry) throw new Error("Message not found");
-			const visibleEntries = this.visibleBranchEntries(target);
-			const entryIndex = visibleEntries.findIndex((item) => item.id === entry.id);
-			const beforeCompaction =
-				entryIndex >= 0 && visibleEntries.slice(entryIndex + 1).some((item) => item.type === "compaction");
-			const ids = messageDeletionTargets(visibleEntries, entry.id);
-			try {
-				for (const id of ids) manager.appendContextEdit(id, null);
-			} catch (error) {
-				if (session.sessionFile) manager.setSessionFile(session.sessionFile);
-				throw error;
-			} finally {
-				clearFullHistoryCache(manager);
-				session.agent.state.messages = manager.buildSessionContext().messages;
-				target.uiMessageCache.clear();
-				target.userSeqByTs.clear();
-				target.lastMessagesSig = "";
-				target.lastMessagesArray = [];
-			}
-			this.invalidateSessionInfos();
-			this.scheduleSessionsRefresh();
-			if (beforeCompaction) {
-				this.emit({
-					type: "notice",
-					level: "info",
-					text: "该消息位于历史压缩之前，已从当前视图隐藏；此前生成的压缩摘要仍可能保留相关内容。",
-					textEn:
-						"This message is before a compaction and has been hidden from view; the compaction summary may still retain its content.",
-				});
-			}
-		} catch (error) {
-			this.emit({
-				type: "notice",
-				level: "error",
-				text: `删除消息失败：${(error as Error).message}`,
-				textEn: `Failed to delete message: ${(error as Error).message}`,
-			});
-		}
-		this.flushSnapshot();
+		return runPiDeleteMessage(this.buildPiSessionLifecycleDeps(), messageId, conversationId);
 	}
 
 	async editMessage(
@@ -13533,170 +12728,14 @@ export class ClientSession implements DispatchSession {
 		targetConversationOrClientTurnId?: Conversation | string,
 		clientTurnIdOverride?: string,
 	): Promise<void> {
-		// 与 prompt() 同一口径：第 4 参传字符串即本轮追踪 ID，传 Conversation 才是目标会话。
-		const clientTurnId =
-			clientTurnIdOverride ??
-			(typeof targetConversationOrClientTurnId === "string" ? targetConversationOrClientTurnId : undefined);
-		const targetConversation =
-			typeof targetConversationOrClientTurnId === "string" ? undefined : targetConversationOrClientTurnId;
-		if (this.quiesceBlocked()) {
-			this.emitPromptRejected(targetConversation ?? this.conv, clientTurnId, text);
-			return;
-		}
-		const trimmed = text.trim();
-		const hasAttachments = Boolean(attachments && attachments.length > 0);
-		if (!trimmed && !hasAttachments) {
-			this.emit({
-				type: "notice",
-				level: "warning",
-				text: "编辑内容为空，已取消",
-				textEn: "Edited content is empty — cancelled",
-			});
-			this.emitPromptRejected(targetConversation ?? this.conv, clientTurnId, text);
-			this.flushSnapshot();
-			return;
-		}
-		if (targetConversation && this.convs.get(targetConversation.id) !== targetConversation)
-			throw new Error("Edit conversation is no longer available");
-		const entryId = targetConversation
-			? this.resolveUserMessageEntryId(messageId, targetConversation)
-			: this.resolveUserMessageEntryId(messageId);
-		if (!entryId) {
-			this.emit({
-				type: "notice",
-				level: "error",
-				text: "找不到要编辑的消息（可能已被压缩或不在当前分支）",
-				textEn: "Message to edit not found (may have been compacted or is on another branch)",
-			});
-			this.emitPromptRejected(targetConversation ?? this.conv, clientTurnId, text);
-			this.flushSnapshot();
-			return;
-		}
-		const target = targetConversation ?? this.conv;
-		const runtime = target.runtime;
-		const session = target.session;
-		const sessionFile = session.sessionFile;
-		const current = () =>
-			this.convs.get(target.id) === target &&
-			target.runtime === runtime &&
-			target.session === session &&
-			runtime.session === session &&
-			session.sessionFile === sessionFile;
-		try {
-			const prevModel = target.session.agent.state.model ?? null;
-			const prevThinking = target.session.thinkingLevel ?? null;
-			let suppressed = true;
-			this.snapshotSuppressed++;
-			try {
-				session.clearQueue();
-				target.queueSteering = [];
-				target.queueFollowUp = [];
-				target.queuedSteeringEntries = [];
-				target.queuedFollowUpEntries = [];
-				if (session.isStreaming) await session.abort();
-				if (!current()) return;
-				const manager = session.sessionManager;
-				const baseEntryId = findTurnBaseEntryId(manager, entryId);
-				const branchBeforeEdit = typeof manager.getBranch === "function" ? manager.getBranch() : [];
-				const editBaseIndex = baseEntryId ? branchBeforeEdit.findIndex((entry) => entry.id === baseEntryId) : -1;
-				const discardedCompaction = branchBeforeEdit
-					.slice(editBaseIndex + 1)
-					.some((entry) => entry.type === "compaction");
-				const commitReask = () => {
-					const previousLeaf = manager.getLeafId();
-					try {
-						if (baseEntryId) manager.branch(baseEntryId);
-						else manager.resetLeaf();
-						manager.appendCustomEntry("pi-web-ui:reask", { version: 1 });
-					} catch (err) {
-						if (sessionFile) manager.setSessionFile(sessionFile);
-						if (previousLeaf) manager.branch(previousLeaf);
-						else manager.resetLeaf();
-						clearFullHistoryCache(manager);
-						throw err;
-					}
-				};
-				if (this.schedulerStore && sessionFile) {
-					const discardedCalls = new Set<string>();
-					const branch = manager.getBranch();
-					const baseIndex = baseEntryId ? branch.findIndex((entry) => entry.id === baseEntryId) : -1;
-					if (baseEntryId && baseIndex < 0) throw new Error("Reask base is no longer on the current branch");
-					for (const entry of branch.slice(baseIndex + 1)) {
-						if (entry.type !== "message" || entry.message.role !== "assistant") continue;
-						for (const block of entry.message.content) {
-							if (block.type === "toolCall" && block.name === "schedule") discardedCalls.add(block.id);
-						}
-					}
-					// 取消定时任务必须先落盘成功再继续替跑；失败要连同转录一起回滚（issue #966 后落盘是异步的）。
-					await this.schedulerStore.cancelUnstartedFromCalls(sessionFile, discardedCalls, commitReask);
-				} else {
-					commitReask();
-				}
-				clearFullHistoryCache(manager);
-				session.agent.state.messages = manager.buildSessionContext().messages;
-				await session.reload();
-				clearFullHistoryCache(manager);
-				if (!current()) return;
-				this.applySessionOverrides(target);
-				this.invalidateSessionInfos();
-				this.scheduleSessionsRefresh();
-				// 保留 msgIds / nextMsgId，避免编辑回退后前置保留消息的 ID 重排导致前端整屏重挂载或旧压缩卡误跳
-				target.uiMessageCache.clear();
-				target.userSeqByTs.clear();
-				target.lastMessagesSig = "";
-				target.lastMessagesArray = [];
-				target.queueSteering = [];
-				target.queueFollowUp = [];
-				target.queuedSteeringEntries = [];
-				target.queuedFollowUpEntries = [];
-				if (prevModel && this.sharedModelRuntime) {
-					try {
-						const pm = prevModel as unknown as { provider: string; id: string };
-						await this.restoreKeyForModel(`${pm.provider}/${pm.id}`, target.cwd);
-						if (!current()) return;
-						await this.applySessionModel(session, prevModel);
-					} catch {}
-				}
-				if (!current()) return;
-				if (prevThinking) {
-					try {
-						target.session.setThinkingLevel(prevThinking as Parameters<AgentSession["setThinkingLevel"]>[0]);
-					} catch {}
-				}
-				// 释放快照抑制后再进入 prompt()，确保前端直接收到含新提问的衔接快照
-				if (suppressed) {
-					suppressed = false;
-					this.snapshotSuppressed = Math.max(0, this.snapshotSuppressed - 1);
-				}
-				await this.prompt(trimmed, attachments, false, target, undefined, clientTurnId);
-				if (!current()) return;
-				this.emit({
-					type: "notice",
-					level: "info",
-					text: discardedCompaction
-						? "已在当前对话重新提问，之后的压缩记录与后续历史已移除"
-						: "已在当前对话重新提问，后续历史已移除",
-					textEn: discardedCompaction
-						? "Re-asked in the same conversation; later compactions and history removed"
-						: "Re-asked in the same conversation; later history removed",
-				});
-			} finally {
-				// 若在进入 prompt() 前提前 return 或抛错，兜底复位本次抑制计数
-				if (suppressed) {
-					suppressed = false;
-					this.snapshotSuppressed = Math.max(0, this.snapshotSuppressed - 1);
-				}
-			}
-		} catch (err) {
-			this.emitPromptRejected(target, clientTurnId, text);
-			this.emit({
-				type: "notice",
-				level: "error",
-				text: `编辑重问失败：${(err as Error).message}`,
-				textEn: `Edit-and-reask failed: ${(err as Error).message}`,
-			});
-		}
-		this.flushSnapshot();
+		return runPiEditMessage(
+			this.buildPiSessionLifecycleDeps(),
+			messageId,
+			text,
+			attachments,
+			targetConversationOrClientTurnId,
+			clientTurnIdOverride,
+		);
 	}
 
 	/**
