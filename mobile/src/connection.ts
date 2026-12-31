@@ -69,19 +69,23 @@ export async function mobileRequest<T>(
 		signal: init.signal ? AbortSignal.any([init.signal, timeout]) : timeout,
 	});
 	if (response.status === 401)
-		throw new Error(
-			path.startsWith("/api/mobile-hub/")
-				? "账号密码不正确或登录已过期，请重新登录设备中心。"
-				: "访问凭据无效或已过期，请检查令牌或重新登录。",
+		throw Object.assign(
+			new Error(
+				path.startsWith("/api/mobile-hub/")
+					? "账号密码不正确或登录已过期，请重新登录设备中心。"
+					: "访问凭据无效或已过期，请检查令牌或重新登录。",
+			),
+			{ status: 401 },
 		);
-	if (response.status === 404) throw new Error("当前服务尚未支持此手机版功能，请先更新 pi-web-ui。");
+	if (response.status === 404)
+		throw Object.assign(new Error("当前服务尚未支持此手机版功能，请先更新 pi-web-ui。"), { status: 404 });
 	if (!response.ok) {
 		let message = "";
 		try {
 			const body = (await response.json()) as { error?: unknown };
 			if (typeof body.error === "string") message = body.error.slice(0, 240);
 		} catch {}
-		throw new Error(message || `服务器暂时不可用（${response.status}）。`);
+		throw Object.assign(new Error(message || `服务器暂时不可用（${response.status}）。`), { status: response.status });
 	}
 	if (response.status === 204) return undefined as T;
 	return (await response.json()) as T;

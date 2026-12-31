@@ -20,13 +20,48 @@ export type NativeCapabilityRequest = {
 	nativeOrigin: NativeOrigin;
 	isSessionActive: () => boolean;
 };
+export type NativeCapabilityRenewRequest = NativeCapabilityRequest & {
+	/** 旧 capability token（可选）：续期成功后将其收敛至短宽限期以便在途请求平滑收尾 */
+	previousToken?: string;
+};
+export type NativeCapabilityGrant = {
+	serverUrl: string;
+	expiresAt: number;
+};
+export interface NativeCapabilityProvider {
+	createNativeCapability?: (request: NativeCapabilityRequest) => Promise<string | null>;
+	renewNativeCapability?: (request: NativeCapabilityRenewRequest) => Promise<NativeCapabilityGrant | null>;
+}
 interface HubMobileOptions {
 	store: DeviceHubStore;
 	publicUrl: string;
 	loginLimit: HubRateLimiter;
 	mobilePush: MobilePushService;
 	isOnline: (deviceId: string) => boolean;
-	createCapability: (request: NativeCapabilityRequest) => Promise<string | null>;
+	createCapability?: (request: NativeCapabilityRequest) => Promise<string | null>;
+	renewCapability?: (request: NativeCapabilityRenewRequest) => Promise<NativeCapabilityGrant | null>;
+	getRelay?: () => NativeCapabilityProvider | undefined;
+}
+
+/** 从续期请求体安全提取旧 capability token，避免跨设备或畸形输入污染。 */
+function extractPreviousCapabilityToken(body: unknown, deviceId: string): string | undefined {
+	if (!body || typeof body !== "object" || Array.isArray(body)) return undefined;
+	const record = body as Record<string, unknown>;
+	if (typeof record.previousToken === "string" && /^[A-Za-z0-9_-]{24,256}$/.test(record.previousToken)) {
+		return record.previousToken;
+	}
+	if (typeof record.previousServerUrl === "string" && record.previousServerUrl.length <= 1024) {
+		try {
+			const parsed = new URL(record.previousServerUrl);
+			const prefix = `/device/${encodeURIComponent(deviceId)}/__relay/`;
+			if (!parsed.pathname.startsWith(prefix)) return undefined;
+			const token = parsed.pathname.slice(prefix.length).replace(/\/+$/, "");
+			if (/^[A-Za-z0-9_-]{24,256}$/.test(token)) return token;
+		} catch {
+			return undefined;
+		}
+	}
+	return undefined;
 }
 class MobileError extends Error {
 	constructor(
@@ -115,14 +150,50 @@ export function createHubMobileApp(options: HubMobileOptions) {
 		const device = options.store.getDevice(String(req.params.id));
 		if (!device || device.accountId !== session.account.id) fail(404, "Device not found");
 		if (!options.isOnline(device.id)) fail(503, "Device offline");
-		const base = await options.createCapability({
+		const request: NativeCapabilityRequest = {
 			deviceId: device.id,
 			accountId: session.account.id,
 			nativeOrigin: req.headers.origin as NativeOrigin,
 			isSessionActive: () => auth.isActive(session.hash, session.account.id),
-		});
+		};
+		const createCap =
+			options.createCapability ?? ((r) => options.getRelay?.()?.createNativeCapability?.(r) ?? Promise.resolve(null));
+		const base = await createCap(request);
 		if (!base) fail(503, "Device access unavailable");
 		res.json({ device: { id: device.id, name: device.name }, serverUrl: base.replace(/\/$/, ""), token: "" });
+	});
+	app.post("/api/mobile-hub/devices/:id/access/renew", async (req, res) => {
+		const session = sessions.get(req)!;
+		const device = options.store.getDevice(String(req.params.id));
+		if (!device || device.accountId !== session.account.id) fail(404, "Device not found");
+		if (!options.isOnline(device.id)) fail(503, "Device offline");
+		const previousToken = extractPreviousCapabilityToken(req.body, device.id);
+		const request: NativeCapabilityRenewRequest = {
+			deviceId: device.id,
+			accountId: session.account.id,
+			nativeOrigin: req.headers.origin as NativeOrigin,
+			isSessionActive: () => auth.isActive(session.hash, session.account.id),
+			...(previousToken ? { previousToken } : {}),
+		};
+		const relay = options.getRelay?.();
+		let grant: NativeCapabilityGrant | null = null;
+		if (options.renewCapability) {
+			grant = await options.renewCapability(request);
+		} else if (relay?.renewNativeCapability) {
+			grant = await relay.renewNativeCapability(request);
+		} else {
+			const createCap =
+				options.createCapability ?? ((r) => relay?.createNativeCapability?.(r) ?? Promise.resolve(null));
+			const base = await createCap(request);
+			if (base) grant = { serverUrl: base, expiresAt: Date.now() + 8 * 60 * 60_000 };
+		}
+		if (!grant) fail(503, "Device access unavailable");
+		res.json({
+			device: { id: device.id, name: device.name },
+			serverUrl: grant.serverUrl.replace(/\/$/, ""),
+			token: "",
+			expiresAt: grant.expiresAt,
+		});
 	});
 	app.post("/api/mobile-hub/logout", async (req, res) => {
 		const session = sessions.get(req)!;

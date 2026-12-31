@@ -31,6 +31,7 @@ import { currentUiLocale, UI_LOCALE_EVENT } from "./ui-locale.js";
 import { attachIntentCwd, noteSent, type PendingCwd } from "./pending-workspace";
 import { recordUserPrompt } from "./conversation-order";
 
+import { bindChatWakeListeners } from "./chat/ws-wake";
 import { initialProviderOAuthState } from "./provider-oauth-state";
 import { transitionClearDelay } from "./transition-timing";
 
@@ -764,37 +765,30 @@ export function useChat() {
 				}
 			}
 		};
-		if (typeof document !== "undefined") {
-			document.addEventListener("visibilitychange", onWake);
-		}
-		if (typeof window !== "undefined") {
-			window.addEventListener("pageshow", onWake);
-			window.addEventListener("online", onWake);
-		}
+		const onRuntimeUpdated = () => {
+			if (!aliveRef.current) return;
+			if (timerRef.current) {
+				clearTimeout(timerRef.current);
+				timerRef.current = null;
+			}
+			const prev = wsRef.current;
+			wsRef.current = null;
+			prev?.close();
+			connect();
+		};
+		const unbindWake = bindChatWakeListeners(onWake, onRuntimeUpdated);
 
 		return () => {
 			aliveRef.current = false;
 			silentSwitchRef.current = false;
 			clearInterval(watchdog);
-			if (silentSwitchTimerRef.current) {
-				clearTimeout(silentSwitchTimerRef.current);
-				silentSwitchTimerRef.current = null;
+			for (const ref of [silentSwitchTimerRef, timerRef, resyncTimerRef]) {
+				if (ref.current) {
+					clearTimeout(ref.current);
+					ref.current = null;
+				}
 			}
-			if (timerRef.current) {
-				clearTimeout(timerRef.current);
-				timerRef.current = null;
-			}
-			if (resyncTimerRef.current) {
-				clearTimeout(resyncTimerRef.current);
-				resyncTimerRef.current = null;
-			}
-			if (typeof document !== "undefined") {
-				document.removeEventListener("visibilitychange", onWake);
-			}
-			if (typeof window !== "undefined") {
-				window.removeEventListener("pageshow", onWake);
-				window.removeEventListener("online", onWake);
-			}
+			unbindWake();
 			wsRef.current?.close();
 			wsRef.current = null;
 			bridgeRef.current.clear();

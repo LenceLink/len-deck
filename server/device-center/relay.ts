@@ -25,7 +25,7 @@ import {
 	wrapperHtml,
 } from "./path-portal.js";
 import { HubRateLimiter, nativeOrigin, type NativeOrigin } from "./hub-auth.js";
-import type { NativeCapabilityRequest } from "./hub-mobile.js";
+import type { NativeCapabilityGrant, NativeCapabilityRenewRequest, NativeCapabilityRequest } from "./hub-mobile.js";
 import {
 	AllowAllEntitlementGate,
 	decisionToEntitlementSummary,
@@ -2705,12 +2705,27 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 	heartbeat.unref();
 	return {
 		async createNativeCapability(request: NativeCapabilityRequest): Promise<string | null> {
-			const { deviceId, accountId, nativeOrigin: origin, isSessionActive } = request;
+			const grant = await this.renewNativeCapability(request);
+			return grant ? grant.serverUrl : null;
+		},
+		async renewNativeCapability(request: NativeCapabilityRenewRequest): Promise<NativeCapabilityGrant | null> {
+			const { deviceId, accountId, nativeOrigin: origin, isSessionActive, previousToken } = request;
 			const generation = revision;
 			if (!nativeOrigin(origin) || !isSessionActive() || !(await options.ownsDevice(accountId, deviceId))) return null;
+			const now = Date.now();
 			for (const [key, grant] of capabilities)
-				if (grant.expiresAt <= Date.now() || (grant.isSessionActive && !grant.isSessionActive()))
-					capabilities.delete(key);
+				if (grant.expiresAt <= now || (grant.isSessionActive && !grant.isSessionActive())) capabilities.delete(key);
+			const prevGrant = previousToken ? capabilities.get(previousToken) : undefined;
+			const prevOwned = Boolean(
+				prevGrant &&
+				prevGrant.deviceId === deviceId &&
+				prevGrant.accountId === accountId &&
+				prevGrant.nativeOrigin === origin,
+			);
+			// 若容量已满但旧 token 归属当前同一会话，先回收旧槽位避免自身阻塞续期
+			if (capabilities.size >= RELAY_LIMITS.sessions && prevOwned && previousToken) {
+				capabilities.delete(previousToken);
+			}
 			if (
 				closed ||
 				generation !== revision ||
@@ -2719,15 +2734,23 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 				capabilities.size >= RELAY_LIMITS.sessions
 			)
 				return null;
+			const expiresAt = now + 8 * 60 * 60_000;
 			const token = randomBytes(32).toString("hex");
 			capabilities.set(token, {
 				deviceId,
 				accountId,
-				expiresAt: Date.now() + 8 * 60 * 60_000,
+				expiresAt,
 				nativeOrigin: origin,
 				isSessionActive,
 			});
-			return hub.origin + capabilityBase(deviceId, token).replace(/\/$/, "");
+			// 旧 token 保留 60 秒短宽限期让在途 HTTP/WS 请求平滑收尾，随后自动过期
+			if (prevOwned && prevGrant && previousToken && capabilities.get(previousToken) === prevGrant) {
+				prevGrant.expiresAt = Math.min(prevGrant.expiresAt, now + 60_000);
+			}
+			return {
+				serverUrl: hub.origin + capabilityBase(deviceId, token).replace(/\/$/, ""),
+				expiresAt,
+			};
 		},
 		async answerInteraction(deviceId: string, answer: import("../protocol.js").DeviceTaskInteractionAnswer) {
 			const entry = devices.get(deviceId);

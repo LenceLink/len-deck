@@ -487,4 +487,49 @@ describe("Hub native mobile API", () => {
 			401,
 		);
 	});
+
+	it("silently renews native device capability with grace window and enforces auth/ownership boundaries", async () => {
+		const f = await fixture();
+		const token = await f.login("alice");
+		const initialRes = await f.request("/api/mobile-hub/devices/first/access", { method: "POST", body: {}, token });
+		expect(initialRes.status).toBe(200);
+		const initialUrl = initialRes.data.serverUrl as string;
+		const initialPath = new URL(initialUrl).pathname;
+
+		// 正常静默续期：返回新 capability URL 与 expiresAt
+		const renewedRes = await f.request("/api/mobile-hub/devices/first/access/renew", {
+			method: "POST",
+			body: { previousServerUrl: initialUrl },
+			token,
+		});
+		expect(renewedRes.status).toBe(200);
+		expect(renewedRes.data.device).toEqual({ id: "first", name: "Device first" });
+		expect(renewedRes.data.token).toBe("");
+		expect(typeof renewedRes.data.expiresAt).toBe("number");
+		expect(renewedRes.data.expiresAt).toBeGreaterThan(Date.now() + 7 * 60 * 60_000);
+		expect(renewedRes.data.serverUrl).not.toBe(initialUrl);
+
+		// 新 capability 与短宽限期内的旧 capability 均可正常访问
+		const renewedPath = new URL(renewedRes.data.serverUrl as string).pathname;
+		expect((await f.request(`${renewedPath}/api/ping`, { origin: "capacitor://localhost" })).status).toBe(200);
+		expect((await f.request(`${initialPath}/api/ping`, { origin: "capacitor://localhost" })).status).toBe(200);
+		expect(
+			await websocket(`${f.publicUrl.replace("http:", "ws:")}${renewedPath}/ws`, "capacitor://localhost", true),
+		).toBeDefined();
+
+		// 越权/离线/未登录边界
+		expect(
+			(await f.request("/api/mobile-hub/devices/foreign/access/renew", { method: "POST", body: {}, token })).status,
+		).toBe(404);
+		expect(
+			(await f.request("/api/mobile-hub/devices/offline/access/renew", { method: "POST", body: {}, token })).status,
+		).toBe(503);
+
+		// 登出后原生会话失效：续期直接 401，且已签发的新旧 capability 均立即失效
+		expect((await f.request("/api/mobile-hub/logout", { method: "POST", body: {}, token })).status).toBe(200);
+		expect(
+			(await f.request("/api/mobile-hub/devices/first/access/renew", { method: "POST", body: {}, token })).status,
+		).toBe(401);
+		expect((await f.request(`${renewedPath}/api/ping`, { origin: "capacitor://localhost" })).status).toBe(403);
+	});
 });

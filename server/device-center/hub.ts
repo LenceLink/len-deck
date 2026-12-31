@@ -114,7 +114,7 @@ import {
 } from "./task-settlement.js";
 import type { DeviceTaskEventFrame } from "../protocol.js";
 import { RELAY_LIMITS } from "./relay.js";
-import { createHubMobileApp, acceptMobileNotification, type NativeCapabilityRequest } from "./hub-mobile.js";
+import { createHubMobileApp, acceptMobileNotification, type NativeCapabilityProvider } from "./hub-mobile.js";
 import { createMobilePushService } from "../mobile-push.js";
 import { HubUpgradeError, type HubUpgradeManager } from "./hub-upgrade.js";
 import { installHubOrchestration } from "./hub-orchestration.js";
@@ -145,8 +145,7 @@ export interface LocalTaskExecutor {
 	/** 卸载时收尾（停租约心跳等）。 */
 	close?(): void;
 }
-export interface HubRelay {
-	createNativeCapability?: (request: NativeCapabilityRequest) => Promise<string | null>;
+export interface HubRelay extends NativeCapabilityProvider {
 	callDevice?: (
 		deviceId: string,
 		action: import("./relay.js").DeviceCommand,
@@ -314,7 +313,7 @@ export async function createDeviceHub(options: DeviceHubOptions) {
 		loginLimit,
 		mobilePush,
 		isOnline: (id) => options.isOnline?.(id) ?? false,
-		createCapability: (request) => options.relay?.createNativeCapability?.(request) ?? Promise.resolve(null),
+		getRelay: () => options.relay,
 	});
 	app.use((req, res, next) => {
 		if (/^\/api\/(?:mobile-hub|mobile-push)(?:\/|$)/.test(req.path)) return mobileApp(req, res, next);

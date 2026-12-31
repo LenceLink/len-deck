@@ -10,6 +10,7 @@ export interface DeviceAccess {
 	device: { id: string; name: string };
 	serverUrl: string;
 	token: string;
+	expiresAt?: number;
 }
 
 export async function loginHub(serverUrl: string, username: string, password: string): Promise<MobileConnection> {
@@ -60,10 +61,47 @@ export function validateDeviceAccess(
 	return { ...access, serverUrl: target.href.replace(/\/+$/, "") };
 }
 
-export async function accessHubDevice(connection: MobileConnection, deviceId: string): Promise<DeviceAccess> {
+export async function accessHubDevice(
+	connection: MobileConnection,
+	deviceId: string,
+	fetcher: typeof fetch = fetch,
+): Promise<DeviceAccess> {
 	if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(deviceId)) throw new Error("无效的设备标识。");
-	const access = await mobileRequest<DeviceAccess>(connection, `/api/mobile-hub/devices/${deviceId}/access`, {
-		method: "POST",
-	});
+	const access = await mobileRequest<DeviceAccess>(
+		connection,
+		`/api/mobile-hub/devices/${deviceId}/access`,
+		{ method: "POST" },
+		fetcher,
+	);
 	return validateDeviceAccess(connection, deviceId, access);
+}
+
+/**
+ * 通过 Hub 静默续期当前设备的 UI capability；若老版本 Hub 尚未提供 `/access/renew`（返回 404），
+ * 则自动降级为重新调用 `/access` 保持向后兼容。
+ */
+export async function renewHubDeviceAccess(
+	connection: MobileConnection,
+	deviceId: string,
+	previousServerUrl?: string,
+	fetcher: typeof fetch = fetch,
+): Promise<DeviceAccess> {
+	if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(deviceId)) throw new Error("无效的设备标识。");
+	try {
+		const access = await mobileRequest<DeviceAccess>(
+			connection,
+			`/api/mobile-hub/devices/${deviceId}/access/renew`,
+			{
+				method: "POST",
+				body: JSON.stringify(previousServerUrl ? { previousServerUrl } : {}),
+			},
+			fetcher,
+		);
+		return validateDeviceAccess(connection, deviceId, access);
+	} catch (error) {
+		if ((error as { status?: number })?.status === 404) {
+			return accessHubDevice(connection, deviceId, fetcher);
+		}
+		throw error;
+	}
 }

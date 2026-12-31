@@ -7,7 +7,11 @@ import { StatusBar } from "@capacitor/status-bar";
 import { PiPhoneControl } from "@pi-mobile/native-phone-control";
 import { PiPhoneFiles } from "@pi-mobile/native-phone-files";
 import { PiCredentials } from "@pi-mobile/native-push";
-import { configureMobileRuntime, openMobileNotificationTarget } from "../../web/src/mobile-runtime";
+import {
+	configureMobileRuntime,
+	openMobileNotificationTarget,
+	updateMobileRuntimeEndpoint,
+} from "../../web/src/mobile-runtime";
 import {
 	normalizeServerUrl,
 	notificationTarget,
@@ -25,7 +29,8 @@ import {
 	type SavedConnection,
 } from "./connections";
 import { ConnectionScreen } from "./ConnectionScreen";
-import { accessHubDevice, listHubDevices, type HubDevice } from "./hub";
+import { accessHubDevice, listHubDevices, renewHubDeviceAccess, type HubDevice } from "./hub";
+import { createCapabilityRenewer } from "./capability-renew";
 import { mobileRequest } from "./connection";
 import { PushController } from "./push-controller";
 import { showPushToast } from "./push-toast";
@@ -33,7 +38,7 @@ import { NotificationSettings } from "./Settings";
 import "../../web/src/styles.css";
 import "./styles.css";
 
-const onboardingRoot = createRoot(document.getElementById("root")!);
+let onboardingRoot: ReturnType<typeof createRoot> | null = createRoot(document.getElementById("root")!);
 const settingsRoot = createRoot(document.getElementById("mobile-settings")!);
 const native = Capacitor.isNativePlatform();
 /**
@@ -66,7 +71,21 @@ let activeDevice: HubDevice | null = null;
 let sharedUiStarted = false;
 let initializing = true;
 let pendingTarget: NotificationTarget | null = null;
-let capabilityCreatedAt = 0;
+const capabilityRenewer = createCapabilityRenewer({
+	renew: (deviceId, previousServerUrl) => renewHubDeviceAccess(hubConnection!, deviceId, previousServerUrl),
+	applyEndpoint: (access) => {
+		updateMobileRuntimeEndpoint({ serverUrl: access.serverUrl, token: access.token });
+	},
+	onAuthExpired: (error) => {
+		// Hub 登录态已失效：回到登录页重新认证，而非死循环 reload
+		capabilityRenewer.clear();
+		closeSettings();
+		showConnectionScreen(activeConnection ?? undefined, error.message);
+	},
+	onDeviceUnavailable: () => {
+		if (sharedUiStarted) openDeviceCenter();
+	},
+});
 
 function deviceId(): string {
 	const key = "pi-mobile:installation-id";
@@ -230,10 +249,11 @@ function openTarget(target: NotificationTarget): void {
 	}
 	void selectDevice(target.deviceId!).catch((error) => {
 		if (sharedUiStarted) openDeviceCenter();
-		else
-			onboardingRoot.render(
+		else {
+			onboardingRoot?.render(
 				<DevicePicker error={error instanceof Error ? error.message : "通知对应的设备暂不可用。"} />,
 			);
+		}
 	});
 }
 
@@ -256,6 +276,7 @@ async function enterConnection(connection: SavedConnection, options: { minted?: 
 	activeConnection = connection;
 	hubConnection = connection.mode === "hub" ? connection : null;
 	activeDevice = null;
+	capabilityRenewer.clear();
 	pendingTarget = null;
 	if (controller) await controller.dispose();
 	controller = new PushController(connection, installationId, openTarget, openSettings, (extras) => {
@@ -281,7 +302,9 @@ async function enterConnection(connection: SavedConnection, options: { minted?: 
 	const preferred = pendingTarget?.deviceId ?? localStorage.getItem(selectedKey());
 	if (preferred && devices.some((device) => device.id === preferred && device.online)) await selectDevice(preferred);
 	else
-		onboardingRoot.render(<DevicePicker error={pendingTarget ? "通知对应的设备当前离线或已解绑，请稍后重试。" : ""} />);
+		onboardingRoot?.render(
+			<DevicePicker error={pendingTarget ? "通知对应的设备当前离线或已解绑，请稍后重试。" : ""} />,
+		);
 }
 
 async function selectDevice(id: string): Promise<void> {
@@ -309,7 +332,7 @@ async function selectDevice(id: string): Promise<void> {
 	}
 	const access = await accessHubDevice(hubConnection!, id);
 	activeDevice = device;
-	capabilityCreatedAt = Date.now();
+	capabilityRenewer.record(device.id, access);
 	localStorage.setItem(selectedKey(), id);
 	await startSharedUi(access);
 }
@@ -336,7 +359,8 @@ async function startSharedUi(connection: MobileConnection): Promise<void> {
 		pendingTarget = null;
 	}
 	closeSettings();
-	onboardingRoot.unmount();
+	onboardingRoot?.unmount();
+	onboardingRoot = null;
 	await import("../../web/src/main");
 	sharedUiStarted = true;
 	flushTarget();
@@ -490,9 +514,15 @@ function installLifecycle(): void {
 	if (native) {
 		let refreshing: Promise<void> | null = null;
 		const resume = () => {
-			// Capabilities expire; renew them through the authenticated hub, never retain one as a saved password.
-			if (activeConnection?.mode === "hub" && Date.now() - capabilityCreatedAt > 7.5 * 60 * 60 * 1000) {
-				window.location.reload();
+			// Capabilities expire; renew them silently through the authenticated hub and reconnect in place.
+			if (activeConnection?.mode === "hub" && capabilityRenewer.isDue()) {
+				void capabilityRenewer.maybeRenew().finally(() => {
+					window.dispatchEvent(new Event("focus"));
+					if (!refreshing)
+						refreshing = controller!.refresh().finally(() => {
+							refreshing = null;
+						});
+				});
 				return;
 			}
 			window.dispatchEvent(new Event("focus"));
@@ -528,13 +558,25 @@ function installLifecycle(): void {
 }
 
 function showConnectionScreen(saved?: SavedConnection, initialError?: string): void {
-	onboardingRoot.render(
-		<ConnectionScreen saved={saved} initialError={initialError} onConnect={connect} onRetry={enterConnection} />,
+	const screen = (
+		<ConnectionScreen saved={saved} initialError={initialError} onConnect={connect} onRetry={enterConnection} />
 	);
+	if (sharedUiStarted || !onboardingRoot) {
+		settingsOpen = true;
+		settingsRoot.render(
+			<div className="mobile-settings-backdrop">
+				<section className="mobile-settings-panel" role="dialog" aria-modal="true" aria-label="重新登录设备中心">
+					{screen}
+				</section>
+			</div>,
+		);
+		return;
+	}
+	onboardingRoot.render(screen);
 }
 
 async function boot(): Promise<void> {
-	onboardingRoot.render(
+	onboardingRoot?.render(
 		<main className="mobile-restore-screen">
 			<div className="mobile-logo" aria-hidden="true">
 				π

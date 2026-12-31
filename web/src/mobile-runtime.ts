@@ -51,6 +51,7 @@ export function mobileNotificationRequest(target: MobileNotificationTarget, curr
 }
 
 export const MOBILE_NOTIFICATION_OPEN = "pi-mobile:notification-open";
+export const MOBILE_RUNTIME_UPDATED = "pi-mobile:runtime-updated";
 let pendingNotification: Readonly<MobileNotificationTarget> | null = null;
 
 export function openMobileNotificationTarget(target: MobileNotificationTarget): void {
@@ -100,22 +101,51 @@ export function isMobileServerUrl(input: string | URL): boolean {
 	}
 }
 
-/** Only service fetches receive the bearer token. Redirects cannot forward it elsewhere. */
-export function configureMobileRuntime(config: MobileRuntimeConfig): void {
-	const base = new URL(config.serverUrl.trim());
+function normalizeMobileEndpoint(serverUrl: string, token: string): { serverUrl: string; token: string } {
+	const base = new URL(serverUrl.trim());
 	if (
 		!["http:", "https:"].includes(base.protocol) ||
 		base.username ||
 		base.password ||
 		base.search ||
 		base.hash ||
-		/[\r\n]/.test(config.token)
+		/[\r\n]/.test(token)
 	) {
 		throw new Error("Invalid mobile service configuration");
 	}
-	const serverUrl = base.href.replace(/\/+$/, "");
-	if (runtime && runtime.serverUrl !== serverUrl) pendingNotification = null;
-	runtime = Object.freeze({ ...config, serverUrl, token: config.token.trim() });
+	return { serverUrl: base.href.replace(/\/+$/, ""), token: token.trim() };
+}
+
+function emitRuntimeUpdated(serverUrl: string, previousServerUrl: string): void {
+	const browser = (globalThis as unknown as { window?: { dispatchEvent(event: Event): boolean } }).window;
+	browser?.dispatchEvent(
+		new CustomEvent(MOBILE_RUNTIME_UPDATED, {
+			detail: { serverUrl, previousServerUrl },
+		}),
+	);
+}
+
+/**
+ * 动态替换移动端运行时端点（例如 Hub capability 静默续期），保留适配器与未消费通知目标，
+ * 并广播事件促使 WebSocket 与前端请求无缝切换到新端点。
+ */
+export function updateMobileRuntimeEndpoint(patch: { serverUrl: string; token: string }): boolean {
+	if (!runtime) return false;
+	const { serverUrl, token } = normalizeMobileEndpoint(patch.serverUrl, patch.token);
+	const previousServerUrl = runtime.serverUrl;
+	const changed = previousServerUrl !== serverUrl || runtime.token !== token;
+	runtime = Object.freeze({ ...runtime, serverUrl, token });
+	if (changed) emitRuntimeUpdated(serverUrl, previousServerUrl);
+	return changed;
+}
+
+/** Only service fetches receive the bearer token. Redirects cannot forward it elsewhere. */
+export function configureMobileRuntime(config: MobileRuntimeConfig): void {
+	const { serverUrl, token } = normalizeMobileEndpoint(config.serverUrl, config.token);
+	const previousServerUrl = runtime?.serverUrl ?? null;
+	if (previousServerUrl && previousServerUrl !== serverUrl) pendingNotification = null;
+	runtime = Object.freeze({ ...config, serverUrl, token });
+	if (previousServerUrl && previousServerUrl !== serverUrl) emitRuntimeUpdated(serverUrl, previousServerUrl);
 	if (globalThis.fetch === installedFetch) return;
 	const fetchService = globalThis.fetch.bind(globalThis);
 	installedFetch = (input, init) => {
