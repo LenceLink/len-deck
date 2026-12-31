@@ -26,7 +26,6 @@ import {
 } from "./canvas-store.js";
 import { describeMaterials, normalizeMaterials, planMaterialDelivery, stageMaterials } from "../material.js";
 import { prepareCanvasWorkspace, captureCanvasWorkspaceArtifact, type CanvasWorkspace } from "./canvas-workspace.js";
-import { sleep } from "../async-utils.js";
 import { runGitText } from "../git-run.js";
 import { PSTACK_SKILLS_MAP } from "./pstack-skills-data.js";
 import { discoverDiskSkills, readSkillInstruction } from "../skill-discovery.js";
@@ -40,6 +39,7 @@ import {
 } from "./canvas-scheduler.js";
 
 import { CanvasRuntimeError, canvasErrorMessage, canvasRuntimeMessage } from "./canvas-runtime-messages.js";
+import { resolveCanvasMaxConcurrency, waitForCanvasTurnComplete } from "./turn-waiter.js";
 import { createLogger } from "../logger.js";
 
 const log = createLogger("canvas");
@@ -70,7 +70,7 @@ export class CanvasOrchestrator {
 	private readonly runningGraphs = new Map<string, CanvasGraph>();
 	private readonly graphGenerations = new Map<string, number>();
 	private readonly nodeGenerations = new Map<string, number>();
-	private readonly executionQueue = new CanvasExecutionQueue(4);
+	private readonly executionQueue = new CanvasExecutionQueue(resolveCanvasMaxConcurrency());
 	private static readonly sharedWorkspaceQueue = new CanvasExecutionQueue(1);
 	private readonly feedbackArtifacts = new Map<string, NonNullable<CanvasNode["artifact"]>["workspace"]>();
 	private readonly runDeadlines = new Map<string, ReturnType<typeof setTimeout>>();
@@ -1520,39 +1520,31 @@ export class CanvasOrchestrator {
 			}
 			checkCurrent();
 
-			const startTime = Date.now();
-			const maxWaitMs = 15 * 60 * 1000;
-
-			while (!signal.aborted) {
-				await sleep(1200);
-				if (signal.aborted) {
+			try {
+				await waitForCanvasTurnComplete(cs, {
+					signal,
+					maxWaitMs: 15 * 60 * 1000,
+					minSettleMs: 3000,
+					checkState: () => {
+						let isStreaming = false;
+						let turnError: string | undefined;
+						if (typeof (cs as any).readConversationForPlugins === "function") {
+							const snap = (cs as any).readConversationForPlugins();
+							isStreaming = snap?.isStreaming === true;
+							turnError =
+								tailAssistantError(canvasSnapshotMessages(cs).slice(baselineMsgCount)) ??
+								(sinkError && !CANVAS_ABORT_MESSAGES.test(sinkError.trim()) ? sinkError : undefined);
+						}
+						return { isStreaming, turnError };
+					},
+				});
+			} catch (err) {
+				const isTimeout = err instanceof CanvasRuntimeError && err.canvasMessage.key === "canvas.runtime.error.timeout";
+				if (signal.aborted || isTimeout) {
 					await cs.abort().catch(() => {});
-					throw new CanvasRuntimeError("任务已被手动中止", "error.aborted");
+					if (signal.aborted) throw new CanvasRuntimeError("任务已被手动中止", "error.aborted");
 				}
-
-				let isStreaming = false;
-				let turnError: string | undefined;
-
-				if (typeof (cs as any).readConversationForPlugins === "function") {
-					const snap = (cs as any).readConversationForPlugins();
-					isStreaming = snap?.isStreaming === true;
-					turnError =
-						tailAssistantError(canvasSnapshotMessages(cs).slice(baselineMsgCount)) ??
-						(sinkError && !CANVAS_ABORT_MESSAGES.test(sinkError.trim()) ? sinkError : undefined);
-				}
-
-				if (turnError) {
-					throw new CanvasRuntimeError(`引擎执行失败：${turnError}`, "error.engineFailed", { error: turnError });
-				}
-
-				if (!isStreaming && Date.now() - startTime > 3000) {
-					break;
-				}
-
-				if (Date.now() - startTime > maxWaitMs) {
-					await cs.abort().catch(() => {});
-					throw new CanvasRuntimeError("任务执行超时 (15分钟)", "error.timeout");
-				}
+				throw err;
 			}
 
 			checkCurrent();
