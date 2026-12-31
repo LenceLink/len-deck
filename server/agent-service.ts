@@ -82,6 +82,7 @@ import {
 	MAX_TURN_DIFF_CACHE,
 	SNAPSHOT_INTERVAL_MS,
 } from "./domains/session-common.js";
+import { ConversationViewerHub } from "./conversation-viewer-hub.js";
 import {
 	SnapshotEmitter,
 	SnapshotSchedulerHost,
@@ -5240,7 +5241,7 @@ export class ClientSession implements DispatchSession {
 		}
 	}
 
-	private conversationViewers = new Map<Conversation, Set<() => void>>();
+	private conversationViewers = new ConversationViewerHub<Conversation, UiState>();
 	private sharedTerminalSinks = new Map<Conversation, Set<(message: ServerMessage) => void>>();
 
 	emitSharedInteraction(msg: ServerMessage): void {
@@ -5267,33 +5268,7 @@ export class ClientSession implements DispatchSession {
 
 	subscribeConversation(conv: Conversation, send: (message: ServerMessage) => void): () => void {
 		if (this.convs.get(conv.id) !== conv) throw new Error("Conversation is no longer available");
-		let viewers = this.conversationViewers.get(conv);
-		if (!viewers) this.conversationViewers.set(conv, (viewers = new Set()));
-		let timer: ReturnType<typeof setTimeout> | undefined;
 		let closed = false;
-		const emitter = new SnapshotEmitter();
-		let lastSessionId: string | undefined;
-		const pushNow = () => {
-			timer = undefined;
-			if (closed || this.convs.get(conv.id) !== conv) return;
-			const state = this.snapshotForConversation(conv);
-			const { messages, ...light } = state;
-			// 同会话切换底层 sessionId 时强制走全量快照，避免增量拼接到旧会话历史
-			const sessionChanged = lastSessionId !== undefined && state.sessionId !== lastSessionId;
-			lastSessionId = state.sessionId;
-			send(
-				emitter.buildFrame({
-					conversationId: conv.id,
-					rev: state.rev,
-					messages,
-					forceFull: sessionChanged,
-					buildLightState: () => light,
-				}),
-			);
-		};
-		const push = () => {
-			if (!timer && !closed) timer = setTimeout(pushNow, 60);
-		};
 		const deltaSink = (message: ServerMessage) => {
 			if (
 				!closed &&
@@ -5310,16 +5285,18 @@ export class ClientSession implements DispatchSession {
 		if (!terminalSinks) this.sharedTerminalSinks.set(conv, (terminalSinks = new Set()));
 		terminalSinks.add(deltaSink);
 		this.attachSink(deltaSink);
-		viewers.add(push);
-		pushNow();
+		const unsubViewer = this.conversationViewers.subscribe(conv, {
+			conversationId: conv.id,
+			isAlive: () => this.convs.get(conv.id) === conv,
+			buildSnapshot: () => this.snapshotForConversation(conv),
+			send,
+		});
 		return () => {
 			closed = true;
-			if (timer) clearTimeout(timer);
+			unsubViewer();
 			this.detachSink(deltaSink);
 			terminalSinks.delete(deltaSink);
 			if (!terminalSinks.size) this.sharedTerminalSinks.delete(conv);
-			viewers.delete(push);
-			if (!viewers.size) this.conversationViewers.delete(conv);
 		};
 	}
 
@@ -5350,7 +5327,7 @@ export class ClientSession implements DispatchSession {
 		conv.queuedFollowUpEntries = [];
 		conv.queuedSteeringRequestIds?.clear();
 		await this.interruptRun(conv, "已停止");
-		for (const push of this.conversationViewers?.get(conv) ?? []) push();
+		this.conversationViewers?.notify(conv);
 	}
 
 	private makeConversation(runtime: AgentSessionRuntime, id: string, terminals: TerminalManager): Conversation {
@@ -6995,7 +6972,7 @@ export class ClientSession implements DispatchSession {
 			(conv.messageClientTurnIds ??= new WeakMap()).set(event.message as object, conv.activeClientTurnId);
 			conv.activeClientTurnId = undefined;
 		}
-		for (const push of this.conversationViewers?.get(conv) ?? []) push();
+		this.conversationViewers?.notify(conv);
 		if (conv.id !== this.peekActive()?.id) return;
 		if (
 			event.type === "agent_end" ||
@@ -7469,7 +7446,7 @@ export class ClientSession implements DispatchSession {
 
 	private emitSnapshotNow(forceFull = false): void {
 		if (this.disposed || this.snapshotSuppressed > 0) return;
-		for (const viewers of this.conversationViewers?.values() ?? []) for (const push of viewers) push();
+		this.conversationViewers?.notifyAll();
 		if (this.convs.size === 0) {
 			void this.newChat()
 				.then(() => this.flushSnapshot(true))
