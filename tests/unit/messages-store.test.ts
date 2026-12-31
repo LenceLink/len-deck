@@ -1,7 +1,10 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+	cancelPendingMessageDeltas,
+	flushPendingMessageDeltas,
 	getLiveMessagesSnapshot,
 	pushMessageDelta,
+	setMessageDeltaBatchingForTest,
 	subscribeLiveMessages,
 	syncMessagesFromState,
 } from "../../web/src/messages-store";
@@ -56,7 +59,15 @@ function makeState(overrides: Partial<UiState> = {}): UiState {
 
 describe("messages-store", () => {
 	beforeEach(() => {
+		setMessageDeltaBatchingForTest(null);
+		cancelPendingMessageDeltas();
 		syncMessagesFromState(null);
+	});
+	afterEach(() => {
+		setMessageDeltaBatchingForTest(null);
+		cancelPendingMessageDeltas();
+		vi.useRealTimers();
+		vi.unstubAllGlobals();
 	});
 
 	it("syncs messages and streamingMessage from UiState and notifies listeners", () => {
@@ -157,5 +168,72 @@ describe("messages-store", () => {
 			assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: " late" },
 		});
 		expect(getLiveMessagesSnapshot().streamingMessage).toBeNull();
+	});
+
+	it("batches same-frame chunks before applyMessageDelta and flushes via RAF or background timeout fallback", () => {
+		vi.useFakeTimers();
+		const rafQueue: FrameRequestCallback[] = [];
+		vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+			rafQueue.push(cb);
+			return rafQueue.length;
+		});
+		vi.stubGlobal("cancelAnimationFrame", vi.fn());
+		setMessageDeltaBatchingForTest(true);
+
+		const st = makeState({ isStreaming: true });
+		syncMessagesFromState(st);
+		const listener = vi.fn();
+		const unsub = subscribeLiveMessages(listener);
+
+		// 同帧连续 5 个 text_delta 应合并为一个 chunk，尚未触发通知
+		for (let i = 0; i < 5; i++) {
+			pushMessageDelta({
+				type: "message_delta",
+				conversationId: "conv-1",
+				seq: i + 1,
+				messageId: "a1",
+				usage: { input: 10, output: i + 1, total: 11 + i },
+				assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: `p${i}-` },
+			});
+		}
+		expect(listener).toHaveBeenCalledTimes(0);
+		expect(getLiveMessagesSnapshot().streamingMessage).toBeNull();
+
+		// 触发 RAF：一次合并提交，仅通知 1 次
+		const cb = rafQueue.shift()!;
+		cb(16);
+		expect(listener).toHaveBeenCalledTimes(1);
+		expect(getLiveMessagesSnapshot().streamingMessage?.content).toEqual([{ type: "text", text: "p0-p1-p2-p3-p4-" }]);
+		expect(getLiveMessagesSnapshot().tokens).toMatchObject({ output: 5, total: 15 });
+
+		// 后台标签页 RAF 不触发时，80ms setTimeout 兜底必须刷新
+		pushMessageDelta({
+			type: "message_delta",
+			conversationId: "conv-1",
+			seq: 6,
+			messageId: "a1",
+			usage: { input: 10, output: 9, total: 19 },
+			assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: "bg" },
+		});
+		expect(listener).toHaveBeenCalledTimes(1);
+		vi.advanceTimersByTime(80);
+		expect(listener).toHaveBeenCalledTimes(2);
+		expect(getLiveMessagesSnapshot().streamingMessage?.content).toEqual([{ type: "text", text: "p0-p1-p2-p3-p4-bg" }]);
+
+		// 切会话必须 cancel 残留 pending delta，不能串号到新会话
+		pushMessageDelta({
+			type: "message_delta",
+			conversationId: "conv-1",
+			seq: 7,
+			messageId: "a1",
+			usage: null,
+			assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: "stale" },
+		});
+		syncMessagesFromState(makeState({ conversationId: "conv-2", isStreaming: false }));
+		expect(flushPendingMessageDeltas()).toBe(false);
+		expect(getLiveMessagesSnapshot().conversationId).toBe("conv-2");
+		expect(getLiveMessagesSnapshot().streamingMessage).toBeNull();
+
+		unsub();
 	});
 });

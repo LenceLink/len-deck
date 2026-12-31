@@ -10,6 +10,36 @@ export interface StreamKeyTracker {
 	finalizedMap: Map<string, string>;
 }
 
+export function splitTailTurnMessages(liveMessages: UiMessage[]): {
+	prefixMessages: UiMessage[];
+	tailCommittedMessages: UiMessage[];
+	tailPrevUserTs: number | undefined;
+	lastUserMessageId: string | null;
+} {
+	let idx = -1;
+	for (let i = liveMessages.length - 1; i >= 0; i--) {
+		if (liveMessages[i].role === "user") {
+			idx = i;
+			break;
+		}
+	}
+	if (idx < 0) {
+		return {
+			prefixMessages: [],
+			tailCommittedMessages: liveMessages,
+			tailPrevUserTs: undefined,
+			lastUserMessageId: null,
+		};
+	}
+	const userMsg = liveMessages[idx];
+	return {
+		prefixMessages: liveMessages.slice(0, idx + 1),
+		tailCommittedMessages: liveMessages.slice(idx + 1),
+		tailPrevUserTs: typeof userMsg.timestamp === "number" ? userMsg.timestamp : undefined,
+		lastUserMessageId: userMsg.id,
+	};
+}
+
 export function syncStreamRenderKeys(
 	tracker: StreamKeyTracker,
 	convKey: string,

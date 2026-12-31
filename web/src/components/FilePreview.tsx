@@ -53,6 +53,7 @@ import {
 } from "../file-preview-zoom";
 import { canHighlightText, highlightTextToLines, useCodeHighlighter } from "../code-highlight";
 import "../styles/file-preview.css";
+import "../styles/file-preview-panel.css";
 
 const MAX_PREVIEW_LINES = 10000;
 const LS_PREVIEW_TOC = "pi-web-ui:preview-toc";
@@ -1485,17 +1486,10 @@ function isMarkdownFile(name: string): boolean {
 	return lower.endsWith(".md") || lower.endsWith(".markdown");
 }
 
+const OFFICE_FILE_RE = /\.(docx|xlsx|xlsm|pptx|pptm|ppsx|potx)$/i;
+
 function isOfficeFile(name: string): boolean {
-	const lower = name.toLowerCase();
-	return (
-		lower.endsWith(".docx") ||
-		lower.endsWith(".xlsx") ||
-		lower.endsWith(".xlsm") ||
-		lower.endsWith(".pptx") ||
-		lower.endsWith(".pptm") ||
-		lower.endsWith(".ppsx") ||
-		lower.endsWith(".potx")
-	);
+	return OFFICE_FILE_RE.test(name);
 }
 
 function isHtmlFile(name: string): boolean {

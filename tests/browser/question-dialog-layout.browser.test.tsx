@@ -1,5 +1,5 @@
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import "../../web/src/styles.css";
 import "../../web/src/styles/drawer.css";
@@ -170,6 +170,9 @@ describe("QuestionDialog 移动端与桌面端布局回归", () => {
 		setAppSend(() => true);
 
 		mount(<Harness questions={[makeLongQuestion()]} />);
+		await vi.waitFor(() => {
+			expect(document.querySelector<HTMLElement>(".dialog-inline")).not.toBeNull();
+		});
 		await flushLayout();
 		await flushLayout();
 

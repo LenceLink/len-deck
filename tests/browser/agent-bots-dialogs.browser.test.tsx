@@ -130,6 +130,9 @@ describe("左栏智能体顶部按钮与懒加载弹窗真浏览器回归", () =
 		// 点击「手动填写」弹出 LocalBots 抽屉：独立加载也应有实体白底背景与 fixed 定位
 		const manualBtn = document.querySelector<HTMLButtonElement>(".lp-bots-create-secondary")!;
 		manualBtn.click();
+		await vi.waitFor(() => {
+			expect(document.querySelector<HTMLDialogElement>("dialog.dc-bot-drawer[open]")).not.toBeNull();
+		});
 		await flushLayout();
 
 		const drawer = document.querySelector<HTMLDialogElement>("dialog.dc-bot-drawer[open]");

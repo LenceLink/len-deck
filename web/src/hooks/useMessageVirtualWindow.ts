@@ -75,7 +75,7 @@ export function useMessageVirtualWindow(opts: UseMessageVirtualWindowOptions): U
 
 	const [viewport, setViewport] = useState<{ scrollTop: number; height: number }>(() => ({
 		scrollTop: 0,
-		height: 900,
+		height: 0,
 	}));
 	const [measureEpoch, setMeasureEpoch] = useState(0);
 	const measureFlushRafRef = useRef<number | null>(null);
@@ -108,7 +108,8 @@ export function useMessageVirtualWindow(opts: UseMessageVirtualWindowOptions): U
 		const syncViewport = () => {
 			rafId = null;
 			const nextTop = el.scrollTop;
-			const nextH = el.clientHeight || 900;
+			// 容器隐藏或无真实布局视口（如 clientHeight === 0）时不启用虚拟裁剪，避免盲目卸载已挂载节点
+			const nextH = el.clientHeight > 0 ? el.clientHeight : 0;
 			const wasSynced = viewportSyncedConvRef.current === convResetKey;
 			viewportSyncedConvRef.current = convResetKey;
 			setViewport((prev) => {
@@ -172,19 +173,29 @@ export function useMessageVirtualWindow(opts: UseMessageVirtualWindowOptions): U
 				? Math.max(0, layout.totalHeight - viewport.height)
 				: 0;
 
+	const effectiveVirtualize = shouldVirtualize && viewport.height > 0;
 	const plan = useMemo(
 		() =>
 			computeVirtualWindow({
 				layout,
 				scrollTop: effectiveScrollTop,
 				viewportHeight: viewport.height,
-				enabled: shouldVirtualize,
+				enabled: effectiveVirtualize,
 				minItems,
 				overscanPx,
 				tailPinCount,
 				pinnedIndices,
 			}),
-		[layout, effectiveScrollTop, viewport.height, shouldVirtualize, minItems, overscanPx, tailPinCount, pinnedIndices],
+		[
+			layout,
+			effectiveScrollTop,
+			viewport.height,
+			effectiveVirtualize,
+			minItems,
+			overscanPx,
+			tailPinCount,
+			pinnedIndices,
+		],
 	);
 
 	const measureItemElement = useCallback(

@@ -2,6 +2,8 @@ import type { CSSProperties } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it } from "vitest";
 import "../../web/src/styles.css";
+import "../../web/src/styles/file-preview.css";
+import "../../web/src/styles/file-preview-panel.css";
 
 /** 等待两帧，确保 React 提交与浏览器真实排版完成 */
 async function flushLayout(): Promise<void> {

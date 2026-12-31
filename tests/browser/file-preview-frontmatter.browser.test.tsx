@@ -1,5 +1,5 @@
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import "../../web/src/styles.css";
 import { FilePreview } from "../../web/src/components/FilePreview";
@@ -69,6 +69,9 @@ describe("文件预览 Markdown frontmatter 展示回归", () => {
 	it("frontmatter 以可折叠卡片显示在正文顶部，正文不出现水平线", async () => {
 		await page.viewport(900, 800);
 		renderPreview("---\nname: session-log-audit\ndescription: 演示 frontmatter\n---\n# 正文标题\n\n正文内容");
+		await vi.waitFor(() => {
+			expect(document.querySelector(".fp-markdown .fp-frontmatter summary")?.textContent).toBe("YAML Frontmatter");
+		});
 		await flushLayout();
 
 		const fm = document.querySelector<HTMLDetailsElement>(".fp-markdown .fp-frontmatter");

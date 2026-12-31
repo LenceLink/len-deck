@@ -17,7 +17,7 @@ import { Message, asText } from "./Message";
 import { collectAdjacentFileCardIds, collectQuestionAttachments } from "../question-attachments";
 import { questionNavLayout } from "../question-nav";
 import { useHideQuestionNav } from "../chat-width-settings";
-import { useLiveStreamingMessage } from "../messages-store";
+import { useLiveStreamingPresence } from "../messages-store";
 
 import { parseSkillBlock } from "../skill-block";
 import { CollapsedMessage } from "./CollapsedMessage";
@@ -44,7 +44,9 @@ import { EmptyTemplateCards } from "./PromptTemplates";
 import { renderSlotToolbar } from "../slot-toolbar";
 import { useT } from "../i18n";
 import { useExportImage } from "../export-image-state";
-import { StreamingWaitLine, TurnWorkCluster } from "./MessageListStatusCards";
+import { TurnWorkCluster } from "./MessageListStatusCards";
+import { StreamingTurnIsland } from "./StreamingTurnIsland";
+import { MessageListFooter } from "./MessageListFooter";
 import {
 	useExportImageCatalogSync,
 	useFreshCompactionId,
@@ -55,7 +57,7 @@ import {
 } from "../hooks/useMessageListExtras";
 import { SaveImageDialog } from "./SaveImageDialog";
 import { SelectionQuoteButton } from "./SelectionQuoteButton";
-import { CompactionBanner, LazyToolCluster, QueuedMessage } from "./MessageListWidgets";
+import { LazyToolCluster } from "./MessageListWidgets";
 import { appSend } from "../app-globals";
 import { resolveMessageIdForJump } from "../session-url";
 import { isEchoTailMessage } from "../optimistic-queue";
@@ -75,10 +77,9 @@ export {
 } from "./message-cluster";
 export type { ClusterOptions, MessageClusterItem, StreamKeyTracker } from "./message-cluster";
 import {
-	appendClusterMessage,
 	clusterMessages,
 	isPureToolMessage,
-	syncStreamRenderKeys,
+	splitTailTurnMessages,
 	type ClusterOptions,
 	type StreamKeyTracker,
 } from "./message-cluster";
@@ -179,7 +180,9 @@ export function MessageList({
 	const toolStatuses = toolStatusesProp ?? storeToolStatuses;
 	// pushMessageDelta 仅更新 streamingMessage / tokens，不改 messages；直接读 state.messages 可保证与 historyStart 同帧同步，避免前插锚点被滞后一帧误杀
 	const liveMessages = state.messages;
-	const liveStreamingMessage = useLiveStreamingMessage(state.conversationId, state.streamingMessage ?? null, !preview);
+	// 主 MessageList 仅订阅低频流式存在态（ID/角色/可见性），正文吐字期间不触发主列表与历史卡片重渲染；
+	// 高频流式正文由尾部 <StreamingTurnIsland> 独自订阅 useLiveStreamingMessage。
+	const streamingPresence = useLiveStreamingPresence(state.conversationId, state.streamingMessage ?? null, !preview);
 	const t = useT();
 	const exportImage = useExportImage();
 	const isMobileViewport = useIsMobileViewport();
@@ -197,35 +200,25 @@ export function MessageList({
 	const [searchOpen, setSearchOpen] = useState(false);
 	const [searchQuery, setSearchQuery] = useState("");
 	const hasSearchQuery = searchOpen && searchQuery.length > 0;
-	// 首包未到达前，部分引擎（如 universal-session）会提前下发 content 为空的 assistant 占位消息；
-	// 统一将其视为尚未开始输出内容，交由 StreamingWaitLine 渲染 `Working Xs`，保证全引擎等待体验一致。
-	const visibleStreamingMessage =
-		liveStreamingMessage &&
-		(liveStreamingMessage.role !== "assistant" ||
-			liveStreamingMessage.content.length > 0 ||
-			!!liveStreamingMessage.errorMessage)
-			? liveStreamingMessage
-			: null;
-	const messages = useMemo(() => {
-		if (!visibleStreamingMessage) return liveMessages;
-		// 防止极端时序下 streamingMessage 与已落盘的同 ID 消息同时渲染
-		if (liveMessages.some((m) => m.id === visibleStreamingMessage.id)) return liveMessages;
-		return [...liveMessages, visibleStreamingMessage];
-	}, [liveMessages, visibleStreamingMessage]);
+	// 按最后一条用户消息拆分「历史已定稿前缀」与「末尾轮次孤岛」
+	const { prefixMessages, tailCommittedMessages, tailPrevUserTs, lastUserMessageId } = useMemo(
+		() => splitTailTurnMessages(liveMessages),
+		[liveMessages],
+	);
+	const messages = liveMessages;
 	const lastMessage = messages[messages.length - 1];
 	// 空闲态刚发送普通消息时，前端会立即插入 echo- 乐观用户气泡；带附件时尾部是 custom 卡片，需跳过它们再判断。
 	// 此时同步提前渲染 StreamingWaitLine，避免服务端 isStreaming 到达后突然插入工作块导致消息列表向上跳动。
 	const hasOptimisticPendingTurn =
-		!state.isStreaming && !state.compaction && !visibleStreamingMessage && isEchoTailMessage(messages);
+		!state.isStreaming && !state.compaction && !streamingPresence.hasVisible && isEchoTailMessage(messages);
 	const fallbackModelDisplay =
 		fallbackModel ??
 		(state.model ? (state.model.provider ? `${state.model.provider}/${state.model.id}` : state.model.id) : null);
 	const showStreamingWaitLine =
 		hasOptimisticPendingTurn ||
 		((state.isStreaming || Boolean(state.externalWorking)) &&
-			(messages.length === 0 ||
-				((lastMessage?.role === "user" || lastMessage?.role === "custom") &&
-					visibleStreamingMessage?.role !== "assistant")));
+			!streamingPresence.hasVisible &&
+			(messages.length === 0 || lastMessage?.role === "user" || lastMessage?.role === "custom"));
 	const lastMessageTs = typeof lastMessage?.timestamp === "number" ? lastMessage.timestamp : undefined;
 	// 外部运行态（原生 agy 等 externalWorking）不采信上一轮本端遗留的 turnTiming.startedAt；
 	// 本端流式态也与 useTurnWorkMetrics 保持一致：若 turnTiming.startedAt 早于最新用户消息 >2s 则视为过期。
@@ -266,14 +259,6 @@ export function MessageList({
 		}
 		return map;
 	}, [liveMessages]);
-	// 流式消息只追加在尾部：每个 message_delta 不要全量 O(N) 重建 Map，仅 O(1) 补齐它自己的条目。
-	if (visibleStreamingMessage && !prevUserTsMap.has(visibleStreamingMessage.id)) {
-		const streamTs =
-			visibleStreamingMessage.role === "user" && typeof visibleStreamingMessage.timestamp === "number"
-				? visibleStreamingMessage.timestamp
-				: prevUserTsMap.get(liveMessages[liveMessages.length - 1]?.id ?? "");
-		if (streamTs !== undefined) prevUserTsMap.set(visibleStreamingMessage.id, streamTs);
-	}
 	const [editRequest, setEditRequest] = useState<{ id: string; session: typeof state.sessionFile } | null>(null);
 	const clearEditRequest = useCallback(() => setEditRequest(null), []);
 	// 当前处于编辑态的 user 消息 id：编辑期间隐藏紧邻它的旧 custom/file 附件卡片（附件已恢复到编辑框）
@@ -288,15 +273,16 @@ export function MessageList({
 		() => (editingMessageId ? collectAdjacentFileCardIds(liveMessages, editingMessageId) : EMPTY_HIDDEN_IDS),
 		[editingMessageId, liveMessages],
 	);
+	// 历史前缀仅在末尾轮次尚无任何助手/工具输出且无流式消息时才拥有 lastId（承接末尾 user 气泡状态）
+	const prefixHasTail = tailCommittedMessages.length > 0 || streamingPresence.hasVisible;
 	const lastId = useMemo(() => {
-		// clusterMessages 会跳过 system 与 toolResult；若工具执行完刚写入 toolResult 且下一轮尚未开始流式输出，
-		// lastId 仍须指向最后一条可渲染消息，否则正在工作中的 TurnWorkCluster 会因匹配不到而提前收起。
-		for (let i = messages.length - 1; i >= 0; i--) {
-			const role = messages[i].role;
-			if (role !== "system" && role !== "toolResult") return messages[i].id;
+		if (prefixHasTail) return null;
+		for (let i = prefixMessages.length - 1; i >= 0; i--) {
+			const role = prefixMessages[i].role;
+			if (role !== "system" && role !== "toolResult") return prefixMessages[i].id;
 		}
 		return null;
-	}, [messages]);
+	}, [prefixHasTail, prefixMessages]);
 	const keepRecentCount = windowConfig.keepRecentCount;
 
 	const collapsedIds = useMemo(() => {
@@ -498,34 +484,18 @@ export function MessageList({
 		return () => cancelAnimationFrame(raf);
 	}, [convKey, hasEarlier, readOnly, visibleMessages.length, historyStart, loadEarlier, scrollRef]);
 
-	const quietStreamingId = liveStreamingMessage?.id ?? null;
-	const quietStreaming = state.isStreaming;
-	// 已落盘消息的聚类结果独立缓存，流式吐字期间仅尾部增量合并，避免前面历史 tool_cluster 引用变化击穿 memo
+	// 已定稿历史前缀的聚类结果完全独立于高频流式消息，流式吐字期间零重算
 	const persistedClusteredItems = useMemo(
-		() => clusterMessages(liveMessages, clusterOptions),
-		[liveMessages, clusterOptions],
+		() => clusterMessages(prefixMessages, clusterOptions),
+		[prefixMessages, clusterOptions],
 	);
 	const clusteredItems = useMemo(() => {
-		const items =
-			visibleStreamingMessage && !liveMessages.some((m) => m.id === visibleStreamingMessage.id)
-				? appendClusterMessage(persistedClusteredItems, visibleStreamingMessage, clusterOptions)
-				: persistedClusteredItems;
-		if (!quietActive) return items;
-		// 流式输出中的那条消息永不折叠：有的引擎只给 isStreaming 不给 streamingMessage。
-		return foldQuietItems(items, {
-			streamingId: quietStreamingId,
-			keepIds: quietStreaming && lastId ? new Set([lastId]) : undefined,
+		if (!quietActive) return persistedClusteredItems;
+		return foldQuietItems(persistedClusteredItems, {
+			streamingId: null,
+			keepIds: state.isStreaming && lastId ? new Set([lastId]) : undefined,
 		});
-	}, [
-		persistedClusteredItems,
-		liveMessages,
-		visibleStreamingMessage,
-		clusterOptions,
-		quietActive,
-		quietStreamingId,
-		quietStreaming,
-		lastId,
-	]);
+	}, [persistedClusteredItems, quietActive, state.isStreaming, lastId]);
 
 	// 页内搜索时仅在数据层预筛命中的 tool_cluster，避免打开搜索框就无条件展开全部历史工具簇导致卡顿
 	const searchMatchedClusterIds = useMemo(() => {
@@ -569,7 +539,12 @@ export function MessageList({
 		pending: null,
 		finalizedMap: new Map(),
 	});
-	const stableKeyMap = syncStreamRenderKeys(streamKeyTrackerRef.current, convKey, liveMessages, liveStreamingMessage);
+	if (streamKeyTrackerRef.current.convKey !== convKey) {
+		streamKeyTrackerRef.current.convKey = convKey;
+		streamKeyTrackerRef.current.pending = null;
+		streamKeyTrackerRef.current.finalizedMap.clear();
+	}
+	const stableKeyMap = streamKeyTrackerRef.current.finalizedMap;
 
 	const attachEl = useCallback((el: HTMLDivElement | null) => {
 		if (el) elsRef.current.set(el.dataset.lazyId ?? "", el);
@@ -888,7 +863,7 @@ export function MessageList({
 	const { renderStaticMessageCard, renderLiveMessageCard } = useMessageCardRenderers({
 		stableMessageRenderKey,
 		state,
-		quietStreamingId,
+		quietStreamingId: null,
 		toolsWrap,
 		streamFoldTools,
 		toolImages,
@@ -958,10 +933,13 @@ export function MessageList({
 		pinnedMessageIds: virtualPinnedIds,
 	});
 
-	const turnDiffAfterItemIndex = useMemo(() => {
+	const { turnDiffAfterItemIndex, tailTurnDiff } = useMemo(() => {
 		const diffs = state.turnDiffs ?? [];
 		const map = new Map<number, (typeof diffs)[number]>();
-		if (diffs.length === 0 || clusteredItems.length === 0) return map;
+		let tailDiff: (typeof diffs)[number] | undefined;
+		if (diffs.length === 0 || (clusteredItems.length === 0 && tailCommittedMessages.length === 0)) {
+			return { turnDiffAfterItemIndex: map, tailTurnDiff: tailDiff };
+		}
 		const lastIdxByUserMsgId = new Map<string, number>();
 		let activeUserId: string | null = null;
 		for (let i = 0; i < clusteredItems.length; i++) {
@@ -979,12 +957,78 @@ export function MessageList({
 				d.anchorUserMessageId && lastIdxByUserMsgId.has(d.anchorUserMessageId)
 					? d.anchorUserMessageId
 					: d.userMessageId;
-			if (anchorId && lastIdxByUserMsgId.has(anchorId)) {
+			if (anchorId && lastUserMessageId && anchorId === lastUserMessageId) {
+				tailDiff = d;
+			} else if (anchorId && lastIdxByUserMsgId.has(anchorId)) {
 				map.set(lastIdxByUserMsgId.get(anchorId)!, d);
 			}
 		}
-		return map;
-	}, [state.turnDiffs, clusteredItems]);
+		return { turnDiffAfterItemIndex: map, tailTurnDiff: tailDiff };
+	}, [state.turnDiffs, clusteredItems, tailCommittedMessages.length, lastUserMessageId]);
+
+	const islandShared = {
+		convKey,
+		liveMessages,
+		tailCommittedMessages,
+		prevUserTs: tailPrevUserTs,
+		tailTurnDiff,
+		streamKeyTrackerRef,
+		state,
+		preview,
+		quietActive,
+		quietStyle: quietMode.style,
+		quietExpanded,
+		toggleQuietFold,
+		flowStream,
+		mergeWorkCluster,
+		clusterOptions,
+		liveOutputs,
+		toolStatuses,
+		toolResults,
+		beforeCompactionIds,
+		expanded,
+		expand,
+		collapse,
+		pinned,
+		searchOpen,
+		searchQuery,
+		hasSearchQuery,
+		readAway,
+		scrollBottomNonce,
+		onWorkAwayChange: handleWorkAwayChange,
+		onWorkTouchLock: suspendStickForWork,
+		attachEl,
+		onStreamGrowth: pinToBottom,
+		fallbackModelDisplay,
+		toolsWrap,
+		streamFoldTools,
+		toolImages,
+		thinkingWrap,
+		quickAskTranslateEnabled,
+		thinkingTranslateModel,
+		thinkingTranslatePrompt,
+		thinkingTranslateTarget,
+		thinkingTranslateStyle,
+		thinkingTranslateThinking,
+		uiMessageActions,
+		uiContextMessage,
+		uiContextToolCall,
+		uiToolCardFooter,
+		readOnly,
+		onUiAction,
+		onKillBash,
+		onRetry,
+		onEdit,
+		messageLabels,
+		rollbackEdit,
+		precedingQuestions,
+		questionAttachments,
+		editRequest,
+		clearEditRequest,
+		handleEditingChange,
+		jumpTo,
+		editingHiddenAttachmentIds,
+	};
 
 	return (
 		<div className={`messages-wrap${exportImage.open ? " messages-exporting" : ""}`}>
@@ -1008,7 +1052,7 @@ export function MessageList({
 				onPointerDown={handlePointerDown}
 			>
 				<div className="messages-content" ref={contentRef}>
-					{liveMessages.length === 0 && !liveStreamingMessage && !minimalNewChat && (
+					{liveMessages.length === 0 && !streamingPresence.hasRaw && !minimalNewChat && (
 						<div className="empty-state">
 							<EmptyTemplateCards />
 							{!readOnly && uiChatEmpty && uiChatEmpty.length > 0 && (
@@ -1072,10 +1116,10 @@ export function MessageList({
 								);
 							}
 							if (item.type === "tool_cluster") {
-								const streamingId = liveStreamingMessage?.id;
 								const isStreamingCluster =
-									(streamingId ? item.messages.some((m) => m.id === streamingId) : false) ||
-									((state.isStreaming || Boolean(state.externalWorking)) && item.messages.some((m) => m.id === lastId));
+									(state.isStreaming || Boolean(state.externalWorking)) &&
+									lastId !== null &&
+									item.messages.some((m) => m.id === lastId);
 								const isClusterPinned = item.messages.some((m) => pinned.has(m.id));
 								const transparent = !flowStream && !item.messages.every(isPureToolMessage);
 								const isDenseCluster = item.messages.filter(isPureToolMessage).length >= 4;
@@ -1143,9 +1187,7 @@ export function MessageList({
 								);
 							}
 							const qIdx = m.role === "user" ? qnIndex.get(m.id) : undefined;
-							const isStreamingThis =
-								Boolean(liveStreamingMessage && m.id === liveStreamingMessage.id) &&
-								(m.role === "assistant" || !m.role);
+							const isStreamingThis = false;
 							const renderKey = stableMessageRenderKey(m);
 							return (
 								<div key={renderKey} ref={attachAndMeasure} data-lazy-id={m.id}>
@@ -1211,94 +1253,18 @@ export function MessageList({
 							</Fragment>
 						);
 					})}
-					{state.retry && state.isStreaming && (
-						<div className="retry-notice" role="status" title={state.retry.errorMessage || undefined}>
-							<span className="retry-pulse" />
-							<span className="retry-text">
-								{state.retry.maxAttempts > 0
-									? t("retryingApi", {
-											attempt: Math.max(1, state.retry.attempt),
-											max: state.retry.maxAttempts,
-											error: state.retry.errorMessage,
-										})
-									: t("retryingApiSoon", { error: state.retry.errorMessage })}
-							</span>
-						</div>
-					)}
-					{state.compaction && <CompactionBanner compaction={state.compaction} />}
-					{showStreamingWaitLine && (
-						<StreamingWaitLine startedAt={streamingWaitStartedAt} model={fallbackModelDisplay} />
-					)}
-					{(state.queue.entries?.steering ?? state.queue.steering).map((item, i) => {
-						const isObj = typeof item !== "string";
-						const text = isObj ? item.text : item;
-						const id = isObj ? item.id : undefined;
-						const committed = isObj ? item.committed : undefined;
-						const attachments = isObj ? item.attachments : undefined;
-						return (
-							<QueuedMessage
-								key={id || `q-steer-${i}`}
-								kind="steer"
-								text={text}
-								index={i}
-								id={id}
-								committed={committed}
-								attachments={attachments}
-								onRemoveQueued={readOnly ? undefined : onRemoveQueued}
-								onRecallQueued={readOnly ? undefined : onRecallQueued}
-								onSendQueuedNow={readOnly ? undefined : onSendQueuedNow}
-							/>
-						);
-					})}
-					{(state.queue.entries?.followUp ?? state.queue.followUp).map((item, i) => {
-						const isObj = typeof item !== "string";
-						const text = isObj ? item.text : item;
-						const id = isObj ? item.id : undefined;
-						const committed = isObj ? item.committed : undefined;
-						const attachments = isObj ? item.attachments : undefined;
-						return (
-							<QueuedMessage
-								key={id || `q-fu-${i}`}
-								kind="followUp"
-								text={text}
-								index={i}
-								id={id}
-								committed={committed}
-								attachments={attachments}
-								onRemoveQueued={readOnly ? undefined : onRemoveQueued}
-								onRecallQueued={readOnly ? undefined : onRecallQueued}
-								onSendQueuedNow={readOnly ? undefined : onSendQueuedNow}
-							/>
-						);
-					})}
-					{!readOnly && state.actionSuggestions && state.actionSuggestions.length > 0 && (
-						<div className="action-suggestions" aria-label={t("actionSuggestions")}>
-							<div className="action-suggestions-list">
-								{state.actionSuggestions.map((action) => (
-									<button
-										key={action.id}
-										type="button"
-										className="action-suggestion-chip"
-										title={
-											action.prompt !== action.label
-												? t("actionSuggestionsTip", { prompt: action.prompt })
-												: action.label
-										}
-										disabled={state.isStreaming}
-										onClick={() => {
-											scrollToBottom();
-											appSend({ type: "prompt", text: action.prompt });
-										}}
-									>
-										<span className="action-suggestion-label">{action.label}</span>
-										<span className="action-suggestion-icon" aria-hidden="true">
-											↵
-										</span>
-									</button>
-								))}
-							</div>
-						</div>
-					)}
+					<StreamingTurnIsland {...islandShared} />
+					<MessageListFooter
+						state={state}
+						showStreamingWaitLine={showStreamingWaitLine}
+						streamingWaitStartedAt={streamingWaitStartedAt}
+						fallbackModelDisplay={fallbackModelDisplay}
+						readOnly={readOnly}
+						onRemoveQueued={onRemoveQueued}
+						onRecallQueued={onRecallQueued}
+						onSendQueuedNow={onSendQueuedNow}
+						scrollToBottom={scrollToBottom}
+					/>
 				</div>
 			</div>
 			{(!stickBottom || workAwayClusterIds.size > 0) && (
