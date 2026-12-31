@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { FiAperture, FiCpu, FiDownload, FiEye, FiEyeOff, FiRefreshCw, FiTerminal, FiTrash2 } from "react-icons/fi";
-import { ENGINE_CATALOG } from "../../../../server/engine-catalog";
+import { ENGINE_CATALOG } from "../../../../shared/engine-catalog-meta";
 import { DEFAULT_HIDDEN_ENGINES } from "../../../../shared/hidden-engines";
 import { SUPPORTED_ENGINES } from "../EnginePicker";
 import { useT } from "../../i18n";

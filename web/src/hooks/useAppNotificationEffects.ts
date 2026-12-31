@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { ENGINE_CATALOG } from "../../../server/engine-catalog";
+import { ENGINE_CATALOG } from "../../../shared/engine-catalog-meta";
 import { getClientId } from "../chat/chat-storage";
 import { dismissBanner, dismissBannersWhere, showBanner } from "../banner-notice";
 import {

@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { FiChevronRight, FiDownload, FiTerminal } from "react-icons/fi";
-import { ENGINE_CATALOG } from "../../../server/engine-catalog";
+import { ENGINE_CATALOG } from "../../../shared/engine-catalog-meta";
 import type { NativeCliConfig, NativeCliDiscoveryResult } from "../types";
 import { apiFetch } from "../api-client";
 import { parseRemoteWorkspaceUri } from "../remote-ssh-client";

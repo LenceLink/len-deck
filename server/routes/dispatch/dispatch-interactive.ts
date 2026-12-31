@@ -1,6 +1,7 @@
 /** 交互应答（问答 / 工具审批 / 页面与电话调用）域消息处理。 */
 import type { ClientMessage, ServerMessage } from "../../protocol.js";
 import type { DispatchSession } from "../../engine-service.js";
+import { invokeSessionCapability } from "../../domains/session-capability.js";
 
 export function handleInteractiveResponseMessage(
 	msg: ClientMessage,
@@ -72,7 +73,14 @@ export function handleInteractiveResponseMessage(
 					});
 				}
 			} else {
-				void cs.answerQuestion?.(msg.id, msg.answers, msg.cancelled, msg.cancelReason);
+				const invoked = invokeSessionCapability(
+					cs,
+					"answerQuestion",
+					{ code: "question_answer", labelZh: "交互式问答应答", labelEn: "interactive question answering" },
+					send,
+					(fn) => fn.call(cs, msg.id, msg.answers, msg.cancelled, msg.cancelReason),
+				);
+				if (invoked.supported) void invoked.result;
 			}
 			return true;
 		case "tool_approval_response":
@@ -81,14 +89,27 @@ export function handleInteractiveResponseMessage(
 				service.resolveSharedToolApproval?.(clientId, msg.id, msg.decision, msg.editedParams, msg.reason, msg.scope)
 			)
 				return true;
-			cs.resolveToolApproval?.(msg.id, msg.decision, msg.editedParams, msg.reason, msg.scope);
+			invokeSessionCapability(
+				cs,
+				"resolveToolApproval",
+				{ code: "tool_approval", labelZh: "工具审批响应", labelEn: "tool approval responses" },
+				send,
+				(fn) => fn.call(cs, msg.id, msg.decision, msg.editedParams, msg.reason, msg.scope),
+			);
 			return true;
 		case "set_approval_policy":
-			cs.setApprovalPolicy?.({
-				conversationId: msg.conversationId,
-				allowAll: msg.allowAll,
-				categories: msg.categories,
-			});
+			invokeSessionCapability(
+				cs,
+				"setApprovalPolicy",
+				{ code: "approval_policy", labelZh: "工具审批策略配置", labelEn: "tool approval policy settings" },
+				send,
+				(fn) =>
+					fn.call(cs, {
+						conversationId: msg.conversationId,
+						allowAll: msg.allowAll,
+						categories: msg.categories,
+					}),
+			);
 			return true;
 		case "page_response":
 			cs.resolvePageCall?.(msg.id, msg.ok, msg.result, msg.error);

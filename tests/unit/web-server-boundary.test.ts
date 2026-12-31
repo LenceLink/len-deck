@@ -31,11 +31,9 @@ const PROTOCOL_VERSION_WHITELIST = "web/src/protocol-version.ts -> server/protoc
 
 /** 存量待迁模块冻结清单（精确到 `web/src 文件 -> 规范化后的 server 目标`，只许减少不许新增）。 */
 const LEGACY_WEB_SERVER_WHITELIST: ReadonlySet<string> = new Set([
-	"web/src/components/EnginePicker.tsx -> server/engine-catalog",
 	"web/src/components/GroupDeliveries.tsx -> server/device-center/delivery-subject",
 	"web/src/components/GroupIntegration.tsx -> server/device-center/delivery-subject",
 	"web/src/components/GroupIntegration.tsx -> server/device-center/verification-limits",
-	"web/src/components/NativeCliCreateModal.tsx -> server/engine-catalog",
 	"web/src/components/PresetShareModal.tsx -> server/preset-fields",
 	"web/src/components/canvas/canvas-i18n.ts -> server/canvas/canvas-runtime-messages",
 	"web/src/components/canvas/canvas-state.ts -> server/canvas/canvas-runtime-messages",
@@ -48,13 +46,10 @@ const LEGACY_WEB_SERVER_WHITELIST: ReadonlySet<string> = new Set([
 	"web/src/components/desktop-files-control.tsx -> server/device-center/desktop-files-bridge",
 	"web/src/components/desktop-files-control.tsx -> server/device-center/desktop-files-browser",
 	"web/src/components/desktop-files-control.tsx -> server/device-center/desktop-files-protocol",
-	"web/src/components/settings/ModelsTab.tsx -> server/engine-catalog",
 	"web/src/desktop-clipboard-bridge.ts -> server/device-center/desktop-clipboard-bridge",
 	"web/src/device-access.ts -> server/device-center/device-label",
 	"web/src/group-attention.ts -> server/device-center/delivery-subject",
 	"web/src/group-desktop.ts -> server/device-center/device-label",
-	"web/src/hooks/useAppNotificationEffects.ts -> server/engine-catalog",
-	"web/src/hooks/useAppPluginHost.ts -> server/engine-catalog",
 	"web/src/preset-plugins.ts -> server/preset-plugin-dependencies",
 	"web/src/terminal-bridge.ts -> server/terminal-query",
 	"web/src/use-desktop-preferences.ts -> server/device-center/desktop-preferences",

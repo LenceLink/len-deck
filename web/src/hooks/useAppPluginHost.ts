@@ -31,7 +31,7 @@ import type {
 import type { Translate } from "../i18n";
 import type { ViewName } from "../components/BarItem.types";
 import type { AppSend } from "../app-globals";
-import { isEngineId } from "../../../server/engine-catalog";
+import { isEngineId } from "../../../shared/engine-catalog-meta";
 import type { EngineId } from "../types";
 import type { PluginJobState } from "../chat/chat-state-types";
 

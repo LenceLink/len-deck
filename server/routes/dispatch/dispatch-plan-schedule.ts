@@ -2,8 +2,27 @@
 import type { ClientMessage, ServerMessage } from "../../protocol.js";
 import type { DispatchSession } from "../../engine-service.js";
 import { SchedulerValidationError, type SchedulerStore } from "../../scheduler-tasks.js";
+import { invokeSessionCapability } from "../../domains/session-capability.js";
 
-export function handlePlanAndGoalMessage(msg: ClientMessage, cs: DispatchSession): boolean {
+const PLAN_MODE_DESC = {
+	capability: "planMode",
+	code: "plan_mode",
+	labelZh: "计划模式",
+	labelEn: "plan mode",
+} as const;
+
+const DELEGATE_MODE_DESC = {
+	capability: "delegateMode",
+	code: "delegate_mode",
+	labelZh: "委派模式",
+	labelEn: "delegate mode",
+} as const;
+
+export function handlePlanAndGoalMessage(
+	msg: ClientMessage,
+	cs: DispatchSession,
+	send?: (msg: ServerMessage) => void,
+): boolean {
 	switch (msg.type) {
 		case "set_goal":
 			void cs.setGoal(msg.goal, {
@@ -36,26 +55,46 @@ export function handlePlanAndGoalMessage(msg: ClientMessage, cs: DispatchSession
 			});
 			return true;
 		case "plan_update":
-			cs.updatePlan?.(msg.steps, msg.activeStepId, msg.conversationId);
+			invokeSessionCapability(cs, "updatePlan", PLAN_MODE_DESC, send, (fn) =>
+				fn.call(cs, msg.steps, msg.activeStepId, msg.conversationId),
+			);
 			return true;
 		case "plan_step_update":
-			cs.updatePlanStep?.(msg.stepId, msg.patch, msg.conversationId);
+			invokeSessionCapability(cs, "updatePlanStep", PLAN_MODE_DESC, send, (fn) =>
+				fn.call(cs, msg.stepId, msg.patch, msg.conversationId),
+			);
 			return true;
 		case "plan_step_delete":
-			cs.deletePlanStep?.(msg.stepId, msg.conversationId);
+			invokeSessionCapability(cs, "deletePlanStep", PLAN_MODE_DESC, send, (fn) =>
+				fn.call(cs, msg.stepId, msg.conversationId),
+			);
 			return true;
 		case "plan_step_add":
-			cs.addPlanStep?.(msg.step, msg.afterStepId, msg.conversationId);
+			invokeSessionCapability(cs, "addPlanStep", PLAN_MODE_DESC, send, (fn) =>
+				fn.call(cs, msg.step, msg.afterStepId, msg.conversationId),
+			);
 			return true;
-		case "plan_clean_handoff":
-			void cs.planCleanHandoff?.(msg.steps, msg.prompt);
+		case "plan_clean_handoff": {
+			const res = invokeSessionCapability(cs, "planCleanHandoff", PLAN_MODE_DESC, send, (fn) =>
+				fn.call(cs, msg.steps, msg.prompt),
+			);
+			if (res.supported) void res.result;
 			return true;
-		case "set_plan_mode":
-			void cs.setPlanMode?.(msg.enabled, msg.conversationId);
+		}
+		case "set_plan_mode": {
+			const res = invokeSessionCapability(cs, "setPlanMode", PLAN_MODE_DESC, send, (fn) =>
+				fn.call(cs, msg.enabled, msg.conversationId),
+			);
+			if (res.supported) void res.result;
 			return true;
-		case "set_delegate_mode":
-			void cs.setDelegateMode?.(msg.enabled, msg.conversationId);
+		}
+		case "set_delegate_mode": {
+			const res = invokeSessionCapability(cs, "setDelegateMode", DELEGATE_MODE_DESC, send, (fn) =>
+				fn.call(cs, msg.enabled, msg.conversationId),
+			);
+			if (res.supported) void res.result;
 			return true;
+		}
 		default:
 			return false;
 	}

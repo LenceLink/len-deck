@@ -1,7 +1,7 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { FiCheck, FiChevronDown, FiDownload } from "react-icons/fi";
-import { ENGINE_CATALOG } from "../../../server/engine-catalog";
+import { ENGINE_CATALOG } from "../../../shared/engine-catalog-meta";
 import { DEFAULT_HIDDEN_ENGINES } from "../../../shared/hidden-engines";
 import { appSend, useAppGlobals, useEngineStatuses } from "../app-globals";
 import { useI18n } from "../i18n";

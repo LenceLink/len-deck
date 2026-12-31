@@ -361,7 +361,7 @@ export function createWsHelloDispatch(
 			)
 				return;
 			if (handleSessionLifecycleMessage(msg, cs, ctx.send, targetSvc, clientId, ctx.sendShared)) return;
-			if (handlePlanAndGoalMessage(msg, cs)) return;
+			if (handlePlanAndGoalMessage(msg, cs, ctx.send)) return;
 			if (handleScheduleMessage(msg, deps.scheduler, ctx.send)) return;
 			if (handleRemoteSshMessage(msg, deps.remoteSshService, ctx.send)) return;
 			if (dispatchHostCommand(msg, sendCtx, SETTINGS_HOST_COMMAND_HANDLERS)) return;
