@@ -143,17 +143,28 @@ type SessionManagerCtor = new (
  */
 export async function openSessionManagerAsync(path: string, cwdOverride?: string): Promise<SessionManager> {
 	const resolvedPath = resolve(path);
-	assertSupportedTranscriptVersion(resolvedPath);
-	const openFallback = () =>
-		cwdOverride === undefined
+	const openFallback = () => {
+		assertSupportedTranscriptVersion(resolvedPath);
+		return cwdOverride === undefined
 			? SessionManager.open(resolvedPath)
 			: SessionManager.open(resolvedPath, undefined, cwdOverride);
+	};
 	if (process.env.PI_WEB_ASYNC_SESSION_OPEN === "0") return openFallback();
 	let raw: string;
 	try {
 		raw = await fsPromises.readFile(resolvedPath, "utf8");
 	} catch {
 		return openFallback();
+	}
+	// 直接复用已异步读取的首行做版本门禁，不再先走同步 openSync/readSync，且高版本在解析整文件前立即拒绝。
+	const nlIdx = raw.indexOf("\n");
+	const firstLine = (nlIdx === -1 ? raw : raw.slice(0, nlIdx)).trim();
+	if (firstLine) {
+		try {
+			assertSupportedTranscriptHeader(JSON.parse(firstLine), resolvedPath);
+		} catch (error) {
+			if (error instanceof UnsupportedTranscriptVersionError) throw error;
+		}
 	}
 	const { entries, tail } = await parseJsonlSliced(raw);
 	const header = entries[0];

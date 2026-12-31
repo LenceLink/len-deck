@@ -7,6 +7,7 @@ import {
 	recordPiTurnMetrics,
 	withHistoricalCompactions,
 } from "./pi-turn-metrics.js";
+import { writeAtomic } from "./atomic-file.js";
 import { appendUnpersistedTail, clearFullHistoryCache, getFullHistoryMessages } from "./full-history.js";
 import { PendingQuestion, type QuestionResult } from "./pending-question.js";
 import { formatSubagentsCompletionNotice } from "./subagent-notify.js";
@@ -15146,7 +15147,7 @@ export class ClientSession implements DispatchSession {
 				};
 				entriesToWrite = [header, ...entriesToWrite];
 			}
-			writeFileSync(sessionFile, entriesToWrite.map((e) => JSON.stringify(e)).join("\n") + "\n", "utf8");
+			await writeAtomic(sessionFile, entriesToWrite.map((e) => JSON.stringify(e)).join("\n") + "\n");
 
 			if (sm) {
 				sm.setSessionFile(sessionFile);
