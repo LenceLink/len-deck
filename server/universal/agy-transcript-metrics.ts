@@ -562,10 +562,7 @@ export function findCodebuddyTurnUsage(
 			continue;
 		}
 		let list = byCapture.get(s.captureId);
-		if (!list) {
-			list = [];
-			byCapture.set(s.captureId, list);
-		}
+		if (!list) byCapture.set(s.captureId, (list = []));
 		list.push(s);
 	}
 	for (const list of byCapture.values()) {
@@ -573,15 +570,16 @@ export function findCodebuddyTurnUsage(
 		rawGroups.push(list);
 	}
 	// 只保留 tail 落在本轮的组；endMs 存在时用于裁剪后续轮次（历史轮回写场景）
-	const groups = rawGroups.filter((g) => {
-		const tailAt = g[g.length - 1].at;
-		return tailAt >= turnStartMs - TURN_START_TOLERANCE_MS && (endMs === undefined || tailAt < endMs);
-	});
-	groups.sort((a, b) => a[a.length - 1].at - b[b.length - 1].at);
+	const groups = rawGroups
+		.filter((g) => {
+			const tailAt = g[g.length - 1].at;
+			return tailAt >= turnStartMs - TURN_START_TOLERANCE_MS && (endMs === undefined || tailAt < endMs);
+		})
+		.sort((a, b) => a[a.length - 1].at - b[b.length - 1].at);
 	const stepUsages: AgyTurnStepUsage[] = [];
-	let inputTokens = 0;
-	let outputTokens = 0;
-	let cacheReadTokens = 0;
+	let inputTokens = 0,
+		outputTokens = 0,
+		cacheReadTokens = 0;
 	let latest = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
 	let mainIdx = 0;
 	for (const group of groups) {
@@ -591,25 +589,24 @@ export function findCodebuddyTurnUsage(
 			const isTail = i === group.length - 1;
 			// prompt_tokens 已含 cached_tokens，扣减后为未缓存输入（与 cb 驱动口径一致）
 			const input = Math.max(0, s.input - s.cached);
-			const fallbackLabel = isTail ? `请求 #${mainIdx}` : `bili 内部 #${s.captureRound ?? i + 1}`;
-			const acpTools = Array.isArray(s.acpTools) ? s.acpTools.filter(Boolean) : [];
-			const realTools = Array.isArray(s.realTools) ? s.realTools.filter(Boolean) : [];
-			const label = formatStepToolLabel([...acpTools, ...realTools], fallbackLabel);
-			const step: AgyTurnStepUsage = {
+			const tools = [
+				...(Array.isArray(s.acpTools) ? s.acpTools : []),
+				...(Array.isArray(s.realTools) ? s.realTools : []),
+			].filter(Boolean);
+			const label = formatStepToolLabel(tools, isTail ? `请求 #${mainIdx}` : `bili 内部 #${s.captureRound ?? i + 1}`);
+			stepUsages.push({
 				label,
 				inputTokens: input,
 				outputTokens: s.output,
 				cacheReadTokens: s.cached,
 				cacheWriteTokens: 0,
-			};
-			if (!isTail) step.source = "bili";
-			stepUsages.push(step);
+				...(isTail ? {} : { source: "bili" as const }),
+			});
 			inputTokens += input;
 			outputTokens += s.output;
 			cacheReadTokens += s.cached;
-			if (isTail) {
+			if (isTail)
 				latest = { inputTokens: input, outputTokens: s.output, cacheReadTokens: s.cached, cacheWriteTokens: 0 };
-			}
 		}
 	}
 	if (stepUsages.length === 0) return null;

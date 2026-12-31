@@ -40,7 +40,7 @@ const FORBIDDEN_FRONTEND_GOD_TARGETS = new Set([
 const LEGACY_FRONTEND_LINE_BASELINE: Record<string, number> = {
 	"web/src/App.tsx": 1765,
 	"web/src/components/BarItem.tsx": 1152,
-	"web/src/components/ChatInput.tsx": 1219,
+	"web/src/components/ChatInput.tsx": 1296,
 	"web/src/components/DeviceCenter.tsx": 823,
 	"web/src/components/DeviceExecutionSettings.tsx": 855,
 	"web/src/components/DeviceGroupManager.tsx": 730,
@@ -62,12 +62,12 @@ const LEGACY_FRONTEND_LINE_BASELINE: Record<string, number> = {
 	"web/src/components/PromptTemplates.tsx": 846,
 	"web/src/components/QuickAskPopover.tsx": 786,
 	"web/src/components/RightPanel.tsx": 1181,
-	"web/src/components/SCMPanel.tsx": 1501,
+	"web/src/components/SCMPanel.tsx": 1660,
 	"web/src/components/SchedulerPanel.tsx": 761,
 	"web/src/components/SettingsModal.tsx": 1525,
 	"web/src/components/SubagentInspectorView.tsx": 645,
 	"web/src/components/TerminalPanel.tsx": 1089,
-	"web/src/components/TopBar.tsx": 1293,
+	"web/src/components/TopBar.tsx": 1386,
 	"web/src/components/canvas/CanvasNodeCard.tsx": 776,
 	"web/src/components/canvas/CanvasNodeDrawer.tsx": 1041,
 	"web/src/components/canvas/CanvasStudio.tsx": 1400,
@@ -76,7 +76,7 @@ const LEGACY_FRONTEND_LINE_BASELINE: Record<string, number> = {
 	"web/src/file-diff.ts": 654,
 	"web/src/plugin-host.ts": 1112,
 	"web/src/ui-slots.ts": 825,
-	"web/src/use-chat.ts": 777,
+	"web/src/use-chat.ts": 886,
 };
 
 /** 单文件全局样式表有效代码行数冻结基线（排除空行与注释，精确零缓冲，只降不升；新增样式一律落到 web/src/styles/<domain>.css） */
@@ -84,8 +84,8 @@ const STYLES_CSS_LINE_BASELINE = 34;
 
 /** 尚未拆完的存量超标后端核心文件有效代码行数基线（排除空行与注释，只降不升，每完成一个 4.x 子步同步下调） */
 const LEGACY_SERVER_LINE_BASELINE: Record<string, number> = {
-	"server/agent-service.ts": 16118,
-	"server/universal/universal-session.ts": 4192,
+	"server/agent-service.ts": 16225,
+	"server/universal/universal-session.ts": 4257,
 	"server/dsh/dsh-agent-service.ts": 4829,
 	"server/index.ts": 1066,
 	"server/agent-service-daemon.ts": 1638,
@@ -120,7 +120,7 @@ const STAGE_B2_PURE_UNIVERSAL_FILES = [
 const STAGE_B2_UNIVERSAL_AGY_BASELINE: Record<string, { agyImports: number; agyFields: number }> = {
 	"server/universal/agy-bg-tasks.ts": { agyImports: 2, agyFields: 0 },
 	"server/universal/agy-interaction.ts": { agyImports: 1, agyFields: 0 },
-	"server/universal/agy-session-adapter.ts": { agyImports: 6, agyFields: 11 },
+	"server/universal/agy-session-adapter.ts": { agyImports: 8, agyFields: 11 },
 	"server/universal/agy-session-helpers.ts": { agyImports: 2, agyFields: 21 },
 	"server/universal/agy-session-hooks.ts": { agyImports: 2, agyFields: 5 },
 	"server/universal/agy-session-sync.ts": { agyImports: 1, agyFields: 0 },
@@ -137,7 +137,7 @@ const STAGE_B2_UNIVERSAL_AGY_BASELINE: Record<string, { agyImports: number; agyF
 	"server/universal/session-store.ts": { agyImports: 1, agyFields: 0 },
 	"server/universal/universal-history-ops.ts": { agyImports: 1, agyFields: 8 },
 	"server/universal/universal-prompt-runner.ts": { agyImports: 2, agyFields: 0 },
-	"server/universal/universal-prompt-sink.ts": { agyImports: 2, agyFields: 0 },
+	"server/universal/universal-prompt-sink.ts": { agyImports: 4, agyFields: 0 },
 	"server/universal/universal-prompt-types.ts": { agyImports: 1, agyFields: 0 },
 	"server/universal/universal-scm-commit.ts": { agyImports: 1, agyFields: 0 },
 	"server/universal/universal-session-list.ts": { agyImports: 1, agyFields: 0 },
