@@ -11,7 +11,7 @@ import {
 } from "../device-access";
 import type { ActiveGroupState } from "../group-active-context";
 import { groupDesktops, type GroupDesktop } from "../group-desktop";
-import { useT } from "../i18n";
+import { useI18nDomain, useT } from "../i18n";
 import { DesktopPreviewFrame as PreviewFrame } from "./DesktopPreviewFrame";
 import type { Device } from "./DeviceDirectory";
 
@@ -19,6 +19,7 @@ type Directory = { hubUrl: string; deviceId?: string; devices: Device[] };
 
 export function GroupDesktopPreview({ group, visible }: { group: ActiveGroupState; visible: boolean }) {
 	const t = useT();
+	useI18nDomain("desktop");
 	const access = useSyncExternalStore(subscribeDesktopAccess, getDesktopAccess);
 	const seenAccess = useRef(access?.revision);
 	const [directory, setDirectory] = useState<Directory>();
@@ -197,6 +198,7 @@ function GroupDesktopCard({
 	onOpen: () => void;
 }) {
 	const t = useT();
+	useI18nDomain("desktop");
 	const element = useRef<HTMLElement>(null);
 	const [intersecting, setIntersecting] = useState(false);
 	useEffect(() => {

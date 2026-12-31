@@ -5,7 +5,7 @@ import { withToken } from "../auth-token";
 import { pageDeviceId } from "../device-access";
 import { createClipboardBridge } from "../desktop-clipboard-bridge";
 import type { ClipboardMode } from "../../../server/device-center/desktop-clipboard-protocol";
-import { isZhLocale, useI18n, useT } from "../i18n";
+import { isZhLocale, useI18n, useI18nDomain, useT } from "../i18n";
 import { manualClipboardControls, manualClipboardCss } from "../../../server/device-center/desktop-clipboard-manual";
 import { clipboardDialog, clipboardDialogCss } from "../../../server/device-center/desktop-clipboard-dialog";
 import { desktopPreferences } from "../../../server/device-center/desktop-preferences";
@@ -23,6 +23,7 @@ export function DesktopClipboardControl({
 	scope: string;
 }) {
 	const t = useT();
+	useI18nDomain("desktop");
 	const zh = isZhLocale(useI18n().locale);
 	const [mode, setMode] = useState<ClipboardMode>("off");
 	const [connected, setConnected] = useState(false);

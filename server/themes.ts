@@ -114,14 +114,18 @@ export function clearThemeCssCache(): void {
 }
 
 async function computeThemeMtimeKey(files: readonly string[]): Promise<string | null> {
+	if (files.length === 0) return null;
 	const parts: string[] = [];
 	for (const filePath of files) {
 		try {
 			const st = await stat(filePath);
-			if (!st.isFile()) return null;
+			if (!st.isFile()) {
+				parts.push(`${filePath}:missing`);
+				continue;
+			}
 			parts.push(`${filePath}:${st.mtimeMs}:${st.size}`);
 		} catch {
-			return null;
+			parts.push(`${filePath}:missing`);
 		}
 	}
 	return parts.join("|");
@@ -135,13 +139,13 @@ async function inlineThemeImportsAsync(
 ): Promise<string> {
 	if (depth > 3 || visited.has(filePath)) return "";
 	visited.add(filePath);
+	deps.push(filePath);
 	try {
 		const st = await stat(filePath);
 		if (!st.isFile()) return "";
 	} catch {
 		return "";
 	}
-	deps.push(filePath);
 	const content = await readFile(filePath, "utf8");
 	const dir = dirname(filePath);
 	const importRe = /@import\s+["'](\.[^"']+\.css)["'];?\r?\n?/g;
@@ -172,7 +176,7 @@ export async function readThemeCssAsync(filePath: string): Promise<string> {
 	const deps: string[] = [];
 	const raw = await inlineThemeImportsAsync(filePath, new Set<string>(), deps, 0);
 	const css = raw.trim() ? `@layer theme {\n${raw.trimEnd()}\n}\n` : raw;
-	const mtimeKey = await computeThemeMtimeKey(deps);
+	const mtimeKey = raw.trim() ? await computeThemeMtimeKey(deps) : null;
 	if (mtimeKey !== null) {
 		themeCssCache.set(filePath, { deps, mtimeKey, css });
 	} else {

@@ -18,16 +18,24 @@ afterEach(() => {
 });
 
 describe("DF-01: HTTP compression SSE safety & async theme CSS cache", () => {
-	it("shouldCompressResponse skips SSE, no-transform and x-no-compression, compresses JSON/CSS", () => {
+	it("shouldCompressResponse skips 206/Content-Range, SSE, no-transform and x-no-compression, compresses JSON/CSS", () => {
 		const mkReq = (headers: Record<string, string> = {}) => ({ headers }) as any;
-		const mkRes = (headers: Record<string, string> = {}) =>
+		const mkRes = (headers: Record<string, string> = {}, statusCode = 200) =>
 			({
+				statusCode,
 				getHeader(name: string) {
 					const found = Object.entries(headers).find(([k]) => k.toLowerCase() === name.toLowerCase());
 					return found?.[1];
 				},
 			}) as any;
 
+		expect(shouldCompressResponse(mkReq(), mkRes({ "Content-Type": "text/plain" }, 206))).toBe(false);
+		expect(
+			shouldCompressResponse(
+				mkReq(),
+				mkRes({ "Content-Type": "text/plain", "Content-Range": "bytes 0-511/1024" }, 200),
+			),
+		).toBe(false);
 		expect(shouldCompressResponse(mkReq(), mkRes({ "Content-Type": "text/event-stream; charset=utf-8" }))).toBe(false);
 		expect(shouldCompressResponse(mkReq({ accept: "text/event-stream" }), mkRes())).toBe(false);
 		expect(

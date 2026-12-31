@@ -3,13 +3,14 @@ import { createPortal } from "react-dom";
 import { FiCheck, FiMonitor } from "react-icons/fi";
 import { apiFetch } from "../api-client";
 import { openDeviceAccess, pageDeviceId, type DesktopAccess } from "../device-access";
-import { useT } from "../i18n";
+import { useI18nDomain, useT } from "../i18n";
 import { useFloatingPanel } from "../use-floating-panel";
 import { useOverlayZIndex } from "../overlay-stack";
 import type { Device } from "./DeviceDirectory";
 
 export function DesktopDevicePicker({ access, visible }: { access: DesktopAccess; visible: boolean }) {
 	const t = useT();
+	useI18nDomain("desktop");
 	const anchor = useRef<HTMLButtonElement>(null);
 	const [open, setOpen] = useState(false);
 	const [devices, setDevices] = useState<Device[]>([]);

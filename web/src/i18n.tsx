@@ -129,11 +129,12 @@ export async function ensureInitialLocaleLoaded(): Promise<void> {
 }
 
 /** 非核心域懒加载入口组件调用：打开功能时按当前语言加载对应域，并在加载完成后触发重渲染。 */
-export function useI18nDomain(domain: Exclude<I18nDomain, "core">): void {
+export function useI18nDomain(domain: Exclude<I18nDomain, "core">, enabled = true): void {
 	const locale = useLocale();
 	useEffect(() => {
+		if (!enabled) return;
 		void loadI18nDomain(domain, locale);
-	}, [domain, locale]);
+	}, [domain, locale, enabled]);
 }
 
 export function LanguageProvider({ children }: { children: ReactNode }) {
@@ -142,16 +143,29 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
 	const revision = useSyncExternalStore(subscribeI18nRevision, getI18nRevision, getI18nRevision);
 	const localeRef = useRef(locale);
 	const bootGenerationRef = useRef(0);
+	const switchSeqRef = useRef(0);
 	localeRef.current = locale;
 
 	const setLocale = useCallback((l: Locale) => {
-		setLocaleState(l);
-		try {
-			localStorage.setItem(STORAGE_KEY, l);
-		} catch {}
-		// 同步写 cookie：退出/口令失效后重新打开时，服务端渲染的口令页也是这个语言
-		writeLocaleCookie(l);
-		announceUiLocale(l);
+		const seq = ++switchSeqRef.current;
+		const apply = () => {
+			if (seq !== switchSeqRef.current) return;
+			localeRef.current = l;
+			setLocaleState(l);
+			try {
+				localStorage.setItem(STORAGE_KEY, l);
+			} catch {}
+			// 同步写 cookie：退出/口令失效后重新打开时，服务端渲染的口令页也是这个语言
+			writeLocaleCookie(l);
+			announceUiLocale(l);
+		};
+		const builtin = isZhLocale(l) ? "zh" : "en";
+		if (isI18nLocaleLoaded(builtin)) {
+			apply();
+			void loadI18nForLocale(l);
+			return;
+		}
+		void loadI18nForLocale(l).then(apply);
 	}, []);
 
 	const reloadPacks = useCallback(async (): Promise<string | null> => {
@@ -188,11 +202,13 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
 	useEffect(() => {
 		const generation = ++bootGenerationRef.current;
 		let active = true;
-		void reloadPacks().then((serverDefault) => {
+		void reloadPacks().then(async (serverDefault) => {
 			if (!active || generation !== bootGenerationRef.current) return;
 			if (!savedLocale()?.trim()) {
 				const chosen = pickLocale(null, typeof navigator !== "undefined" ? navigator.languages : [], serverDefault);
 				if (chosen !== localeRef.current) {
+					await loadI18nForLocale(chosen);
+					if (!active || generation !== bootGenerationRef.current) return;
 					localeRef.current = chosen;
 					setLocaleState(chosen);
 					announceUiLocale(chosen);
@@ -204,6 +220,8 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
 					"zh",
 					"en",
 				]);
+				await loadI18nForLocale(fallback);
+				if (!active || generation !== bootGenerationRef.current) return;
 				localeRef.current = fallback;
 				setLocaleState(fallback);
 				announceUiLocale(fallback);

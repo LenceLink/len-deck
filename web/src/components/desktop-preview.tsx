@@ -10,7 +10,7 @@ import {
 	TUNNEL_DESKTOP_UNAVAILABLE_CODE,
 	type DesktopAccess,
 } from "../device-access";
-import { useT } from "../i18n";
+import { useI18nDomain, useT } from "../i18n";
 import { DesktopDevicePicker } from "./DesktopDevicePicker";
 import { useActiveGroupState } from "../group-active-context";
 import { GroupDesktopPreview } from "./GroupDesktopPreview";
@@ -18,6 +18,7 @@ import { GroupDesktopPreview } from "./GroupDesktopPreview";
 export function DesktopPreview({ visible }: { visible: boolean }) {
 	const access = useSyncExternalStore(subscribeDesktopAccess, getDesktopAccess);
 	const t = useT();
+	useI18nDomain("desktop");
 	const [errorKey, setErrorKey] = useState<"desktop.devicesUnavailable" | "desktop.previewUnavailable" | null>(null);
 	const group = useActiveGroupState();
 	if (group) return <GroupDesktopPreview key={group.roomId} group={group} visible={visible} />;
@@ -47,6 +48,7 @@ export function DesktopPreview({ visible }: { visible: boolean }) {
 
 function Preview({ access, visible }: { access: DesktopAccess; visible: boolean }) {
 	const t = useT();
+	useI18nDomain("desktop");
 	const [collapsed, setCollapsed] = useState(false);
 	const [height, setHeight] = useState(200);
 	const drag = useRef<{ y: number; height: number } | null>(null);

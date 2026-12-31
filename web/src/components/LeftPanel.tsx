@@ -25,7 +25,7 @@ import {
 	countRunningSubagentDescendants as countRunningSubagents,
 	countScopeSubagents as countAllScopeSubagents,
 } from "./left-panel/subagent-counts";
-import { useT } from "../i18n";
+import { useI18nDomain, useT } from "../i18n";
 import { useAppField, useEngineCapabilities } from "../app-globals";
 import { useUnreadConversationKeys } from "../unread-conversations";
 import { type LpSectionKey } from "../left-sections";
@@ -238,6 +238,14 @@ export const LeftPanel = memo(function LeftPanel({
 	onCreateCli,
 }: LeftPanelProps) {
 	const t = useT();
+	const hasNativeCli = useMemo(
+		() =>
+			rawConversations.some((c) => Boolean(c.nativeCli)) ||
+			rawSessions.some((s) => Boolean(s.nativeCli)) ||
+			Object.values(rawProjectSessions ?? {}).some((list) => list.some((s) => Boolean(s.nativeCli))),
+		[rawConversations, rawSessions, rawProjectSessions],
+	);
+	useI18nDomain("native-cli-session", hasNativeCli);
 	const capabilities = useEngineCapabilities();
 	const storeUnreadKeys = useUnreadConversationKeys();
 	const effectiveUnreadKeys = unreadConvKeys ?? storeUnreadKeys;

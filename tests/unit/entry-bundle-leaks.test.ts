@@ -12,12 +12,14 @@ import { describe, expect, it } from "vitest";
 const REPO_ROOT = resolve(__dirname, "..", "..");
 const ENTRY = join(REPO_ROOT, "web", "src", "main.tsx");
 
-const CODE_EXTS = [".ts", ".tsx", ".js", ".jsx", ".mjs"];
+const CODE_EXTS = [".ts", ".tsx", ".js", ".jsx", ".mjs", ".json"];
 const FORBIDDEN = [
 	"web/src/components/DirectoryBrowser.tsx",
 	"web/src/components/RemoteAccessPopover.tsx",
 	"server/tool-manager.ts",
+	"web/src/i18n/catalog.ts",
 ];
+const FORBIDDEN_PREFIXES = ["web/src/i18n/messages/"];
 
 function isIdentChar(ch: string | undefined): boolean {
 	return Boolean(ch && /[A-Za-z0-9_$]/.test(ch));
@@ -181,12 +183,12 @@ function extractStaticSpecifiers(src: string): string[] {
 					i = str.end;
 					continue;
 				}
-				// import type ...：纯类型导入，整体擦除（跳到 from 说明符之后避免重复命中）
+				// import type ...：纯类型导入，整体擦除（含 import type * as ns / import type { ... } / import type Foo）
 				const first = readWord(src, k);
 				if (first?.word === "type") {
 					const after = readWord(src, first.end);
 					const trimmed = src.slice(first.end).trimStart();
-					if (after || trimmed.startsWith("{")) {
+					if (after || trimmed.startsWith("{") || trimmed.startsWith("*")) {
 						const fromIdx = src.indexOf("from", first.end);
 						if (fromIdx !== -1) {
 							const lit = readStringLiteral(src, fromIdx + 4);
@@ -242,14 +244,16 @@ function extractStaticSpecifiers(src: string): string[] {
 				while (k < src.length && /\s/.test(src[k])) k++;
 				const ch2 = src[k];
 				if (ch2 === "*" || ch2 === "{") {
-					// export * / export * as ns / export { ... } from "spec"
+					// export * / export * as ns / export { ... } from "spec"（若花括号内全是 type 成员则擦除）
 					let p = k;
+					let hasValue = ch2 === "*";
 					while (p < src.length) {
 						const c = src[p];
 						if (c === ";") break;
 						if (c === "{") {
 							const brace = parseBraceClause(src, p);
 							if (!brace) break;
+							if (brace.hasValueSpecifier) hasValue = true;
 							p = brace.end;
 							continue;
 						}
@@ -258,7 +262,7 @@ function extractStaticSpecifiers(src: string): string[] {
 							if (w.word === "from") {
 								const lit = readStringLiteral(src, w.end);
 								if (lit) {
-									specs.push(lit.value);
+									if (hasValue) specs.push(lit.value);
 									i = lit.end;
 								}
 								break;
@@ -358,12 +362,14 @@ const s = "import fake from './in-string'";
 		expect(specs).toEqual(["react", "./multi-line", "./side-effect.css", "./re-export", "./star"]);
 	});
 
-	it("首屏静态依赖图不包含重弹层与后端工具管理器", () => {
+	it("首屏静态依赖图不包含重弹层、后端工具管理器与全量词典 JSON", () => {
 		const graph = collectStaticGraph(ENTRY);
 		// 防止扫描器回归成空图：入口与 App 必须在图内
 		expect(graph.has("web/src/main.tsx")).toBe(true);
 		expect(graph.has("web/src/App.tsx")).toBe(true);
 		const leaked = FORBIDDEN.filter((f) => graph.has(f));
 		expect(leaked).toEqual([]);
+		const leakedDicts = [...graph].filter((f) => FORBIDDEN_PREFIXES.some((prefix) => f.startsWith(prefix)));
+		expect(leakedDicts).toEqual([]);
 	});
 });

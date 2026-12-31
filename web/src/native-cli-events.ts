@@ -3,8 +3,7 @@ import { notify } from "./notify";
 import { playSound } from "./sounds";
 import { currentUiLocale } from "./ui-locale";
 import { isZhLocale } from "./pick-locale";
-import zh from "./i18n/messages/native-cli-session/zh.json";
-import en from "./i18n/messages/native-cli-session/en.json";
+import { isI18nDomainLoaded, loadI18nDomain, translateForLocale } from "./i18n/loader";
 import { randomUuid } from "./uuid";
 
 type ControlRequest = Extract<ClientMessage, { type: "terminal_cli_control" }>;
@@ -91,8 +90,21 @@ export function handleNativeCliEvent(message: NativeCliEvent): void {
 	if (seenEvents.has(id)) return;
 	seenEvents.add(id);
 	if (seenEvents.size > MAX_SEEN_EVENTS) seenEvents.delete(seenEvents.values().next().value!);
-	const strings = isZhLocale(currentUiLocale()) ? zh : en;
-	const [title, body] = eventText[message.kind];
+	const locale = currentUiLocale();
+	const builtin = isZhLocale(locale) ? "zh" : "en";
+	const [titleKey, bodyKey] = eventText[message.kind];
 	playSound(message.kind);
-	void notify(strings[title], strings[body], message.kind, message.sessionId);
+	const emitNotify = () => {
+		void notify(
+			translateForLocale(locale, titleKey),
+			translateForLocale(locale, bodyKey),
+			message.kind,
+			message.sessionId,
+		);
+	};
+	if (isI18nDomainLoaded("native-cli-session", builtin)) {
+		emitNotify();
+	} else {
+		void loadI18nDomain("native-cli-session", locale).then(emitNotify);
+	}
 }

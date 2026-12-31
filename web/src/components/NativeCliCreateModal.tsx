@@ -5,7 +5,7 @@ import type { NativeCliConfig, NativeCliDiscoveryResult } from "../types";
 import { apiFetch } from "../api-client";
 import { parseRemoteWorkspaceUri } from "../remote-ssh-client";
 import { shouldAutoFocus } from "../touch-device";
-import { useT } from "../i18n";
+import { useI18nDomain, useT } from "../i18n";
 import { isNativeCliRemoteCwd, nativeCliArgumentLines } from "../native-cli";
 import { shortenPath } from "../tool-args";
 import { Modal } from "./Modal";
@@ -38,6 +38,7 @@ export function NativeCliCreateModal(props: NativeCliCreateModalProps) {
 
 function NativeCliCreateForm({ cwd, onClose, onCreate, disabled = false }: NativeCliCreateModalProps) {
 	const t = useT();
+	useI18nDomain("native-cli-session");
 	const formId = useId();
 	const [configuredPreset, setConfiguredPreset] = useState<NativeCliConfig["preset"] | null>(null);
 	const [executable, setExecutable] = useState("");

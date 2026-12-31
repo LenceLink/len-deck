@@ -9,7 +9,7 @@ import {
 } from "../device-access";
 import { useDesktopTarget } from "../use-desktop-target";
 import { useDesktopTheme } from "../use-desktop-theme";
-import { useT } from "../i18n";
+import { useI18nDomain, useT } from "../i18n";
 import { DESKTOP_DISPLAY_CHANGE, getDesktopDisplay } from "../desktop-display";
 
 export function DesktopPreviewFrame({
@@ -28,6 +28,7 @@ export function DesktopPreviewFrame({
 	label?: string;
 }) {
 	const t = useT();
+	useI18nDomain("desktop");
 	const { target, error: targetError, retry } = useDesktopTarget(access);
 	const frame = useRef<HTMLIFrameElement>(null);
 	const local = isLocalDesktopAccess(access);

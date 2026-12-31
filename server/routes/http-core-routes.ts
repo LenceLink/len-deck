@@ -77,9 +77,10 @@ export interface HttpCoreCtx {
 }
 
 /**
- * 响应压缩过滤：显式跳过 SSE（text/event-stream）与 no-transform，避免 compression 缓冲导致流式事件卡死。
+ * 响应压缩过滤：显式跳过 206/Content-Range、SSE（text/event-stream）与 no-transform，避免破坏 Range 语义或缓冲流式事件。
  */
 export function shouldCompressResponse(req: Request, res: Response): boolean {
+	if (res.statusCode === 206 || res.getHeader("Content-Range")) return false;
 	if (req.headers["x-no-compression"]) return false;
 	const contentType = res.getHeader("Content-Type");
 	const ctText = Array.isArray(contentType) ? contentType.join(" ") : String(contentType ?? "");

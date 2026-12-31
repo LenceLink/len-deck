@@ -17,7 +17,7 @@ import { useDesktopTarget } from "../use-desktop-target";
 import { useDesktopTheme } from "../use-desktop-theme";
 import { useDesktopPreferences } from "../use-desktop-preferences";
 import { useOverlayZIndex } from "../overlay-stack";
-import { useT } from "../i18n";
+import { useI18nDomain, useT } from "../i18n";
 import { DesktopClipboardControl } from "./desktop-clipboard-control";
 import { DesktopFilesControl } from "./desktop-files-control";
 import { DesktopDevicePicker } from "./DesktopDevicePicker";
@@ -30,6 +30,7 @@ export function RemoteDesktopWindow() {
 
 function DesktopWindow({ access }: { access: DesktopAccess }) {
 	const t = useT();
+	useI18nDomain("desktop");
 	const zIndex = useOverlayZIndex();
 	const { target, error: targetError, retry } = useDesktopTarget(access);
 	const frameRef = useRef<HTMLIFrameElement>(null);

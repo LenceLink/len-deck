@@ -102,7 +102,7 @@ const GroupConversation = lazy(() =>
 );
 import type { ClientMessage, NativeCliConfig, NativeCliConversation, PromptAttachment } from "./types";
 import { openPageDesktop, pageDeviceId } from "./device-access";
-import { useT, useI18n } from "./i18n";
+import { loadI18nDomain, useT, useI18n } from "./i18n";
 import { quickPhraseDefaults } from "./quick-phrases";
 import { FiBookmark, FiCheck, FiCpu, FiTrash2, FiUpload, FiX } from "react-icons/fi";
 import { LuFlaskConical } from "./components/extra-icons";
@@ -387,7 +387,12 @@ export function App() {
 	useEffect(() => {
 		if (!pageDeviceId()) return;
 		const controller = new AbortController();
-		void openPageDesktop(t, t("desktop.currentDevice"), controller.signal).catch(() => {});
+		void loadI18nDomain("desktop")
+			.then(() => {
+				if (controller.signal.aborted) return;
+				return openPageDesktop(t, t("desktop.currentDevice"), controller.signal);
+			})
+			.catch(() => {});
 		return () => controller.abort();
 	}, []);
 	const modals = useAppModalState();
