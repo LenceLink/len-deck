@@ -4,7 +4,9 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { McpExposure } from "@earendil-works/pi-coding-agent";
 import { describeCommandLaunchFailure, resolveCommandLaunch, type CommandSpawnOptions } from "./command-spawn.js";
+import { buildAllowedBaseEnv, buildMcpSpawnEnv, expandEnvVarsFrom } from "./mcp-env-sanitizer.js";
 import { getMcpAccessToken, refreshMcpAccessToken } from "./mcp-oauth.js";
+import { resolveMaxMcpClients } from "./resource-quotas.js";
 import type { PluginAgentTool } from "./plugins.js";
 import type { UiMcpToolInfo } from "./protocol.js";
 import { spawnChildPiped, type SpawnedChild } from "./spawn-child.js";
@@ -46,8 +48,8 @@ const defaultMcpLog = (...args: unknown[]): void => {
 	mcpLog.debug("mcp_log", { message: formatMcpLogArgs(args) });
 };
 
-export function expandEnvVars(val: string): string {
-	return val.replace(/\$\{([^}]+)\}/g, (_, k) => process.env[k] ?? "");
+export function expandEnvVars(val: string, sourceEnv?: Record<string, string | undefined>): string {
+	return expandEnvVarsFrom(val, sourceEnv ?? buildAllowedBaseEnv(process.env));
 }
 
 export function getGlobalMcpPath(agentDir?: string, dataDir?: string): string {
@@ -139,6 +141,8 @@ export class McpClient {
 	private shuttingDown = false;
 	private starting: Promise<void> | null = null;
 	private startedCount = 0;
+	/** 最近一次发请求的时间戳（配额回收按最久未使用挑候选） */
+	private lastUsed = Date.now();
 	private sessionId: string | null = null;
 	private initialized = false;
 	onToolsChanged?: () => void;
@@ -210,12 +214,7 @@ export class McpClient {
 			throw new Error("MCP 服务器规格未声明 command 启动命令");
 		}
 		this.buffer = "";
-		const spawnedEnv: Record<string, string> = { ...(process.env as Record<string, string>) };
-		if (env) {
-			for (const [k, v] of Object.entries(env)) {
-				spawnedEnv[k] = expandEnvVars(v);
-			}
-		}
+		const spawnedEnv = buildMcpSpawnEnv(env, process.env);
 		// 命令解析用子进程自己的环境：mcp.json 的 env 能改写 PATH，解析就得看同一套，否则会跟旧行为对不上
 		let launch: ReturnType<typeof resolveCommandLaunch>;
 		try {
@@ -343,6 +342,20 @@ export class McpClient {
 
 	get startCount(): number {
 		return this.startedCount;
+	}
+
+	/** 当前是否有在途请求或正在重启（配额回收时用于判断是否空闲） */
+	get isBusy(): boolean {
+		return this.pending.size > 0 || this.starting !== null;
+	}
+
+	get lastUsedAt(): number {
+		return this.lastUsed;
+	}
+
+	/** 客户端是否已关闭（关闭后不可再重启） */
+	get isClosed(): boolean {
+		return this.shuttingDown;
 	}
 
 	private async ensureStarted(timeoutMs: number): Promise<void> {
@@ -503,6 +516,7 @@ export class McpClient {
 		timeoutMs = 8000,
 		signal?: AbortSignal,
 	): Promise<unknown> {
+		this.lastUsed = Date.now();
 		if (this.isHttp) {
 			return this.requestHttp(method, params, timeoutMs, signal);
 		}
@@ -597,7 +611,8 @@ export class McpClient {
 		}
 		if (this.spec.headers) {
 			for (const [k, v] of Object.entries(this.spec.headers)) {
-				headers[k] = expandEnvVars(v);
+				// HTTP 头是用户显式配置的对外请求，保持原样展开；仅 stdio 子进程环境做敏感键剔除
+				headers[k] = expandEnvVars(v, process.env);
 			}
 		}
 		let reqResolve!: (v: unknown) => void;
@@ -757,7 +772,8 @@ export class McpClient {
 		}
 		if (this.spec.headers) {
 			for (const [k, v] of Object.entries(this.spec.headers)) {
-				headers[k] = expandEnvVars(v);
+				// HTTP 头是用户显式配置的对外请求，保持原样展开；仅 stdio 子进程环境做敏感键剔除
+				headers[k] = expandEnvVars(v, process.env);
 			}
 		}
 		if (this.shuttingDown) return;
@@ -1176,6 +1192,8 @@ export interface McpBridgeOptions {
 export class McpBridge {
 	private clients: McpClient[] = [];
 	private pendingClients = new Set<McpClient>();
+	/** reload 期间保留的旧客户端，配额回收不得误伤 */
+	private quotaProtected = new Set<McpClient>();
 	private disposed = false;
 	private tools: PluginAgentTool[] = [];
 	private serverErrors = new Map<string, string>();
@@ -1251,8 +1269,30 @@ export class McpBridge {
 		);
 	}
 
+	/** 超出 PI_MAX_MCP_CLIENTS 时回收最久未使用的空闲 stdio 客户端；无空闲则告警并软限制放行 */
+	private enforceClientQuota(nextName: string): void {
+		const max = resolveMaxMcpClients();
+		const total = this.clients.length + this.pendingClients.size;
+		if (total < max) return;
+		const victim = this.clients
+			.filter((c) => !c.isHttp && !c.isBusy && !this.quotaProtected.has(c))
+			.sort((a, b) => a.lastUsedAt - b.lastUsedAt)[0];
+		if (!victim) {
+			mcpLog.warn("mcp_client_quota_soft_limit", { max, total, next: nextName });
+			this.log(`[mcp] 客户端数量已达上限（${max}），无空闲 stdio 客户端可回收，软限制继续启动「${nextName}」`);
+			return;
+		}
+		this.clients = this.clients.filter((c) => c !== victim);
+		this.tools = this.tools.filter((t) => getMcpToolServer(t) !== victim.name);
+		victim.close();
+		mcpLog.warn("mcp_client_quota_evict", { max, total, evicted: victim.name, next: nextName });
+		this.log(`[mcp] 客户端数量已达上限（${max}），回收最久未使用的空闲客户端「${victim.name}」`);
+		this.opts.onToolsChanged?.();
+	}
+
 	private async startOne(name: string, spec: McpServerSpec): Promise<McpClient | null> {
 		if (this.disposed) return null;
+		this.enforceClientQuota(name);
 		const client = new McpClient(name, spec, this.log, { agentDir: this.agentDir });
 		this.pendingClients.add(client);
 		try {
@@ -1313,13 +1353,14 @@ export class McpBridge {
 			this.serverErrors.delete(client.name);
 			kept++;
 		}
+		this.quotaProtected = new Set(next.values());
 		let started = 0;
 		let failed = 0;
 		await Promise.all(
 			Object.entries(cfg.servers)
 				.filter(([name, s]) => s.enabled !== false && !next.has(name))
 				.map(async ([name, spec]) => {
-					const previous = this.clients.find((c) => c.name === name);
+					const previous = this.clients.find((c) => c.name === name && !c.isClosed);
 					const fresh = await this.startOne(name, spec);
 					if (fresh) {
 						next.set(name, fresh);
@@ -1333,6 +1374,7 @@ export class McpBridge {
 					}
 				}),
 		);
+		this.quotaProtected.clear();
 		if (this.disposed) {
 			for (const client of next.values()) client.close();
 			return { kept: 0, started: 0, stopped: 0, failed: 0, servers: 0, tools: 0 };
@@ -1374,6 +1416,7 @@ export class McpBridge {
 
 	dispose(): void {
 		this.disposed = true;
+		this.quotaProtected.clear();
 		for (const c of this.pendingClients) c.close();
 		this.pendingClients.clear();
 		for (const c of this.clients) c.close();
