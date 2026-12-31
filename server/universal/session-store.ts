@@ -1193,11 +1193,13 @@ export class UniversalSessionStore {
 	async flush(): Promise<void> {
 		while (
 			this.writeChains.size > 0 ||
+			this.legacyImportInflight.size > 0 ||
 			this.legacyMigrationTasks.size > 0 ||
 			this.sharedCache.deletedAgyWriteChains.size > 0
 		) {
 			await Promise.all([
 				...this.writeChains.values(),
+				...this.legacyImportInflight.values(),
 				...this.legacyMigrationTasks,
 				...this.sharedCache.deletedAgyWriteChains.values(),
 			]);
@@ -1226,7 +1228,9 @@ export class UniversalSessionStore {
 	}
 
 	private async flushLegacyMigrations(): Promise<void> {
-		while (this.legacyMigrationTasks.size > 0) await Promise.all([...this.legacyMigrationTasks]);
+		while (this.legacyImportInflight.size > 0 || this.legacyMigrationTasks.size > 0) {
+			await Promise.all([...this.legacyImportInflight.values(), ...this.legacyMigrationTasks]);
+		}
 	}
 
 	private scheduleLegacyConversation(
@@ -1321,8 +1325,16 @@ export class UniversalSessionStore {
 					let files: string[];
 					try {
 						files = await readdir(legacyDir);
-					} catch {
-						this.legacyCheckedHashes.add(hash);
+					} catch (error) {
+						const code = (error as NodeJS.ErrnoException).code;
+						if (code === "ENOENT") {
+							this.legacyCheckedHashes.add(hash);
+						} else {
+							storeLog.warn("store.legacy.readdir_failed", {
+								dir: legacyDir,
+								error: error instanceof Error ? error.message : String(error),
+							});
+						}
 						return;
 					}
 					for (const file of files) {

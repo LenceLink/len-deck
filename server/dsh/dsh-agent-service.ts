@@ -231,7 +231,10 @@ import { createLogger } from "../logger.js";
 
 const log = createLogger("dsh-agent");
 const zstdCompressAsync = promisify(zstdCompress);
-const pathExists = (p: string): Promise<boolean> => access(p).then(Boolean, () => false);
+const pathExists = (p: string) =>
+	access(p)
+		.then(() => true)
+		.catch(() => false);
 
 const PERMISSION_DEFAULT_PRESET = "workspace-write-never";
 const PERMISSION_OFFERED = ["read-only", "workspace-write-never", "danger-full-access"];
