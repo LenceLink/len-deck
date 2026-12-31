@@ -17482,7 +17482,7 @@ export class ClientSession implements DispatchSession {
 		// dispose 是终态（`disposed = true` 已置位）：此前只遍历不清理，整张 convs 表连同 runtime 引用
 		// 被服务实例继续吊着；只增不减的去重容器同理（C-06 / C-09）。必须放在所有遍历之后。
 		this.convs.clear();
-		this.conversationViewers.clear();
+		this.conversationViewers?.clear();
 		this.notifiedQuestions.clear();
 		this.turnDiffsBySession.clear();
 	}

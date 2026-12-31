@@ -1053,3 +1053,100 @@ describe("Stage F2：AGY ACP 收编与 AGY Native/Sync 拆层守卫", () => {
 		expect(missing).toEqual([]);
 	});
 });
+
+describe("DF-13：Pi 引擎 server/pi/* 拆层架构守卫", () => {
+	const PI_LAYER1 = new Set([
+		"server/pi/pi-client-state.ts",
+		"server/pi/pi-client-events.ts",
+		"server/pi/pi-mcp-host.ts",
+		"server/pi/pi-housekeeper.ts",
+		"server/pi/pi-model-settings.ts",
+	]);
+	const PI_LAYER2 = new Set([
+		"server/pi/pi-runtime-factory.ts",
+		"server/pi/pi-tool-registry.ts",
+		"server/pi/pi-event-sink.ts",
+		"server/pi/pi-event-handlers.ts",
+		"server/pi/pi-prompt-runner.ts",
+		"server/pi/pi-session-lifecycle.ts",
+		"server/pi/pi-session-dismiss.ts",
+		"server/pi/pi-session-takeover.ts",
+		"server/pi/pi-history-ops.ts",
+	]);
+	const PI_LAYER3_DOMAIN = (rel: string): string | null => {
+		if (rel === "server/pi/pi-interaction.ts") return "interaction";
+		if (rel === "server/pi/pi-native-cli.ts") return "native-cli";
+		if (rel === "server/pi/pi-goal-plan.ts") return "goal-plan";
+		if (rel.startsWith("server/pi/pi-subagent-")) return "subagent";
+		return null;
+	};
+	const piLayerOf = (rel: string): 1 | 2 | 3 | null => {
+		if (PI_LAYER1.has(rel)) return 1;
+		if (PI_LAYER2.has(rel)) return 2;
+		if (PI_LAYER3_DOMAIN(rel) !== null) return 3;
+		return null;
+	};
+
+	it("server/pi/* 单文件 <= 600 有效行、严禁反向导入 agent-service.ts、严格分层单向且零循环依赖", () => {
+		const piDir = join(serverDir, "pi");
+		if (!existsSync(piDir)) return;
+		const files = walkSourceFiles(piDir, [".ts"]);
+		const violations: string[] = [];
+		const edges = new Map<string, Set<string>>();
+		const allPiFiles = new Set(files.map((f) => relative(root, f).replace(/\\/g, "/")));
+
+		for (const fileAbs of files) {
+			const rel = relative(root, fileAbs).replace(/\\/g, "/");
+			const src = readFileSync(fileAbs, "utf8");
+			const lines = countEffectiveCodeLines(src);
+			if (lines > MAX_NEW_MODULE_LINES) {
+				violations.push(`${rel}: 有效代码 ${lines} 行超过上限 ${MAX_NEW_MODULE_LINES}`);
+			}
+			const myLayer = piLayerOf(rel);
+			const myEdges = new Set<string>();
+			edges.set(rel, myEdges);
+			for (const imp of extractImports(src)) {
+				const target = resolveRepoImport(fileAbs, imp.specifier);
+				if (!target) continue;
+				if (target === "server/agent-service.ts") {
+					violations.push(`${rel} 禁止反向导入 ${target}`);
+				}
+				if (allPiFiles.has(target) && target !== rel) {
+					myEdges.add(target);
+					const targetLayer = piLayerOf(target);
+					if (myLayer !== null && targetLayer !== null) {
+						if (myLayer < targetLayer) {
+							violations.push(`${rel} (Layer ${myLayer}) 禁止向上依赖 ${target} (Layer ${targetLayer})`);
+						} else if (myLayer === 3 && targetLayer === 3) {
+							const d1 = PI_LAYER3_DOMAIN(rel);
+							const d2 = PI_LAYER3_DOMAIN(target);
+							if (d1 !== d2) {
+								violations.push(`${rel} (Layer 3:${d1}) 禁止跨业务域依赖 ${target} (Layer 3:${d2})`);
+							}
+						}
+					}
+				}
+			}
+		}
+
+		// DFS 检测 server/pi/* 零循环依赖
+		const visiting = new Set<string>();
+		const visited = new Set<string>();
+		const dfs = (node: string, stack: string[]) => {
+			if (visited.has(node)) return;
+			visiting.add(node);
+			for (const next of edges.get(node) ?? []) {
+				if (visiting.has(next)) {
+					violations.push(`server/pi 存在循环依赖：${[...stack, node, next].join(" -> ")}`);
+					continue;
+				}
+				if (!visited.has(next)) dfs(next, [...stack, node]);
+			}
+			visiting.delete(node);
+			visited.add(node);
+		};
+		for (const node of allPiFiles) dfs(node, []);
+
+		expect(violations).toEqual([]);
+	});
+});
