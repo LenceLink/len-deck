@@ -47,11 +47,16 @@ describe("DF-02 队列串行协调、并发直通与流式 digest", () => {
 			initialEngine: "pi",
 			allEngines: ["pi", "codex"],
 			ensureEngine: (e) => (e === "codex" ? codexSvc : piSvc),
-			send: (m) => sent.push(m),
-			onActiveEngineChange: vi.fn(),
+			probeEngine: async () => ({ installed: true }),
+			send: (m) => {
+				sent.push(m);
+			},
+			sendShared: () => {},
+			buildReady: (engine) => ({ type: "ready", engine }) as unknown as ServerMessage,
+			onEngineChanged: vi.fn(),
 		});
 
-		await broker.mountInitial();
+		await broker.attachInitial();
 		expect(broker.getActiveEngine()).toBe("pi");
 
 		const events: string[] = [];
@@ -102,10 +107,13 @@ describe("DF-02 队列串行协调、并发直通与流式 digest", () => {
 			initialEngine: "pi",
 			allEngines: ["pi"],
 			ensureEngine: () => piSvc,
+			probeEngine: async () => ({ installed: true }),
 			send: () => {},
-			onActiveEngineChange: vi.fn(),
+			sendShared: () => {},
+			buildReady: (engine) => ({ type: "ready", engine }) as unknown as ServerMessage,
+			onEngineChanged: vi.fn(),
 		});
-		await broker.mountInitial();
+		await broker.attachInitial();
 
 		const blocked = broker.runSerialized(async () => {
 			await blocker;

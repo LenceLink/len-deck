@@ -178,10 +178,15 @@ export function createWsHelloDispatch(
 				service.closeSharedConversation?.(clientId);
 				await engineRoutes.handleSwitchEngine(msg);
 			};
+			const onSwitchError = (err: unknown) => {
+				if (ctx.closed) return;
+				const message = err instanceof Error ? err.message : String(err);
+				helloLog.warn("ws_switch_engine_failed", { clientId, error: message.slice(0, 500) });
+			};
 			if (ctx.broker) {
-				void ctx.broker.runSerialized(runSwitch);
+				void ctx.broker.runSerialized(runSwitch).catch(onSwitchError);
 			} else {
-				void runSwitch();
+				void runSwitch().catch(onSwitchError);
 			}
 			return;
 		}
