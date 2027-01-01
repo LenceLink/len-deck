@@ -1086,6 +1086,7 @@ describe("DF-13：Pi 引擎 server/pi/* 拆层架构守卫", () => {
 		if (rel === "server/pi/pi-native-cli.ts") return "native-cli";
 		if (rel === "server/pi/pi-goal-plan.ts") return "goal-plan";
 		if (rel === "server/pi/pi-bot-chat.ts") return "bot";
+		if (rel === "server/pi/pi-background-bridge.ts") return "background";
 		if (rel.startsWith("server/pi/pi-subagent-")) return "subagent";
 		return null;
 	};
