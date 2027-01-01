@@ -690,6 +690,7 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 			},
 			agentDir: this.agentDir,
 			store: this.store,
+			markMessagesMutated: (schedule) => this.markMessagesMutated(schedule),
 			setActiveConvId: (id) => this.setActiveConvId(id),
 			setDriverSessionId: (conv, sid) => this.setDriverSessionId(conv, sid),
 			clearFollowUpQueue: (id) => this.clearFollowUpQueue(id),

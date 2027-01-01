@@ -360,6 +360,9 @@ export function reduceSessionAction(state: ChatState, action: Action): ChatState
 				optimisticQueue: nextTracker,
 				state: {
 					...state.state,
+					// 本地乐观截断已改变消息基线：置 rev=-1 使其与服务端正整数 baseRev 失配，
+					// 在服务端全量 snapshot 对齐前拒绝任意旧基线 snapshot_delta（防 replaceTail 二次截断误删前置消息）
+					rev: -1,
 					messages: keptMessages,
 					streamingMessage: null,
 					isStreaming: false,

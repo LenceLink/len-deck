@@ -519,6 +519,8 @@ export async function runPiEditMessage(
 			target.userSeqByTs.clear();
 			target.lastMessagesSig = "";
 			target.lastMessagesArray = [];
+			// 编辑重问会回退分支历史：重置快照增量发射器，确保下一帧必为全量 snapshot，避免与前端乐观截断叠加
+			deps.resetSnapshotEmitter();
 			target.queueSteering = [];
 			target.queueFollowUp = [];
 			target.queuedSteeringEntries = [];

@@ -183,4 +183,67 @@ describe("乐观回显生命周期（拒绝回执 / 编辑截断 / 附件尾部�
 		expect(ids).toHaveLength(2);
 		expect(new Set(ids).size).toBe(ids.length);
 	});
+
+	it("乐观截断将 rev 置为 -1，阻止旧基线 snapshot_delta(replaceTail) 二次截断前置消息", () => {
+		const initial = {
+			...makeChat(
+				makeUi({
+					rev: 10,
+					messages: [
+						{ id: "u-1", role: "user", content: [{ type: "text", text: "第一轮" }], timestamp: 1000 },
+						{ id: "a-1", role: "assistant", content: [{ type: "text", text: "答1" }], timestamp: 1001 },
+						{ id: "u-2", role: "user", content: [{ type: "text", text: "第二轮" }], timestamp: 2000 },
+						{ id: "a-2", role: "assistant", content: [{ type: "text", text: "答2" }], timestamp: 2001 },
+					],
+				}),
+			),
+			liveOutputs: new Map(),
+			toolStatuses: new Map(),
+		} as unknown as ChatState;
+
+		const truncated = reducer(initial, { type: "optimistic_truncate_from_message", messageId: "u-2" });
+		expect(truncated.state!.rev).toBe(-1);
+		expect(truncated.state!.messages.map((m) => m.id)).toEqual(["u-1", "a-1"]);
+
+		const echoed = reducer(truncated, { type: "optimistic_prompt_echo", text: "第二轮", clientTurnId: "ct-reask" });
+		expect(echoed.state!.messages.map((m) => m.id)).toEqual(["u-1", "a-1", "echo-1"]);
+
+		// 即使收到基于旧 rev=10 的 replaceTail=2 增量帧，也必须因 rev 失配而拒绝，不能抹掉 u-1 / a-1
+		const afterStaleDelta = reducer(echoed, {
+			type: "snapshot_delta",
+			msg: {
+				type: "snapshot_delta",
+				conversationId: "conv-1",
+				rev: 11,
+				baseRev: 10,
+				replaceTail: 2,
+				appended: [
+					{
+						id: "u-2-new",
+						role: "user",
+						content: [{ type: "text", text: "第二轮" }],
+						timestamp: 3000,
+						clientTurnId: "ct-reask",
+					},
+				],
+				state: { ...makeUi({ rev: 11 }), rev: 11 },
+			},
+		});
+		expect(afterStaleDelta.state!.messages.map((m) => m.id)).toEqual(["u-1", "a-1", "echo-1"]);
+		expect(afterStaleDelta.state!.rev).toBe(-1);
+
+		// 收到服务端全量 snapshot 后恢复正整数 rev 并保留第一轮历史与在途回显
+		const afterFull = reducer(afterStaleDelta, {
+			type: "snapshot",
+			state: makeUi({
+				rev: 11,
+				messages: [
+					{ id: "u-1", role: "user", content: [{ type: "text", text: "第一轮" }], timestamp: 1000 },
+					{ id: "a-1", role: "assistant", content: [{ type: "text", text: "答1" }], timestamp: 1001 },
+				],
+			}),
+		});
+		expect(afterFull.state!.rev).toBe(11);
+		expect(afterFull.state!.messages.map((m) => m.id)).toEqual(["u-1", "a-1", "echo-1"]);
+	});
 });

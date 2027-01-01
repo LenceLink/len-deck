@@ -48,7 +48,7 @@ function createTestSession(opts: { agyNativeRollback: boolean; revertToTurn?: Ba
 			.filter((m): m is Extract<ServerMessage, { type: "notice" }> => m.type === "notice")
 			.map((m) => ({ level: m.level, message: m.text }));
 
-	return { session, testAgentDir, testDataDir, notices };
+	return { session, testAgentDir, testDataDir, notices, emitted };
 }
 
 describe("UniversalSession.rollbackSession 原生回滚同步", () => {
@@ -559,6 +559,115 @@ describe("UniversalSession.rollbackSession 原生回滚同步", () => {
 		expect(conv.driverSessionId).toBeUndefined();
 		expect(conv.pendingContextRebuild).toBe(true);
 		expect(promptSpy).toHaveBeenCalledTimes(1);
+	});
+
+	it("editMessage 截断第二轮重发时先发全量 snapshot 刷新基线，不发 replaceTail 增量帧", async () => {
+		const revertToTurn = vi.fn().mockResolvedValue({ ok: true, newSessionId: "driver-sid-reask-2" });
+		const { session, testAgentDir, testDataDir, emitted } = createTestSession({
+			agyNativeRollback: true,
+			revertToTurn,
+		});
+		cleanups.push({ session, dirs: [testAgentDir, testDataDir] });
+
+		const conv = (
+			session as unknown as {
+				activeConv: {
+					driverSessionId?: string;
+					messages: Array<Record<string, unknown>>;
+				};
+			}
+		).activeConv;
+		conv.driverSessionId = "driver-sid-reask-1";
+		conv.messages = [
+			{ id: "u-1", role: "user", content: [{ type: "text", text: "第一轮" }], timestamp: 1000 },
+			{ id: "a-1", role: "assistant", content: [{ type: "text", text: "答1" }], timestamp: 1001 },
+			{ id: "u-2", role: "user", content: [{ type: "text", text: "第二轮" }], timestamp: 2000 },
+			{ id: "a-2", role: "assistant", content: [{ type: "text", text: "答2" }], timestamp: 2001 },
+		];
+		// 先推一次 4 条消息基线快照，模拟重发前页面状态
+		session.flushSnapshot(true);
+		emitted.length = 0;
+
+		const promptSpy = vi
+			.spyOn(session as unknown as { prompt: () => Promise<void> }, "prompt")
+			.mockImplementation(async () => {
+				conv.messages.push({
+					id: "u-2-new",
+					role: "user",
+					content: [{ type: "text", text: "第二轮" }],
+					timestamp: 3000,
+				});
+				session.flushSnapshot();
+			});
+
+		await session.editMessage("u-2", "第二轮");
+
+		expect(promptSpy).toHaveBeenCalledTimes(1);
+		const snapFrames = emitted.filter((m) => m.type === "snapshot" || m.type === "snapshot_delta");
+		expect(snapFrames.length).toBeGreaterThanOrEqual(2);
+		// 第一帧必须是截断后的全量 snapshot（保留第一轮 [u-1, a-1]），不能是对 4 条旧基线的 replaceTail=2 增量帧
+		expect(snapFrames[0]?.type).toBe("snapshot");
+		if (snapFrames[0]?.type === "snapshot") {
+			expect(snapFrames[0].state.messages.map((m) => m.id)).toEqual(["u-1", "a-1"]);
+		}
+		// 紧随其后的 prompt 快照只能是纯追加（无 replaceTail），避免与前端乐观截断叠加
+		const badReplaceTail = snapFrames.some((m) => m.type === "snapshot_delta" && (m.replaceTail ?? 0) > 0);
+		expect(badReplaceTail).toBe(false);
+	});
+
+	it("editMessage 重发首条消息（第 0 条）时先发全量空 snapshot，后续流式首帧正常下发新用户消息不丢失", async () => {
+		const { session, testAgentDir, testDataDir, emitted } = createTestSession({
+			agyNativeRollback: true,
+			revertToTurn: vi.fn().mockResolvedValue({ ok: true }),
+		});
+		cleanups.push({ session, dirs: [testAgentDir, testDataDir] });
+
+		const conv = (
+			session as unknown as {
+				activeConv: {
+					driverSessionId?: string;
+					messages: Array<Record<string, unknown>>;
+				};
+				isStreaming: boolean;
+			}
+		).activeConv;
+		conv.driverSessionId = "driver-sid-first-1";
+		conv.messages = [
+			{ id: "u-1", role: "user", content: [{ type: "text", text: "首条提问" }], timestamp: 1000 },
+			{ id: "a-1", role: "assistant", content: [{ type: "text", text: "首条回复" }], timestamp: 1001 },
+		];
+		session.flushSnapshot(true);
+		emitted.length = 0;
+
+		const promptSpy = vi
+			.spyOn(session as unknown as { prompt: () => Promise<void> }, "prompt")
+			.mockImplementation(async () => {
+				conv.messages.push({
+					id: "u-1-new",
+					role: "user",
+					content: [{ type: "text", text: "首条提问" }],
+					timestamp: 2000,
+				});
+				(session as unknown as { isStreaming: boolean }).isStreaming = true;
+				session.flushSnapshot();
+			});
+
+		await session.editMessage("u-1", "首条提问");
+
+		expect(promptSpy).toHaveBeenCalledTimes(1);
+		const snapFrames = emitted.filter((m) => m.type === "snapshot" || m.type === "snapshot_delta");
+		expect(snapFrames.length).toBeGreaterThanOrEqual(2);
+		// 第一帧必须是截断后的全量空 snapshot
+		expect(snapFrames[0]?.type).toBe("snapshot");
+		if (snapFrames[0]?.type === "snapshot") {
+			expect(snapFrames[0].state.messages).toEqual([]);
+		}
+		// 第二帧（流式启动）必须把 u-1-new 下发给前端，不能被 canStayDeltaInStream 吞成 appended: []
+		const second = snapFrames[1];
+		expect(second?.type).toBe("snapshot_delta");
+		if (second?.type === "snapshot_delta") {
+			expect(second.appended.map((m) => m.id)).toEqual(["u-1-new"]);
+		}
 	});
 
 	it("forkSession 继承分叉点的模型/思考档位/权限模式", async () => {
