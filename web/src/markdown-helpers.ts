@@ -370,8 +370,8 @@ export function splitMarkdownProtectedSegments(text: string): MarkdownSegment[] 
 	return result;
 }
 
-/** 紧跟在文件链接括号外的行号后缀（如 `:508-516`、`:12`、`:12:5`、`#L12-L34`） */
-const TRAILING_LINK_LINE_RE = /^(:(\d+)(?:-(\d+))?(?::\d+)?|#L(\d+)(?:-L?(\d+))?)(?![A-Za-z0-9_/-])/i;
+/** 紧跟在文件链接括号外的行号后缀（如 `:508-516`、`:12`、`:12:5`、`:40:1-41:230`、`#L12-L34`） */
+const TRAILING_LINK_LINE_RE = /^(#L\d+(?:-L?\d+)?|:\d+(?::\d+)?(?:-\d+(?::\d+)?)?)(?![A-Za-z0-9_/-])/i;
 
 /** 将紧跟在本地/file:// 文件链接括号外的行号后缀吸收进链接文本与目标锚点 */
 function absorbLinkTrailingLineAnchors(segments: MarkdownSegment[]): void {
@@ -428,15 +428,16 @@ export function linkifyFileMentions(text: string): string {
 	absorbLinkTrailingLineAnchors(segments);
 	const fileRegex =
 		/(^|[\s(（“"'[])@((?:[\w.-]+\/)*[\w.-]+\.(?:[a-zA-Z0-9]{1,10}))(?=[()（）\s\],.;:!?，。！？；：、’”"']|$)/g;
-	// 空格后紧跟另一个显式路径前缀（绝对路径、家目录、相对路径或 Windows 盘符）时视为多路径边界
-	const spaceBoundaryGuard = `(?!(?:[A-Za-z]:[\\\\/]|~/|\\.{1,2}/|/)|[\\u4e00-\\u9fff])`;
+	// 空格后紧跟另一个显式路径前缀（绝对路径、家目录、相对路径或 Windows 盘符）时视为多路径边界；
+	// 空格后是中文且整段不含路径分隔符（如 `a.md 后继续`）时也视为正文边界，但允许 `1 工作\简历\a.md` 这类中文目录段
+	const spaceBoundaryGuard = `(?!(?:[A-Za-z]:[\\\\/]|~/|\\.{1,2}/|/)|[\\u4e00-\\u9fff][^\\s/\\\\]*\\s)`;
 	// 匹配裸文本路径：支持隐藏目录（如 .lbrain）、Windows 盘符、行号后缀，以及含空格且带扩展名的文件/目录路径
 	// （不跨越独立路径、中文连接词或已结束的 .ext 边界）
 	const pathRegex = new RegExp(
 		`(^|[\\s(（“"'\\[：:])((?:[A-Za-z]:[\\\\/]|~/|\\.{1,2}/|/)(?:` +
 			`(?:${PATH_CHARS}+(?<!\\.[a-zA-Z0-9]{1,10}))` +
 			`(?: ${spaceBoundaryGuard}(?:${PATH_CHARS}+(?<!\\.[a-zA-Z0-9]{1,10})))* ` +
-			`${spaceBoundaryGuard}${PATH_CHARS}+\\.[a-zA-Z0-9]{1,10}(?::\\d+(?:-\\d+)?)?|${PATH_CHARS}+))`,
+			`${spaceBoundaryGuard}${PATH_CHARS}+\\.[a-zA-Z0-9]{1,10}(?::\\d+(?::\\d+)?(?:-\\d+(?::\\d+)?)?)?|${PATH_CHARS}+))`,
 		"g",
 	);
 

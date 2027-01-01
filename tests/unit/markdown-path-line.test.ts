@@ -79,6 +79,17 @@ describe("Markdown 路径点击保留行号", () => {
 		expect(send).toHaveBeenCalledWith({ type: "open_path", path: "/root/a/b.py#L99" });
 	});
 
+	it("含空格的中文裸路径与 行:列-行:列 范围完整发送 open_path", () => {
+		const send = vi.fn(() => true);
+		setAppSend(send);
+		const el = mount("e:\\knowledge\\notebook\\1 工作\\简历\\美团后的简历\\简历.md:40:1-41:230");
+		click(el.querySelector("a.path-pill"));
+		expect(send).toHaveBeenCalledWith({
+			type: "open_path",
+			path: "e:\\knowledge\\notebook\\1 工作\\简历\\美团后的简历\\简历.md#L40-L41",
+		});
+	});
+
 	it("行内代码包含空格分隔的两个路径时不合并为单个路径链接", () => {
 		const el = mount(
 			"**ast-grep MCP 服务**：`/root/.local/share/ast-grep-mcp/bin/python /root/lbrain/cus-tools/ast-grep-mcp/server.py`",

@@ -725,4 +725,84 @@ describe("AgyConnectClient", () => {
 		await expect(client.requestAgentQuota()).rejects.toMatchObject({ status: 501, code: "Unimplemented" });
 		expect(fetchCalls).toBe(3);
 	});
+
+	it("streamAgentState 与 unary：自动探测持有会话的独立 TUI cli_<port>.json 路由，流结束后回退共享 cli-server", async () => {
+		const metaPath = await writeMeta("shared-tok");
+		const daemonDir = metaPath.replace(/[\\/][^\\/]+$/, "");
+		// 写入一个与 cli-server 同 PID 的 cli_43210.json（应被排除）和一个模拟独立 TUI 的 cli_46108.json
+		// 注意：使用当前进程 pid 确保 isPidAlive 为 true，同时给 cli-server.json 写入一个不同但存活的 pid 或同 pid 场景下先让 shared 为其他端口
+		await writeFile(
+			metaPath,
+			JSON.stringify({ pid: process.ppid || 1, port: 43210, csrfToken: "shared-tok" }),
+			"utf8",
+		);
+		await writeFile(
+			join(daemonDir, "cli_46108.json"),
+			JSON.stringify({ pid: process.pid, httpPort: 46108, csrfToken: "tui-tok" }),
+			"utf8",
+		);
+
+		const hitUrls: Array<{ url: string; csrf: string | null }> = [];
+		const streamFrame = encodeConnectFrame(
+			{ update: { status: "CASCADE_RUN_STATUS_RUNNING" } },
+			0x00,
+		);
+		const endFrame = encodeConnectFrame({}, 0x02);
+		const fetchImpl = vi.fn(async (url: unknown, init?: RequestInit) => {
+			const u = String(url);
+			const headers = new Headers(init?.headers);
+			hitUrls.push({ url: u, csrf: headers.get("x-codeium-csrf-token") });
+			if (u.includes(":46108/") && u.endsWith("/GetAllCascadeTrajectories")) {
+				return new Response(
+					JSON.stringify({
+						trajectorySummaries: {
+							"cid-tui-1": { status: "CASCADE_RUN_STATUS_RUNNING", stepCount: 3 },
+						},
+					}),
+					{ status: 200, headers: { "content-type": "application/json" } },
+				);
+			}
+			if (u.includes(":46108/") && u.endsWith("/StreamAgentStateUpdates")) {
+				const body = new ReadableStream<Uint8Array>({
+					start(controller) {
+						controller.enqueue(streamFrame);
+						controller.enqueue(endFrame);
+						controller.close();
+					},
+				});
+				return new Response(body, { status: 200, headers: { "content-type": "application/connect+json" } });
+			}
+			return new Response(JSON.stringify({ ok: true }), {
+				status: 200,
+				headers: { "content-type": "application/json" },
+			});
+		});
+
+		const client = new AgyConnectClient({
+			cliServerMetaPath: metaPath,
+			fetchImpl: fetchImpl as unknown as typeof fetch,
+		});
+
+		const frames: unknown[] = [];
+		// 建流时探测命中 46108；在流回调期间（流尚未结束）发出的 unary 也应路由到 46108
+		let unaryPromise: Promise<unknown> | null = null;
+		await client.streamAgentState("cid-tui-1", (env) => {
+			frames.push(env);
+			if (!unaryPromise) {
+				unaryPromise = client.unary("SendUserCascadeMessage", { cascadeId: "cid-tui-1" });
+			}
+		});
+		if (unaryPromise) await unaryPromise;
+		expect(frames.length).toBe(1);
+		expect(hitUrls.some((h) => h.url.includes(":46108/") && h.url.endsWith("/GetAllCascadeTrajectories") && h.csrf === "tui-tok")).toBe(true);
+		expect(hitUrls.some((h) => h.url.includes(":46108/") && h.url.endsWith("/StreamAgentStateUpdates") && h.csrf === "tui-tok")).toBe(true);
+		expect(hitUrls.some((h) => h.url.includes(":46108/") && h.url.endsWith("/SendUserCascadeMessage") && h.csrf === "tui-tok")).toBe(true);
+
+		// 流自然结束（独立 TUI 关闭）后已自动清理 override，后续 unary 无缝回退到共享 cli-server 43210
+		await client.unary("SendUserCascadeMessage", { cascadeId: "cid-tui-1" });
+		const lastCall = hitUrls[hitUrls.length - 1];
+		expect(lastCall.url).toContain(":43210/");
+		expect(lastCall.url).toContain("/SendUserCascadeMessage");
+		expect(lastCall.csrf).toBe("shared-tok");
+	});
 });

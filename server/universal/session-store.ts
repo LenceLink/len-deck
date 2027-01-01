@@ -373,17 +373,15 @@ export class UniversalSessionStore {
 	}
 
 	private matchesEngine(storedEngine: string | undefined, convId?: string): boolean {
-		// 原生 Antigravity CLI 历史（agy-*）仅在编码模式 agy / agy-acp 之间共享可见；
-		// agy-quick（极简模式）不参与共享，避免切换至 agy-quick 时将原生 agy 会话识别成 agy-quick（反之亦然）
+		// 原生 Antigravity CLI 历史（agy-*）：
+		// - 若明确标记为 agy-q（外部 --agent quick-ask 启动），仅归属 agy-q，避免与编码模式 agy/agy-acp 混用；
+		// - 其余原生 agy-* 仅在编码模式 agy / agy-acp 之间共享可见，agy-quick / agy-q 不参与共享。
 		if (convId?.startsWith("agy-")) {
+			if (storedEngine === "agy-q") {
+				return this.engine === "agy-q";
+			}
 			if (this.engine === "agy" || this.engine === "agy-acp") {
-				return (
-					!storedEngine ||
-					storedEngine === "agy" ||
-					storedEngine === "agy-acp" ||
-					storedEngine === "agy-quick" ||
-					storedEngine === "agy-q"
-				);
+				return !storedEngine || storedEngine === "agy" || storedEngine === "agy-acp" || storedEngine === "agy-quick";
 			}
 			if (this.engine === "agy-quick" || this.engine === "agy-q") {
 				return false;

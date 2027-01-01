@@ -164,9 +164,9 @@ async function scanUniversalDir(
 		const fallbackCwd = hashToCwd.get(dirName);
 		const convCwd = conv.cwd || fallbackCwd;
 		const rawEngine = (conv.engine as EngineId | undefined) || engine;
-		// 原生 agy-* 会话归属 agy 编码引擎，修正旧版可能误写入的 agy-quick / agy-q 归属
+		// 原生 agy-* 会话归属 agy 编码引擎（保留外部 quick-ask 识别出的 agy-q，仅修正旧版误写入的 agy-quick）
 		const convEngine: EngineId =
-			conv.id?.startsWith("agy-") && (rawEngine === "agy-quick" || rawEngine === "agy-q")
+			conv.id?.startsWith("agy-") && rawEngine === "agy-quick"
 				? ("agy" as EngineId)
 				: rawEngine;
 		if (!conv.id || !convCwd) continue;

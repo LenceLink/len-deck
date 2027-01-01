@@ -105,6 +105,20 @@ describe("裸文本路径边界（中文紧随其后）", () => {
 			"见 [/projects/中文目录/a.md](pi-path://%2Fprojects%2F%E4%B8%AD%E6%96%87%E7%9B%AE%E5%BD%95%2Fa.md) 后",
 		);
 	});
+
+	it("含空格的中文目录与 行:列-行:列 行号完整链接", () => {
+		const target = "e:\\knowledge\\notebook\\1 工作\\简历\\美团后的简历\\简历.md:40:1-41:230";
+		expect(linkifyFileMentions(target)).toBe(`[${target}](pi-path://${encodeURIComponent(target)})`);
+	});
+
+	it("空格后无分隔符的中文正文不被吞入路径", () => {
+		expect(linkifyFileMentions("见 /root/a.md 后继续，下一步")).toBe(
+			"见 [/root/a.md](pi-path://%2Froot%2Fa.md) 后继续，下一步",
+		);
+		expect(linkifyFileMentions("见 /root/a.md 后继续 说明.md")).toBe(
+			"见 [/root/a.md](pi-path://%2Froot%2Fa.md) 后继续 说明.md",
+		);
+	});
 });
 
 describe("误触发防护（review 派生用例）", () => {
@@ -229,6 +243,7 @@ describe("代码、HTML 与嵌套链接保护区间", () => {
 		expect(linkifyFileMentions("见 [a.ts](a.ts):12:5 和 [b.ts](./b.ts)#L10-L20")).toBe(
 			"见 [a.ts:12:5](a.ts#L12) 和 [b.ts#L10-L20](./b.ts#L10-L20)",
 		);
+		expect(linkifyFileMentions("见 [a.ts](a.ts):40:1-41:230")).toBe("见 [a.ts:40:1-41:230](a.ts#L40-L41)");
 		expect(linkifyFileMentions("[`code.ts`](file:///tmp/code.ts):18-25")).toBe(
 			"[`code.ts`:18-25](file:///tmp/code.ts#L18-L25)",
 		);

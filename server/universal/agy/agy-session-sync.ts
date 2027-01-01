@@ -308,6 +308,8 @@ export function syncAgyCliSessions(
 		const rawParentId = typeof row.parent_conversation_id === "string" ? row.parent_conversation_id.trim() : "";
 		const mappedParentId = rawParentId ? (driverToConvId.get(rawParentId) ?? `agy-${rawParentId}`) : "";
 		const agentName = typeof row.agent_name === "string" ? row.agent_name.trim() : "";
+		// 外部 CLI 以 --agent quick-ask 启动的非子代理会话归属 agy-q 极简引擎，其余沿用外层 engine
+		const resolvedEngine = !isSubagent && agentName === "quick-ask" ? "agy-q" : engine;
 		const logPath = getAgyTranscriptPath(convId);
 		let logMtime = 0;
 		try {
@@ -321,7 +323,12 @@ export function syncAgyCliSessions(
 		}
 		const updatedAt = Math.max(row.last_modified_time ? Date.parse(row.last_modified_time) || 0 : 0, logMtime) || now;
 		const existing = store.loadConversation(cwd, targetId);
-		if (existing && existing.syncVersion === SYNC_SCHEMA_VERSION && existing.updatedAt >= updatedAt) {
+		if (
+			existing &&
+			existing.syncVersion === SYNC_SCHEMA_VERSION &&
+			existing.engine === resolvedEngine &&
+			existing.updatedAt >= updatedAt
+		) {
 			// 对近 24 小时内活跃但尚未拉过 bili 样本的外部会话，在后台补一次样本融合（不阻塞同步）
 			if (now - updatedAt < 24 * 3600_000 && !hasCachedBiliSamples(convId)) {
 				scheduleAgyBiliEnrich(cwd, targetId, convId, store);
@@ -377,7 +384,7 @@ export function syncAgyCliSessions(
 			syncVersion: SYNC_SCHEMA_VERSION,
 			...(maxStepIndex >= 0 ? { agySyncedStep: maxStepIndex } : {}),
 			...(transcriptFp ? { agyTranscriptFingerprint: transcriptFp } : {}),
-			engine,
+			engine: resolvedEngine,
 			...(isSubagent
 				? {
 						isSubagent: true,

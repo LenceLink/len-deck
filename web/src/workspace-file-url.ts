@@ -36,7 +36,7 @@ export function markdownFileUrlTransform(url: string, key: string): string {
 	return defaultUrlTransform(url);
 }
 
-/** 路径尾部的行号后缀（支持 `#L12` / `#L12-L34` / `:12` / `:12-34` / `:12:34`） */
+/** 路径尾部的行号后缀（支持 `#L12` / `#L12-L34` / `:12` / `:12-34` / `:12:34` / `:40:1-41:230`） */
 export interface PathLineAnchor {
 	/** 去掉行号后缀的纯路径 */
 	path: string;
@@ -73,8 +73,8 @@ export function splitPathLineAnchor(raw: string): PathLineAnchor {
 			endLine,
 		};
 	}
-	// 冒号后缀只认结尾的 `:行[:列]` 或 `:行-行`；外部协议链接在调用前已排除
-	const colon = /:(\d+)(?:-(\d+))?(?::\d+)?$/.exec(text);
+	// 冒号后缀只认结尾的 `:行[:列]`、`:行-行` 或 `:行:列-行:列`；外部协议链接在调用前已排除
+	const colon = /:(\d+)(?::\d+)?(?:-(\d+)(?::\d+)?)?$/.exec(text);
 	if (colon) {
 		const startLine = Number(colon[1]);
 		const endLine = colon[2] ? Number(colon[2]) : undefined;
@@ -95,7 +95,7 @@ export function normalizeTargetFilePath(raw: string, currentCwd?: string): strin
 		p = decodeURIComponent(p);
 	} catch {}
 	p = p.replace(/\\/g, "/").replace(/^\/([a-z]:\/)/i, "$1");
-	p = p.replace(/:\d+(?::\d+)?$/, "");
+	p = p.replace(/:\d+(?::\d+)?(?:-\d+(?::\d+)?)?$/, "");
 
 	if (currentCwd) {
 		const normCwd = currentCwd.replace(/\\/g, "/").replace(/\/+$/, "");

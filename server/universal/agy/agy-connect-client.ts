@@ -8,7 +8,7 @@
 import { readFile, readdir } from "node:fs/promises";
 import { Agent as UndiciAgent, fetch as undiciFetch, type RequestInit as UndiciRequestInit } from "undici";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { resolveAgyProxyEnv } from "../../domains/billion-context-proxy.js";
 import { resolveEngineCliLaunch } from "../../engine-cli.js";
 import { spawnChild } from "../../spawn-child.js";
@@ -49,14 +49,14 @@ function redactSecret(text: string, secret?: string): string {
 	return text.replaceAll(secret, "[REDACTED]");
 }
 
-/** 共享 agy server 元数据（对应 cli-server.json / ls_*.json） */
+/** 共享 agy server 元数据（对应 cli-server.json / cli_<port>.json / ls_*.json） */
 export interface AgyServerMeta {
 	pid: number;
 	port: number;
 	csrfToken: string;
 	version?: string;
 	mode?: string;
-	source: "cli-server" | "ide-daemon";
+	source: "cli-server" | "cli-embedded" | "ide-daemon";
 }
 
 /** ConnectRPC ModelOrAlias 结构 */
@@ -479,6 +479,10 @@ export interface AgyConnectClientOptions {
 const SERVICE_PREFIX = "/exa.language_server_pb.LanguageServerService";
 const MODEL_CONFIG_CACHE_TTL_MS = 60_000;
 const AGY_MODEL_ENUM_RE = /^MODEL_[A-Z0-9_]+$/;
+/** 独立 TUI 进程写入的 discovery 文件名格式（如 cli_6108.json） */
+const EMBEDDED_CLI_META_FILE_RE = /^cli_\d+\.json$/;
+/** 探测独立 TUI 进程是否持有指定会话的单次短超时（毫秒） */
+const EMBEDDED_PROBE_TIMEOUT_MS = 1_500;
 
 /** 将服务端模型展示名转为标准 slug（如 "Claude Sonnet 5.5 (Low)" → "claude-sonnet-5-5-low"） */
 export function slugifyAgyModelLabel(label: string): string {
@@ -523,7 +527,7 @@ function defaultIdeDaemonDir(): string {
 
 async function readServerMetaFile(
 	filePath: string,
-	source: "cli-server" | "ide-daemon",
+	source: "cli-server" | "cli-embedded" | "ide-daemon",
 ): Promise<AgyServerMeta | null> {
 	try {
 		const raw = await readFile(filePath, "utf8");
@@ -645,6 +649,8 @@ export class AgyConnectClient {
 	private readonly startTimeoutMs: number;
 
 	private cachedMeta: AgyServerMeta | null = null;
+	/** 按 cascadeId 路由到独立 TUI 嵌入式 server（cli_<port>.json）的覆盖表，TUI 退出后自动失效回退共享 cli-server */
+	private readonly sessionMetaOverrides = new Map<string, AgyServerMeta>();
 	private startingPromise: Promise<AgyServerMeta> | null = null;
 	private modelConfigCache: { data: AgyModelConfigData; fetchedAt: number } | null = null;
 
@@ -807,6 +813,153 @@ export class AgyConnectClient {
 		this.quotaUnimplementedCache = null;
 	}
 
+	/** 清理指定会话的独立 TUI 路由覆盖，使其回退到共享 cli-server */
+	clearSessionServerOverride(cascadeId: string): void {
+		const id = cascadeId.trim();
+		if (id) this.sessionMetaOverrides.delete(id);
+	}
+
+	/** 从 RPC 请求体中提取目标会话 ID（兼容 cascadeId 与 conversationId 字段） */
+	private extractSessionId(body: Record<string, unknown>): string | undefined {
+		const raw =
+			typeof body.cascadeId === "string"
+				? body.cascadeId
+				: typeof body.conversationId === "string"
+					? body.conversationId
+					: "";
+		const trimmed = raw.trim();
+		return trimmed || undefined;
+	}
+
+	/** 扫描与 cli-server.json 同目录的独立 TUI 嵌入式 server（cli_<port>.json），排除共享 daemon 同 PID */
+	async discoverEmbeddedCliServers(excludePid?: number): Promise<AgyServerMeta[]> {
+		const daemonDir = dirname(this.cliServerMetaPath);
+		let entries: string[];
+		try {
+			entries = await readdir(daemonDir);
+		} catch (error) {
+			const code = (error as NodeJS.ErrnoException)?.code;
+			if (code !== "ENOENT") {
+				connectLog.debug("connect.embedded_discover.failed", {
+					dir: daemonDir,
+					error: error instanceof Error ? error.message : String(error),
+				});
+			}
+			return [];
+		}
+		const metas = await Promise.all(
+			entries
+				.filter((name) => EMBEDDED_CLI_META_FILE_RE.test(name))
+				.map((name) => readServerMetaFile(join(daemonDir, name), "cli-embedded")),
+		);
+		const seenPorts = new Set<number>();
+		const result: AgyServerMeta[] = [];
+		for (const meta of metas) {
+			if (!meta) continue;
+			if (excludePid && meta.pid === excludePid) continue;
+			if (seenPorts.has(meta.port)) continue;
+			seenPorts.add(meta.port);
+			result.push(meta);
+		}
+		return result;
+	}
+
+	/** 并发探测存活的独立 TUI 嵌入式 server，定位正在承载指定 cascadeId 的宿主进程并缓存路由 */
+	private async probeEmbeddedHostForSession(
+		cascadeId: string,
+		signal?: AbortSignal,
+	): Promise<AgyServerMeta | null> {
+		if (signal?.aborted) return null;
+		const sharedMeta = await this.discoverServer();
+		const candidates = await this.discoverEmbeddedCliServers(sharedMeta?.pid);
+		if (candidates.length === 0) return null;
+
+		const probes = await Promise.all(
+			candidates.map(async (meta): Promise<{ meta: AgyServerMeta; active: boolean } | null> => {
+				const timeoutSignal = AbortSignal.timeout(EMBEDDED_PROBE_TIMEOUT_MS);
+				const effectiveSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
+				try {
+					const res = await this.fetchImpl(
+						`http://127.0.0.1:${meta.port}${SERVICE_PREFIX}/GetAllCascadeTrajectories`,
+						{
+							method: "POST",
+							headers: {
+								"Content-Type": "application/json",
+								"x-codeium-csrf-token": meta.csrfToken,
+							},
+							body: "{}",
+							signal: effectiveSignal,
+						},
+					);
+					if (!res.ok) return null;
+					const data = (await res.json()) as {
+						trajectorySummaries?: Record<string, { status?: string }>;
+					};
+					const entry = data?.trajectorySummaries?.[cascadeId];
+					if (!entry || typeof entry !== "object") return null;
+					const status = typeof entry.status === "string" ? entry.status.toUpperCase() : "";
+					const active = status.includes("RUNNING") || status.includes("WAITING");
+					return { meta, active };
+				} catch {
+					return null;
+				}
+			}),
+		);
+
+		let best: { meta: AgyServerMeta; active: boolean } | null = null;
+		for (const hit of probes) {
+			if (!hit) continue;
+			if (!best || (hit.active && !best.active)) {
+				best = hit;
+			}
+		}
+		if (!best) return null;
+		this.sessionMetaOverrides.set(cascadeId, best.meta);
+		connectLog.info("connect.embedded_session.matched", {
+			routeKey: this.routeKey,
+			cascadeId,
+			pid: best.meta.pid,
+			port: best.meta.port,
+			active: best.active,
+		});
+		return best.meta;
+	}
+
+	/** 按请求体中的会话 ID 解析目标 server：优先复用存活的独立 TUI 覆盖，建流时按需探测，否则走共享 cli-server */
+	private async resolveServerForRequest(
+		body: Record<string, unknown>,
+		options?: {
+			autoStart?: boolean;
+			signal?: AbortSignal;
+			allowIdeFallback?: boolean;
+			probeEmbedded?: boolean;
+		},
+	): Promise<{ meta: AgyServerMeta | null; cascadeId?: string }> {
+		const cascadeId = this.extractSessionId(body);
+		if (cascadeId) {
+			const override = this.sessionMetaOverrides.get(cascadeId);
+			if (override) {
+				if (isPidAlive(override.pid)) {
+					return { meta: override, cascadeId };
+				}
+				this.sessionMetaOverrides.delete(cascadeId);
+			}
+			if (options?.probeEmbedded) {
+				const embedded = await this.probeEmbeddedHostForSession(cascadeId, options.signal);
+				if (embedded) {
+					return { meta: embedded, cascadeId };
+				}
+			}
+		}
+		const meta = options?.autoStart
+			? await this.ensureServer({ signal: options?.signal }).catch((err) => {
+					if (options?.signal?.aborted) return null;
+					throw err;
+				})
+			: await this.discoverServer({ allowIdeFallback: options?.allowIdeFallback });
+		return { meta, cascadeId };
+	}
+
 	/** 记录 RequestAgentQuota 返回 501 unimplemented 后的短期跳过缓存（绑定当前 server pid:port） */
 	private quotaUnimplementedCache: { serverKey: string; until: number } | null = null;
 
@@ -822,9 +975,11 @@ export class AgyConnectClient {
 			allowUnimplemented?: boolean;
 		},
 	): Promise<TResp> {
-		const meta = options?.autoStart
-			? await this.ensureServer()
-			: await this.discoverServer({ allowIdeFallback: options?.allowIdeFallback });
+		const { meta, cascadeId } = await this.resolveServerForRequest(body, {
+			autoStart: options?.autoStart,
+			signal: options?.signal,
+			allowIdeFallback: options?.allowIdeFallback,
+		});
 		if (!meta) {
 			throw new AgyConnectError(method, "shared agy server is not running");
 		}
@@ -847,11 +1002,15 @@ export class AgyConnectClient {
 				signal: effectiveSignal,
 			});
 		} catch (err) {
-			// 调用方主动 abort 或请求自身超时不代表共享服务端失效，不应误清服务端与模型缓存
+			// 调用方主动 abort 或请求自身超时不代表服务端失效，不应误清服务端与模型缓存
 			const callerAborted = Boolean(options?.signal?.aborted);
 			const timedOut = Boolean(timeoutSignal?.aborted);
 			if (!callerAborted && !timedOut) {
-				this.invalidateServerCache();
+				if (meta.source === "cli-embedded" && cascadeId) {
+					this.sessionMetaOverrides.delete(cascadeId);
+				} else {
+					this.invalidateServerCache();
+				}
 			}
 			if (!callerAborted) {
 				connectLog.warn("connect.unary.request_failed", {
@@ -867,7 +1026,11 @@ export class AgyConnectClient {
 		}
 		if (!res.ok) {
 			if (res.status === 401 || res.status === 403) {
-				this.invalidateServerCache();
+				if (meta.source === "cli-embedded" && cascadeId) {
+					this.sessionMetaOverrides.delete(cascadeId);
+				} else {
+					this.invalidateServerCache();
+				}
 			}
 			let detail = "";
 			let code: string | undefined;
@@ -1358,14 +1521,15 @@ export class AgyConnectClient {
 			signal?: AbortSignal;
 			autoStart?: boolean;
 			allowIdeFallback?: boolean;
+			probeEmbedded?: boolean;
 		},
 	): Promise<void> {
-		const meta = options?.autoStart
-			? await this.ensureServer({ signal: options?.signal }).catch((err) => {
-					if (options?.signal?.aborted) return null;
-					throw err;
-				})
-			: await this.discoverServer({ allowIdeFallback: options?.allowIdeFallback });
+		const { meta, cascadeId } = await this.resolveServerForRequest(body, {
+			autoStart: options?.autoStart,
+			signal: options?.signal,
+			allowIdeFallback: options?.allowIdeFallback,
+			probeEmbedded: options?.probeEmbedded,
+		});
 		if (options?.signal?.aborted) return;
 		if (!meta) {
 			throw new AgyConnectError(method, "shared agy server is not running");
@@ -1393,7 +1557,11 @@ export class AgyConnectClient {
 				: await this.fetchImpl(url, commonInit);
 		} catch (err) {
 			if (options?.signal?.aborted) return;
-			this.invalidateServerCache();
+			if (meta.source === "cli-embedded" && cascadeId) {
+				this.sessionMetaOverrides.delete(cascadeId);
+			} else {
+				this.invalidateServerCache();
+			}
 			connectLog.warn("connect.stream.request_failed", {
 				method,
 				routeKey: this.routeKey,
@@ -1404,7 +1572,11 @@ export class AgyConnectClient {
 
 		if (!res.ok) {
 			if (res.status === 401 || res.status === 403) {
-				this.invalidateServerCache();
+				if (meta.source === "cli-embedded" && cascadeId) {
+					this.sessionMetaOverrides.delete(cascadeId);
+				} else {
+					this.invalidateServerCache();
+				}
 			}
 			const detail = await res.text().catch(() => "");
 			const safeDetail = detail ? redactSecret(detail, meta.csrfToken).slice(0, 240) : "";
@@ -1514,6 +1686,10 @@ export class AgyConnectClient {
 					error: redactSecret(err instanceof Error ? err.message : String(err), meta.csrfToken),
 				});
 			}
+			// 独立 TUI 流自然结束或进程退出时清掉会话路由覆盖，使后续重连或续聊无缝回退共享 cli-server
+			if (meta.source === "cli-embedded" && cascadeId && (!options?.signal?.aborted || !isPidAlive(meta.pid))) {
+				this.sessionMetaOverrides.delete(cascadeId);
+			}
 		}
 	}
 
@@ -1536,7 +1712,7 @@ export class AgyConnectClient {
 			"StreamAgentStateUpdates",
 			{ conversationId, subscriberId },
 			onUpdate,
-			options,
+			{ ...options, probeEmbedded: true },
 		);
 	}
 

@@ -1,6 +1,7 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import { retainBuildAssets } from "./build-assets";
+import { DEFAULT_PORT } from "../shared/default-port";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -24,6 +25,8 @@ function swBuildIdPlugin(id: string) {
 		},
 	};
 }
+
+const devApiPort = Number(process.env.PI_WEB_PORT) || DEFAULT_PORT;
 
 export default defineConfig({
 	root: __dirname,
@@ -73,13 +76,13 @@ export default defineConfig({
 	server: {
 		port: 5173,
 		proxy: {
-			"/api": "http://localhost:8788",
-			"/themes": "http://localhost:8788",
-			"/plugins": "http://localhost:8788",
-			"/plugins-api": "http://localhost:8788",
-			"/plugins-shared": "http://localhost:8788",
+			"/api": `http://localhost:${devApiPort}`,
+			"/themes": `http://localhost:${devApiPort}`,
+			"/plugins": `http://localhost:${devApiPort}`,
+			"/plugins-api": `http://localhost:${devApiPort}`,
+			"/plugins-shared": `http://localhost:${devApiPort}`,
 			"/ws": {
-				target: "ws://localhost:8788",
+				target: `ws://localhost:${devApiPort}`,
 				ws: true,
 				configure(proxy) {
 					proxy.on("error", (_err, _req, socket) => {

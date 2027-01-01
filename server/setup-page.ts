@@ -1,3 +1,5 @@
+import { DEFAULT_PORT } from "../shared/default-port.js";
+
 export function renderSetupHtml(): string {
 	return `<!doctype html>
 <html lang="zh-CN">
@@ -435,8 +437,8 @@ input:focus {
 
 			<div class="field-group">
 				<label for="port">端口（Port）</label>
-				<input id="port" inputmode="numeric" placeholder="8788">
-				<p class="field-hint">默认 8788。保存后需重启生效。</p>
+				<input id="port" inputmode="numeric" placeholder="${DEFAULT_PORT}">
+				<p class="field-hint">默认 ${DEFAULT_PORT}。保存后需重启生效。</p>
 			</div>
 		</div>
 

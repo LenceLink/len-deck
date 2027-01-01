@@ -87,6 +87,7 @@ import { augmentNodePath, augmentNodePathFromShell } from "./node-path.js";
 import { isManaged } from "./managed.js";
 import { launchOrigin, toServiceInfo } from "./launch-origin.js";
 import { acquireKernelLock, formatLockDenied, releaseKernelLock } from "../shared/instance-lock.js";
+import { DEFAULT_PORT } from "../shared/default-port.js";
 import { buildKernelInfo, classifyKernelInstall, describeKernelInstall } from "./kernel-identity.js";
 import { isTabAllowed, parseTabs } from "./tabs.js";
 import { createOriginGuard } from "./domains/ws-origin-guard.js";
@@ -166,7 +167,7 @@ try {
 }
 serverLog.info("server_init", { cwd: CWD, dataDir: DATA_DIR, logFile: getLogFilePath() });
 const FILE_CFG = loadServerFileConfig(DATA_DIR);
-const PORT = Number(cliFlag("--port") ?? process.env.PI_WEB_PORT ?? FILE_CFG.port ?? 8788);
+const PORT = Number(cliFlag("--port") ?? process.env.PI_WEB_PORT ?? FILE_CFG.port ?? DEFAULT_PORT);
 if (!Number.isInteger(PORT) || PORT <= 0 || PORT > 65535) {
 	console.error(`无效端口: ${cliFlag("--port") ?? process.env.PI_WEB_PORT} (--port / PI_WEB_PORT)`);
 	console.error(`Invalid port: ${cliFlag("--port") ?? process.env.PI_WEB_PORT} (--port / PI_WEB_PORT)`);

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { DEFAULT_PORT } from "../../shared/default-port.js";
 import {
 	DEFAULT_FRP_VERSION,
 	DEFAULT_REMOTE_PORT,
@@ -70,13 +71,13 @@ describe("FRP Configuration Generation", () => {
 		expect(token).toMatch(/^[0-9a-f]{32}$/);
 	});
 
-	it("generates frpc.toml with 8788 defaults when ports omitted", () => {
+	it("generates frpc.toml with DEFAULT_PORT defaults when ports omitted", () => {
 		const toml = generateFrpcToml({
 			serverAddr: "example.com",
 			token: "test-secret-token",
 		});
-		expect(toml).toContain("localPort = 8788");
-		expect(toml).toContain("remotePort = 8788");
+		expect(toml).toContain(`localPort = ${DEFAULT_PORT}`);
+		expect(toml).toContain(`remotePort = ${DEFAULT_PORT}`);
 	});
 
 	it("generates valid frps.toml", () => {

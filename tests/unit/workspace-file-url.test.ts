@@ -80,6 +80,19 @@ describe("workspace-file-url", () => {
 				startLine: 12,
 				endLine: undefined,
 			});
+			// 行:列-行:列 保留起止行
+			expect(splitPathLineAnchor("/root/a/b.py:40:1-41:230")).toEqual({
+				path: "/root/a/b.py",
+				lineAnchor: "#L40-L41",
+				startLine: 40,
+				endLine: 41,
+			});
+			expect(splitPathLineAnchor("e:\\knowledge\\notebook\\1 工作\\简历\\美团后的简历\\简历.md:40:1-41:230")).toEqual({
+				path: "e:\\knowledge\\notebook\\1 工作\\简历\\美团后的简历\\简历.md",
+				lineAnchor: "#L40-L41",
+				startLine: 40,
+				endLine: 41,
+			});
 			expect(splitPathLineAnchor("/root/a/b.py#L12-L34")).toEqual({
 				path: "/root/a/b.py",
 				lineAnchor: "#L12-L34",

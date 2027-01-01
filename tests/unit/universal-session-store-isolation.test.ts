@@ -144,6 +144,37 @@ describe("UniversalSessionStore agy 族引擎会话隔离", () => {
 		const listed = index.listSessions(cwd).sessions.filter((s) => s.path === "uconv-quick-only");
 		expect(listed.map((s) => s.engine)).toEqual(["agy-quick"]);
 	});
+
+	it("外部 quick-ask 启动的 agy-* 会话标记为 agy-q 时，仅归属 agy-q 且启动索引保留 agy-q 归属", async () => {
+		const dataDir = createTempDir();
+		const cwd = "/tmp/test-workspace-agy-q";
+		const storeAgy = new UniversalSessionStore(dataDir, "agy");
+		const storeAcp = new UniversalSessionStore(dataDir, "agy-acp");
+		const storeAgyQ = new UniversalSessionStore(dataDir, "agy-q");
+		const now = Date.now();
+
+		// 模拟 agy-session-sync 对 agent_name="quick-ask" 的外部会话落盘 engine="agy-q"
+		await storeAgy.saveConversation(cwd, {
+			id: "agy-quick-cli-1",
+			title: "终端 Quick 会话",
+			engine: "agy-q",
+			driverSessionId: "quick-cli-1",
+			createdAt: now,
+			updatedAt: now,
+			messages: [{ id: "m1", role: "user", content: [{ type: "text", text: "quick" }], timestamp: now }],
+		});
+
+		expect(storeAgyQ.listConversations(cwd).map((c) => c.id)).toEqual(["agy-quick-cli-1"]);
+		expect(storeAgyQ.loadConversation(cwd, "agy-quick-cli-1")?.engine).toBe("agy-q");
+		expect(storeAgy.listConversations(cwd).map((c) => c.id)).not.toContain("agy-quick-cli-1");
+		expect(storeAcp.listConversations(cwd).map((c) => c.id)).not.toContain("agy-quick-cli-1");
+		expect(storeAgy.loadConversation(cwd, "agy-quick-cli-1")).toBeNull();
+
+		const index = new UnifiedSessionIndex(dataDir);
+		await bootstrapUnifiedSessionIndex(index, { dataDir });
+		const listed = index.listSessions(cwd).sessions.filter((s) => s.path === "agy-quick-cli-1");
+		expect(listed.map((s) => s.engine)).toEqual(["agy-q"]);
+	});
 });
 
 describe("UniversalSessionStore externalWorking 仅内存态不落盘", () => {

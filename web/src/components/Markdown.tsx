@@ -136,7 +136,7 @@ export function maskMarkdownFrontmatter(text: string): string {
 const KNOWN_OR_DANGEROUS_SCHEME_RE =
 	/^(?:javascript|vbscript|data|about|blob|mailto|tel|http|https|file|sandbox|pi-path|pi-file):/i;
 const WINDOWS_DRIVE_LINK_RE = /^[A-Za-z]:[\\/]/;
-const BARE_FILE_LINE_LINK_RE = /^[^/:?#\s]+:\d+(?:-\d+)?(?::\d+)?$/;
+const BARE_FILE_LINE_LINK_RE = /^[^/:?#\s]+:\d+(?::\d+)?(?:-\d+(?::\d+)?)?$/;
 
 function normalizeLocalFileUrlForSanitize(raw: string): string {
 	const trimmed = raw.trim();

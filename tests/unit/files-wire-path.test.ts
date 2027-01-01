@@ -82,6 +82,26 @@ function makeService(cwd: string) {
 	return { svc, seen };
 }
 
+describe("openPath 行号后缀解析", () => {
+	it("支持 行:列-行:列 并统一转成 #L 起止行", async () => {
+		const cwd = tempRoot();
+		writeFileSync(join(cwd, "简历.md"), "a\nb\n");
+		const { svc, seen } = makeService(cwd);
+		await svc.openPath("简历.md:40:1-41:230");
+		const res = seen.find((m) => m.type === "open_path_result");
+		expect(res).toMatchObject({ kind: "file", path: "简历.md#L40-L41" });
+	});
+
+	it("支持已归一化的 #L 起止行锚点", async () => {
+		const cwd = tempRoot();
+		writeFileSync(join(cwd, "a.txt"), "a\nb\n");
+		const { svc, seen } = makeService(cwd);
+		await svc.openPath("a.txt#L3-L9");
+		const res = seen.find((m) => m.type === "open_path_result");
+		expect(res).toMatchObject({ kind: "file", path: "a.txt#L3-L9" });
+	});
+});
+
 describe("uploadFile 文件名与覆盖语义", () => {
 	it("尾点 / 纯点文件名拒绝", async () => {
 		const cwd = tempRoot();

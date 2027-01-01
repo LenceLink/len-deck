@@ -14,4 +14,10 @@ export const MIRRORS = [
 		source: "server/shell-quote.ts",
 		guard: "tests/unit/bin-mirror.test.ts",
 	},
+	{
+		distPath: "dist/shared/default-port.js",
+		targetPath: "bin/lib/default-port.mjs",
+		source: "shared/default-port.ts",
+		guard: "tests/unit/bin-mirror.test.ts",
+	},
 ];

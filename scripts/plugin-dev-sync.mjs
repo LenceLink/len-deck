@@ -32,6 +32,7 @@ import { homedir, platform } from "node:os";
 import net from "node:net";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { DEFAULT_PORT } from "../bin/lib/default-port.mjs";
 
 const require = createRequire(import.meta.url);
 
@@ -55,7 +56,7 @@ const EXCLUDED = (rel) => SKIP.some((re) => re.test(rel));
 function parseArgs(argv) {
 	const opts = {
 		id: "",
-		port: Number(process.env.PI_WEB_PORT) || 8788,
+		port: Number(process.env.PI_WEB_PORT) || DEFAULT_PORT,
 		dataDir: process.env.PI_WEB_DATA_DIR || join(homedir(), ".len"),
 		once: false,
 		copy: true,
@@ -90,7 +91,7 @@ function parseArgs(argv) {
 
 function readme() {
 	const self = relative(process.cwd(), fileURLToPath(import.meta.url)) || "scripts/plugin-dev-sync.mjs";
-	return `用法: node ${self} <pluginId> [--port 8788] [--once] [--no-copy] [--no-reload] [--debounce 400] [--verbose]`;
+	return `用法: node ${self} <pluginId> [--port ${DEFAULT_PORT}] [--once] [--no-copy] [--no-reload] [--debounce 400] [--verbose]`;
 }
 
 function log(msg) {
