@@ -1079,6 +1079,7 @@ describe("DF-13：Pi 引擎 server/pi/* 拆层架构守卫", () => {
 		"server/pi/pi-session-switch.ts",
 		"server/pi/pi-workspace-cwd.ts",
 		"server/pi/pi-history-ops.ts",
+		"server/pi/pi-state-projection.ts",
 	]);
 	const PI_LAYER3_DOMAIN = (rel: string): string | null => {
 		if (rel === "server/pi/pi-interaction.ts" || rel.startsWith("server/pi/pi-interaction-")) return "interaction";
