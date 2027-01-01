@@ -20,6 +20,7 @@
  * - node scripts/with-heavy-lock.mjs --shell "<command line>"
  */
 import { spawn, spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { availableParallelism, cpus, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -27,6 +28,9 @@ import { fileURLToPath } from "node:url";
 const HELD_ENV = "LEN_DECK_HEAVY_LOCK_HELD";
 const ENABLE_ENV = "LEN_DECK_HEAVY_LOCK";
 const FILE_ENV = "LEN_DECK_HEAVY_LOCK_FILE";
+const SLICE_ENV = "LEN_DECK_HEAVY_SLICE";
+const NO_CGROUP_ENV = "LEN_DECK_HEAVY_NO_CGROUP";
+const DEFAULT_SLICE = "len-deck-jobs.slice";
 
 /** 获取当前主机可用 CPU 核数。 */
 export function getCpuCount() {
@@ -135,6 +139,33 @@ function runDirect({ command, args = [], shellCommand, env }) {
 }
 
 /**
+ * 探测低核 Linux 上的重任务隔离前缀（独立 systemd slice + 提高 oom_score_adj），
+ * 避免重任务继承父服务负向 oom_score_adj 或挤占主服务 cgroup；不可用时静默降级。
+ */
+function resolveIsolationPrefix(env) {
+	if (process.platform !== "linux" || env[NO_CGROUP_ENV] === "1") {
+		return [];
+	}
+	const prefix = [];
+	const slice = env[SLICE_ENV]?.trim() || DEFAULT_SLICE;
+	const isRoot = typeof process.getuid === "function" && process.getuid() === 0;
+	if (isRoot && slice && existsSync(`/etc/systemd/system/${slice}`)) {
+		const probe = spawnSync("systemd-run", ["--quiet", "--scope", `--slice=${slice}`, "--", "true"], {
+			stdio: "ignore",
+		});
+		if (!probe.error && probe.status === 0) {
+			prefix.push("systemd-run", "--quiet", "--scope", `--slice=${slice}`, "--");
+		}
+	}
+	// 切断父服务（如 OOMScoreAdjust=-200）的免死继承，内存告急时优先牺牲重任务本身
+	const choomProbe = spawnSync("choom", ["-n", "200", "--", "true"], { stdio: "ignore" });
+	if (!choomProbe.error && choomProbe.status === 0) {
+		prefix.push("choom", "-n", "200", "--");
+	}
+	return prefix;
+}
+
+/**
  * 在宿主机跨进程重任务锁保护下执行命令（不需要加锁时直接执行）。
  * @param {{ command?: string; args?: string[]; shellCommand?: string; env?: NodeJS.ProcessEnv }} opts
  * @returns {Promise<number>} 子进程退出码
@@ -161,10 +192,12 @@ export async function runUnderHeavyLock(opts) {
 		[HELD_ENV]: "1",
 		[FILE_ENV]: lockFile,
 	};
-	const flockArgs =
+	const isolationPrefix = resolveIsolationPrefix(baseEnv);
+	const targetArgs =
 		opts.shellCommand !== undefined
-			? [lockFile, "/bin/sh", "-c", opts.shellCommand]
-			: [lockFile, opts.command === "node" ? process.execPath : opts.command, ...(opts.args ?? [])];
+			? ["/bin/sh", "-c", opts.shellCommand]
+			: [opts.command === "node" ? process.execPath : opts.command, ...(opts.args ?? [])];
+	const flockArgs = [lockFile, ...isolationPrefix, ...targetArgs];
 
 	return runChild("flock", flockArgs, {
 		stdio: "inherit",

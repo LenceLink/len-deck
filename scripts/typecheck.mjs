@@ -50,8 +50,12 @@ function runProject(proj) {
 	}
 	const cpuCount = typeof availableParallelism === "function" ? availableParallelism() : cpus().length;
 	const childEnv = { ...process.env };
-	// 低核 Linux 主机为 TypeScript 7 Go 原生 tsc 限制内存软上限与 GC 节奏，避免单次校验把整机打进 Swap
+	// 低核 Linux 主机为 TypeScript 7 Go 原生 tsc 限制单 checker、内存软上限与 GC 节奏，避免单次校验把整机打进 Swap
 	if (process.platform === "linux" && cpuCount > 0 && cpuCount <= 2) {
+		const checkers = process.env.TYPECHECK_CHECKERS?.trim() || "1";
+		if (checkers !== "0" && checkers !== "auto") {
+			args.push("--checkers", checkers);
+		}
 		if (!childEnv.GOMEMLIMIT) childEnv.GOMEMLIMIT = "1500MiB";
 		if (!childEnv.GOGC) childEnv.GOGC = "50";
 	}

@@ -715,7 +715,9 @@ export async function runHubCli(
 }
 
 async function runForeground(settings) {
-	const { startDeviceHub } = await import("../dist/server/device-center/main.js");
+	// 运行期拼接模块路径，避免 tsconfig.tests.json（allowJs）沿字面量 import 把整个 dist/server/ 产物树拉进类型检查
+	const hubMainPath = "../dist/server/device-center/main.js";
+	const { startDeviceHub } = await import(hubMainPath);
 	const bootId = randomUUID();
 	const version = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
 	const hub = await startDeviceHub({

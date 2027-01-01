@@ -15,7 +15,9 @@ export function consoleArguments(args) {
 
 export async function runDesktopCli(args) {
 	if (args[0] === "diagnose" && args[1] === "--p2p" && args.length === 2) {
-		const { diagnoseDeviceP2P } = await import("../dist/server/device-center/device-p2p.js");
+		// 运行期拼接模块路径，避免 tsconfig.tests.json（allowJs）沿字面量 import 拉入 dist/server/ 产物树
+		const p2pModulePath = "../dist/server/device-center/device-p2p.js";
+		const { diagnoseDeviceP2P } = await import(p2pModulePath);
 		console.log(JSON.stringify(await diagnoseDeviceP2P(), null, 2));
 		return;
 	}
