@@ -16,30 +16,23 @@ import {
 	type CreateAgentSessionRuntimeFactory,
 } from "@earendil-works/pi-coding-agent";
 import { getMaxOpenConversations, getMaxSubagents } from "../agent-formatters.js";
-import type { ClientStateStore } from "../client-state.js";
 import type { Conversation } from "../contracts/agent-contracts.js";
 import { bindConversationParent, conversationIdentity } from "../conversation-identity.js";
-import { pick, type ServerLang } from "../i18n.js";
+import { pick } from "../i18n.js";
 import type { ServerMessage } from "../protocol.js";
 import { isRemoteWorkspaceUri, resolveWorkspaceSessionDir } from "../remote-ssh-service.js";
-import { isSameOrSubpath, type SandboxManager } from "../sandbox-service.js";
+import { isSameOrSubpath } from "../sandbox-service.js";
 import { promptSession } from "../session-turns.js";
-import type { SettingsService } from "../settings-service.js";
-import type { SubagentSpawnBudget } from "../subagent-budget.js";
 import { countActiveSubagents } from "../subagent-helpers.js";
-import { buildResumePrompt, type SubagentLedger } from "../subagent-ledger.js";
+import { buildResumePrompt } from "../subagent-ledger.js";
 import { resolveSecurityMode, type SubagentSpawnExtra } from "../subagent-security-gate.js";
 import { createSubagentTask, type SubagentNotifyMode } from "../subagent-task.js";
-import type { SubagentTemplate, SubagentTemplatesStore } from "../subagent-templates.js";
-import {
-	isSubagentTerminal,
-	subagentTitle,
-	type SubagentResumeResult,
-	type SubagentSnapshot,
-} from "../subagents.js";
+import type { SubagentTemplate } from "../subagent-templates.js";
+import { isSubagentTerminal, subagentTitle, type SubagentResumeResult, type SubagentSnapshot } from "../subagents.js";
 import type { TerminalManager } from "../terminals.js";
 import { WebUIContext } from "../webui-context.js";
 import type { SubagentWorktreeContext } from "../worktree-service.js";
+import type { PiSessionCore } from "./pi-session-core.js";
 
 /** 子代理宿主会话最小视图（避免反向导入 agent-service.ts） */
 export interface PiSubagentHolderLike {
@@ -58,22 +51,10 @@ export interface PiSubagentHolderLike {
 }
 
 /** 子代理派发域依赖接口 */
-export interface PiSubagentSpawnDeps {
-	agentDir: string;
+export interface PiSubagentSpawnDeps extends PiSessionCore {
 	selfHolder: PiSubagentHolderLike;
-	convs: Map<string, Conversation>;
-	sandboxes: SandboxManager;
-	stateStore: ClientStateStore;
-	subagentSpawnBudget: SubagentSpawnBudget;
-	subagentLedger: SubagentLedger;
-	subagentTemplates: SubagentTemplatesStore;
-	pendingNotices: ServerMessage[];
 	sinksSize: () => number;
-	getCwd: () => string;
-	getActiveId: () => string;
 	getActiveSession: () => AgentSession;
-	getLang: () => ServerLang;
-	getSettings: () => SettingsService["current"];
 	getSpawningSubagents: () => number;
 	setSpawningSubagents: (n: number) => void;
 	getSharedModel: (provider: string, id: string) => unknown;
@@ -93,15 +74,11 @@ export interface PiSubagentSpawnDeps {
 		noSpawnTools?: boolean,
 	) => CreateAgentSessionRuntimeFactory;
 	makeConversation: (runtime: AgentSessionRuntime, id: string, terminals: TerminalManager) => Conversation;
-	makeExtensionErrorReporter: (
-		prefix: { text: string; textEn: string },
-		conversationId: string,
-	) => (err: any) => void;
+	makeExtensionErrorReporter: (prefix: { text: string; textEn: string }, conversationId: string) => (err: any) => void;
 	restoreKeyForModel: (modelSpec: string, cwd: string) => Promise<void>;
 	applySessionModel: (session: AgentSession, model: unknown) => Promise<void>;
 	recordSubagentRunStart: (conv: Conversation, meta: { prompt: string; template?: string; persist: boolean }) => void;
 	syncSubagentLedger: (conv: Conversation, patch: { state?: string; event?: string; restart?: boolean }) => void;
-	emit: (msg: ServerMessage) => void;
 }
 
 /** 派发一条新的子代理（或持久化委派）会话 */

@@ -7,19 +7,14 @@
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import type { Conversation } from "../contracts/agent-contracts.js";
 import type { PlanState, PlanStep, ServerMessage } from "../protocol.js";
-import type { PlanManager } from "../plan-manager.js";
 import { normalizeSolPlanToPlanSteps } from "../plan-update-tool.js";
 import { appendModeEntry, MODE_ENTRY_TYPES } from "../permission-preset.js";
 import { planModeNoticeText } from "../plan-mode.js";
+import { cachedPiSessionCoreDeps, extendPiSessionCore, type PiSessionCore } from "./pi-session-core.js";
 
 /** 计划与模式管理域依赖接口 */
-export interface PiGoalPlanDeps {
-	convs: Map<string, Conversation>;
-	planManager: PlanManager;
-	getActiveId: () => string;
+export interface PiGoalPlanDeps extends PiSessionCore {
 	getActiveConv: () => Conversation | undefined;
-	emit: (msg: ServerMessage) => void;
-	flushSnapshot: (forceFull?: boolean) => void;
 	newChat: () => Promise<boolean>;
 	setGoal: (goal: string, opts?: { targetConvId?: string; autoStart?: boolean }) => Promise<void>;
 	prompt: (text: string) => Promise<void>;
@@ -207,4 +202,23 @@ export async function runPiSetPlanMode(deps: PiGoalPlanDeps, enabled: boolean, c
 	if (persisted === "transient") notifyPiModeTransient(deps.emit, "plan");
 	deps.flushSnapshot();
 	void runPiReloadPromptForPlanMode(deps, target);
+}
+
+const goalPlanCache = new WeakMap<object, PiGoalPlanDeps>();
+
+/** 构造计划与模式管理域协作者依赖（宿主属性由 PiSessionCore getter 实时透传） */
+export function createPiGoalPlanDeps(core: PiSessionCore, host: any): PiGoalPlanDeps {
+	return cachedPiSessionCoreDeps(goalPlanCache, host, () => {
+		const specific: Partial<PiGoalPlanDeps> = {
+			getActiveConv: () => host.conv,
+			newChat: () => host.newChat(),
+			setGoal: (goal, opts) => host.goalSvc.setGoal(goal, opts),
+			prompt: (text) => host.prompt(text),
+			applyToolGating: (session, preset) => host.applyToolGating(session, preset),
+		};
+		return extendPiSessionCore<PiGoalPlanDeps, Record<string, unknown>>(
+			core,
+			specific as unknown as Record<string, unknown>,
+		);
+	});
 }

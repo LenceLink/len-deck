@@ -11,7 +11,6 @@ import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import { DEFAULT_CONV_TITLE, RUN_TASK_CAP, truncRun } from "../agent-formatters.js";
 import { buildAttachmentMessages } from "../attachments.js";
 import { isPseudoClientId } from "../client-id-utils.js";
-import type { ComposerDraftsStore } from "../composer-drafts.js";
 import type { Conversation } from "../contracts/agent-contracts.js";
 import type { DeliveryMode } from "../conversation-delivery.js";
 import type { ConversationViewerHub } from "../conversation-viewer-hub.js";
@@ -20,17 +19,16 @@ import type { BotExecutionCapability } from "../device-center/bot-execution.js";
 import { scanAtMentions } from "../domains/attachments.js";
 import { shouldDeferPromptForReview } from "../goal-review-gate.js";
 import type { GoalConversation } from "../goal-service.js";
-import type { ServerLang } from "../i18n.js";
-import type { MarkerService } from "../marker-service.js";
-import type { PromptAttachment, SamplingOverrides, ServerMessage, UiState } from "../protocol.js";
+import type { PromptAttachment, SamplingOverrides, UiState } from "../protocol.js";
 import { setConversationSamplingOverrides } from "../provider-payload-overrides.js";
 import { createQueuedEntry, rollbackQueuedEntry } from "../queue-utils.js";
 import { isRetiredSession, runTurn } from "../session-turns.js";
-import { parseSlash, type SlashCommandsService } from "../slash-commands.js";
+import { parseSlash } from "../slash-commands.js";
 import { formatSubagentsCompletionNotice } from "../subagent-notify.js";
 import type { TerminalManager } from "../terminals.js";
 import { extractStreamingPayload, formatQuotedPrompt, formatStreamingPrompt, readTextQuote } from "../text-quote.js";
 import { finishTurnTiming, startTurnTiming } from "../turn-timing.js";
+import type { PiSessionCore } from "./pi-session-core.js";
 import {
 	emitParallelWorkReminderIfNeeded,
 	healDanglingToolCallsBeforePrompt,
@@ -43,15 +41,8 @@ import {
 export { runPiAbort, runPiRetryLast };
 
 /** Prompt 执行器依赖接口 */
-export interface PiPromptRunnerDeps extends PiPromptPreflightDeps, PiPromptControlDeps {
-	markerSvc: MarkerService;
-	drafts: ComposerDraftsStore;
-	slash: SlashCommandsService;
-	getClientId: () => string;
-	getActiveId: () => string;
+export interface PiPromptRunnerDeps extends PiPromptPreflightDeps, PiPromptControlDeps, PiSessionCore {
 	peekActive: () => Conversation | undefined;
-	isDisposed: () => boolean;
-	getLang: () => ServerLang;
 	getClientBotExecution: () => BotExecutionCapability | undefined;
 	getConversationViewers: () => ConversationViewerHub<Conversation, UiState> | undefined;
 	botOf: (conversationId?: string) => BotExecutionCapability | undefined;
@@ -64,10 +55,8 @@ export interface PiPromptRunnerDeps extends PiPromptPreflightDeps, PiPromptContr
 	applyToolGating: (session: AgentSession) => void;
 	dispatchToDelegate: (conv: Conversation, text: string) => Promise<boolean>;
 	dispatchToGoalExecutor: (conv: Conversation, text: string, queue: boolean) => Promise<boolean>;
-	emitNotice: (level: "info" | "warning" | "error", text: string, textEn?: string) => void;
 	activeSessionFileResolved: () => string | undefined;
 	findSessionOwner?: (file: string) => { title: string; isStreaming: boolean } | null | undefined;
-	emitConversations: () => void;
 	notificationTurn: (conv: Conversation) => { settled: boolean; error: boolean; aborted: boolean };
 	findTerminalManager: (terminalId: string) => TerminalManager | undefined;
 	prepareCanvasReference: (session: AgentSession, conv: Conversation) => void;

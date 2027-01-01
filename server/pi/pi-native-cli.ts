@@ -14,7 +14,6 @@ import {
 	type CreateAgentSessionRuntimeFactory,
 } from "@earendil-works/pi-coding-agent";
 import { getMaxOpenConversations } from "../agent-formatters.js";
-import type { ClientStateStore } from "../client-state.js";
 import type { Conversation } from "../contracts/agent-contracts.js";
 import { resolveDataDir } from "../data-dir.js";
 import { piSessionCatalog } from "../domains/session-catalog.js";
@@ -31,8 +30,7 @@ import {
 	readNativeCliBinding,
 	type NativeCliBinding,
 } from "../native-cli-state.js";
-import type { PlanManager } from "../plan-manager.js";
-import type { NativeCliConfig, NativeCliStatus, ServerMessage } from "../protocol.js";
+import type { NativeCliConfig, NativeCliStatus } from "../protocol.js";
 import { terminatePersistentRemoteNativeCli } from "../remote-cli-persistence.js";
 import {
 	formatRemoteWorkspaceUri,
@@ -41,29 +39,14 @@ import {
 	parseRemoteWorkspaceUri,
 	resolveWorkspaceSessionDir,
 } from "../remote-ssh-service.js";
-import type { SettingsService } from "../settings-service.js";
 import type { TerminalManager } from "../terminals.js";
+import { cachedPiSessionCoreDeps, extendPiSessionCore, type PiSessionCore } from "./pi-session-core.js";
 
 /** Native CLI 域依赖接口 */
-export interface PiNativeCliDeps {
-	agentDir: string;
-	convs: Map<string, Conversation>;
-	pendingNativeCliConversations: Map<string, Conversation>;
-	pendingCliManagers: Set<TerminalManager>;
-	stateStore: ClientStateStore;
-	planManager: PlanManager;
-	getSettings: () => SettingsService["current"];
-	getActiveId: () => string;
-	setActiveId: (id: string) => void;
-	getCwd: () => string;
+export interface PiNativeCliDeps extends PiSessionCore {
 	setCwdField: (cwd: string) => void;
-	isDisposed: () => boolean;
 	quiesceBlocked: () => boolean;
-	refreshTranscriptSig: (conv: Conversation) => void;
 	scheduleSnapshot: () => void;
-	flushSnapshot: (forceFull?: boolean) => void;
-	emit: (msg: ServerMessage) => void;
-	emitConversations: () => void;
 	notifyMobile: (
 		conv: Conversation,
 		kind: "done" | "approval" | "question" | "error",
@@ -79,14 +62,8 @@ export interface PiNativeCliDeps {
 	makeRuntimeFactory: (terminals: TerminalManager, conversationId?: string) => CreateAgentSessionRuntimeFactory;
 	makeConversation: (runtime: AgentSessionRuntime, id: string, terminals: TerminalManager) => Conversation;
 	bindSession: (conv: Conversation) => Promise<void>;
-	displaceActive: () => Conversation | undefined;
-	removeConversation: (id: string, runtimeDisposed?: boolean) => void;
 	unwatchGit: () => void;
-	applyCwdSideEffects: (cwd: string) => void;
 	invalidateSessionInfos: (filePath?: string) => void;
-	pushTerminals: () => void;
-	notifyConversationChanged: () => void;
-	pushSettings: () => void;
 	pushSessionsForCwd: (cwd: string) => Promise<void>;
 }
 
@@ -492,4 +469,36 @@ export async function publishNativeCliHistory(deps: PiNativeCliDeps, cwd: string
 	await piSessionCatalog.awaitInFlight(cwd);
 	deps.invalidateSessionInfos();
 	await deps.pushSessionsForCwd(cwd);
+}
+
+const nativeCliCache = new WeakMap<object, PiNativeCliDeps>();
+
+/** 构造 Native CLI 协作者依赖（宿主属性由 PiSessionCore getter 实时透传） */
+export function createPiNativeCliDeps(core: PiSessionCore, host: any): PiNativeCliDeps {
+	return cachedPiSessionCoreDeps(nativeCliCache, host, () => {
+		const specific: Partial<PiNativeCliDeps> = {
+			setCwdField: (cwd) => {
+				host.cwd = cwd;
+			},
+			quiesceBlocked: () => host.quiesceBlocked(),
+			scheduleSnapshot: () => host.scheduleSnapshot(),
+			notifyMobile: (conv, kind, eventId, sessionId, createdAt) =>
+				host.notifyMobile(conv, kind, eventId, sessionId, createdAt),
+			makeRoomForConversation: (cwd, needed) => host.makeRoomForConversation(cwd, needed),
+			maxOpenConversationsNotice: (limit) => host.maxOpenConversationsNotice(limit),
+			reserveConversationSlot: (cwd) => host.reserveConversationSlot(cwd),
+			nextConversationId: () => host.nextConversationId(),
+			makeTerminalManager: (id, cwd) => host.makeTerminalManager(id, cwd),
+			makeRuntimeFactory: (terminals, conversationId) => host.makeRuntimeFactory(terminals, undefined, conversationId),
+			makeConversation: (runtime, id, terminals) => host.makeConversation(runtime, id, terminals),
+			bindSession: (conv) => host.bindSession(conv),
+			unwatchGit: () => host.filesHost.unwatchGit(),
+			invalidateSessionInfos: (filePath) => host.invalidateSessionInfos(filePath),
+			pushSessionsForCwd: (cwd) => host.pushSessionsForCwd(cwd),
+		};
+		return extendPiSessionCore<PiNativeCliDeps, Record<string, unknown>>(
+			core,
+			specific as unknown as Record<string, unknown>,
+		);
+	});
 }

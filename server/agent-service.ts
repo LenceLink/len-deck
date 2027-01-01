@@ -97,12 +97,41 @@ import type {
 	TakeoverQuestion,
 } from "./pi-session-helpers.js";
 import { getOrCreatePiDeps, invalidatePiDepsCache } from "./pi/pi-core-context.js";
+import { createPiSessionCore, type PiSessionCore, type PiSessionCoreHost } from "./pi/pi-session-core.js";
 import {
-	createPiSessionCore,
-	extendPiSessionCore,
-	type PiSessionCore,
-	type PiSessionCoreHost,
-} from "./pi/pi-session-core.js";
+	createPiEventDeps,
+	createPiHistoryOpsDeps,
+	createPiPromptDeps,
+	createPiSessionCreateDeps,
+	createPiSessionDismissDeps,
+	createPiSessionLifecycleDeps,
+	createPiSessionSwitchDeps,
+	createPiStateProjectionDeps,
+	createPiTakeoverDeps,
+	createPiWorkspaceCwdDeps,
+} from "./pi/pi-layer2-deps-factory.js";
+import {
+	createPiSubagentCommDeps,
+	createPiSubagentLifecycleDeps,
+	createPiSubagentSpawnDeps,
+} from "./pi/pi-subagent-deps.js";
+import { createPiBackgroundBridgeDeps } from "./pi/pi-background-bridge.js";
+import { createPiNativeCliDeps } from "./pi/pi-native-cli.js";
+import { createPiBotChatDeps } from "./pi/pi-bot-chat.js";
+import { createPiInteractionBridgeDeps } from "./pi/pi-interaction-bridge.js";
+import { createPiApprovalDeps } from "./pi/pi-interaction-approval.js";
+import { createPiGoalPlanDeps } from "./pi/pi-goal-plan.js";
+import {
+	createPiClaimToolHost,
+	createPiCommunicationBoundSubagentHost,
+	createPiCompactContextHost,
+	createPiConversationReadHost,
+	createPiDeliveryHost,
+	createPiLoadToolsHost,
+	createPiMcpManageToolHost,
+	createPiScheduleToolHost,
+	createPiSkillToolHost,
+} from "./pi/pi-tool-hosts.js";
 export { clampThinkingLevelToAvailable, pinnedPathsOwnedBy, resolvePiAvailableThinkingLevels, sessionOwnerCwd };
 export { OFFLINE_ROW_TTL_MS, clipListText } from "./pi-session-helpers.js";
 export type {
@@ -270,13 +299,6 @@ import {
 	type WorkspaceSnapshotRecord,
 } from "./workspace-snapshot.js";
 import {
-	createScheduleToolHost,
-	createConversationReadHost,
-	createClaimToolHost,
-	createCompactContextHost,
-	createSkillToolHost,
-} from "./tool-host-factories.js";
-import {
 	toSubagentSnapshot,
 	listSubagentSnapshots,
 	subagentRunOutcome,
@@ -291,7 +313,6 @@ import {
 	buildResumePrompt,
 	disabledSubagentLedger,
 	getSubagentLedger,
-	type LedgerRunRecord,
 	type LedgerRunState,
 	type SubagentLedger,
 } from "./subagent-ledger.js";
@@ -330,7 +351,6 @@ import {
 	type CommunicationArgs,
 	type CommunicationEndpoint,
 	type CommunicationEnvelope,
-	type CommunicationHost,
 	formatCommunicationMessage,
 } from "./conversation-communication.js";
 import { requestContextExtension } from "./request-context.js";
@@ -378,7 +398,7 @@ import {
 	presetHasQuestionnaire,
 	presetShowsSkillCatalog,
 } from "./tool-manager.js";
-import { makeLoadToolsTool, type LoadToolsHost } from "./load-tools-tool.js";
+import { makeLoadToolsTool } from "./load-tools-tool.js";
 import { WebUIContext } from "./webui-context.js";
 import {
 	DEFAULT_COMPACTION_RESERVE_TOKENS,
@@ -409,7 +429,6 @@ import {
 	makeCompactContextTool,
 	buildCompactionInstructions,
 	DEFAULT_KEEP_RECENT_TOKENS,
-	type CompactContextHost,
 	type PendingCompaction,
 } from "./compact-context-tool.js";
 import { disposeAllEvalKernels, disposeEvalSession, makeEvalTool } from "./eval-tool.js";
@@ -428,21 +447,16 @@ import {
 } from "./subagents.js";
 import { makeDelegateTaskTool } from "./delegate-task.js";
 import { mergeConversationTools } from "./conversation-tool.js";
-import {
-	makeConversationReadTool,
-	toTranscriptInput,
-	type ConversationReadHost,
-	type TranscriptInputMessage,
-} from "./conversation-read-tool.js";
+import { makeConversationReadTool, toTranscriptInput, type TranscriptInputMessage } from "./conversation-read-tool.js";
 import { extractTouches, formatTouchesCompact, intersectTouches } from "./conversation-touches.js";
 import { ClaimStore, matchClaims, removeTouchSidecar } from "./claim-store.js";
-import { makeClaimFilesTool, type ClaimFilesHost } from "./claim-files-tool.js";
-import { makeSkillTool, type SkillToolHost } from "./skill-tool.js";
+import { makeClaimFilesTool } from "./claim-files-tool.js";
+import { makeSkillTool } from "./skill-tool.js";
 import { getCompactedMessages, type SessionManagerLike } from "./compacted-history.js";
 import { makeScheduleTool, type ScheduleToolHost } from "./schedule-agent-tool.js";
 import { makePatchTool } from "./patch-tool.js";
 import { makeLspTool } from "./lsp-tool.js";
-import { makeMcpManageTool, type McpManageToolHost } from "./mcp-agent-tool.js";
+import { makeMcpManageTool } from "./mcp-agent-tool.js";
 import { makeSandboxTool } from "./sandbox-tool.js";
 import { createSandboxRuntimeGate, sandboxExtensionOptions } from "./sandbox-runtime-gate.js";
 import { makeWorktreeTool } from "./worktree-tool.js";
@@ -679,28 +693,25 @@ import {
 	runPiRecordSubagentRunStart,
 	runPiRecycleFinishedSubagents,
 	runPiSyncSubagentLedger,
-	type PiBackgroundBridgeDeps,
 } from "./pi/pi-background-bridge.js";
 import { getDefaultPiMcpProjects, PiMcpHost, setDefaultPiMcpProjects } from "./pi/pi-mcp-host.js";
 import { PiModelSettings } from "./pi/pi-model-settings.js";
 import { createPiRuntimeFactory } from "./pi/pi-runtime-factory.js";
 import { PiToolRegistry } from "./pi/pi-tool-registry.js";
 import { handlePiSessionEvent, type PiEventHandlerDeps } from "./pi/pi-event-handlers.js";
-import { runPiAbort, runPiPrompt, runPiRetryLast, type PiPromptRunnerDeps } from "./pi/pi-prompt-runner.js";
+import { runPiAbort, runPiPrompt, runPiRetryLast } from "./pi/pi-prompt-runner.js";
 import {
 	runPiDeleteSession,
 	runPiDismissConversation,
 	runPiDismissFinishedSubagents,
 	runPiPersistConversation,
-	type PiSessionDismissDeps,
 } from "./pi/pi-session-dismiss.js";
-import { runPiNewChat, runPiPerformForceResetConversation, type PiSessionCreateDeps } from "./pi/pi-session-create.js";
+import { runPiNewChat, runPiPerformForceResetConversation } from "./pi/pi-session-create.js";
 import {
 	runPiDeleteMessage,
 	runPiEditMessage,
 	runPiForkSession,
 	runPiRollbackSession,
-	type PiSessionLifecycleDeps,
 } from "./pi/pi-session-lifecycle.js";
 import { runPiSwitchSession, type PiSessionSwitchDeps } from "./pi/pi-session-switch.js";
 import {
@@ -716,7 +727,6 @@ import {
 	startNativeCliTerminal,
 	stopNativeCliConversation,
 	updateNativeCliStatus,
-	type PiNativeCliDeps,
 } from "./pi/pi-native-cli.js";
 import {
 	ensureApprovalPolicy,
@@ -728,15 +738,12 @@ import {
 	runPiCancelPendingApprovals,
 	runPiResolveToolApproval,
 	runPiSetApprovalPolicy,
-	type PiApprovalDeps,
 } from "./pi/pi-interaction-approval.js";
 import {
 	runPiRecoverSubagentRuns,
 	runPiResumeSubagentRun,
 	runPiSpawnSubagentConversation,
 	runPiSpawnSubagentViaHost,
-	type PiSubagentHolderLike,
-	type PiSubagentSpawnDeps,
 } from "./pi/pi-subagent-spawn.js";
 import {
 	checkSubagentWakeCircuitBreaker,
@@ -751,12 +758,9 @@ import {
 	runPiSteerSubagentRound,
 	runPiStopSubagentTask,
 	runPiSubagentWorktreeHasHolders,
-	type PiSubagentLifecycleDeps,
-	type PiSubagentLifecycleOwnerLike,
 } from "./pi/pi-subagent-lifecycle.js";
 import {
 	runPiAnswerConsult,
-	runPiBuildCommunicationHost,
 	runPiCommunicate,
 	runPiCommunicationHome,
 	runPiCommunicationProject,
@@ -765,8 +769,6 @@ import {
 	runPiEscalateChildConsults,
 	runPiGetPendingConsults,
 	runPiResolveCommunicationTarget,
-	type PiSubagentCommDeps,
-	type PiSubagentCommOwnerLike,
 } from "./pi/pi-subagent-comm.js";
 import {
 	armPageCallTimeout,
@@ -785,7 +787,6 @@ import {
 	runPiResolveQuestion,
 	runPiSettlePendingsForConv,
 	runPiTranscribeToolImage,
-	type PiInteractionBridgeDeps,
 } from "./pi/pi-interaction-bridge.js";
 import {
 	runPiCommitTakeoverRemoval,
@@ -794,7 +795,6 @@ import {
 	runPiReclaimTakeoverConvs,
 	runPiRestoreTakeoverState,
 	runPiTakeoverBriefs,
-	type PiSessionTakeoverDeps,
 } from "./pi/pi-session-takeover.js";
 import {
 	checkPiBotToolAuthorization,
@@ -806,15 +806,8 @@ import {
 	resolvePiExecutionMcpBridge,
 	runPiOpenBotChat,
 	runPiRebindBotChatIfStale,
-	type PiBotChatDeps,
 } from "./pi/pi-bot-chat.js";
-import {
-	runPiCoordinateSandboxLifecycle,
-	runPiListModels,
-	runPiSetCwd,
-	type PiSandboxOwnerLike,
-	type PiWorkspaceCwdDeps,
-} from "./pi/pi-workspace-cwd.js";
+import { runPiCoordinateSandboxLifecycle, runPiListModels, runPiSetCwd } from "./pi/pi-workspace-cwd.js";
 import {
 	appendPiPlanEvent,
 	notifyPiModePersistFailure,
@@ -838,7 +831,6 @@ import {
 	runPiScmGenCommitMessage,
 	runPiSearchForPlugins,
 	runPiSearchSessions,
-	type PiHistoryOpsDeps,
 } from "./pi/pi-history-ops.js";
 import {
 	runPiBuildLightState,
@@ -858,51 +850,19 @@ import type {
 	TerminalPort,
 	WorkspaceFilesPort,
 } from "./engine-service.js";
-/** 把空格分隔的宿主字段名安装成缓存 deps 对象上的实时 getter（避免持有旧引用）。 */
-function cachedPiDeps<T extends object>(
-	owner: object,
-	key: string,
-	refs: string,
-	factory: () => Partial<T>,
-	derived?: Record<string, () => unknown>,
-): T {
-	return getOrCreatePiDeps(owner, key, () => {
-		const deps = factory() as T;
-		for (const ref of refs.split(" ")) {
-			if (!ref) continue;
-			Object.defineProperty(deps, ref, { enumerable: true, get: () => (owner as Record<string, unknown>)[ref] });
-		}
-		for (const [k, read] of Object.entries(derived ?? {})) {
-			Object.defineProperty(deps, k, { enumerable: true, get: read });
-		}
-		return deps;
-	});
-}
-
-const REFS_NATIVE_CLI = "agentDir convs pendingNativeCliConversations pendingCliManagers stateStore planManager";
-const REFS_SUBAGENT_SPAWN =
-	"agentDir convs sandboxes stateStore subagentSpawnBudget subagentLedger subagentTemplates pendingNotices";
-const REFS_SUBAGENT_LIFECYCLE = "convs subagentSettle subagentNoticeTimers";
-const REFS_SUBAGENT_COMM = "convs";
-const REFS_BOT_CHAT = "agentDir stateStore convs pendingBotChat botMcpByConversation";
-const REFS_HISTORY_OPS = "convs stateStore";
-const REFS_EVENT = "bg markerSvc turnDiffCaptures goalSvc settingsSvc conversationSettingsTargets";
-const REFS_INTERACTION_BRIDGE = "convs pendingQuestions pendingPageCalls pendingPhoneCalls";
-const REFS_APPROVAL = "convs auditLogger";
-const REFS_GOAL_PLAN = "convs planManager";
-const REFS_PROMPT = "settingsSvc convs markerSvc drafts slash";
-const REFS_TAKEOVER = "convs pluginModelKeys turnEndWaiters pendingQuestions pendingPageCalls";
-const REFS_SESSION_DISMISS = "agentDir convs stateStore drafts";
-const REFS_SESSION_CREATE = "agentDir convs stateStore planManager pendingBotChat settingsSvc goalSvc cwd activeId";
-const REFS_SESSION_LIFECYCLE = "agentDir convs stateStore schedulerStore";
-const REFS_WORKSPACE_CWD = "agentDir stateStore sandboxes modelAdmin convs";
-const REFS_BACKGROUND_BRIDGE = "convs disposed activeId subagentLedger";
 
 const piTerminalPortCache = new WeakMap<ClientSession, TerminalPort>();
 const filesPortCache = new WeakMap<ClientSession, WorkspaceFilesPort>();
 const modelsPortCache = new WeakMap<ClientSession, ModelProviderPort>();
 const settingsPortCache = new WeakMap<ClientSession, SettingsPluginPort>();
 const interactionPortCache = new WeakMap<ClientSession, InteractionPort>();
+
+/** 兼容拷贝原型方法的测试假体：宿主缺少 getPiSessionCore 时按实例 WeakMap 惰性创建 core。 */
+function piCoreOf(host: object): PiSessionCore {
+	const fn = (host as { getPiSessionCore?: () => PiSessionCore }).getPiSessionCore;
+	if (typeof fn === "function") return fn.call(host);
+	return getOrCreatePiDeps(host, "sessionCore", () => createPiSessionCore(host as unknown as PiSessionCoreHost));
+}
 
 export class ClientSession implements DispatchSession {
 	static get mcpProjects(): McpProjectRuntimeRegistry | null {
@@ -1069,27 +1029,12 @@ export class ClientSession implements DispatchSession {
 		return this.subagentLedgerStore;
 	}
 
-	private buildPiBackgroundBridgeDeps(): PiBackgroundBridgeDeps {
-		return cachedPiDeps<PiBackgroundBridgeDeps>(this, "backgroundBridge", REFS_BACKGROUND_BRIDGE, () => ({
-			parentExecutionConv: (conv) => this.parentExecution(conv)?.conv,
-			sessionFileOfConversation: (conv) => this.sessionFileOfConversation(conv),
-			communicate: (selfId, action, args, signal) => this.communicate(selfId, action, args, signal),
-			emit: (msg) => this.emit(msg),
-			emitConversations: () => this.emitConversations(),
-			conversationsWithChildren: () => this.conversationsWithChildren(),
-			hasLiveSubagentChild: (conv, withChildren) => this.hasLiveSubagentChild(conv, withChildren),
-			deliveryModeOf: (conv) => this.deliveryModeOf(conv),
-			subagentTaskPending: (conv) => this.subagentTaskPending(conv),
-			removeConversation: (id) => this.removeConversation(id),
-		}));
-	}
-
 	/** 派发时登记一条 running；进程死在这里，重启后它就是「被中断的运行」。 */
 	private recordSubagentRunStart(
 		conv: Conversation,
 		info: { prompt: string; template?: string; persist: boolean },
 	): void {
-		runPiRecordSubagentRunStart(this.buildPiBackgroundBridgeDeps(), conv, info);
+		runPiRecordSubagentRunStart(createPiBackgroundBridgeDeps(piCoreOf(this), this), conv, info);
 	}
 
 	private sessionFileOfConversation(conv: Conversation): string | undefined {
@@ -1105,7 +1050,7 @@ export class ClientSession implements DispatchSession {
 		conv: Conversation,
 		opts: { state?: LedgerRunState; event?: string; restart?: boolean } = {},
 	): void {
-		runPiSyncSubagentLedger(this.buildPiBackgroundBridgeDeps(), conv, opts);
+		runPiSyncSubagentLedger(createPiBackgroundBridgeDeps(piCoreOf(this), this), conv, opts);
 	}
 	/** 子代理完成通知的去抖缓冲：只负责「这一轮是不是真的结束了」，不再代表投递状态。 */
 	private subagentNoticeTimers = new Map<string, { timer: NodeJS.Timeout; subagents: Set<Conversation> }>();
@@ -1388,9 +1333,10 @@ export class ClientSession implements DispatchSession {
 					getOrigin: () => this.activeId,
 				},
 				nativeCli: {
-					newCliChat: (config, cwd, onReady) => runPiNewCliChat(this.buildPiNativeCliDeps(), config, cwd, onReady),
+					newCliChat: (config, cwd, onReady) =>
+						runPiNewCliChat(createPiNativeCliDeps(piCoreOf(this), this), config, cwd, onReady),
 					controlNativeCli: (conversationId, terminalId, action) =>
-						runPiControlNativeCli(this.buildPiNativeCliDeps(), conversationId, terminalId, action),
+						runPiControlNativeCli(createPiNativeCliDeps(piCoreOf(this), this), conversationId, terminalId, action),
 					getNativeCliConversation: (conversationId) => this.convs.get(conversationId ?? this.activeId)?.nativeCli,
 				},
 			});
@@ -1439,52 +1385,12 @@ export class ClientSession implements DispatchSession {
 		return mgr;
 	}
 
-	private buildPiNativeCliDeps(): PiNativeCliDeps {
-		return cachedPiDeps<PiNativeCliDeps>(this, "nativeCli", REFS_NATIVE_CLI, () => ({
-			getSettings: () => this.settingsSvc.current,
-			getActiveId: () => this.activeId,
-			setActiveId: (id) => {
-				this.activeId = id;
-			},
-			getCwd: () => this.cwd,
-			setCwdField: (cwd) => {
-				this.cwd = cwd;
-			},
-			isDisposed: () => this.disposed,
-			quiesceBlocked: () => this.quiesceBlocked(),
-			refreshTranscriptSig: (conv) => this.refreshTranscriptSig(conv),
-			scheduleSnapshot: () => this.scheduleSnapshot(),
-			flushSnapshot: (forceFull) => this.flushSnapshot(forceFull),
-			emit: (msg) => this.emit(msg),
-			emitConversations: () => this.emitConversations(),
-			notifyMobile: (conv, kind, eventId, sessionId, createdAt) =>
-				this.notifyMobile(conv, kind, eventId, sessionId, createdAt),
-			makeRoomForConversation: (cwd, needed) => this.makeRoomForConversation(cwd, needed),
-			maxOpenConversationsNotice: (limit) => this.maxOpenConversationsNotice(limit),
-			reserveConversationSlot: (cwd) => this.reserveConversationSlot(cwd),
-			nextConversationId: () => this.nextConversationId(),
-			makeTerminalManager: (id, cwd) => this.makeTerminalManager(id, cwd),
-			makeRuntimeFactory: (terminals, conversationId) => this.makeRuntimeFactory(terminals, undefined, conversationId),
-			makeConversation: (runtime, id, terminals) => this.makeConversation(runtime, id, terminals),
-			bindSession: (conv) => this.bindSession(conv),
-			displaceActive: () => this.displaceActive() ?? undefined,
-			removeConversation: (id, ...rest) => this.removeConversation(id, ...rest),
-			unwatchGit: () => this.filesHost.unwatchGit(),
-			applyCwdSideEffects: (cwd) => this.applyCwdSideEffects(cwd),
-			invalidateSessionInfos: (filePath) => this.invalidateSessionInfos(filePath),
-			pushTerminals: () => this.pushTerminals(),
-			notifyConversationChanged: () => this.notifyConversationChanged(),
-			pushSettings: () => this.pushSettings(),
-			pushSessionsForCwd: (cwd) => this.pushSessionsForCwd(cwd),
-		}));
-	}
-
 	private nativeCliOwner(conversationId: string, manager: TerminalManager): Conversation | undefined {
-		return nativeCliOwner(this.buildPiNativeCliDeps(), conversationId, manager);
+		return nativeCliOwner(createPiNativeCliDeps(piCoreOf(this), this), conversationId, manager);
 	}
 
 	private saveNativeCliBinding(conv: Conversation, binding: NativeCliBinding): void {
-		saveNativeCliBinding(this.buildPiNativeCliDeps(), conv, binding);
+		saveNativeCliBinding(createPiNativeCliDeps(piCoreOf(this), this), conv, binding);
 	}
 
 	private ensureNativeCliBinding(conv: Conversation): NativeCliBinding {
@@ -1492,19 +1398,19 @@ export class ClientSession implements DispatchSession {
 	}
 
 	private configureNativeCliRuntime(conversationId: string, manager: TerminalManager, fallback?: Conversation): void {
-		configureNativeCliRuntime(this.buildPiNativeCliDeps(), conversationId, manager, fallback);
+		configureNativeCliRuntime(createPiNativeCliDeps(piCoreOf(this), this), conversationId, manager, fallback);
 	}
 
 	private updateNativeCliStatus(conv: Conversation, patch: Partial<NativeCliStatus>): void {
-		updateNativeCliStatus(this.buildPiNativeCliDeps(), conv, patch);
+		updateNativeCliStatus(createPiNativeCliDeps(piCoreOf(this), this), conv, patch);
 	}
 
 	private handleNativeCliEvent(conv: Conversation, event: NativeCliSessionEvent): void {
-		handleNativeCliEvent(this.buildPiNativeCliDeps(), conv, event);
+		handleNativeCliEvent(createPiNativeCliDeps(piCoreOf(this), this), conv, event);
 	}
 
 	private async cleanupNativeCliResources(conv: Conversation): Promise<void> {
-		await cleanupNativeCliResources(this.buildPiNativeCliDeps(), conv);
+		await cleanupNativeCliResources(createPiNativeCliDeps(piCoreOf(this), this), conv);
 	}
 
 	private async stopNativeCliConversation(conv: Conversation): Promise<void> {
@@ -1518,18 +1424,25 @@ export class ClientSession implements DispatchSession {
 		title: string,
 		lastLines = "",
 	): void {
-		runPiNotifyTerminalIdle(this.buildPiBackgroundBridgeDeps(), conversationId, terminalId, idleMs, title, lastLines);
+		runPiNotifyTerminalIdle(
+			createPiBackgroundBridgeDeps(piCoreOf(this), this),
+			conversationId,
+			terminalId,
+			idleMs,
+			title,
+			lastLines,
+		);
 	}
 
 	private notifyTerminalBashDone(
 		terminals: TerminalManager,
 		info: { terminalId: string; command: string; exitCode: number | null },
 	): void {
-		runPiNotifyTerminalBashDone(this.buildPiBackgroundBridgeDeps(), terminals, info);
+		runPiNotifyTerminalBashDone(createPiBackgroundBridgeDeps(piCoreOf(this), this), terminals, info);
 	}
 
 	private notifyBackgroundJobDone(job: JobSnapshot): void {
-		runPiNotifyBackgroundJobDone(this.buildPiBackgroundBridgeDeps(), job);
+		runPiNotifyBackgroundJobDone(createPiBackgroundBridgeDeps(piCoreOf(this), this), job);
 	}
 
 	private spawningSubagents = 0;
@@ -1555,171 +1468,6 @@ export class ClientSession implements DispatchSession {
 		};
 	}
 
-	private asPiSubagentHolder(session: ClientSession): PiSubagentHolderLike {
-		return {
-			get convs() {
-				return session.convs;
-			},
-			get activeId() {
-				return session.activeId;
-			},
-			set activeId(v: string) {
-				session.activeId = v;
-			},
-			nextConversationId: () => session.nextConversationId(),
-			onEvent: (conv, event) => session.onEvent(conv, event),
-			applySessionOverrides: (conv) => session.applySessionOverrides(conv),
-			assertSubagentWorktreeAdmission: (target) => session.assertSubagentWorktreeAdmission(target),
-			emit: (msg) => session.emit(msg),
-			scheduleSubagentCompletionNotice: (conv) => session.scheduleSubagentCompletionNotice(conv),
-			emitConversations: () => session.emitConversations(),
-			pushProjects: () => session.pushProjects(),
-			removeConversation: (id, ...rest) => session.removeConversation(id, ...rest),
-			subagentTaskPending: (conv) => session.subagentTaskPending(conv),
-		};
-	}
-
-	private buildPiSubagentSpawnDeps(): PiSubagentSpawnDeps {
-		return cachedPiDeps<PiSubagentSpawnDeps>(this, "subagentSpawn", REFS_SUBAGENT_SPAWN, () => ({
-			selfHolder: this.asPiSubagentHolder(this),
-			sinksSize: () => this.sinks?.size ?? 0,
-			getCwd: () => this.cwd,
-			getActiveId: () => this.activeId,
-			getActiveSession: () => this.session,
-			getLang: () => this.getLang(),
-			getSettings: () => this.settingsSvc.current,
-			getSpawningSubagents: () => this.spawningSubagents,
-			setSpawningSubagents: (n) => {
-				this.spawningSubagents = n;
-			},
-			getSharedModel: (provider, id) => this.sharedModelRuntime?.getModel(provider, id),
-			findConversationHolder: (s) => {
-				const h = this.findConversationHome?.(s)?.session;
-				return h ? this.asPiSubagentHolder(h) : undefined;
-			},
-			resolveExecutionHolder: (id) => {
-				const f = this.resolveExecution(id);
-				return f ? { session: this.asPiSubagentHolder(f.session), convId: f.convId } : undefined;
-			},
-			countOpenConversations: (cwd) => this.countOpenConversations(cwd),
-			reserveConversationSlot: (cwd) => this.reserveConversationSlot(cwd),
-			subagentRootId: (parentId) => this.subagentRootId(parentId),
-			subagentAtDepthLimit: (parentId) => this.subagentAtDepthLimit(parentId),
-			subagentSnapshotAnywhere: (convId) => this.subagentSnapshotAnywhere(convId),
-			subagentCurrentId: (convId) => this.subagentCurrentId(convId),
-			makeTerminalManager: (id, cwd) => this.makeTerminalManager(id, cwd),
-			makeRuntimeFactory: (terminals, template, conversationId, noSpawnTools) =>
-				this.makeRuntimeFactory(terminals, template, conversationId, undefined, undefined, noSpawnTools),
-			makeConversation: (runtime, id, terminals) => this.makeConversation(runtime, id, terminals),
-			makeExtensionErrorReporter: (prefix, conversationId) => this.makeExtensionErrorReporter(prefix, conversationId),
-			restoreKeyForModel: (modelSpec, cwd) => this.restoreKeyForModel(modelSpec, cwd),
-			applySessionModel: (session, model) => this.applySessionModel(session, model as never),
-			recordSubagentRunStart: (conv, meta) => this.recordSubagentRunStart(conv, meta),
-			syncSubagentLedger: (conv, patch) => this.syncSubagentLedger(conv, patch as never),
-			emit: (msg) => this.emit(msg),
-		}));
-	}
-
-	private asPiSubagentLifecycleOwner(session: ClientSession): PiSubagentLifecycleOwnerLike {
-		return {
-			convs: session.convs,
-			get spawningSubagents() {
-				return session.spawningSubagents;
-			},
-			pendingQuestions: session.pendingQuestions,
-			getLang: () => session.getLang(),
-			getSubagentAutoWakeMaxTurns: () => session.settingsSvc?.current?.subagentAutoWakeMaxTurns,
-			settlePendingsForConv: (convId) => session.settlePendingsForConv(convId),
-			interruptRun: (conv, reason) => session.interruptRun(conv, reason),
-			scheduleSubagentCompletionNotice: (conv) => session.scheduleSubagentCompletionNotice(conv),
-			emitConversations: () => session.emitConversations(),
-			emit: (msg) => session.emit(msg),
-			finalizeSubagentWorktree: (conv) => session.finalizeSubagentWorktree(conv),
-			conversationStreaming: (conv) => session.conversationStreaming(conv),
-			communicationPending: (conv) => session.communicationPending?.(conv) ?? false,
-			parkSubagentNotice: (parent, children) => session.parkSubagentNotice(parent, children),
-			resolveExecutionConv: (id) => session.resolveExecution?.(id)?.conv,
-		};
-	}
-
-	private buildPiSubagentLifecycleDeps(): PiSubagentLifecycleDeps {
-		const wrapOwner = (s: ClientSession) => ClientSession.prototype.asPiSubagentLifecycleOwner.call(this, s);
-		return cachedPiDeps<PiSubagentLifecycleDeps>(this, "subagentLifecycle", REFS_SUBAGENT_LIFECYCLE, () => ({
-			getLang: () => this.getLang?.() ?? "zh",
-			allOwners: () => [...new Set([this, ...(this.allSubagentSessions?.() ?? [])])].map(wrapOwner),
-			subagentOwnerOf: (convId) => wrapOwner(this.subagentOwnerOf ? this.subagentOwnerOf(convId) : this),
-			subagentCurrentId: (convId) => this.subagentCurrentId?.(convId) ?? convId,
-			resolveExecutionOwner: (id) => {
-				const s = this.resolveExecution?.(id)?.session;
-				return s ? wrapOwner(s) : undefined;
-			},
-			parentExecutionConv: (child) => this.parentExecution?.(child)?.conv,
-			parentExecutionKey: (child) => (this.parentExecutionKey ? this.parentExecutionKey(child) : child.parentId),
-			subagentTaskPending: (conv) => this.subagentTaskPending?.(conv) ?? false,
-			syncSubagentLedger: (conv, patch) => this.syncSubagentLedger?.(conv, patch as never),
-			deliveryModeOf: (conv) => this.deliveryModeOf(conv),
-			deliveryQueue: (conv) => this.deliveryQueue(conv),
-			drainDeliveries: (conv) => this.drainDeliveries(conv),
-			submitText: (conv, text, mode) => this.submitText(conv, text, mode),
-			parkSteer: (conv, message) => this.parkSteer(conv, message),
-			emit: (msg) => this.emit(msg),
-			emitConversations: () => this.emitConversations?.(),
-			flushSubagentNoticeTimer: (parentKey) =>
-				(this.flushSubagentNoticeTimer ?? ClientSession.prototype.flushSubagentNoticeTimer).call(this, parentKey),
-			refreshCompletionState: (parentId) => this.refreshCompletionState?.(parentId),
-			subagentNoticeStillWanted: (child, generation) =>
-				(this.subagentNoticeStillWanted ?? ClientSession.prototype.subagentNoticeStillWanted).call(
-					this,
-					child,
-					generation,
-				),
-		}));
-	}
-
-	private asPiSubagentCommOwner(session: ClientSession): PiSubagentCommOwnerLike {
-		return {
-			convs: session.convs,
-			pendingQuestions: session.pendingQuestions,
-			get disposed() {
-				return session.disposed;
-			},
-			get botExecution() {
-				return session.botExecution;
-			},
-			sandboxes: session.sandboxes,
-			getQuestionTimeoutSeconds: () => session.settingsSvc.current.questionTimeoutSeconds ?? 240,
-			parentExecutionConv: (child) => session.parentExecution(child)?.conv,
-			subagentOwnerOf: (convId) => this.asPiSubagentCommOwner(session.subagentOwnerOf(convId)),
-			subagentCurrentId: (convId) => session.subagentCurrentId(convId),
-			registerQuestion: (q) => session.registerQuestion(q),
-			questionsChanged: () => session.questionsChanged(),
-			scheduleSubagentCompletionNotice: (conv) => session.scheduleSubagentCompletionNotice(conv),
-			checkWakeCircuitBreaker: (conv, source) => session.checkSubagentWakeCircuitBreaker(conv, session, [source]),
-			isWaitingOnUser: (convId) => session.isWaitingOnUser(convId),
-			sendNotice: (msg) => session.sendNotice(msg),
-			deliveryModeOf: (conv) => session.deliveryModeOf(conv),
-			deliveryQueue: (conv) => session.deliveryQueue(conv),
-			drainDeliveries: (conv) => session.drainDeliveries(conv),
-			assertSubagentWorktreeAdmission: (conv) => session.assertSubagentWorktreeAdmission(conv),
-			emitConversations: () => session.emitConversations(),
-			askUser: (questions, sig, convId) => session.askUser(questions, sig, convId),
-			communicate: (selfId, action, args, signal) => session.communicate(selfId, action, args, signal),
-			resolveCommunicationTarget: (senderId, to) => session.resolveCommunicationTarget(senderId, to),
-		};
-	}
-
-	private buildPiSubagentCommDeps(): PiSubagentCommDeps {
-		return cachedPiDeps<PiSubagentCommDeps>(this, "subagentComm", REFS_SUBAGENT_COMM, () => ({
-			allOwners: () =>
-				[...new Set([this, ...(this.allSubagentSessions?.() ?? [])])].map((s) => this.asPiSubagentCommOwner(s)),
-			subagentOwnerOf: (convId) => this.asPiSubagentCommOwner(this.subagentOwnerOf(convId)),
-			subagentCurrentId: (convId) => this.subagentCurrentId(convId),
-			parentExecutionConv: (child) => this.parentExecution(child)?.conv,
-			submitText: (conv, text, mode) => this.submitText(conv, text, mode),
-			commitCommunication: (conv, envelope) => this.commitCommunication(conv, envelope),
-		}));
-	}
-
 	private async spawnSubagentConversation(
 		prompt: string,
 		type: string,
@@ -1736,7 +1484,7 @@ export class ClientSession implements DispatchSession {
 		signal?: AbortSignal,
 	): Promise<string> {
 		return runPiSpawnSubagentConversation(
-			this.buildPiSubagentSpawnDeps(),
+			createPiSubagentSpawnDeps(piCoreOf(this), this),
 			prompt,
 			type,
 			cwd,
@@ -1906,11 +1654,11 @@ export class ClientSession implements DispatchSession {
 	}
 
 	async resumeSubagentRun(selfId: string, runId: string, message?: string): Promise<SubagentResumeResult> {
-		return runPiResumeSubagentRun(this.buildPiSubagentSpawnDeps(), selfId, runId, message);
+		return runPiResumeSubagentRun(createPiSubagentSpawnDeps(piCoreOf(this), this), selfId, runId, message);
 	}
 
 	async recoverSubagentRuns(): Promise<void> {
-		await runPiRecoverSubagentRuns(this.buildPiSubagentSpawnDeps());
+		await runPiRecoverSubagentRuns(createPiSubagentSpawnDeps(piCoreOf(this), this));
 	}
 
 	async spawnSubagentViaHost(
@@ -1928,7 +1676,7 @@ export class ClientSession implements DispatchSession {
 		signal?: AbortSignal,
 	): Promise<string> {
 		return runPiSpawnSubagentViaHost(
-			this.buildPiSubagentSpawnDeps(),
+			createPiSubagentSpawnDeps(piCoreOf(this), this),
 			prompt,
 			type,
 			cwd,
@@ -1959,31 +1707,31 @@ export class ClientSession implements DispatchSession {
 	async finalizeSubagentWorktree(
 		conv: Conversation,
 	): Promise<import("./worktree-service.js").SubagentWorktreeContext | undefined> {
-		return runPiFinalizeSubagentWorktree(this.buildPiSubagentLifecycleDeps(), conv);
+		return runPiFinalizeSubagentWorktree(createPiSubagentLifecycleDeps(piCoreOf(this), this), conv);
 	}
 
 	private async stopSubagentTask(convId: string): Promise<void> {
-		await runPiStopSubagentTask(this.buildPiSubagentLifecycleDeps(), convId);
+		await runPiStopSubagentTask(createPiSubagentLifecycleDeps(piCoreOf(this), this), convId);
 	}
 
 	assertSubagentWorktreeAdmission(target: Conversation | string): void {
-		runPiAssertSubagentWorktreeAdmission(this.buildPiSubagentLifecycleDeps(), target);
+		runPiAssertSubagentWorktreeAdmission(createPiSubagentLifecycleDeps(piCoreOf(this), this), target);
 	}
 
 	private subagentWorktreeHasHolders(conv: Conversation): boolean {
-		return runPiSubagentWorktreeHasHolders(this.buildPiSubagentLifecycleDeps(), conv);
+		return runPiSubagentWorktreeHasHolders(createPiSubagentLifecycleDeps(piCoreOf(this), this), conv);
 	}
 
 	private async steerSubagentRound(conv: Conversation, message: string): Promise<SubagentSteerReceipt> {
-		return runPiSteerSubagentRound(this.buildPiSubagentLifecycleDeps(), conv, message);
+		return runPiSteerSubagentRound(createPiSubagentLifecycleDeps(piCoreOf(this), this), conv, message);
 	}
 
 	private startSubagentRound(conv: Conversation, message: string): void {
-		runPiStartSubagentRound(this.buildPiSubagentLifecycleDeps(), conv, message);
+		runPiStartSubagentRound(createPiSubagentLifecycleDeps(piCoreOf(this), this), conv, message);
 	}
 
 	scheduleSubagentCompletionNotice(conv: Conversation): void {
-		runPiScheduleSubagentCompletionNotice(ClientSession.prototype.buildPiSubagentLifecycleDeps.call(this), conv);
+		runPiScheduleSubagentCompletionNotice(createPiSubagentLifecycleDeps(piCoreOf(this), this), conv);
 	}
 
 	private refreshCompletionState(parentId: string): void {
@@ -2039,15 +1787,7 @@ export class ClientSession implements DispatchSession {
 	}
 
 	private deliveryHost(conv: Conversation): DeliveryHost {
-		return {
-			mode: () => this.deliveryModeOf(conv),
-			deliver: (intent) => this.deliverIntent(conv, intent),
-			onDelivered: (intent) => this.commitIntent(conv, intent),
-			onDropped: (intent, reason, error) => this.dropIntent(conv, intent, reason, error),
-			onRetryable: (intent, error) => {
-				console.warn(`[delivery] ${intent.kind} 提交点副作用失败`, error);
-			},
-		};
+		return createPiDeliveryHost(this, conv);
 	}
 
 	/**
@@ -2492,15 +2232,15 @@ export class ClientSession implements DispatchSession {
 	}
 
 	private flushSubagentNoticeTimer(parentKey: string): void {
-		runPiFlushSubagentNoticeTimer(ClientSession.prototype.buildPiSubagentLifecycleDeps.call(this), parentKey);
+		runPiFlushSubagentNoticeTimer(createPiSubagentLifecycleDeps(piCoreOf(this), this), parentKey);
 	}
 
 	private parkSubagentNotice(parent: Conversation, children: Conversation[]): void {
-		runPiParkSubagentNotice(ClientSession.prototype.buildPiSubagentLifecycleDeps.call(this), parent, children);
+		runPiParkSubagentNotice(createPiSubagentLifecycleDeps(piCoreOf(this), this), parent, children);
 	}
 
 	private detachSubagentNotice(child: Conversation): void {
-		runPiDetachSubagentNotice(ClientSession.prototype.buildPiSubagentLifecycleDeps.call(this), child);
+		runPiDetachSubagentNotice(createPiSubagentLifecycleDeps(piCoreOf(this), this), child);
 	}
 
 	private parkSteer(conv: Conversation, message: string): void {
@@ -2704,9 +2444,6 @@ export class ClientSession implements DispatchSession {
 	}
 	private lazyResidentNames(session: AgentSession, conv: Conversation | undefined): string[] {
 		return lazyToolsHost.lazyResidentNamesHost(this as unknown as lazyToolsHost.LazyToolsHost, session, conv);
-	}
-	private loadToolsHost(ownerId: string | undefined): LoadToolsHost {
-		return lazyToolsHost.createLoadToolsHost(this as unknown as lazyToolsHost.LazyToolsHost, ownerId);
 	}
 	private sessionOfOwner(ownerId: string | undefined): AgentSession | undefined {
 		return lazyToolsHost.sessionOfOwnerHost(this as unknown as lazyToolsHost.LazyToolsHost, ownerId);
@@ -2971,7 +2708,7 @@ export class ClientSession implements DispatchSession {
 	private turnDiffsBySession = new Map<string, UiTurnDiff[]>();
 
 	async handoffSubagent(fromRunId: string, toRunId: string, payload: string): Promise<void> {
-		await runPiHandoffSubagent(this.buildPiBackgroundBridgeDeps(), fromRunId, toRunId, payload);
+		await runPiHandoffSubagent(createPiBackgroundBridgeDeps(piCoreOf(this), this), fromRunId, toRunId, payload);
 	}
 
 	private subagentHost: SubagentToolHost = {
@@ -3130,25 +2867,7 @@ export class ClientSession implements DispatchSession {
 	};
 
 	private scheduleToolHost(anchor?: { session?: AgentSession }): ScheduleToolHost {
-		const source = () => {
-			const home = anchor?.session ? this.toolConversationHome(anchor.session) : undefined;
-			if (!home) throw new Error("Scheduled-task source session is no longer available");
-			return home;
-		};
-		const host = createScheduleToolHost({
-			getSchedulerStore: () => this.schedulerStore,
-			getCwd: () => this.cwd,
-			getActiveId: () => this.activeId,
-			getConversation: (id) => this.convs.get(id),
-		});
-		if (anchor) {
-			host.store = () => source().client.schedulerStore;
-			host.executionSource = () => {
-				const { conv } = source();
-				return { cwd: conv.cwd, conversationId: conv.id, sessionFile: conv.session.sessionFile ?? "" };
-			};
-		}
-		return host;
+		return createPiScheduleToolHost(this, anchor);
 	}
 
 	async readQuickAskConversation(
@@ -3192,7 +2911,7 @@ export class ClientSession implements DispatchSession {
 				};
 			},
 			readFromDisk: async (src) => {
-				const history = await this.conversationReadHost().readHistorySession(src.sessionFile!);
+				const history = await createPiConversationReadHost(this).readHistorySession(src.sessionFile!);
 				return history
 					? {
 							title: history.title,
@@ -3202,33 +2921,6 @@ export class ClientSession implements DispatchSession {
 						}
 					: undefined;
 			},
-		});
-	}
-
-	private conversationReadHost(): ConversationReadHost {
-		return createConversationReadHost({
-			getConversations: () => this.convs.values(),
-			getConversation: (id) => this.convs.get(id),
-			getConvTranscript: (c) => this.convTranscript(c),
-			getCwd: () => this.cwd,
-		});
-	}
-
-	private claimToolHost(ownerId?: string): ClaimFilesHost {
-		return createClaimToolHost({
-			resolveTarget: (oid) => ((oid ?? "").trim() !== "" ? this.convs.get(oid!.trim()) : this.convs.get(this.activeId)),
-			getActiveId: () => this.activeId,
-			getCwd: () => this.cwd,
-			getClaimStore: () => this.getClaimStore?.(),
-			ownerId,
-		});
-	}
-
-	private compactContextHost(ownerId?: string): CompactContextHost {
-		return createCompactContextHost({
-			resolveTarget: (oid) => ((oid ?? "").trim() !== "" ? this.convs.get(oid!.trim()) : this.convs.get(this.activeId)),
-			getActiveId: () => this.activeId,
-			ownerId,
 		});
 	}
 
@@ -3305,15 +2997,6 @@ export class ClientSession implements DispatchSession {
 			this.flushSnapshot();
 			await this.drainDeliveries(conv);
 		}
-	}
-
-	private skillToolHost(ownerId?: string): SkillToolHost {
-		return createSkillToolHost({
-			resolveTarget: (oid) => ((oid ?? "").trim() !== "" ? this.convs.get(oid!.trim()) : this.convs.get(this.activeId)),
-			getDisabledSkills: () => this.settingsSvc.current.disabledSkills,
-			getMaxFileBytes: () => this.settingsSvc.current.skillsMaxFileBytes,
-			ownerId,
-		});
 	}
 
 	private lastSkillCatalogDigest = "";
@@ -3528,7 +3211,7 @@ export class ClientSession implements DispatchSession {
 			getPlan: (convId) => this.planManager.getPlan(convId),
 			describePlan: (convId) => this.planManager.describePlan(convId),
 			setPlan: (convId, steps) => {
-				runPiUpdatePlan(this.buildPiGoalPlanDeps(), steps, undefined, convId);
+				runPiUpdatePlan(createPiGoalPlanDeps(piCoreOf(this), this), steps, undefined, convId);
 			},
 			isGitRepo: async (cwd) => {
 				const result = await runGit(["rev-parse", "--is-inside-work-tree"], {
@@ -3688,31 +3371,9 @@ export class ClientSession implements DispatchSession {
 	 * 读某个会话的 Bot 身份：会话级优先（私聊），客户端级兜底（设备任务的无头会话）。
 	 * 会话对象还没创建时（运行时工厂先跑）先看 pending 槽，并顺手落到会话上。
 	 */
-	private buildPiBotChatDeps(): PiBotChatDeps {
-		return cachedPiDeps<PiBotChatDeps>(this, "botChat", REFS_BOT_CHAT, () => ({
-			getClientId: () => this.clientId,
-			getCwd: () => this.cwd,
-			getActiveId: () => this.activeId,
-			peekActive: () => this.peekActive(),
-			getBotExecution: () => this.botExecution,
-			getBotMcpBridge: () => this.botMcpBridge,
-			attachBotBinding: (conv, capability) => this.attachBotBinding(conv, capability),
-			quiesceBlocked: () => this.quiesceBlocked(),
-			emit: (msg) => this.emit(msg),
-			setCwd: (newCwd, opts) => this.setCwd(newCwd, opts),
-			pushSettings: () => this.pushSettings(),
-			flushSnapshot: (forceFull) => this.flushSnapshot(forceFull),
-			switchConversation: (id) => this.switchConversation(id),
-			switchSession: (path) => this.switchSession(path),
-			newChat: (preset, ephemeral, onReady, independent, botId) =>
-				this.newChat(preset, ephemeral, onReady, independent, botId),
-			applyToolGating: (session, preset) => this.applyToolGating(session, preset),
-			setModel: (modelId, conv) => this.setModel(modelId, conv),
-		}));
-	}
 
 	private botOf(conversationId?: string): BotExecutionCapability | undefined {
-		return resolvePiBotOf(this.buildPiBotChatDeps(), conversationId);
+		return resolvePiBotOf(createPiBotChatDeps(piCoreOf(this), this), conversationId);
 	}
 	private botMcpBridge?: McpBridge;
 	/** 每个私聊会话自己的 Bot MCP 桥：不同 Bot 的 mcpServers 白名单不能互相串用。 */
@@ -3730,7 +3391,7 @@ export class ClientSession implements DispatchSession {
 	}
 
 	private executionMcpBridge(cwd: string, conversationId?: string): McpBridge | undefined {
-		return resolvePiExecutionMcpBridge(this.buildPiBotChatDeps(), cwd, conversationId);
+		return resolvePiExecutionMcpBridge(createPiBotChatDeps(piCoreOf(this), this), cwd, conversationId);
 	}
 
 	private botToolAuthorization(
@@ -3740,7 +3401,14 @@ export class ClientSession implements DispatchSession {
 		phase: "execute" | "register" = "execute",
 		conversationId?: string,
 	): { allowed: boolean; reason?: string } {
-		return checkPiBotToolAuthorization(this.buildPiBotChatDeps(), name, cwd, params, phase, conversationId);
+		return checkPiBotToolAuthorization(
+			createPiBotChatDeps(piCoreOf(this), this),
+			name,
+			cwd,
+			params,
+			phase,
+			conversationId,
+		);
 	}
 
 	private botToolAllowed(name: string, cwd = this.cwd, params?: unknown, conversationId?: string): boolean {
@@ -3986,7 +3654,12 @@ export class ClientSession implements DispatchSession {
 		sessionManager: { getEntries?: () => Array<{ type?: string; customType?: string; data?: unknown }> },
 		cwd: string,
 	): Promise<BotExecutionCapability | undefined> {
-		return resolvePiBotExecutionForConversation(this.buildPiBotChatDeps(), ownerId, sessionManager, cwd);
+		return resolvePiBotExecutionForConversation(
+			createPiBotChatDeps(piCoreOf(this), this),
+			ownerId,
+			sessionManager,
+			cwd,
+		);
 	}
 
 	private makeRuntimeFactory(
@@ -4052,19 +3725,19 @@ export class ClientSession implements DispatchSession {
 				communicateFromSession: (anchor, action, args, signal) =>
 					this.communicateFromSession(anchor, action, args, signal),
 				writePlan: (conv, plan, convId) => this.writePlan(conv, plan, convId),
-				conversationReadHost: () => this.conversationReadHost(),
+				conversationReadHost: () => createPiConversationReadHost(this),
 				listClaims: (cwd) =>
 					(this.getClaimStore?.().list(cwd) ?? []).map((c) => ({
 						path: c.path,
 						ownerTitle: c.ownerTitle,
 						...(c.note ? { note: c.note } : {}),
 					})),
-				claimToolHost: (id) => this.claimToolHost(id),
-				loadToolsHost: (id) => this.loadToolsHost(id),
-				skillToolHost: (id) => this.skillToolHost(id),
-				compactContextHost: (id) => this.compactContextHost(id),
+				claimToolHost: (id) => createPiClaimToolHost(this, id),
+				loadToolsHost: (id) => createPiLoadToolsHost(this, id),
+				skillToolHost: (id) => createPiSkillToolHost(this, id),
+				compactContextHost: (id) => createPiCompactContextHost(this, id),
 				scheduleToolHost: (anchor) => this.scheduleToolHost(anchor),
-				mcpManageToolHost: (cwd) => this.mcpManageToolHost(cwd),
+				mcpManageToolHost: (cwd) => createPiMcpManageToolHost(this, cwd),
 				coordinateSandboxLifecycle: (target, op, revision) => this.coordinateSandboxLifecycle(target, op, revision),
 				setCwd: (newCwd) => this.setCwd(newCwd),
 				pushProjects: () => this.pushProjects(),
@@ -4665,7 +4338,7 @@ export class ClientSession implements DispatchSession {
 	 * 已持久化的转录与左栏历史行不受影响，点一下就能重新打开。
 	 */
 	recycleFinishedSubagents(now = Date.now()): number {
-		return runPiRecycleFinishedSubagents(this.buildPiBackgroundBridgeDeps(), now);
+		return runPiRecycleFinishedSubagents(createPiBackgroundBridgeDeps(piCoreOf(this), this), now);
 	}
 
 	private startWidgetsTimer(): void {
@@ -4818,37 +4491,11 @@ export class ClientSession implements DispatchSession {
 		}
 	}
 
-	private buildPiHistoryOpsDeps(): PiHistoryOpsDeps {
-		return cachedPiDeps<PiHistoryOpsDeps>(this, "historyOps", REFS_HISTORY_OPS, () => ({
-			getClientId: () => this.clientId,
-			getCwd: () => this.cwd,
-			getActiveId: () => this.activeId,
-			getActiveConv: () => this.conv,
-			getLang: () => this.getLang(),
-			getCommitPromptSettings: () => {
-				const s = this.settingsSvc.current;
-				return {
-					mode: s.scmCommitMsgPromptMode === "replace" ? "replace" : "append",
-					prompt: s.scmCommitMsgPrompt ?? "",
-				};
-			},
-			getSearchController: () => this.sessionSearchController,
-			setSearchController: (controller) => {
-				this.sessionSearchController = controller;
-			},
-			emit: (msg) => this.emit(msg),
-			messagesOf: (conv) => this.messagesOf(conv),
-			uiMessageKey: (conv, m) => this.uiMessageKey(conv, m),
-			getTurnDiffs: (conv) => this.getTurnDiffs(conv),
-			loadSessionInfos: (cwd, opts) => this.loadSessionInfos(cwd, opts),
-		}));
-	}
-
 	readConversationForPlugins(opts?: {
 		preferActive?: boolean;
 		includeSubagents?: boolean;
 	}): PluginConversationSnapshot | null {
-		return runPiReadConversationForPlugins(this.buildPiHistoryOpsDeps(), opts);
+		return runPiReadConversationForPlugins(createPiHistoryOpsDeps(piCoreOf(this), this), opts);
 	}
 
 	listRunningForPlugins(): { id: string; title: string; cwd: string; kind: "running"; isStreaming: boolean }[] {
@@ -4866,11 +4513,11 @@ export class ClientSession implements DispatchSession {
 	async listHistoryForPlugins(
 		limit = 50,
 	): Promise<{ id: string; title: string; cwd: string; kind: "history"; isStreaming: false }[]> {
-		return runPiListHistoryForPlugins(this.buildPiHistoryOpsDeps(), limit);
+		return runPiListHistoryForPlugins(createPiHistoryOpsDeps(piCoreOf(this), this), limit);
 	}
 
 	async searchForPlugins(query: string, limit = 20): Promise<{ id: string; title: string }[]> {
-		return runPiSearchForPlugins(this.buildPiHistoryOpsDeps(), query, limit);
+		return runPiSearchForPlugins(createPiHistoryOpsDeps(piCoreOf(this), this), query, limit);
 	}
 
 	async writeForPlugins(id: string, text: string): Promise<{ ok: boolean; error?: string }> {
@@ -5002,63 +4649,11 @@ export class ClientSession implements DispatchSession {
 	}
 
 	private buildPiEventDeps(): PiEventHandlerDeps {
-		return cachedPiDeps<PiEventHandlerDeps>(this, "event", REFS_EVENT, () => ({
-			isDisposed: () => this.disposed,
-			isSessionsRequested: () => this.sessionsRequested,
-			getConversationViewers: () => this.conversationViewers,
-			peekActive: () => this.peekActive(),
-			emit: (msg) => this.emit(msg),
-			emitRun: (conv, ev) => this.emitRun(conv, ev),
-			emitConversations: () => this.emitConversations(),
-			flushSnapshot: (forceFull) => this.flushSnapshot(forceFull),
-			scheduleSnapshot: () => this.scheduleSnapshot(),
-			refreshTranscriptSig: (conv) => this.refreshTranscriptSig(conv),
-			autoActivateToolIfLoadable: (session, conv, toolName) => this.autoActivateToolIfLoadable(session, conv, toolName),
-			armToolWatchdog: (conv, toolCallId, toolName, args) => this.armToolWatchdog(conv, toolCallId, toolName, args),
-			clearToolWatchdog: (conv, toolCallId) => this.clearToolWatchdog(conv, toolCallId),
-			syncSolUpdatePlan: (conv, args) => this.syncSolUpdatePlan(conv, args),
-			resolveLatestUserMessageMeta: (conv) => this.resolveLatestUserMessageMeta(conv),
-			getTurnDiffs: (conv) => this.getTurnDiffs(conv),
-			setTurnDiffs: (conv, list, persist) => this.setTurnDiffs(conv, list, persist),
-			bindOrStartWorkspaceSnapshotForUserMessage: (conv) => this.bindOrStartWorkspaceSnapshotForUserMessage(conv),
-			sessionStats: (session) => this.sessionStats(session),
-			setLastDeltaAt: (at) => {
-				this.lastDeltaAt = at;
-			},
-			onToolEvent: (ev) => this.onToolEvent?.(ev),
-			markCompactionPending: (conv) => this.markCompactionPending(conv),
-			clearCompactionPending: (conv, outcome) => this.clearCompactionPending(conv, outcome),
-			drainDeliveries: (conv) => this.drainDeliveries(conv),
-			notificationTurn: (conv) => this.notificationTurn(conv),
-			scheduleSessionsRefresh: () => this.scheduleSessionsRefresh(),
-			refreshConversationTitle: (conv) => this.refreshConversationTitle(conv),
-			notifyTurnEnd: (conv) => this.notifyTurnEnd(conv),
-			scheduleSubagentCompletionNotice: (conv) => this.scheduleSubagentCompletionNotice(conv),
-			subagentRunOutcome: (conv) => this.subagentRunOutcome(conv),
-			applySettingsReload: () => this.applySettingsReload(),
-			scheduleQueuedCompaction: (conv, delayMs) => this.scheduleQueuedCompaction(conv, delayMs),
-			triggerSoftCapCompactionIfExceeded: (conv) => this.triggerSoftCapCompactionIfExceeded(conv),
-			resolveConversationOwner: (session) => {
-				const owner = this.findConversationHome?.(session)?.session ?? this;
-				return {
-					hasConversation: (id, c) => owner.convs.get(id) === c,
-					releaseConversationClaims: (c) => owner.releaseConversationClaims(c),
-					scheduleSubagentCompletionNotice: (c) => owner.scheduleSubagentCompletionNotice(c),
-					emitConversations: () => owner.emitConversations(),
-				};
-			},
-			currentBaseTokens: (conv) => this.currentBaseTokens(conv),
-			hasSettledAssistantUsage: (conv) => this.hasSettledAssistantUsage(conv),
-			turnDiffDataDir: () => this.turnDiffDataDir(),
-			pushSessionsForCwd: (cwd) => this.pushSessionsForCwd(cwd),
-			invalidateSessionStatsCache: () => {
-				this.sessionStatsCache = null;
-			},
-		}));
+		return createPiEventDeps(piCoreOf(this), this);
 	}
 
 	private onEvent(conv: Conversation, event: AgentSessionEvent): void {
-		handlePiSessionEvent(this.buildPiEventDeps(), conv, event);
+		handlePiSessionEvent(createPiEventDeps(piCoreOf(this), this), conv, event);
 	}
 
 	private scheduleSessionsRefresh(): void {
@@ -5196,52 +4791,7 @@ export class ClientSession implements DispatchSession {
 	}
 
 	private buildPiStateProjectionDeps(): PiStateProjectionDeps {
-		return getOrCreatePiDeps(this, "stateProjection", () =>
-			extendPiSessionCore<PiStateProjectionDeps, Record<string, unknown>, Record<string, () => unknown>>(
-				this.getPiSessionCore(),
-				{
-					sessionStats: (session: AgentSession) => this.sessionStats(session),
-					currentBaseTokens: (conv: Conversation) => this.currentBaseTokens(conv),
-					getEffectiveContextTokens: (conv: Conversation) => this.getEffectiveContextTokens(conv),
-					hasSettledAssistantUsage: (conv: Conversation) => this.hasSettledAssistantUsage(conv),
-					isBlankConversation: (conv: Conversation) => this.isBlankConversation(conv),
-					activeSoftCap: (contextWindow: number) => this.activeSoftCap(contextWindow),
-					contextCategories: (conv: Conversation, tokens: number) => this.contextCategories(conv, tokens),
-					completionPending: (conv: Conversation) => this.completionPending(conv),
-					getTurnDiffs: (conv: Conversation) => this.getTurnDiffs(conv),
-					getAvailableThinkingLevels: (session: AgentSession) => this.getAvailableThinkingLevels(session),
-					parkedUserPrompts: (conv: Conversation) => this.parkedUserPrompts(conv),
-					pendingQuestionForSnapshot: (conv: Conversation) => this.pendingQuestionForSnapshot(conv),
-					pendingApprovalForSnapshot: (conv: Conversation) => this.pendingApprovalForSnapshot(conv),
-					pendingApprovalsForSnapshot: () => this.pendingApprovalsForSnapshot(),
-					draftForSnapshot: (conv: Conversation) => this.draftForSnapshot(conv),
-					nextVersion: () => ++this.version,
-					isPiConfigured: () => this.isPiConfigured(),
-					isPiCliInstalled: () => this.isPiCliInstalled(),
-					conversationStreaming: (conv: Conversation) => this.conversationStreaming(conv),
-					shownInRunningList: (conv: Conversation) => this.shownInRunningList(conv),
-					getPendingQuestionForConv: (convId: string) => this.getPendingQuestionForConv(convId),
-					localParentId: (conv: Conversation) => this.localParentId(conv),
-					notifyConversationCompletion: (conv: Conversation) => this.notifyConversationCompletion(conv),
-					drainDeliveries: (conv: Conversation) => this.drainDeliveries(conv),
-					subagentRunOutcome: (conv: Conversation) => this.subagentRunOutcome(conv),
-					isWaitingOnUser: (conversationId: string) => this.isWaitingOnUser(conversationId),
-					getLastRunningSig: () => this.lastRunningSig,
-					setLastRunningSig: (sig: string) => {
-						this.lastRunningSig = sig;
-					},
-					emitQuestionQueue: () => this.emitQuestionQueue(),
-					switchSession: (path: string) => this.switchSession(path),
-				},
-				{
-					// 四个回调由 daemon 在构造后注入，必须每次读取当前值（不能在建缓存时固化）。
-					listPeerStreamingConversations: () => this.listPeerStreamingConversations,
-					listExternalRunning: () => this.listExternalRunning,
-					onLocalConversations: () => this.onLocalConversations,
-					onRunningChanged: () => this.onRunningChanged,
-				},
-			),
-		);
+		return createPiStateProjectionDeps(piCoreOf(this), this);
 	}
 
 	private buildLightState(
@@ -5249,7 +4799,7 @@ export class ClientSession implements DispatchSession {
 		withDraft = false,
 		conv = this.conv,
 	): Omit<UiState, "messages" | "rev"> & { rev: number } {
-		return runPiBuildLightState(this.buildPiStateProjectionDeps(), rev, withDraft, conv);
+		return runPiBuildLightState(createPiStateProjectionDeps(piCoreOf(this), this), rev, withDraft, conv);
 	}
 	getCapabilities(): AgentEngineCapabilities {
 		return DEFAULT_PI_CAPABILITIES;
@@ -5410,52 +4960,6 @@ export class ClientSession implements DispatchSession {
 		};
 	}
 
-	private buildPiInteractionBridgeDeps(): PiInteractionBridgeDeps {
-		return cachedPiDeps<PiInteractionBridgeDeps>(this, "interactionBridge", REFS_INTERACTION_BRIDGE, () => ({
-			sinksSize: () => this.sinks.size,
-			nextPageSeq: () => ++this.pageSeq,
-			nextPhoneSeq: () => ++this.phoneSeq,
-			getClientId: () => this.clientId,
-			getActiveId: () => this.activeId,
-			getActiveConv: () => this.conv,
-			getSettings: () => this.settingsSvc.current,
-			getLang: () => this.getLang?.() ?? "en",
-			isDisposed: () => this.disposed,
-			emit: (msg) => this.emit(msg),
-			notifyUserQuestion: (request) => this.notifyUserQuestion(request),
-			questionsChanged: () => this.questionsChanged(),
-			scheduleSubagentCompletionNotice: (conv) => this.scheduleSubagentCompletionNotice(conv),
-			parentExecution: (conv) => this.parentExecution(conv),
-			escalateChildConsults: (parentId) => this.escalateChildConsults(parentId),
-			communicate: (convId, action, args) => this.communicate(convId, action as never, args as never),
-		}));
-	}
-
-	private buildPiApprovalDeps(): PiApprovalDeps {
-		return cachedPiDeps<PiApprovalDeps>(this, "approval", REFS_APPROVAL, () => ({
-			getClientId: () => this.clientId,
-			getActiveId: () => this.activeId,
-			getActiveConv: () => this.conv,
-			getSettings: () => this.settingsSvc.current,
-			isDisposed: () => this.disposed,
-			emit: (msg) => this.emit(msg),
-			emitNotice: (level, text, textEn) => this.emitNotice(level, text, textEn),
-			flushSnapshot: (forceFull) => this.flushSnapshot(forceFull),
-			pushSettings: () => this.settingsSvc.push(),
-			notifyMobile: (conv, kind, eventId, sessionId, createdAt) =>
-				this.notifyMobile(conv, kind, eventId, sessionId, createdAt),
-			emitApprovalResolvedOnHome: (approvalSession, id) => {
-				const home = this.findConversationHome?.(approvalSession);
-				(home?.session ?? this).emit({ type: "tool_approval_resolved", id });
-				(home?.session ?? this).flushSnapshot();
-			},
-			ensurePendingApprovals: (conv) => this.ensurePendingApprovals(conv),
-			findPendingApproval: (id) =>
-				typeof this.findPendingApproval === "function" ? this.findPendingApproval(id) : undefined,
-			getLegacyPendingApprovals: () => (this as any).pendingApprovals,
-		}));
-	}
-
 	askUser(
 		questions: UiQuestion[],
 		sig: {
@@ -5465,16 +4969,16 @@ export class ClientSession implements DispatchSession {
 		},
 		conversationId = this.activeId,
 	): Promise<QuestionResult> {
-		return runPiAskUser(this.buildPiInteractionBridgeDeps(), questions, sig, conversationId);
+		return runPiAskUser(createPiInteractionBridgeDeps(piCoreOf(this), this), questions, sig, conversationId);
 	}
 
 	private registerQuestion(request: PendingQuestion): void {
-		runPiRegisterQuestion(this.buildPiInteractionBridgeDeps(), request);
+		runPiRegisterQuestion(createPiInteractionBridgeDeps(piCoreOf(this), this), request);
 	}
 
 	/** Rebuild from live holders; neither client-provided metadata nor global cwd is authoritative. */
 	getQuestionNavigation(id: string): { conversationId: string; rootConversationId: string; cwd: string } | null {
-		return runPiGetQuestionNavigation(this.buildPiInteractionBridgeDeps(), id);
+		return runPiGetQuestionNavigation(createPiInteractionBridgeDeps(piCoreOf(this), this), id);
 	}
 
 	private emitQuestionQueue(): void {
@@ -5515,7 +5019,7 @@ export class ClientSession implements DispatchSession {
 	}
 
 	private getPendingConsults(parentId: string): Array<{ runId: string; requestId: string; questions: UiQuestion[] }> {
-		return runPiGetPendingConsults(this.buildPiSubagentCommDeps(), parentId);
+		return runPiGetPendingConsults(createPiSubagentCommDeps(piCoreOf(this), this), parentId);
 	}
 
 	private communicationHome(endpoint: CommunicationEndpoint): { owner: ClientSession; conv: Conversation } {
@@ -5527,110 +5031,11 @@ export class ClientSession implements DispatchSession {
 	}
 
 	private resolveCommunicationTarget(senderId: string, to: string): Conversation | undefined {
-		return runPiResolveCommunicationTarget(this.buildPiSubagentCommDeps(), senderId, to);
+		return runPiResolveCommunicationTarget(createPiSubagentCommDeps(piCoreOf(this), this), senderId, to);
 	}
 
 	private communicationBoundSubagentHost(anchor: { session?: AgentSession }): SubagentToolHost {
-		const current = () => {
-			const home = anchor.session && this.findConversationHome?.(anchor.session);
-			if (!home) throw new Error("Calling conversation is no longer available");
-			return home;
-		};
-		return {
-			...this.subagentHost,
-			resolveConversationId: (id) => current().session.resolveExecution(id)?.convId,
-			getSubagent: (id) => current().session.subagentHost.getSubagent(id),
-			listSubagents: (scope, self) => current().session.subagentHost.listSubagents(scope, self),
-			steerSubagent: (id, message) => current().session.subagentHost.steerSubagent(id, message),
-			stopSubagent: (id) => current().session.subagentHost.stopSubagent(id),
-			markSubagentsConsumed: (ids) => current().session.subagentHost.markSubagentsConsumed?.(ids),
-			finalizeSubagentWorktree: (id) =>
-				current().session.subagentHost.finalizeSubagentWorktree?.(id) ?? Promise.resolve(),
-			dismissSubagent: (id, options) =>
-				current().session.subagentHost.dismissSubagent?.(id, options) ??
-				Promise.resolve({ ok: false, reason: "unsupported" }),
-			getActiveConversationId: () => current().session.activeId,
-			spawnSubagent: (
-				prompt,
-				type,
-				cwd,
-				templateName,
-				model,
-				_parentId,
-				persist,
-				thinking,
-				notifyOnDone,
-				isolation,
-				extra,
-				signal,
-			) => {
-				const home = current();
-				return home.session.spawnSubagentViaHost(
-					prompt,
-					type,
-					cwd,
-					templateName,
-					model,
-					home.convId,
-					persist,
-					thinking,
-					notifyOnDone,
-					isolation,
-					extra,
-					signal,
-				);
-			},
-			handoffSubagent: async (_from, to, payload) => {
-				const home = current();
-				await home.session.communicate(home.convId, "send", { to, message: payload });
-			},
-			consultParent: (_self, questions, signal) => {
-				const home = current();
-				return home.session.consultParent(
-					conversationIdentity(home.session.convs.get(home.convId)!),
-					questions,
-					signal,
-				);
-			},
-			answerConsult: (_self, runId, requestId, answers, message) => {
-				const home = current();
-				return home.session.answerConsult(
-					conversationIdentity(home.session.convs.get(home.convId)!),
-					runId,
-					requestId,
-					answers,
-					message,
-				);
-			},
-			escalateConsult: (_self, runId, requestId) => {
-				const home = current();
-				return home.session.answerConsult(conversationIdentity(home.session.convs.get(home.convId)!), runId, requestId);
-			},
-			completeSubagent: (_self, summary, evidence) => {
-				const home = current();
-				return home.session.subagentHost.completeSubagent!(home.convId, summary, evidence);
-			},
-			waitForSubagentSettle: (ids, opts) => current().session.subagentSettle.waitFor(ids, opts),
-			listLedgerRuns: (opts) =>
-				current().session.subagentHost.listLedgerRuns?.(opts) ?? Promise.resolve([] as LedgerRunRecord[]),
-			getLedgerRun: (runId) => current().session.subagentHost.getLedgerRun?.(runId) ?? Promise.resolve(undefined),
-			getLedgerEvents: (runId, limit) =>
-				current().session.subagentHost.getLedgerEvents?.(runId, limit) ?? Promise.resolve([]),
-			resumeLedgerRun: (_self, runId, message) => {
-				const home = current();
-				const resume = home.session.subagentHost.resumeLedgerRun;
-				if (!resume) return Promise.resolve({ ok: false as const, error: "unsupported" });
-				return resume(home.convId, runId, message);
-			},
-			getPendingConsults: () => {
-				const home = current();
-				return home.session.getPendingConsults(conversationIdentity(home.session.convs.get(home.convId)!));
-			},
-			setConsultWaiting: (_self, waiting) => {
-				const home = current();
-				home.session.subagentHost.setConsultWaiting?.(home.convId, waiting);
-			},
-		};
+		return createPiCommunicationBoundSubagentHost(this, anchor);
 	}
 
 	private communicateFromSession(
@@ -5646,15 +5051,11 @@ export class ClientSession implements DispatchSession {
 	}
 
 	private communicationProject(endpoint: CommunicationEndpoint): string {
-		return runPiCommunicationProject(this.buildPiSubagentCommDeps(), endpoint);
+		return runPiCommunicationProject(createPiSubagentCommDeps(piCoreOf(this), this), endpoint);
 	}
 
 	private communicationPending(conv: Conversation): boolean {
 		return conversationCommunication.pending(conv) || conversationCommunication.inbox(conv).length > 0;
-	}
-
-	private communicationHost(): CommunicationHost {
-		return runPiBuildCommunicationHost(this.buildPiSubagentCommDeps());
 	}
 
 	private async communicate(
@@ -5663,7 +5064,7 @@ export class ClientSession implements DispatchSession {
 		args: CommunicationArgs,
 		signal?: AbortSignal,
 	) {
-		return runPiCommunicate(this.buildPiSubagentCommDeps(), selfId, action, args, signal);
+		return runPiCommunicate(createPiSubagentCommDeps(piCoreOf(this), this), selfId, action, args, signal);
 	}
 
 	private async deliverCommunication(
@@ -5672,7 +5073,7 @@ export class ClientSession implements DispatchSession {
 		signal?: AbortSignal,
 		sender?: CommunicationEndpoint,
 	): Promise<"queued" | "delivered"> {
-		return runPiDeliverCommunication(this.buildPiSubagentCommDeps(), target, envelope, signal, sender);
+		return runPiDeliverCommunication(createPiSubagentCommDeps(piCoreOf(this), this), target, envelope, signal, sender);
 	}
 
 	private answerConsult(
@@ -5682,15 +5083,22 @@ export class ClientSession implements DispatchSession {
 		answers?: QuestionAnswer[],
 		message?: string,
 	): unknown {
-		return runPiAnswerConsult(this.buildPiSubagentCommDeps(), selfId, runId, requestId, answers, message);
+		return runPiAnswerConsult(
+			createPiSubagentCommDeps(piCoreOf(this), this),
+			selfId,
+			runId,
+			requestId,
+			answers,
+			message,
+		);
 	}
 
 	private async consultParent(selfId: string, questions: UiQuestion[], signal?: AbortSignal): Promise<QuestionResult> {
-		return runPiConsultParent(this.buildPiSubagentCommDeps(), selfId, questions, signal);
+		return runPiConsultParent(createPiSubagentCommDeps(piCoreOf(this), this), selfId, questions, signal);
 	}
 
 	private escalateChildConsults(parentId: string): void {
-		runPiEscalateChildConsults(this.buildPiSubagentCommDeps(), parentId);
+		runPiEscalateChildConsults(createPiSubagentCommDeps(piCoreOf(this), this), parentId);
 	}
 
 	private questionsChanged(): void {
@@ -5709,7 +5117,13 @@ export class ClientSession implements DispatchSession {
 		cancelled?: boolean,
 		cancelReason?: string,
 	): boolean {
-		return runPiResolveQuestion(this.buildPiInteractionBridgeDeps(), id, answers, cancelled, cancelReason);
+		return runPiResolveQuestion(
+			createPiInteractionBridgeDeps(piCoreOf(this), this),
+			id,
+			answers,
+			cancelled,
+			cancelReason,
+		);
 	}
 
 	private findPendingUserQuestion(conversationId: string): PendingQuestion | undefined {
@@ -5717,7 +5131,7 @@ export class ClientSession implements DispatchSession {
 	}
 
 	private pendingQuestionForSnapshot(conversation = this.conv): UiState["pendingQuestion"] {
-		return pendingQuestionForSnapshot(this.buildPiInteractionBridgeDeps(), conversation);
+		return pendingQuestionForSnapshot(createPiInteractionBridgeDeps(piCoreOf(this), this), conversation);
 	}
 
 	private isWaitingOnUser(conversationId: string): boolean {
@@ -5779,7 +5193,7 @@ export class ClientSession implements DispatchSession {
 		signal?: AbortSignal,
 	): Promise<ToolApprovalResolution> {
 		return runPiAskApproval(
-			this.buildPiApprovalDeps(),
+			createPiApprovalDeps(piCoreOf(this), this),
 			toolCallId,
 			toolName,
 			params,
@@ -5797,11 +5211,11 @@ export class ClientSession implements DispatchSession {
 	}
 
 	autoApprovePendingApprovals(reasonZh: string, reasonEn: string): void {
-		runPiAutoApprovePendingApprovals(this.buildPiApprovalDeps(), reasonZh, reasonEn);
+		runPiAutoApprovePendingApprovals(createPiApprovalDeps(piCoreOf(this), this), reasonZh, reasonEn);
 	}
 
 	approvalPolicyState(): UiApprovalPolicyState {
-		return runPiApprovalPolicyState(this.buildPiApprovalDeps());
+		return runPiApprovalPolicyState(createPiApprovalDeps(piCoreOf(this), this));
 	}
 
 	getAuditLogger(): ApprovalAuditLogger {
@@ -5821,20 +5235,11 @@ export class ClientSession implements DispatchSession {
 	 * 返回事件 id（= `readPlanFromSession()` 读回的 `sourceEntryId` 游标）。
 	 */
 	private buildPiGoalPlanDeps(): PiGoalPlanDeps {
-		return cachedPiDeps<PiGoalPlanDeps>(this, "goalPlan", REFS_GOAL_PLAN, () => ({
-			getActiveId: () => this.activeId,
-			getActiveConv: () => this.conv,
-			emit: (msg) => this.emit(msg),
-			flushSnapshot: (forceFull) => this.flushSnapshot(forceFull),
-			newChat: () => this.newChat(),
-			setGoal: (goal, opts) => this.goalSvc.setGoal(goal, opts),
-			prompt: (text) => this.prompt(text),
-			applyToolGating: (session, preset) => this.applyToolGating(session, preset),
-		}));
+		return createPiGoalPlanDeps(piCoreOf(this), this);
 	}
 
 	private appendPlanEvent(conv: Conversation | undefined, plan: import("./protocol.js").PlanState): string | undefined {
-		return appendPiPlanEvent(this.buildPiGoalPlanDeps(), conv, plan);
+		return appendPiPlanEvent(createPiGoalPlanDeps(piCoreOf(this), this), conv, plan);
 	}
 
 	private writePlan(
@@ -5842,23 +5247,23 @@ export class ClientSession implements DispatchSession {
 		plan: import("./protocol.js").PlanState | null,
 		conversationId?: string,
 	): void {
-		writePiPlan(this.buildPiGoalPlanDeps(), conv, plan, conversationId);
+		writePiPlan(createPiGoalPlanDeps(piCoreOf(this), this), conv, plan, conversationId);
 	}
 
 	private syncSolUpdatePlan(conv: Conversation, params: unknown): void {
-		runPiSyncSolUpdatePlan(this.buildPiGoalPlanDeps(), conv, params);
+		runPiSyncSolUpdatePlan(createPiGoalPlanDeps(piCoreOf(this), this), conv, params);
 	}
 
 	cancelPendingQuestions(): void {
-		runPiCancelPendingQuestions(this.buildPiInteractionBridgeDeps());
+		runPiCancelPendingQuestions(createPiInteractionBridgeDeps(piCoreOf(this), this));
 	}
 
 	private settlePendingsForConv(convId: string): void {
-		runPiSettlePendingsForConv(this.buildPiInteractionBridgeDeps(), convId);
+		runPiSettlePendingsForConv(createPiInteractionBridgeDeps(piCoreOf(this), this), convId);
 	}
 
 	cancelPendingApprovals(): void {
-		runPiCancelPendingApprovals(this.buildPiApprovalDeps());
+		runPiCancelPendingApprovals(createPiApprovalDeps(piCoreOf(this), this));
 	}
 
 	canSeeImages(): boolean {
@@ -5869,7 +5274,7 @@ export class ClientSession implements DispatchSession {
 		image: { data: string; mimeType: string },
 		signal?: AbortSignal,
 	): Promise<{ text?: string; reason?: string }> {
-		return runPiTranscribeToolImage(this.buildPiInteractionBridgeDeps(), image, signal);
+		return runPiTranscribeToolImage(createPiInteractionBridgeDeps(piCoreOf(this), this), image, signal);
 	}
 
 	private armPageCallTimeout(
@@ -5881,7 +5286,7 @@ export class ClientSession implements DispatchSession {
 	}
 
 	pageCall(req: PageCallRequest, sig: { aborted?: boolean }, conversationId?: string): Promise<PageCallResult> {
-		return runPiPageCall(this.buildPiInteractionBridgeDeps(), req, sig, conversationId);
+		return runPiPageCall(createPiInteractionBridgeDeps(piCoreOf(this), this), req, sig, conversationId);
 	}
 
 	/** 手机操控调用：与 pageCall 同一套「服务端发起 → 客户端执行 → 回来兑现 Promise」的桥。 */
@@ -5890,7 +5295,7 @@ export class ClientSession implements DispatchSession {
 		sig: { aborted?: boolean },
 		conversationId?: string,
 	): Promise<PhoneCallResult> {
-		return runPiPhoneCall(this.buildPiInteractionBridgeDeps(), req, sig, conversationId);
+		return runPiPhoneCall(createPiInteractionBridgeDeps(piCoreOf(this), this), req, sig, conversationId);
 	}
 
 	private resolvePhoneCallImpl(
@@ -5900,7 +5305,7 @@ export class ClientSession implements DispatchSession {
 		error?: string,
 		conversationId?: string,
 	): void {
-		runPiResolvePhoneCall(this.buildPiInteractionBridgeDeps(), id, ok, result, error, conversationId);
+		runPiResolvePhoneCall(createPiInteractionBridgeDeps(piCoreOf(this), this), id, ok, result, error, conversationId);
 	}
 
 	private resolvePageCallImpl(
@@ -5910,7 +5315,7 @@ export class ClientSession implements DispatchSession {
 		error?: string,
 		conversationId?: string,
 	): void {
-		runPiResolvePageCall(this.buildPiInteractionBridgeDeps(), id, ok, result, error, conversationId);
+		runPiResolvePageCall(createPiInteractionBridgeDeps(piCoreOf(this), this), id, ok, result, error, conversationId);
 	}
 
 	cancelPendingPageCalls(): void {
@@ -6502,10 +5907,6 @@ export class ClientSession implements DispatchSession {
 		this.piMcp.unwatchMcpInventory();
 	}
 
-	private mcpManageToolHost(cwd: string): McpManageToolHost {
-		return this.piMcp.mcpManageToolHost(cwd);
-	}
-
 	private async installSkillImpl(
 		name: string,
 		scope: "global" | "project",
@@ -7057,7 +6458,7 @@ export class ClientSession implements DispatchSession {
 	}
 
 	async setPlanMode(enabled: boolean, conversationId?: string): Promise<void> {
-		return runPiSetPlanMode(this.buildPiGoalPlanDeps(), enabled, conversationId);
+		return runPiSetPlanMode(createPiGoalPlanDeps(piCoreOf(this), this), enabled, conversationId);
 	}
 
 	private notifyModePersistFailure(kind: "plan" | "delegate" | "permission"): void {
@@ -7069,7 +6470,7 @@ export class ClientSession implements DispatchSession {
 	}
 
 	private async reloadPromptForPlanMode(conv: Conversation): Promise<void> {
-		return runPiReloadPromptForPlanMode(this.buildPiGoalPlanDeps(), conv);
+		return runPiReloadPromptForPlanMode(createPiGoalPlanDeps(piCoreOf(this), this), conv);
 	}
 
 	private async setDefaultPermissionPresetImpl(preset: string): Promise<void> {
@@ -7367,7 +6768,7 @@ export class ClientSession implements DispatchSession {
 	}
 
 	streamingSummariesAll(): ElsewhereClientRow[] {
-		return runPiStreamingSummariesAll(this.buildPiStateProjectionDeps());
+		return runPiStreamingSummariesAll(createPiStateProjectionDeps(piCoreOf(this), this));
 	}
 	hasAdoptableContent(): boolean {
 		for (const c of this.convs.values()) {
@@ -7424,74 +6825,6 @@ export class ClientSession implements DispatchSession {
 		});
 	}
 
-	private buildPiPromptDeps(): PiPromptRunnerDeps {
-		return cachedPiDeps<PiPromptRunnerDeps>(
-			this,
-			"prompt",
-			REFS_PROMPT,
-			() => ({
-				getClientId: () => this.clientId,
-				getActiveId: () => this.activeId,
-				getActiveConv: () => this.conv,
-				peekActive: () => this.peekActive(),
-				isDisposed: () => this.disposed,
-				getLang: () => this.getLang(),
-				getClientBotExecution: () => this.botExecution,
-				getConversationViewers: () => this.conversationViewers,
-				botOf: (conversationId) => this.botOf(conversationId),
-				memoryQuotaFor: (conversationId) => this.memoryQuotaFor(conversationId),
-				assertSubagentWorktreeAdmission: (conv) => this.assertSubagentWorktreeAdmission(conv),
-				deliveryModeOf: (conv) => this.deliveryModeOf(conv),
-				parkGatedPrompt: (conv, text, attachments) => this.parkGatedPrompt(conv, text, attachments),
-				drainSuspendedSubagents: (conv) => {
-					const drainer = this.drainSuspendedSubagents ?? (ClientSession.prototype as any).drainSuspendedSubagents;
-					return drainer ? drainer.call(this, conv) : [];
-				},
-				markProjectConversationActivity: (cwd) => this.markProjectConversationActivity(cwd),
-				applyToolGating: (session) => this.applyToolGating(session),
-				dispatchToDelegate: (conv, text) => this.dispatchToDelegate(conv, text),
-				dispatchToGoalExecutor: (conv, text, queue) => this.dispatchToGoalExecutor(conv, text, queue),
-				emit: (msg) => this.emit(msg),
-				emitPromptRejected: (conv, clientTurnId, text) => this.emitPromptRejected(conv, clientTurnId, text),
-				emitNotice: (level, text, textEn) => this.emitNotice(level, text, textEn),
-				flushSnapshot: (forceFull) => this.flushSnapshot(forceFull),
-				quiesceBlocked: () => this.quiesceBlocked(),
-				danglingCauseFor: (sessionFile) => this.danglingCauseFor(sessionFile),
-				applySessionOverrides: (conv) => this.applySessionOverrides(conv),
-				activeSessionFileResolved: () => this.activeSessionFileResolved(),
-				findSessionOwner: (file) => this.findSessionOwner?.(file),
-				conversationStreaming: (conv) => this.conversationStreaming(conv),
-				parentExecution: (conv) => this.parentExecution(conv),
-				convTranscript: (conv) => this.convTranscript(conv),
-				emitConversations: () => this.emitConversations(),
-				notificationTurn: (conv) => this.notificationTurn(conv),
-				findTerminalManager: (terminalId) =>
-					this.terminals.findTerminalManager?.(terminalId) as TerminalManager | undefined,
-				prepareCanvasReference: (session, conv) => this.prepareCanvasReference(session, conv),
-				triggerSoftCapCompactionIfExceeded: (conv) => this.triggerSoftCapCompactionIfExceeded(conv),
-				consumeCancelledInFlightQueue: (conv, kind, rawText, fullPromptText) =>
-					this.consumeCancelledInFlightQueue(conv, kind, rawText, fullPromptText),
-				startWorkspaceSnapshot: (conv) => this.startWorkspaceSnapshot(conv),
-				releaseConversationClaims: (conv) => this.releaseConversationClaims(conv),
-				notifyHomeConversations: (session) => {
-					const owner = this.findConversationHome?.(session)?.session ?? this;
-					if (owner !== this) owner.emitConversations();
-				},
-				interruptRun: (conv, reason) => this.interruptRun(conv, reason),
-			}),
-			{
-				getClaimStore: () => (this.getClaimStore ? () => this.getClaimStore!() : undefined),
-				listProjectRunners: () =>
-					this.listProjectRunners ? (cwd: string) => this.listProjectRunners!(cwd) : undefined,
-				notifyExternalClients: () =>
-					this.notifyExternalClients
-						? (msg: { type: "notice"; level: "info" | "warning" | "error"; text: string; textEn?: string }) =>
-								this.notifyExternalClients!(msg)
-						: undefined,
-			},
-		);
-	}
-
 	async prompt(
 		text: string,
 		attachments?: PromptAttachment[],
@@ -7501,7 +6834,7 @@ export class ClientSession implements DispatchSession {
 		clientTurnIdOverride?: string,
 	): Promise<void> {
 		return runPiPrompt(
-			this.buildPiPromptDeps(),
+			createPiPromptDeps(piCoreOf(this), this),
 			text,
 			attachments,
 			queue,
@@ -7520,11 +6853,11 @@ export class ClientSession implements DispatchSession {
 	 * overnight. The notice fires only on the forced-reset path.
 	 */
 	async abort(): Promise<void> {
-		return runPiAbort(this.buildPiPromptDeps());
+		return runPiAbort(createPiPromptDeps(piCoreOf(this), this));
 	}
 
 	async retryLast(targetConversation?: Conversation): Promise<void> {
-		return runPiRetryLast(this.buildPiPromptDeps(), targetConversation);
+		return runPiRetryLast(createPiPromptDeps(piCoreOf(this), this), targetConversation);
 	}
 
 	async removeQueued(
@@ -7730,72 +7063,25 @@ export class ClientSession implements DispatchSession {
 		return flight;
 	}
 
-	private buildPiSessionCreateDeps(): PiSessionCreateDeps {
-		return cachedPiDeps<PiSessionCreateDeps>(this, "sessionCreate", REFS_SESSION_CREATE, () => ({
-			getActiveConv: () => this.conv,
-			getSession: () => this.session,
-			getRuntime: () => this.runtime,
-			isDisposed: () => this.disposed,
-			hasSharedModelRuntime: () => Boolean(this.sharedModelRuntime),
-			setActiveId: (id) => {
-				this.activeId = id;
-			},
-			quiesceBlocked: () => this.quiesceBlocked(),
-			emit: (msg) => this.emit(msg),
-			emitConversations: () => this.emitConversations(),
-			flushSnapshot: (forceFull) => this.flushSnapshot(forceFull),
-			pushSettings: () => this.pushSettings(),
-			pushTerminals: () => this.pushTerminals(),
-			pushSlashCommands: () => this.pushSlashCommands(),
-			notifyConversationChanged: () => this.notifyConversationChanged(),
-			invalidateSessionInfos: (filePath) => this.invalidateSessionInfos(filePath),
-			openManagerAndRuntime: (makeManager, makeRuntime, locateFile, onTranscriptLoaded) =>
-				this.openManagerAndRuntime(makeManager, makeRuntime, locateFile, onTranscriptLoaded),
-			makeRuntimeFactory: (terminals, apply, ownerId, initialModel, targetPreset, noSpawnTools) =>
-				this.makeRuntimeFactory(terminals, apply, ownerId, initialModel, targetPreset, noSpawnTools),
-			makeConversation: (runtime, id, terminals) => this.makeConversation(runtime, id, terminals),
-			nextConversationId: () => this.nextConversationId(),
-			makeTerminalManager: (conversationId, cwd) => this.makeTerminalManager(conversationId, cwd),
-			bindSession: (target) => this.bindSession(target),
-			removeConversation: (id, ...rest) => this.removeConversation(id, ...rest),
-			switchConversation: (id) => this.switchConversation(id),
-			newChat: (preset, ephemeral) => this.newChat(preset, ephemeral),
-			displaceActive: () => this.displaceActive(),
-			makeRoomForConversation: (cwd, needed) => this.makeRoomForConversation(cwd, needed),
-			countOpenConversations: (cwd) => this.countOpenConversations(cwd),
-			maxOpenConversationsNotice: (limit) => this.maxOpenConversationsNotice(limit),
-			reserveConversationSlot: (cwd) => this.reserveConversationSlot(cwd),
-			applyToolGating: (session, preset) => this.applyToolGating(session, preset),
-			selectAgentPreset: (preset) => this.selectAgentPresetImpl(preset),
-			setConversationIndependent: (id, independent) => this.setConversationIndependent(id, independent),
-			restoreKeyForModel: (modelId, cwd) => this.restoreKeyForModel(modelId, cwd),
-			restoreProjectModelForCwd: (cwd) => this.restoreProjectModelForCwd(cwd),
-			applySessionModel: (session, model) => this.applySessionModel(session, model),
-			newChatThinkingLevel: (session) => this.newChatThinkingLevel(session),
-			botFallbackModel: (cwd) => this.botFallbackModel(cwd),
-			clearConversationToolStates: (conv) => this.clearConversationToolStates(conv),
-			releaseConversationClaims: (conv) => this.releaseConversationClaims(conv),
-			danglingCauseFor: (file) => this.danglingCauseFor(file),
-			transcriptRepairNotices: (repair) => this.transcriptRepairNotices(repair),
-			subagentAtDepthLimit: (parentId) => this.subagentAtDepthLimit(parentId),
-			parentExecutionKey: (child) => this.parentExecutionKey(child),
-		}));
-	}
-
 	private async performForceResetConversation(
 		conv: Conversation,
 		reason: string,
 		expectedRuntime: AgentSessionRuntime,
 	): Promise<void> {
-		return runPiPerformForceResetConversation(this.buildPiSessionCreateDeps(), conv, reason, expectedRuntime);
+		return runPiPerformForceResetConversation(
+			createPiSessionCreateDeps(piCoreOf(this), this),
+			conv,
+			reason,
+			expectedRuntime,
+		);
 	}
 
 	private async startNativeCliTerminal(conv: Conversation, cols = 100, rows = 30): Promise<void> {
-		await startNativeCliTerminal(this.buildPiNativeCliDeps(), conv, cols, rows);
+		await startNativeCliTerminal(createPiNativeCliDeps(piCoreOf(this), this), conv, cols, rows);
 	}
 
 	private async publishNativeCliHistory(cwd: string): Promise<void> {
-		await publishNativeCliHistory(this.buildPiNativeCliDeps(), cwd);
+		await publishNativeCliHistory(createPiNativeCliDeps(piCoreOf(this), this), cwd);
 	}
 
 	/**
@@ -7809,11 +7095,11 @@ export class ClientSession implements DispatchSession {
 	 * `fresh: true` 才是「清空当前、开一条新的」：跳过 1、2 直接新建；旧转录留在磁盘上，不删。
 	 */
 	async openBotChat(botId: string, opts?: { fresh?: boolean }): Promise<boolean> {
-		return runPiOpenBotChat(this.buildPiBotChatDeps(), botId, opts);
+		return runPiOpenBotChat(createPiBotChatDeps(piCoreOf(this), this), botId, opts);
 	}
 
 	private botFallbackModel(cwd?: string): string | undefined {
-		return resolvePiBotFallbackModel(this.buildPiBotChatDeps(), cwd);
+		return resolvePiBotFallbackModel(createPiBotChatDeps(piCoreOf(this), this), cwd);
 	}
 
 	private botModelUnavailableText(error: unknown): string {
@@ -7825,7 +7111,7 @@ export class ClientSession implements DispatchSession {
 	}
 
 	private async rebindBotChatIfStale(conv: Conversation, botId: string): Promise<void> {
-		return runPiRebindBotChatIfStale(this.buildPiBotChatDeps(), conv, botId);
+		return runPiRebindBotChatIfStale(createPiBotChatDeps(piCoreOf(this), this), conv, botId);
 	}
 
 	async newChat(
@@ -7836,7 +7122,15 @@ export class ClientSession implements DispatchSession {
 		botId?: string,
 		allowedTools?: string[],
 	): Promise<boolean> {
-		return runPiNewChat(this.buildPiSessionCreateDeps(), _preset, ephemeral, onReady, independent, botId, allowedTools);
+		return runPiNewChat(
+			createPiSessionCreateDeps(piCoreOf(this), this),
+			_preset,
+			ephemeral,
+			onReady,
+			independent,
+			botId,
+			allowedTools,
+		);
 	}
 
 	private compactionFile(conv: Conversation): string | undefined {
@@ -8336,44 +7630,6 @@ export class ClientSession implements DispatchSession {
 		return this.convs.get(conv.id) === conv;
 	}
 
-	private buildPiTakeoverDeps(): PiSessionTakeoverDeps {
-		return cachedPiDeps<PiSessionTakeoverDeps>(
-			this,
-			"takeover",
-			REFS_TAKEOVER,
-			() => ({
-				getActiveId: () => this.activeId,
-				setActiveId: (id) => {
-					this.activeId = id;
-				},
-				isBotExecution: () => Boolean(this.botExecution),
-				nextPageSeq: () => ++this.pageSeq,
-				localParentId: (conv) => this.localParentId(conv),
-				parentExecution: (conv) => this.parentExecution(conv),
-				switchConversation: (id) => this.switchConversation(id),
-				newChat: () => this.newChat(),
-				clearAllToolWatchdogs: (conv) => this.clearAllToolWatchdogs(conv),
-				notifyGoalTakeover: (conv) => this.goalSvc.notifyTakeover(conv),
-				emit: (msg) => this.emit(msg),
-				questionsChanged: () => this.questionsChanged(),
-				registerQuestion: (q) => this.registerQuestion(q),
-				armPageCallTimeout: (id, resolveFn, timeoutMs) => this.armPageCallTimeout(id, resolveFn, timeoutMs),
-				ensurePendingApprovals: (conv) => this.ensurePendingApprovals(conv),
-				nextConversationId: () => this.nextConversationId(),
-				emitTerminal: (convId, msg) => this.emitTerminal(convId, msg),
-				configureNativeCliRuntime: (convId, terminals, conv) => this.configureNativeCliRuntime(convId, terminals, conv),
-				notifyTerminalIdle: (convId, terminalId, idleMs, title, lastLines) =>
-					this.notifyTerminalIdle(convId, terminalId, idleMs, title, lastLines),
-				onEvent: (conv, event) => this.onEvent(conv, event),
-				getBaseToolWatchdogTimeoutMs: () => this.getBaseToolWatchdogTimeoutMs(),
-				rearmToolWatchdog: (conv, toolCallId, remainingMs, baseMs) =>
-					this.rearmToolWatchdog(conv, toolCallId, remainingMs, baseMs),
-				removeConversation: (id) => this.removeConversation(id),
-			}),
-			{ homeToken: () => this },
-		);
-	}
-
 	takeoverBriefs(): {
 		id: string;
 		title: string;
@@ -8383,17 +7639,17 @@ export class ClientSession implements DispatchSession {
 		isEphemeral?: boolean;
 		sessionFile?: string;
 	}[] {
-		return runPiTakeoverBriefs(this.buildPiTakeoverDeps());
+		return runPiTakeoverBriefs(createPiTakeoverDeps(piCoreOf(this), this));
 	}
 
 	async prepareTakeoverConversations(
 		ids: string[],
 	): Promise<{ ok: true; payload: TakeoverPayload } | { ok: false; reason: "missing" | "empty" }> {
-		return runPiPrepareTakeoverConversations(this.buildPiTakeoverDeps(), ids);
+		return runPiPrepareTakeoverConversations(createPiTakeoverDeps(piCoreOf(this), this), ids);
 	}
 
 	commitTakeoverRemoval(payload: TakeoverPayload): void {
-		runPiCommitTakeoverRemoval(this.buildPiTakeoverDeps(), payload);
+		runPiCommitTakeoverRemoval(createPiTakeoverDeps(piCoreOf(this), this), payload);
 	}
 
 	async detachTakeoverConversations(
@@ -8405,15 +7661,15 @@ export class ClientSession implements DispatchSession {
 	}
 
 	restoreTakeoverState(payload: TakeoverPayload, mainId: string, fix: (id: string) => string = (id) => id): void {
-		runPiRestoreTakeoverState(this.buildPiTakeoverDeps(), payload, mainId, fix);
+		runPiRestoreTakeoverState(createPiTakeoverDeps(piCoreOf(this), this), payload, mainId, fix);
 	}
 
 	insertTakeoverConvs(payload: TakeoverPayload): string {
-		return runPiInsertTakeoverConvs(this.buildPiTakeoverDeps(), payload);
+		return runPiInsertTakeoverConvs(createPiTakeoverDeps(piCoreOf(this), this), payload);
 	}
 
 	reclaimTakeoverConvs(payload: TakeoverPayload): void {
-		runPiReclaimTakeoverConvs(this.buildPiTakeoverDeps(), payload);
+		runPiReclaimTakeoverConvs(createPiTakeoverDeps(piCoreOf(this), this), payload);
 	}
 
 	/**
@@ -8442,7 +7698,7 @@ export class ClientSession implements DispatchSession {
 	}
 
 	async switchConversation(id: string): Promise<void> {
-		return runPiSwitchConversation(this.buildPiStateProjectionDeps(), id);
+		return runPiSwitchConversation(createPiStateProjectionDeps(piCoreOf(this), this), id);
 	}
 	private shownInRunningList(conv: Conversation): boolean {
 		if (conv.listed || conv.nativeCli) return true;
@@ -8456,7 +7712,7 @@ export class ClientSession implements DispatchSession {
 	}
 
 	private emitConversations(): void {
-		runPiEmitConversations(this.buildPiStateProjectionDeps());
+		runPiEmitConversations(createPiStateProjectionDeps(piCoreOf(this), this));
 	}
 	private lastRunningSig = "";
 
@@ -8684,37 +7940,8 @@ export class ClientSession implements DispatchSession {
 		if (nextCwd) await this.setCwd(nextCwd, { forNewChat: true });
 	}
 
-	private buildPiSessionDismissDeps(): PiSessionDismissDeps {
-		return cachedPiDeps<PiSessionDismissDeps>(this, "sessionDismiss", REFS_SESSION_DISMISS, () => ({
-			getCwd: () => this.cwd,
-			getActiveId: () => this.activeId,
-			emit: (msg) => this.emit(msg),
-			emitConversations: () => this.emitConversations(),
-			flushSnapshot: (forceFull) => this.flushSnapshot(forceFull),
-			pushProjects: () => this.pushProjects(),
-			loadSessionInfos: (cwd, opts) => this.loadSessionInfos(cwd, opts),
-			invalidateSessionInfos: (filePath) => this.invalidateSessionInfos(filePath),
-			refreshSessions: (opts) => this.refreshSessions(opts),
-			pushSessionsForCwd: (targetCwd, opts) => this.pushSessionsForCwd(targetCwd, opts),
-			switchSession: (path) => this.switchSession(path),
-			switchConversation: (id) => this.switchConversation(id),
-			newChat: () => this.newChat(),
-			deliveryModeOf: (conv) => this.deliveryModeOf(conv),
-			removeConversation: (id, ...rest) => this.removeConversation(id, ...rest),
-			findSessionOwner: (abs) => this.findSessionOwner?.(abs),
-			shownInRunningList: (conv) => this.shownInRunningList(conv),
-			parentExecutionKey: (conv) => this.parentExecutionKey(conv),
-			resolveExecution: (id) => this.resolveExecution(id),
-			parentExecution: (conv) => this.parentExecution(conv),
-			isDismissableFinishedSubagent: (conv) => this.isDismissableFinishedSubagent(conv),
-			stopNativeCliConversation: (conv) => this.stopNativeCliConversation(conv),
-			stopSubagent: (identity) => this.subagentHost.stopSubagent(identity),
-			interruptRun: (conv, reason) => this.interruptRun(conv, reason),
-		}));
-	}
-
 	async deleteSession(path: string): Promise<void> {
-		return runPiDeleteSession(this.buildPiSessionDismissDeps(), path);
+		return runPiDeleteSession(createPiSessionDismissDeps(piCoreOf(this), this), path);
 	}
 
 	async renameSession(path: string, name: string): Promise<void> {
@@ -8885,15 +8112,15 @@ export class ClientSession implements DispatchSession {
 	}
 
 	async persistConversation(id: string): Promise<void> {
-		return runPiPersistConversation(this.buildPiSessionDismissDeps(), id);
+		return runPiPersistConversation(createPiSessionDismissDeps(piCoreOf(this), this), id);
 	}
 
 	async dismissConversation(id: string, withFinishedSubagents?: boolean, force?: boolean): Promise<void> {
-		return runPiDismissConversation(this.buildPiSessionDismissDeps(), id, withFinishedSubagents, force);
+		return runPiDismissConversation(createPiSessionDismissDeps(piCoreOf(this), this), id, withFinishedSubagents, force);
 	}
 
 	async dismissFinishedSubagents(parentId?: string): Promise<void> {
-		return runPiDismissFinishedSubagents(this.buildPiSessionDismissDeps(), parentId);
+		return runPiDismissFinishedSubagents(createPiSessionDismissDeps(piCoreOf(this), this), parentId);
 	}
 
 	private async resolveSessionPathById(sessionId: string): Promise<string | null> {
@@ -8933,60 +8160,17 @@ export class ClientSession implements DispatchSession {
 	}
 
 	private buildPiSessionSwitchDeps(): PiSessionSwitchDeps {
-		return getOrCreatePiDeps(this, "sessionSwitch", () =>
-			extendPiSessionCore<PiSessionSwitchDeps, Record<string, unknown>, Record<string, () => unknown>>(
-				this.getPiSessionCore(),
-				{
-					quiesceBlocked: () => this.quiesceBlocked(),
-					refreshWebUi: () => this.webUi.refresh(),
-					emitGoalStatus: () => this.goalSvc.emitGoalStatus(),
-					unwatchGit: () => this.filesHost.unwatchGit(),
-					switchConversation: (id: string) => this.switchConversation(id),
-					resolveSessionPathById: (sid: string) => this.resolveSessionPathById(sid),
-					applyToolGating: (session: AgentSession, preset?: string) => this.applyToolGating(session, preset),
-					setConversationIndependent: (convId: string, independent: boolean) =>
-						this.setConversationIndependent(convId, independent),
-					repairTranscriptFileBeforeOpen: (targetPath: string) => this.repairTranscriptFileBeforeOpen(targetPath),
-					findSessionOwner: (abs: string) => this.findSessionOwner?.(abs),
-					nextConversationId: () => this.nextConversationId(),
-					extractTranscriptPreview: (manager: SessionManager, maxPreview?: number) =>
-						this.extractTranscriptPreview(manager, maxPreview),
-					seedConversationIds: (conv: Conversation, seed: PreviewIdSeed | undefined) =>
-						this.seedConversationIds(conv, seed),
-					makeRoomForConversation: (cwd: string, needed: number, activeWillBeFreed?: boolean | (() => boolean)) =>
-						this.makeRoomForConversation(cwd, needed, activeWillBeFreed),
-					wouldDisplaceActive: () => this.wouldDisplaceActive(),
-					emitMaxOpenConversationsReached: (targetPath: string) => this.emitMaxOpenConversationsReached(targetPath),
-					makeTerminalManager: (conversationId: string, cwd: string) => this.makeTerminalManager(conversationId, cwd),
-					makeRuntimeFactory: (terminals: TerminalManager, _apply: unknown, ownerId: string) =>
-						this.makeRuntimeFactory(terminals, undefined, ownerId),
-					makeConversation: (runtime: AgentSessionRuntime, id: string, terminals: TerminalManager) =>
-						this.makeConversation(runtime, id, terminals),
-					projectedOpenSlots: (cwd: string, displaced?: Conversation | null) => this.projectedOpenSlots(cwd, displaced),
-					noticeInterruptedCompaction: (conv: Conversation) => this.noticeInterruptedCompaction(conv),
-					bindSession: (target?: Conversation) => this.bindSession(target),
-				},
-				{
-					// 三个回调由 daemon 在构造后注入，必须每次读取当前值（不能在建缓存时固化）。
-					takeOverConversationElsewhere: () =>
-						this.takeOverConversationElsewhere
-							? (ownerId: string, convId: string) => this.takeOverConversationElsewhere!(ownerId, convId)
-							: undefined,
-					releaseSchedulerConversation: () =>
-						this.releaseSchedulerConversation
-							? (ownerId: string, convId: string) => this.releaseSchedulerConversation!(ownerId, convId)
-							: undefined,
-					prepareBotSessionResume: () =>
-						this.prepareBotSessionResume
-							? (targetPath: string) => this.prepareBotSessionResume!(targetPath)
-							: undefined,
-				},
-			),
-		);
+		return createPiSessionSwitchDeps(piCoreOf(this), this);
 	}
 
 	async switchSession(path: string, sessionId?: string, independent?: boolean, allowedTools?: string[]): Promise<void> {
-		return runPiSwitchSession(this.buildPiSessionSwitchDeps(), path, sessionId, independent, allowedTools);
+		return runPiSwitchSession(
+			createPiSessionSwitchDeps(piCoreOf(this), this),
+			path,
+			sessionId,
+			independent,
+			allowedTools,
+		);
 	}
 
 	private resolveUserMessageEntryId(messageId: string, targetConversation?: Conversation): string | null {
@@ -9006,82 +8190,29 @@ export class ClientSession implements DispatchSession {
 	}
 
 	getCompactedMessages(compactionMessageId: string, targetConvId?: string, send = this.emit.bind(this)): void {
-		runPiGetCompactedMessages(this.buildPiHistoryOpsDeps(), compactionMessageId, targetConvId, send);
+		runPiGetCompactedMessages(createPiHistoryOpsDeps(piCoreOf(this), this), compactionMessageId, targetConvId, send);
 	}
 
 	/** 按需返回单轮完整 UiTurnDiff（含各文件完整 patch），供审查抽屉展开时加载。 */
 	getTurnDiff(turnId: string, targetConvId?: string, send = this.emit.bind(this)): void {
-		runPiGetTurnDiff(this.buildPiHistoryOpsDeps(), turnId, targetConvId, send);
-	}
-
-	private buildPiSessionLifecycleDeps(): PiSessionLifecycleDeps {
-		return cachedPiDeps<PiSessionLifecycleDeps>(this, "sessionLifecycle", REFS_SESSION_LIFECYCLE, () => ({
-			getActiveId: () => this.activeId,
-			setActiveId: (id) => {
-				this.activeId = id;
-			},
-			getActiveConv: () => this.conv,
-			getSession: () => this.session,
-			hasSharedModelRuntime: () => Boolean(this.sharedModelRuntime),
-			quiesceBlocked: () => this.quiesceBlocked(),
-			emit: (msg) => this.emit(msg),
-			emitPromptRejected: (conv, clientTurnId, text) => this.emitPromptRejected(conv, clientTurnId, text),
-			emitConversations: () => this.emitConversations(),
-			flushSnapshot: (forceFull) => this.flushSnapshot(forceFull),
-			resetSnapshotEmitter: () => this.snapshotEmitter.reset(),
-			incSnapshotSuppressed: () => {
-				this.snapshotSuppressed++;
-			},
-			decSnapshotSuppressed: () => {
-				this.snapshotSuppressed = Math.max(0, this.snapshotSuppressed - 1);
-			},
-			resolveMessageEntry: (conv, messageId) => this.resolveMessageEntry(conv, messageId),
-			resolveUserMessageEntryId: (messageId, targetConversation) =>
-				this.resolveUserMessageEntryId(messageId, targetConversation),
-			visibleBranchEntries: (conv) => this.visibleBranchEntries(conv),
-			nextConversationId: () => this.nextConversationId(),
-			makeTerminalManager: (conversationId, cwd) => this.makeTerminalManager(conversationId, cwd),
-			makeRuntimeFactory: (terminals, botOverride, ownerId, initialModel) =>
-				this.makeRuntimeFactory(
-					terminals,
-					botOverride as Parameters<ClientSession["makeRuntimeFactory"]>[1],
-					ownerId,
-					initialModel as Parameters<ClientSession["makeRuntimeFactory"]>[3],
-				),
-			makeConversation: (runtime, id, terminals) => this.makeConversation(runtime, id, terminals),
-			displaceActive: () => this.displaceActive(),
-			projectedOpenSlots: (cwd, displaced) => this.projectedOpenSlots(cwd, displaced),
-			maxOpenConversationsNotice: (limit) => this.maxOpenConversationsNotice(limit),
-			bindSession: (target) => this.bindSession(target),
-			removeConversation: (id, ...rest) => this.removeConversation(id, ...rest),
-			invalidateSessionInfos: (filePath) => this.invalidateSessionInfos(filePath),
-			scheduleSessionsRefresh: () => this.scheduleSessionsRefresh(),
-			restoreKeyForModel: (modelId, cwd) => this.restoreKeyForModel(modelId, cwd),
-			applySessionModel: (session, model) =>
-				this.applySessionModel(session, model as Parameters<ClientSession["applySessionModel"]>[1]),
-			applySessionOverrides: (conv) => this.applySessionOverrides(conv),
-			prompt: (text, attachments, queue, targetConversationOrTurnId, samplingOverrides, clientTurnIdOverride) =>
-				this.prompt(
-					text,
-					attachments,
-					queue,
-					targetConversationOrTurnId,
-					samplingOverrides as import("./protocol.js").SamplingOverrides,
-					clientTurnIdOverride,
-				),
-		}));
+		runPiGetTurnDiff(createPiHistoryOpsDeps(piCoreOf(this), this), turnId, targetConvId, send);
 	}
 
 	async forkSession(messageId: string, position: "before" | "at" = "before", targetConvId?: string): Promise<void> {
-		return runPiForkSession(this.buildPiSessionLifecycleDeps(), messageId, position, targetConvId);
+		return runPiForkSession(createPiSessionLifecycleDeps(piCoreOf(this), this), messageId, position, targetConvId);
 	}
 
 	async rollbackSession(messageId: string, targetConvId?: string, restoreWorkspace?: boolean): Promise<void> {
-		return runPiRollbackSession(this.buildPiSessionLifecycleDeps(), messageId, targetConvId, restoreWorkspace);
+		return runPiRollbackSession(
+			createPiSessionLifecycleDeps(piCoreOf(this), this),
+			messageId,
+			targetConvId,
+			restoreWorkspace,
+		);
 	}
 
 	async deleteMessage(messageId: string, conversationId?: string): Promise<void> {
-		return runPiDeleteMessage(this.buildPiSessionLifecycleDeps(), messageId, conversationId);
+		return runPiDeleteMessage(createPiSessionLifecycleDeps(piCoreOf(this), this), messageId, conversationId);
 	}
 
 	async editMessage(
@@ -9092,7 +8223,7 @@ export class ClientSession implements DispatchSession {
 		clientTurnIdOverride?: string,
 	): Promise<void> {
 		return runPiEditMessage(
-			this.buildPiSessionLifecycleDeps(),
+			createPiSessionLifecycleDeps(piCoreOf(this), this),
 			messageId,
 			text,
 			attachments,
@@ -9125,11 +8256,11 @@ export class ClientSession implements DispatchSession {
 
 	private sessionSearchController?: AbortController;
 	async searchSessions(query: string, reqId: number): Promise<void> {
-		return runPiSearchSessions(this.buildPiHistoryOpsDeps(), query, reqId);
+		return runPiSearchSessions(createPiHistoryOpsDeps(piCoreOf(this), this), query, reqId);
 	}
 
 	async generateConversationCommitMessage(reqId: number, conv = this.conv, send = this.emit.bind(this)): Promise<void> {
-		return runPiScmGenCommitMessage(this.buildPiHistoryOpsDeps(), reqId, conv, send);
+		return runPiScmGenCommitMessage(createPiHistoryOpsDeps(piCoreOf(this), this), reqId, conv, send);
 	}
 
 	createConversationFiles(conv: Conversation, send: (message: ServerMessage) => void): FilesService {
@@ -9161,78 +8292,8 @@ export class ClientSession implements DispatchSession {
 		this.flushSnapshot();
 	}
 
-	private buildPiWorkspaceCwdDeps(): PiWorkspaceCwdDeps {
-		const wrapOwner = (owner: ClientSession): PiSandboxOwnerLike => ({
-			get cwd() {
-				return owner.cwd;
-			},
-			get activeId() {
-				return owner.activeId;
-			},
-			set activeId(id: string) {
-				owner.activeId = id;
-			},
-			sandboxes: owner.sandboxes,
-			userTerminals: owner.userTerminals,
-			convs: owner.convs,
-			settlePendingsForConv: (convId) => owner.settlePendingsForConv(convId),
-			clearConversationToolStates: (conv) => owner.clearConversationToolStates(conv),
-			notifyGoalConversationRemoved: (conv) => owner.goalSvc.notifyConversationRemoved(conv),
-			removeConversation: (id, force) => owner.removeConversation(id, force),
-			setCwd: (newCwd) => owner.setCwd(newCwd),
-		});
-		return cachedPiDeps<PiWorkspaceCwdDeps>(this, "workspaceCwd", REFS_WORKSPACE_CWD, () => ({
-			isDisposed: () => this.disposed,
-			isBotExecution: () => Boolean(this.botExecution),
-			getCwd: () => this.cwd,
-			setCwdField: (abs) => {
-				this.cwd = abs;
-			},
-			getActiveId: () => this.activeId,
-			setActiveId: (id) => {
-				this.activeId = id;
-			},
-			getActiveConv: () => this.conv,
-			getSession: () => this.session,
-			getRuntime: () => this.runtime,
-			getOpenRecentOnSwitch: () => this.settingsSvc?.current.openRecentSessionOnProjectSwitch ?? true,
-			isSessionsRequested: () => this.sessionsRequested,
-			unwatchGit: () => this.filesHost.unwatchGit(),
-			emit: (msg) => this.emit(msg),
-			flushSnapshot: (forceFull) => this.flushSnapshot(forceFull),
-			displaceActive: () => this.displaceActive(),
-			removeConversation: (id, force) => this.removeConversation(id, force),
-			loadSessionInfos: (cwd, opts) => this.loadSessionInfos(cwd, opts),
-			listExternalRunning: () => this.listExternalRunning?.() ?? [],
-			findSessionOwner: (path) => this.findSessionOwner?.(path) ?? null,
-			nextConversationId: () => this.nextConversationId(),
-			makeTerminalManager: (conversationId, cwd) => this.makeTerminalManager(conversationId, cwd),
-			makeRuntimeFactory: (terminals, apply, ownerId) => this.makeRuntimeFactory(terminals, apply, ownerId),
-			openManagerAndRuntime: (openManager, createRuntime, resolveTargetFile, onManagerOpened) =>
-				this.openManagerAndRuntime(openManager, createRuntime, resolveTargetFile, onManagerOpened),
-			extractTranscriptPreview: (m, limit) => this.extractTranscriptPreview(m, limit),
-			transcriptRepairNotices: (repair) => this.transcriptRepairNotices(repair),
-			makeConversation: (runtime, id, terminals) => this.makeConversation(runtime, id, terminals),
-			noticeInterruptedCompaction: (conv) => this.noticeInterruptedCompaction(conv),
-			bindSession: (conv) => this.bindSession(conv),
-			applyToolGating: (session, preset) => this.applyToolGating(session, preset),
-			pushTerminals: () => this.pushTerminals(),
-			restoreProjectProviderKeysForCwd: (cwd) => this.restoreProjectProviderKeysForCwd(cwd),
-			restoreProjectModelForCwd: (cwd) => this.restoreProjectModelForCwd(cwd),
-			applyCwdSideEffects: (abs) => this.applyCwdSideEffects(abs),
-			refreshWebUi: () => this.webUi.refresh(),
-			emitConversations: () => this.emitConversations(),
-			emitGoalStatus: () => this.goalSvc.emitGoalStatus(),
-			pushSlashCommands: () => this.pushSlashCommands(),
-			notifyConversationChanged: () => this.notifyConversationChanged(),
-			pushSettings: () => this.pushSettings(),
-			refreshWorktreeInfo: () => this.sandbox.refreshWorktreeInfo?.() ?? Promise.resolve(),
-			allSandboxOwners: () => [...new Set([this, ...(this.allSubagentSessions?.() ?? [])])].map(wrapOwner),
-		}));
-	}
-
 	async setCwd(newCwd: string, options?: { forBotChat?: boolean; forNewChat?: boolean }): Promise<void> {
-		return runPiSetCwd(this.buildPiWorkspaceCwdDeps(), newCwd, options);
+		return runPiSetCwd(createPiWorkspaceCwdDeps(piCoreOf(this), this), newCwd, options);
 	}
 
 	private get workspaceSandboxHost(): WorkspaceSandboxHost {
@@ -9273,7 +8334,12 @@ export class ClientSession implements DispatchSession {
 				? Awaited<ReturnType<SandboxManager["destroy"]>>
 				: Awaited<ReturnType<SandboxManager["applyToSource"]>>
 	> {
-		return runPiCoordinateSandboxLifecycle(this.buildPiWorkspaceCwdDeps(), target, action, expectedRevision);
+		return runPiCoordinateSandboxLifecycle(
+			createPiWorkspaceCwdDeps(piCoreOf(this), this),
+			target,
+			action,
+			expectedRevision,
+		);
 	}
 
 	private cleanModelDisplayName(name: string): string {
@@ -9281,7 +8347,7 @@ export class ClientSession implements DispatchSession {
 	}
 
 	async listModels(): Promise<void> {
-		return runPiListModels(this.buildPiWorkspaceCwdDeps());
+		return runPiListModels(createPiWorkspaceCwdDeps(piCoreOf(this), this));
 	}
 
 	private goalsPortCache?: GoalPlanPort;
@@ -9304,26 +8370,20 @@ export class ClientSession implements DispatchSession {
 				return this.goalSvc.setGoalPrefs(opts, conv);
 			},
 			updatePlan: (steps, activeStepId, conversationId) =>
-				runPiUpdatePlan(this.buildPiGoalPlanDeps(), steps, activeStepId, conversationId),
+				runPiUpdatePlan(createPiGoalPlanDeps(piCoreOf(this), this), steps, activeStepId, conversationId),
 			updatePlanStep: (stepId, patch, conversationId) =>
-				runPiUpdatePlanStep(this.buildPiGoalPlanDeps(), stepId, patch, conversationId),
+				runPiUpdatePlanStep(createPiGoalPlanDeps(piCoreOf(this), this), stepId, patch, conversationId),
 			deletePlanStep: (stepId, conversationId) =>
-				runPiDeletePlanStep(this.buildPiGoalPlanDeps(), stepId, conversationId),
+				runPiDeletePlanStep(createPiGoalPlanDeps(piCoreOf(this), this), stepId, conversationId),
 			addPlanStep: (step, afterStepId, conversationId) =>
-				runPiAddPlanStep(this.buildPiGoalPlanDeps(), step, afterStepId, conversationId),
-			planCleanHandoff: (steps, promptText) => runPiPlanCleanHandoff(this.buildPiGoalPlanDeps(), steps, promptText),
+				runPiAddPlanStep(createPiGoalPlanDeps(piCoreOf(this), this), step, afterStepId, conversationId),
+			planCleanHandoff: (steps, promptText) =>
+				runPiPlanCleanHandoff(createPiGoalPlanDeps(piCoreOf(this), this), steps, promptText),
 			setPlanMode: (enabled, conversationId) => this.setPlanMode(enabled, conversationId),
 			setDelegateMode: (enabled, conversationId) => this.setDelegateMode(enabled, conversationId),
 			resolveToolApproval: (id, decision, editedParams, reason, scope) =>
-				runPiResolveToolApproval(
-					ClientSession.prototype.buildPiApprovalDeps.call(this),
-					id,
-					decision,
-					editedParams,
-					reason,
-					scope,
-				),
-			setApprovalPolicy: (partial) => runPiSetApprovalPolicy(this.buildPiApprovalDeps(), partial),
+				runPiResolveToolApproval(createPiApprovalDeps(piCoreOf(this), this), id, decision, editedParams, reason, scope),
+			setApprovalPolicy: (partial) => runPiSetApprovalPolicy(createPiApprovalDeps(piCoreOf(this), this), partial),
 		});
 	}
 

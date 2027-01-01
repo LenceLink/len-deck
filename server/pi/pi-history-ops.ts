@@ -8,9 +8,7 @@ import { basename } from "node:path";
 import type { SessionInfo } from "@earendil-works/pi-coding-agent";
 import type { Conversation } from "../contracts/agent-contracts.js";
 import type { ServerMessage, SessionSummary, UiMessage, UiTurnDiff } from "../protocol.js";
-import type { ClientStateStore } from "../client-state.js";
 import type { PluginConversationSnapshot } from "../plugins.js";
-import type { ServerLang } from "../i18n.js";
 import { pick } from "../i18n.js";
 import { pickClientConversation } from "../plugin-conversation-view.js";
 import { serializeStreamingMessage } from "../serialize.js";
@@ -18,20 +16,14 @@ import { getCompactedMessages, type SessionManagerLike } from "../compacted-hist
 import { searchSessions as searchSessionTranscripts } from "../session-search.js";
 import { emitSessionSearchResults, finalizeSessionSearchResults, sessionDisplayName } from "../domains/session-meta.js";
 import { generateScmCommitMessage } from "../scm-commitmsg.js";
+import type { PiSessionCore } from "./pi-session-core.js";
 
 /** 历史查询与插件只读视图依赖接口 */
-export interface PiHistoryOpsDeps {
-	convs: Map<string, Conversation>;
-	stateStore: ClientStateStore;
-	getClientId: () => string;
-	getCwd: () => string;
-	getActiveId: () => string;
+export interface PiHistoryOpsDeps extends PiSessionCore {
 	getActiveConv: () => Conversation;
-	getLang: () => ServerLang;
 	getCommitPromptSettings: () => { mode: "replace" | "append"; prompt: string };
 	getSearchController: () => AbortController | undefined;
 	setSearchController: (controller: AbortController | undefined) => void;
-	emit: (msg: ServerMessage) => void;
 	messagesOf: (conv: Conversation) => UiMessage[];
 	uiMessageKey: (conv: Conversation, m: any) => { n: number };
 	getTurnDiffs: (conv: Conversation) => UiTurnDiff[];

@@ -15,38 +15,28 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { getMaxOpenConversations } from "../agent-formatters.js";
 import { findTurnBaseEntryId } from "../attachments.js";
-import type { ClientStateStore } from "../client-state.js";
 import { copyContextEvidence, removeContextEvidence } from "../context-evidence.js";
 import type { Conversation } from "../contracts/agent-contracts.js";
 import { clearFullHistoryCache } from "../full-history.js";
 import { createLogger } from "../logger.js";
-import type { PromptAttachment, ServerMessage } from "../protocol.js";
+import type { PromptAttachment } from "../protocol.js";
 import { resolveWorkspaceSessionDir } from "../remote-ssh-service.js";
-import type { SchedulerStore } from "../scheduler-tasks.js";
 import { calibrateSessionLeaf } from "../session-branch.js";
 import { assertSupportedTranscriptVersion } from "../session-open.js";
 import type { TerminalManager } from "../terminals.js";
 import { findMatchingWorkspaceSnapshot, restoreWorkspaceSnapshot } from "../workspace-snapshot.js";
+import type { PiSessionCore } from "./pi-session-core.js";
 export { runPiDeleteMessage } from "./pi-session-ops.js";
 
 const agentLog = createLogger("agent");
 
 /** 会话分支/回滚/消息编辑依赖接口 */
-export interface PiSessionLifecycleDeps {
-	agentDir: string;
-	convs: Map<string, Conversation>;
-	stateStore: ClientStateStore;
-	schedulerStore?: SchedulerStore;
-	getActiveId: () => string;
-	setActiveId: (id: string) => void;
+export interface PiSessionLifecycleDeps extends PiSessionCore {
 	getActiveConv: () => Conversation;
 	getSession: () => AgentSession;
 	hasSharedModelRuntime: () => boolean;
 	quiesceBlocked: () => boolean;
-	emit: (msg: ServerMessage) => void;
 	emitPromptRejected: (conv: Conversation, clientTurnId: string | undefined, text: string) => void;
-	emitConversations: () => void;
-	flushSnapshot: (forceFull?: boolean) => void;
 	resetSnapshotEmitter: () => void;
 	incSnapshotSuppressed: () => void;
 	decSnapshotSuppressed: () => void;
@@ -62,11 +52,9 @@ export interface PiSessionLifecycleDeps {
 		initialModel?: unknown,
 	) => CreateAgentSessionRuntimeFactory;
 	makeConversation: (runtime: AgentSessionRuntime, id: string, terminals: TerminalManager) => Conversation;
-	displaceActive: () => Conversation | null;
 	projectedOpenSlots: (cwd: string, displaced?: Conversation | null) => number;
 	maxOpenConversationsNotice: (limit: number) => { text: string; textEn: string };
 	bindSession: (target?: Conversation) => Promise<void>;
-	removeConversation: (id: string, runtimeDisposed?: boolean) => void;
 	invalidateSessionInfos: (filePath?: string) => void;
 	scheduleSessionsRefresh: () => void;
 	restoreKeyForModel: (modelId: string, cwd: string) => Promise<void>;

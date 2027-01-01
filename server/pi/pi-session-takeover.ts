@@ -11,10 +11,10 @@ import type { AgentSessionEvent } from "@earendil-works/pi-coding-agent";
 import type { Conversation } from "../contracts/agent-contracts.js";
 import type { ServerMessage } from "../protocol.js";
 import type { TerminalManager } from "../terminals.js";
-import type { PageCallRequest, PageCallResult } from "../browser-page-tool.js";
+import type { PageCallResult } from "../browser-page-tool.js";
 import type { PendingQuestion } from "../pending-question.js";
-import type { RoleWaitOutcome } from "../goal-service.js";
 import type { PendingApprovalEntry } from "../tool-approval.js";
+import type { PiSessionCore } from "./pi-session-core.js";
 import {
 	bindConversationParent,
 	conversationHomeOf,
@@ -31,25 +31,10 @@ import {
 	type TakeoverPayload,
 	type TakeoverQuestion,
 } from "../pi-session-helpers.js";
-interface PendingPageCallEntry {
-	resolve: (r: PageCallResult) => void;
-	timer: ReturnType<typeof setTimeout>;
-	conversationId?: string;
-	req: PageCallRequest;
-	timeoutMs: number;
-}
-
 /** 过户事务依赖接口（由 ClientSession 组装注入，严禁反向依赖 ClientSession 类） */
-export interface PiSessionTakeoverDeps {
+export interface PiSessionTakeoverDeps extends PiSessionCore {
 	homeToken: object;
-	convs: Map<string, Conversation>;
-	getActiveId: () => string;
-	setActiveId: (id: string) => void;
 	isBotExecution: () => boolean;
-	pluginModelKeys: Map<string, string> | undefined;
-	turnEndWaiters: Map<string, Set<(o: RoleWaitOutcome) => void>>;
-	pendingQuestions: Map<string, PendingQuestion>;
-	pendingPageCalls: Map<string, PendingPageCallEntry>;
 	nextPageSeq: () => number;
 	localParentId: (conv: Conversation) => string | undefined;
 	parentExecution: (conv: Conversation) => unknown;
@@ -57,7 +42,6 @@ export interface PiSessionTakeoverDeps {
 	newChat: () => Promise<boolean>;
 	clearAllToolWatchdogs: (conv: Conversation) => void;
 	notifyGoalTakeover: (conv: Conversation) => void;
-	emit: (msg: ServerMessage) => void;
 	questionsChanged: () => void;
 	registerQuestion: (q: PendingQuestion) => void;
 	armPageCallTimeout: (
@@ -73,7 +57,6 @@ export interface PiSessionTakeoverDeps {
 	onEvent: (conv: Conversation, event: AgentSessionEvent) => void;
 	getBaseToolWatchdogTimeoutMs: () => number;
 	rearmToolWatchdog: (conv: Conversation, toolCallId: string, remainingMs: number, baseMs: number) => void;
-	removeConversation: (id: string) => void;
 }
 
 export function runPiTakeoverBriefs(deps: PiSessionTakeoverDeps): {

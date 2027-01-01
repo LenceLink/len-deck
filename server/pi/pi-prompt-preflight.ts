@@ -19,8 +19,8 @@ import { presetHasQuestionnaire } from "../tool-manager.js";
 
 /** Prompt 前置检查依赖接口 */
 export interface PiPromptPreflightDeps {
-	settingsSvc: SettingsService;
-	convs: Map<string, Conversation>;
+	readonly settingsSvc: SettingsService;
+	readonly convs: Map<string, Conversation>;
 	emit: (msg: ServerMessage) => void;
 	emitPromptRejected: (conv: Conversation, clientTurnId: string | undefined, text: string) => void;
 	flushSnapshot: (forceFull?: boolean) => void;
@@ -262,7 +262,7 @@ export async function emitParallelWorkReminderIfNeeded(
 
 /** 中断与重试控制依赖接口 */
 export interface PiPromptControlDeps {
-	convs: Map<string, Conversation>;
+	readonly convs: Map<string, Conversation>;
 	getActiveConv: () => Conversation;
 	conversationStreaming: (conv: Conversation) => boolean;
 	quiesceBlocked: () => boolean;

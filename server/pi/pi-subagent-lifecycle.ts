@@ -17,10 +17,10 @@ import type { SubagentNoticeItem } from "../pi-session-helpers.js";
 import type { ServerMessage } from "../protocol.js";
 import { isSameOrSubpath } from "../sandbox-service.js";
 import { promptSession, SessionRetiredError } from "../session-turns.js";
-import type { SubagentSettleRegistry } from "../subagent-settle.js";
 import { restartSubagentTask } from "../subagent-task.js";
 import type { SubagentSteerReceipt } from "../subagents.js";
 import type { SubagentWorktreeContext } from "../worktree-service.js";
+import type { PiSessionCore } from "./pi-session-core.js";
 
 /** 子代理生命周期宿主最小视图 */
 export interface PiSubagentLifecycleOwnerLike {
@@ -42,11 +42,7 @@ export interface PiSubagentLifecycleOwnerLike {
 }
 
 /** 子代理生命周期域依赖接口 */
-export interface PiSubagentLifecycleDeps {
-	convs: Map<string, Conversation>;
-	subagentSettle: SubagentSettleRegistry;
-	subagentNoticeTimers: Map<string, { timer: ReturnType<typeof setTimeout>; subagents: Set<Conversation> }>;
-	getLang: () => ServerLang;
+export interface PiSubagentLifecycleDeps extends PiSessionCore {
 	allOwners: () => Iterable<PiSubagentLifecycleOwnerLike>;
 	subagentOwnerOf: (convId: string | undefined) => PiSubagentLifecycleOwnerLike;
 	subagentCurrentId: (convId: string) => string;
@@ -60,8 +56,6 @@ export interface PiSubagentLifecycleDeps {
 	drainDeliveries: (conv: Conversation) => Promise<void>;
 	submitText: (conv: Conversation, text: string, mode?: DeliveryMode) => Promise<void>;
 	parkSteer: (conv: Conversation, message: string) => void;
-	emit: (msg: ServerMessage) => void;
-	emitConversations: () => void;
 	flushSubagentNoticeTimer: (parentKey: string) => void;
 	refreshCompletionState: (parentId: string) => void;
 	subagentNoticeStillWanted: (child: Conversation, generation: number) => boolean;

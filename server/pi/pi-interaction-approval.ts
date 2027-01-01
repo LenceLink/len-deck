@@ -7,11 +7,10 @@
 
 import { randomUUID } from "node:crypto";
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
-import type { ApprovalAuditLogger } from "../approval-audit.js";
 import type { Conversation } from "../contracts/agent-contracts.js";
 import { settledApprovalRequests } from "../pi-session-helpers.js";
-import type { ServerMessage, UiApprovalCategory, UiApprovalHit, UiApprovalPolicyState, UiState } from "../protocol.js";
-import type { SettingsService } from "../settings-service.js";
+import type { UiApprovalCategory, UiApprovalHit, UiApprovalPolicyState, UiState } from "../protocol.js";
+import { cachedPiSessionCoreDeps, extendPiSessionCore, type PiSessionCore } from "./pi-session-core.js";
 import {
 	approvalSuppressionReason,
 	isApprovalPolicyEmpty,
@@ -22,18 +21,8 @@ import {
 } from "../tool-approval.js";
 
 /** 工具审批域依赖接口 */
-export interface PiApprovalDeps {
-	convs: Map<string, Conversation>;
-	auditLogger: ApprovalAuditLogger;
-	getClientId: () => string;
-	getActiveId: () => string;
+export interface PiApprovalDeps extends PiSessionCore {
 	getActiveConv: () => Conversation | undefined;
-	getSettings: () => SettingsService["current"];
-	isDisposed: () => boolean;
-	emit: (msg: ServerMessage) => void;
-	emitNotice: (level: "info" | "warning" | "error", text: string, textEn: string) => void;
-	flushSnapshot: (forceFull?: boolean) => void;
-	pushSettings: () => void;
 	notifyMobile: (
 		conv: Conversation,
 		kind: "done" | "approval" | "question" | "error",
@@ -422,4 +411,30 @@ export function runPiCancelPendingApprovals(deps: PiApprovalDeps): void {
 		}
 		conv.pendingApprovals.clear();
 	}
+}
+
+const approvalCache = new WeakMap<object, PiApprovalDeps>();
+
+/** 构造工具审批域协作者依赖（宿主属性由 PiSessionCore getter 实时透传） */
+export function createPiApprovalDeps(core: PiSessionCore, host: any): PiApprovalDeps {
+	return cachedPiSessionCoreDeps(approvalCache, host, () => {
+		const specific: Partial<PiApprovalDeps> = {
+			getActiveConv: () => host.conv,
+			notifyMobile: (conv, kind, eventId, sessionId, createdAt) =>
+				host.notifyMobile(conv, kind, eventId, sessionId, createdAt),
+			emitApprovalResolvedOnHome: (approvalSession, id) => {
+				const home = host.findConversationHome?.(approvalSession);
+				(home?.session ?? host).emit({ type: "tool_approval_resolved", id });
+				(home?.session ?? host).flushSnapshot();
+			},
+			ensurePendingApprovals: (conv) => host.ensurePendingApprovals(conv),
+			findPendingApproval: (id) =>
+				typeof host.findPendingApproval === "function" ? host.findPendingApproval(id) : undefined,
+			getLegacyPendingApprovals: () => host.pendingApprovals,
+		};
+		return extendPiSessionCore<PiApprovalDeps, Record<string, unknown>>(
+			core,
+			specific as unknown as Record<string, unknown>,
+		);
+	});
 }

@@ -9,8 +9,7 @@ import { existsSync, readFileSync, rmSync } from "node:fs";
 import { resolve } from "node:path";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { removeTouchSidecar } from "../claim-store.js";
-import { normalizePathKey, type ClientStateStore } from "../client-state.js";
-import type { ComposerDraftsStore } from "../composer-drafts.js";
+import { normalizePathKey } from "../client-state.js";
 import { removeContextEvidence } from "../context-evidence.js";
 import type { Conversation } from "../contracts/agent-contracts.js";
 import type { DeliveryMode } from "../conversation-delivery.js";
@@ -18,11 +17,11 @@ import { conversationIdentity } from "../conversation-identity.js";
 import { NATIVE_CLI_ENTRY, readNativeCliConfig } from "../native-cli.js";
 import { remoteNativeCliCleanupQueue } from "../native-cli-remote-cleanup.js";
 import { readNativeCliBinding } from "../native-cli-state.js";
-import type { ServerMessage } from "../protocol.js";
 import { terminatePersistentRemoteNativeCli } from "../remote-cli-persistence.js";
 import { getGlobalRemoteSshService, restoreWorkspaceUriFromSessionDir } from "../remote-ssh-service.js";
 import { isInsideSessionsDir, readCwdFromSessionHeader } from "../session-search.js";
 import { collectSubagentDescendantIds } from "../subagents.js";
+import type { PiSessionCore } from "./pi-session-core.js";
 import {
 	hasActiveSubagentRun,
 	hasPendingWaitSubscription,
@@ -32,16 +31,7 @@ import {
 export { runPiPersistConversation } from "./pi-session-ops.js";
 
 /** 会话关闭与删除协调器依赖接口 */
-export interface PiSessionDismissDeps {
-	agentDir: string;
-	convs: Map<string, Conversation>;
-	stateStore: ClientStateStore;
-	drafts: ComposerDraftsStore;
-	getCwd: () => string;
-	getActiveId: () => string;
-	emit: (msg: ServerMessage) => void;
-	emitConversations: () => void;
-	flushSnapshot: (forceFull?: boolean) => void;
+export interface PiSessionDismissDeps extends PiSessionCore {
 	pushProjects: () => Promise<void>;
 	loadSessionInfos: (cwd?: string, opts?: { listOnly?: boolean }) => Promise<{ path: string; modified: Date }[]>;
 	invalidateSessionInfos: (filePath?: string) => void;
@@ -51,7 +41,6 @@ export interface PiSessionDismissDeps {
 	switchConversation: (id: string) => Promise<void>;
 	newChat: () => Promise<unknown>;
 	deliveryModeOf: (conv: Conversation) => DeliveryMode;
-	removeConversation: (id: string, runtimeDisposed?: boolean) => void;
 	findSessionOwner?: (abs: string) => { title: string; isStreaming: boolean } | null | undefined;
 	shownInRunningList: (conv: Conversation) => boolean;
 	parentExecutionKey: (conv: Conversation) => string | undefined;

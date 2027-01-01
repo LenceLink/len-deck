@@ -14,14 +14,13 @@ import { compactionStartReason, runningCompaction } from "../conversation-delive
 import { isBillionContextEnabled } from "../domains/billion-context-proxy.js";
 import { finalizeTurnDiff, startTurnDiffCapture } from "../domains/turn-diff.js";
 import { upsertTurnDiff } from "../domains/turn-diff-store.js";
-import type { GoalService } from "../goal-service.js";
 import { createLogger } from "../logger.js";
 import { mobileNotificationOutcome } from "../mobile-notification-events.js";
 import { piTurnGenState } from "../pi-bili-runtime.js";
 import { hasPiTurnOutput, recordPiTurnMetrics } from "../pi-turn-metrics.js";
 import { reconcileQueuedEntries } from "../queue-utils.js";
-import type { SettingsService } from "../settings-service.js";
 import { finishTurnTiming, startTurnTiming } from "../turn-timing.js";
+import type { PiSessionCore } from "./pi-session-core.js";
 import {
 	handlePiMessageEnd,
 	handlePiMessageUpdate,
@@ -43,13 +42,7 @@ export interface PiConversationOwnerLike {
 }
 
 /** Pi 会话事件主分发器依赖接口 */
-export interface PiEventHandlerDeps extends PiEventSinkDeps {
-	goalSvc: GoalService;
-	settingsSvc: SettingsService;
-	conversationSettingsTargets: WeakMap<
-		Conversation,
-		{ isStreaming: () => boolean; reloadSession: () => Promise<void> }
-	>;
+export interface PiEventHandlerDeps extends PiEventSinkDeps, PiSessionCore {
 	isSessionsRequested: () => boolean;
 	markCompactionPending: (conv: Conversation) => Promise<void>;
 	clearCompactionPending: (

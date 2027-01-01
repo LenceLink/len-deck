@@ -13,19 +13,14 @@ import type { DeliveryMode } from "../conversation-delivery.js";
 import { conversationIdentity } from "../conversation-identity.js";
 import type { JobSnapshot } from "../job-runner.js";
 import { SUBAGENT_RECYCLE_IDLE_MS } from "../pi-session-helpers.js";
-import type { ServerMessage } from "../protocol.js";
 import { promptSession } from "../session-turns.js";
 import { subagentLedgerStateOf, subagentRunOutcome } from "../subagent-helpers.js";
-import { ledgerBootId, toLedgerEvidence, type LedgerRunState, type SubagentLedger } from "../subagent-ledger.js";
+import { ledgerBootId, toLedgerEvidence, type LedgerRunState } from "../subagent-ledger.js";
 import { stripAnsi, type TerminalManager } from "../terminals.js";
+import { cachedPiSessionCoreDeps, extendPiSessionCore, type PiSessionCore } from "./pi-session-core.js";
 
 /** 后台桥接域依赖接口（由 ClientSession 组装注入，严禁反向依赖 ClientSession 类） */
-export interface PiBackgroundBridgeDeps {
-	/** 宿主属性（缓存 deps 上安装为实时 getter） */
-	convs: Map<string, Conversation>;
-	disposed: boolean;
-	activeId: string;
-	subagentLedger: SubagentLedger;
+export interface PiBackgroundBridgeDeps extends PiSessionCore {
 	/** 父对话解析（同宿主与跨宿主统一由宿主方法完成） */
 	parentExecutionConv: (conv: Conversation) => Conversation | undefined;
 	/** 读取对话转录文件路径（会话未就绪时吞错返回 undefined） */
@@ -37,15 +32,11 @@ export interface PiBackgroundBridgeDeps {
 		args: CommunicationArgs,
 		signal?: AbortSignal,
 	) => Promise<unknown>;
-	/** 广播单条消息 / 全量会话投影 */
-	emit: (msg: ServerMessage) => void;
-	emitConversations: () => void;
 	/** 回收判定所需的宿主能力 */
 	conversationsWithChildren: () => Set<Conversation>;
 	hasLiveSubagentChild: (conv: Conversation, withChildren?: ReadonlySet<Conversation>) => boolean;
 	deliveryModeOf: (conv: Conversation) => DeliveryMode;
 	subagentTaskPending: (conv: Conversation) => boolean;
-	removeConversation: (id: string) => void;
 }
 
 /** 派发时登记一条 running；进程死在这里，重启后它就是「被中断的运行」。 */
@@ -314,4 +305,25 @@ export function runPiRecycleFinishedSubagents(deps: PiBackgroundBridgeDeps, now 
 		});
 	}
 	return removed.length;
+}
+
+const backgroundBridgeCache = new WeakMap<object, PiBackgroundBridgeDeps>();
+
+/** 构造子代理后台桥接协作者依赖（宿主属性由 PiSessionCore getter 实时透传） */
+export function createPiBackgroundBridgeDeps(core: PiSessionCore, host: any): PiBackgroundBridgeDeps {
+	return cachedPiSessionCoreDeps(backgroundBridgeCache, host, () => {
+		const specific: Partial<PiBackgroundBridgeDeps> = {
+			parentExecutionConv: (conv) => host.parentExecution(conv)?.conv,
+			sessionFileOfConversation: (conv) => host.sessionFileOfConversation(conv),
+			communicate: (selfId, action, args, signal) => host.communicate(selfId, action, args, signal),
+			conversationsWithChildren: () => host.conversationsWithChildren(),
+			hasLiveSubagentChild: (conv, withChildren) => host.hasLiveSubagentChild(conv, withChildren),
+			deliveryModeOf: (conv) => host.deliveryModeOf(conv),
+			subagentTaskPending: (conv) => host.subagentTaskPending(conv),
+		};
+		return extendPiSessionCore<PiBackgroundBridgeDeps, Record<string, unknown>>(
+			core,
+			specific as unknown as Record<string, unknown>,
+		);
+	});
 }

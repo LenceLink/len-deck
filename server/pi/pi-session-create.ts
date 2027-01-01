@@ -15,52 +15,30 @@ import {
 	type CreateAgentSessionRuntimeFactory,
 } from "@earendil-works/pi-coding-agent";
 import { getMaxOpenConversations } from "../agent-formatters.js";
-import type { ClientStateStore } from "../client-state.js";
 import type { SessionFileRepair } from "../compaction-markers.js";
 import type { Conversation } from "../contracts/agent-contracts.js";
 import { findDanglingToolCalls, healDanglingToolCallFile, type DanglingCause } from "../dangling-tools.js";
 import { botChatSessionDir, createBotChatCapability } from "../device-center/bot-chat.js";
-import type { BotExecutionCapability } from "../device-center/bot-execution.js";
 import { disposeEvalSession } from "../eval-tool.js";
-import type { GoalService } from "../goal-service.js";
 import { createLogger } from "../logger.js";
-import type { PlanManager } from "../plan-manager.js";
-import type { ServerMessage } from "../protocol.js";
 import { resolveWorkspaceSessionDir } from "../remote-ssh-service.js";
 import { assertSupportedTranscriptVersion } from "../session-open.js";
-import type { SettingsService } from "../settings-service.js";
 import type { SubagentTemplate } from "../subagent-templates.js";
 import type { TerminalManager } from "../terminals.js";
 import { normalizeSessionAllowedTools, PI_AGENT_PRESETS } from "../tool-manager.js";
 import { finishTurnTiming } from "../turn-timing.js";
+import type { PiSessionCore } from "./pi-session-core.js";
 
 const agentLog = createLogger("agent-service");
 
 /** 会话创建与强制重置依赖接口 */
-export interface PiSessionCreateDeps {
-	agentDir: string;
-	convs: Map<string, Conversation>;
-	stateStore: ClientStateStore;
-	planManager: PlanManager;
-	pendingBotChat: Map<string, BotExecutionCapability>;
-	settingsSvc: SettingsService;
-	goalSvc: GoalService;
-	cwd: string;
-	activeId: string;
+export interface PiSessionCreateDeps extends PiSessionCore {
 	getActiveConv: () => Conversation;
 	getSession: () => AgentSession;
 	getRuntime: () => AgentSessionRuntime;
-	isDisposed: () => boolean;
 	hasSharedModelRuntime: () => boolean;
-	setActiveId: (id: string) => void;
 	quiesceBlocked: () => boolean;
-	emit: (msg: ServerMessage) => void;
-	emitConversations: () => void;
-	flushSnapshot: (forceFull?: boolean) => void;
-	pushSettings: () => void;
-	pushTerminals: () => void;
 	pushSlashCommands: () => Promise<void>;
-	notifyConversationChanged: () => void;
 	invalidateSessionInfos: (filePath?: string) => void;
 	openManagerAndRuntime: (
 		makeManager: () => SessionManager,
@@ -80,10 +58,8 @@ export interface PiSessionCreateDeps {
 	nextConversationId: () => string;
 	makeTerminalManager: (conversationId: string, cwd: string) => TerminalManager;
 	bindSession: (target?: Conversation) => Promise<void>;
-	removeConversation: (id: string, runtimeDisposed?: boolean) => void;
 	switchConversation: (id: string) => Promise<void>;
 	newChat: (preset?: string, ephemeral?: boolean) => Promise<boolean>;
-	displaceActive: () => Conversation | null;
 	makeRoomForConversation: (cwd: string, needed: number) => boolean;
 	countOpenConversations: (cwd: string) => number;
 	maxOpenConversationsNotice: (limit: number) => { text: string; textEn: string };
@@ -92,7 +68,6 @@ export interface PiSessionCreateDeps {
 	selectAgentPreset: (preset: string) => Promise<void>;
 	setConversationIndependent: (id: string, independent: boolean) => void;
 	restoreKeyForModel: (modelId: string, cwd: string) => Promise<void>;
-	restoreProjectModelForCwd: (cwd: string) => Promise<void>;
 	applySessionModel: (session: AgentSession, model: Parameters<AgentSession["setModel"]>[0]) => Promise<void>;
 	newChatThinkingLevel: (session: AgentSession) => string | undefined;
 	botFallbackModel: (cwd?: string) => string | undefined;

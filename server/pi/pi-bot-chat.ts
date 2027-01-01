@@ -7,8 +7,6 @@
 import { resolve } from "node:path";
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import type { Conversation } from "../contracts/agent-contracts.js";
-import type { ServerMessage } from "../protocol.js";
-import type { ClientStateStore } from "../client-state.js";
 import { McpBridge, getMcpToolServer } from "../mcp-bridge.js";
 import type { BotExecutionCapability } from "../device-center/bot-execution.js";
 import { checkGroupTaskPlanGuard } from "../device-center/group-plan-guard.js";
@@ -20,26 +18,16 @@ import {
 	resolveBotChatBot,
 } from "../device-center/bot-chat.js";
 import { getDefaultPiMcpProjects } from "./pi-mcp-host.js";
+import { cachedPiSessionCoreDeps, extendPiSessionCore, type PiSessionCore } from "./pi-session-core.js";
 
 /** Bot 私聊与权限域依赖接口 */
-export interface PiBotChatDeps {
-	agentDir: string;
-	stateStore: ClientStateStore;
-	convs: Map<string, Conversation>;
-	pendingBotChat: Map<string, BotExecutionCapability>;
-	botMcpByConversation: Map<string, McpBridge>;
-	getClientId: () => string;
-	getCwd: () => string;
-	getActiveId: () => string;
+export interface PiBotChatDeps extends PiSessionCore {
 	peekActive: () => Conversation | undefined;
 	getBotExecution: () => BotExecutionCapability | undefined;
 	getBotMcpBridge: () => McpBridge | undefined;
 	attachBotBinding: (conv: Conversation, capability: BotExecutionCapability) => void;
 	quiesceBlocked: () => boolean;
-	emit: (msg: ServerMessage) => void;
 	setCwd: (newCwd: string, opts?: { forBotChat?: boolean; forNewChat?: boolean }) => Promise<void>;
-	pushSettings: () => void;
-	flushSnapshot: (forceFull?: boolean) => void;
 	switchConversation: (id: string) => Promise<void>;
 	switchSession: (path: string) => Promise<void>;
 	newChat: (
@@ -297,4 +285,30 @@ export async function runPiOpenBotChat(
 		});
 		return false;
 	}
+}
+
+const botChatCache = new WeakMap<object, PiBotChatDeps>();
+
+/** 构造 Bot 私聊与权限域协作者依赖（宿主属性由 PiSessionCore getter 实时透传） */
+export function createPiBotChatDeps(core: PiSessionCore, host: any): PiBotChatDeps {
+	return cachedPiSessionCoreDeps(botChatCache, host, () => {
+		const specific: Partial<PiBotChatDeps> = {
+			peekActive: () => host.peekActive(),
+			getBotExecution: () => host.botExecution,
+			getBotMcpBridge: () => host.botMcpBridge,
+			attachBotBinding: (conv, capability) => host.attachBotBinding(conv, capability),
+			quiesceBlocked: () => host.quiesceBlocked(),
+			setCwd: (newCwd, opts) => host.setCwd(newCwd, opts),
+			switchConversation: (id) => host.switchConversation(id),
+			switchSession: (path) => host.switchSession(path),
+			newChat: (preset, ephemeral, onReady, independent, botId) =>
+				host.newChat(preset, ephemeral, onReady, independent, botId),
+			applyToolGating: (session, preset) => host.applyToolGating(session, preset),
+			setModel: (modelId, conv) => host.setModel(modelId, conv),
+		};
+		return extendPiSessionCore<PiBotChatDeps, Record<string, unknown>>(
+			core,
+			specific as unknown as Record<string, unknown>,
+		);
+	});
 }

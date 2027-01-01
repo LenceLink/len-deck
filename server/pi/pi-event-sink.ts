@@ -18,26 +18,17 @@ import {
 import type { Conversation } from "../contracts/agent-contracts.js";
 import type { ConversationViewerHub } from "../conversation-viewer-hub.js";
 import { getCachedBiliSamples, mergeBiliInternalSteps, prefetchBiliCacheSamples } from "../domains/bili-samples.js";
-import {
-	isPotentialFileMutatingTool,
-	recordToolPreEdit,
-	scheduleLiveTurnDiff,
-	type TurnDiffCaptureState,
-} from "../domains/turn-diff.js";
+import { isPotentialFileMutatingTool, recordToolPreEdit, scheduleLiveTurnDiff } from "../domains/turn-diff.js";
 import { upsertTurnDiff } from "../domains/turn-diff-store.js";
-import type { MarkerService } from "../marker-service.js";
 import { piTurnGenState } from "../pi-bili-runtime.js";
 import { hasPiTurnOutput, recordPiTurnMetrics } from "../pi-turn-metrics.js";
 import type { PluginRunEvent } from "../plugins.js";
-import type { ServerMessage, UiState, UiTurnDiff } from "../protocol.js";
+import type { UiState, UiTurnDiff } from "../protocol.js";
 import { serializeMessage } from "../serialize.js";
+import type { PiSessionCore, PiTurnDiffCaptureEntry } from "./pi-session-core.js";
 
-/** 单轮文件变更捕获条目 */
-export interface TurnDiffCaptureEntry {
-	capture: TurnDiffCaptureState;
-	userMessageId?: string;
-	userPreview?: string;
-}
+/** 单轮文件变更捕获条目（复用 Layer 1 结构定义） */
+export type TurnDiffCaptureEntry = PiTurnDiffCaptureEntry;
 
 /** 工具执行阶段通知（供插件与外部指标监听） */
 export interface PiToolEventPayload {
@@ -50,18 +41,10 @@ export interface PiToolEventPayload {
 }
 
 /** Pi 事件流式热路径依赖接口 */
-export interface PiEventSinkDeps {
-	bg: { snapshotBefore(): void; trackAfterBash(): Promise<unknown> };
-	markerSvc: MarkerService;
-	turnDiffCaptures: Map<string, TurnDiffCaptureEntry>;
-	isDisposed: () => boolean;
+export interface PiEventSinkDeps extends PiSessionCore {
 	getConversationViewers: () => ConversationViewerHub<Conversation, UiState> | undefined;
 	peekActive: () => Conversation | undefined;
-	emit: (msg: ServerMessage) => void;
 	emitRun: (conv: Conversation, ev: Omit<PluginRunEvent, "conversationId" | "at">) => void;
-	emitConversations: () => void;
-	flushSnapshot: (forceFull?: boolean) => void;
-	refreshTranscriptSig: (conv: Conversation) => void;
 	autoActivateToolIfLoadable: (session: AgentSession, conv: Conversation, toolName: string) => void;
 	armToolWatchdog: (conv: Conversation, toolCallId: string, toolName?: string, args?: unknown) => void;
 	clearToolWatchdog: (conv: Conversation, toolCallId: string) => void;

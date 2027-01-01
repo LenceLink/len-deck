@@ -10,48 +10,27 @@ import { normalizePageCallTimeoutMs, type PageCallRequest, type PageCallResult }
 import { isPseudoClientId } from "../client-id-utils.js";
 import type { Conversation } from "../contracts/agent-contracts.js";
 import { conversationCommunication } from "../conversation-communication.js";
-import type { ServerLang } from "../i18n.js";
 import { sameCwd } from "../orphan-manager.js";
 import { PendingQuestion, type QuestionResult } from "../pending-question.js";
 import { normalizePhoneCallTimeoutMs, type PhoneCallResult } from "../phone-tool.js";
-import type { QuestionAnswer, ServerMessage, UiQuestion, UiState } from "../protocol.js";
-import type { SettingsService } from "../settings-service.js";
+import type { QuestionAnswer, UiQuestion, UiState } from "../protocol.js";
 import { ASK_USER_QUESTION_TOOL_NAME } from "../tool-manager.js";
 import { buildVisionBridgePrompt, findVisionModels, transcribeImages } from "../vision-bridge.js";
+import type { PiPendingPageCallEntry, PiPendingPhoneCallEntry } from "./pi-session-core.js";
+import { cachedPiSessionCoreDeps, extendPiSessionCore, type PiSessionCore } from "./pi-session-core.js";
 
-/** 页面调用挂起项 */
-export interface PendingPageCallEntry {
-	resolve: (r: PageCallResult) => void;
-	timer: ReturnType<typeof setTimeout>;
-	conversationId?: string;
-	req: PageCallRequest;
-	timeoutMs: number;
-}
+/** 页面调用挂起项（复用 Layer 1 结构定义） */
+export type PendingPageCallEntry = PiPendingPageCallEntry;
 
-/** 手机操控挂起项 */
-export interface PendingPhoneCallEntry {
-	resolve: (r: PhoneCallResult) => void;
-	timer: ReturnType<typeof setTimeout>;
-	conversationId?: string;
-	timeoutMs: number;
-}
+/** 手机操控挂起项（复用 Layer 1 结构定义） */
+export type PendingPhoneCallEntry = PiPendingPhoneCallEntry;
 
 /** 交互通道桥依赖接口 */
-export interface PiInteractionBridgeDeps {
-	convs: Map<string, Conversation>;
-	pendingQuestions: Map<string, PendingQuestion>;
-	pendingPageCalls: Map<string, PendingPageCallEntry>;
-	pendingPhoneCalls: Map<string, PendingPhoneCallEntry>;
+export interface PiInteractionBridgeDeps extends PiSessionCore {
 	sinksSize: () => number;
 	nextPageSeq: () => number;
 	nextPhoneSeq: () => number;
-	getClientId: () => string;
-	getActiveId: () => string;
 	getActiveConv: () => Conversation | undefined;
-	getSettings: () => SettingsService["current"];
-	getLang: () => ServerLang;
-	isDisposed: () => boolean;
-	emit: (msg: ServerMessage) => void;
 	notifyUserQuestion: (request: PendingQuestion) => void;
 	questionsChanged: () => void;
 	scheduleSubagentCompletionNotice: (conv: Conversation) => void;
@@ -415,4 +394,28 @@ export function runPiCancelPendingPhoneCalls(pendingPhoneCalls: Map<string, Pend
 		p.resolve({ ok: false, error: "会话已关闭，挂起中的手机操控被取消（conversation closed）。" });
 	}
 	pendingPhoneCalls.clear();
+}
+
+const interactionBridgeCache = new WeakMap<object, PiInteractionBridgeDeps>();
+
+/** 构造交互通道桥协作者依赖（宿主属性由 PiSessionCore getter 实时透传） */
+export function createPiInteractionBridgeDeps(core: PiSessionCore, host: any): PiInteractionBridgeDeps {
+	return cachedPiSessionCoreDeps(interactionBridgeCache, host, () => {
+		const specific: Partial<PiInteractionBridgeDeps> = {
+			sinksSize: () => host.sinks.size,
+			nextPageSeq: () => ++host.pageSeq,
+			nextPhoneSeq: () => ++host.phoneSeq,
+			getActiveConv: () => host.conv,
+			notifyUserQuestion: (request) => host.notifyUserQuestion(request),
+			questionsChanged: () => host.questionsChanged(),
+			scheduleSubagentCompletionNotice: (conv) => host.scheduleSubagentCompletionNotice(conv),
+			parentExecution: (conv) => host.parentExecution(conv),
+			escalateChildConsults: (parentId) => host.escalateChildConsults(parentId),
+			communicate: (convId, action, args) => host.communicate(convId, action, args),
+		};
+		return extendPiSessionCore<PiInteractionBridgeDeps, Record<string, unknown>>(
+			core,
+			specific as unknown as Record<string, unknown>,
+		);
+	});
 }

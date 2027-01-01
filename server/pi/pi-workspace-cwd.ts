@@ -17,10 +17,8 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import type { Conversation, SessionOwnerInfo } from "../contracts/agent-contracts.js";
 import type { ServerMessage } from "../protocol.js";
-import type { ClientStateStore } from "../client-state.js";
 import type { TerminalManager } from "../terminals.js";
 import type { SandboxManager } from "../sandbox-service.js";
-import type { ModelAdminService } from "../model-admin.js";
 import type { GoalConversation } from "../goal-service.js";
 import { MACHINE_ROOT } from "../files-service.js";
 import { isRemoteWorkspaceUri, resolveWorkspaceSessionDir } from "../remote-ssh-service.js";
@@ -30,6 +28,7 @@ import { filterEnabledModels } from "../model-resolver.js";
 import { isSameOrSubpath } from "../sandbox-service.js";
 import { disposeEvalSession } from "../eval-tool.js";
 import { createLogger } from "../logger.js";
+import type { PiSessionCore } from "./pi-session-core.js";
 
 const agentLog = createLogger("agent");
 
@@ -48,28 +47,15 @@ export interface PiSandboxOwnerLike {
 }
 
 /** 工作区切换与模型列表依赖接口 */
-export interface PiWorkspaceCwdDeps {
-	agentDir: string;
-	stateStore: ClientStateStore;
-	sandboxes: SandboxManager;
-	modelAdmin: ModelAdminService;
-	convs: Map<string, Conversation>;
-	isDisposed: () => boolean;
+export interface PiWorkspaceCwdDeps extends PiSessionCore {
 	isBotExecution: () => boolean;
-	getCwd: () => string;
 	setCwdField: (abs: string) => void;
-	getActiveId: () => string;
-	setActiveId: (id: string) => void;
 	getActiveConv: () => Conversation;
 	getSession: () => AgentSession;
 	getRuntime: () => AgentSessionRuntime;
 	getOpenRecentOnSwitch: () => boolean;
 	isSessionsRequested: () => boolean;
 	unwatchGit: () => void;
-	emit: (msg: ServerMessage) => void;
-	flushSnapshot: (forceFull?: boolean) => void;
-	displaceActive: () => Conversation | null | undefined;
-	removeConversation: (id: string, force?: boolean) => void;
 	loadSessionInfos: (cwd: string, opts?: { listOnly?: boolean }) => Promise<unknown>;
 	listExternalRunning: () => unknown[];
 	findSessionOwner: (path: string) => SessionOwnerInfo | null;
@@ -92,16 +78,8 @@ export interface PiWorkspaceCwdDeps {
 	noticeInterruptedCompaction: (conv: Conversation) => void;
 	bindSession: (conv: Conversation) => Promise<void>;
 	applyToolGating: (session: AgentSession, preset?: string) => void;
-	pushTerminals: () => void;
-	restoreProjectProviderKeysForCwd: (cwd: string) => Promise<void>;
-	restoreProjectModelForCwd: (cwd: string) => Promise<void>;
-	applyCwdSideEffects: (abs: string) => void;
 	refreshWebUi: () => void;
-	emitConversations: () => void;
 	emitGoalStatus: () => void;
-	pushSlashCommands: () => Promise<void>;
-	notifyConversationChanged: () => void;
-	pushSettings: () => void;
 	refreshWorktreeInfo: () => Promise<void>;
 	allSandboxOwners: () => PiSandboxOwnerLike[];
 }

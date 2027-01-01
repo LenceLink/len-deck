@@ -26,6 +26,7 @@ import { communicationAddress, consultWaitingParents } from "../pi-session-helpe
 import type { QuestionAnswer, UiQuestion } from "../protocol.js";
 import { isSameOrSubpath, type SandboxManager } from "../sandbox-service.js";
 import { restartSubagentTask } from "../subagent-task.js";
+import type { PiSessionCore } from "./pi-session-core.js";
 
 /** 通信域跨会话持有者最小视图 */
 export interface PiSubagentCommOwnerLike {
@@ -60,8 +61,7 @@ export interface PiSubagentCommOwnerLike {
 }
 
 /** 通信域依赖接口 */
-export interface PiSubagentCommDeps {
-	convs: Map<string, Conversation>;
+export interface PiSubagentCommDeps extends PiSessionCore {
 	allOwners: () => Iterable<PiSubagentCommOwnerLike>;
 	subagentOwnerOf: (convId: string | undefined) => PiSubagentCommOwnerLike;
 	subagentCurrentId: (convId: string) => string;
