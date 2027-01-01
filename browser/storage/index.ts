@@ -421,6 +421,18 @@ export class BrowserStorage {
 			}),
 		);
 	}
+	/** 仅提取已保存 TOTP 条目的 origin 集合，不触发 safeStorage 解密（用于工具栏圆点高频匹配） */
+	listTotpOrigins(): string[] {
+		const value = this.read("totp");
+		if (!Array.isArray(value)) return [];
+		const origins = new Set<string>();
+		for (const item of value) {
+			if (!object(item) || typeof item.origin !== "string") continue;
+			const origin = item.origin.trim();
+			if (origin) origins.add(origin);
+		}
+		return [...origins];
+	}
 	listTotp(): TotpEntry[] {
 		const value = this.read("totp");
 		if (value === undefined) return [];

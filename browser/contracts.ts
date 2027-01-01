@@ -212,6 +212,7 @@ export type BrowserShellAction =
 	/** TOTP 保管库：secret 永不出主进程，渲染层只要 6 位码（`totp.code`） */
 	| "totp.available"
 	| "totp.list"
+	| "totp.origins"
 	| "totp.scan"
 	| "totp.importImage"
 	| "totp.add"

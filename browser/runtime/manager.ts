@@ -131,6 +131,8 @@ export class BrowserManager {
 	private readonly downloads = new Map<string, { state: BrowserDownload; item?: DownloadItem; finishedAt?: number }>();
 	/** 下载目标路径索引，替代 O(n) 全表扫描判重（P3-15）。 */
 	private readonly downloadPaths = new Set<string>();
+	/** 下载进度广播节流定时器（250ms 合并高频 updated 事件，done/interrupted 立即刷出） */
+	private downloadNotifyTimer: ReturnType<typeof setTimeout> | null = null;
 	private lastHistoryWarnAt = 0;
 	private activeTabId: string | null = null;
 	private readonly sessionScripts = new Map<string, PageScript>();
@@ -1150,6 +1152,7 @@ export class BrowserManager {
 		this.sessionScripts.clear();
 		this.persist();
 		this.disposed = true;
+		this.clearDownloadNotifyTimer();
 		this.options.window.removeListener("closed", this.onWindowClosed);
 		this.session.removeListener("will-download", this.onDownload);
 		for (const { item } of this.downloads.values()) item?.cancel();
@@ -1271,8 +1274,13 @@ export class BrowserManager {
 			state.state = status;
 			state.receivedBytes = item.getReceivedBytes();
 			state.totalBytes = item.getTotalBytes();
-			if (status !== "progressing") record.finishedAt = Date.now();
-			this.changed();
+			if (status !== "progressing") {
+				record.finishedAt = Date.now();
+				this.clearDownloadNotifyTimer();
+				this.changed();
+				return;
+			}
+			this.scheduleDownloadChanged();
 		};
 		item.on("updated", onUpdate);
 		item.once("done", (_event, status) => {
@@ -1283,8 +1291,25 @@ export class BrowserManager {
 			state.totalBytes = item.getTotalBytes();
 			record.finishedAt = Date.now();
 			this.pruneDownloads();
+			this.clearDownloadNotifyTimer();
 			this.changed();
 		});
 		this.changed();
 	};
+
+	private clearDownloadNotifyTimer(): void {
+		if (this.downloadNotifyTimer) {
+			clearTimeout(this.downloadNotifyTimer);
+			this.downloadNotifyTimer = null;
+		}
+	}
+
+	private scheduleDownloadChanged(): void {
+		if (this.disposed || this.downloadNotifyTimer) return;
+		this.downloadNotifyTimer = setTimeout(() => {
+			this.downloadNotifyTimer = null;
+			if (!this.disposed) this.changed();
+		}, 250);
+		this.downloadNotifyTimer.unref?.();
+	}
 }

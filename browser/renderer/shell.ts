@@ -174,7 +174,11 @@ const totpDot = element("span", "pb-tool-btn-dot");
 totpDot.hidden = true;
 totpBtn.append(totpDot);
 
-async function refreshTotpMatch(): Promise<void> {
+const TOTP_ORIGINS_TTL_MS = 10_000;
+let totpOriginsCache: { origins: Set<string>; fetchedAt: number } | null = null;
+let totpRefreshSeq = 0;
+
+async function refreshTotpMatch(force = false): Promise<void> {
 	try {
 		const active = state?.tabs.find((tab) => tab.id === state?.activeTabId)?.url;
 		if (!active) {
@@ -188,8 +192,16 @@ async function refreshTotpMatch(): Promise<void> {
 			totpDot.hidden = true;
 			return;
 		}
-		const entries = await call<{ origin: string }[]>("totp.list");
-		totpDot.hidden = !entries.some((entry) => entry.origin && entry.origin === origin);
+		const now = Date.now();
+		if (!force && totpOriginsCache && now - totpOriginsCache.fetchedAt < TOTP_ORIGINS_TTL_MS) {
+			totpDot.hidden = !totpOriginsCache.origins.has(origin);
+			return;
+		}
+		const seq = ++totpRefreshSeq;
+		const origins = await call<string[]>("totp.origins");
+		if (seq !== totpRefreshSeq) return;
+		totpOriginsCache = { origins: new Set(origins), fetchedAt: Date.now() };
+		totpDot.hidden = !totpOriginsCache.origins.has(origin);
 	} catch {
 		// 保管库锁定（系统加密不可用）或宿主未就绪：不亮圆点
 		totpDot.hidden = true;
@@ -566,76 +578,89 @@ function updateProgress(next: BrowserState): void {
 	}
 }
 
+let lastTabsSignature = "";
+
 function render(next: BrowserState): void {
 	const previous = state;
 	state = next;
 	void refreshTotpMatch();
-	tabs.replaceChildren();
-	for (const tab of next.tabs) {
-		const row = element("div", `pb-tab${tab.id === next.activeTabId ? " pb-active" : ""}`);
-		const activate = button("", () => browserAction("tabs.activate", { id: tab.id }), "pb-tab-activate");
-		activate.setAttribute("role", "tab");
-		activate.setAttribute("aria-selected", String(tab.id === next.activeTabId));
-		activate.title = tab.url;
-		const mark = element("span", tab.loading ? "pb-tab-mark pb-spinning" : "pb-tab-mark");
-		if (tab.loading) {
-			mark.append(spinnerIcon(12));
-		} else if (tab.favicon) {
-			// 站点图标：http(s) 或 data:image，两类都在 shell 的 img-src 白名单里
-			const icon = element("img", "pb-tab-favicon");
-			icon.src = tab.favicon;
-			icon.alt = "";
-			icon.decoding = "async";
-			icon.addEventListener("error", () => {
-				// 站点图标 404 / 被拦：退回地球图标，别留一个空白框
-				icon.replaceWith(globeIcon(12));
-			});
-			mark.append(icon);
-		} else if (tab.internal) {
-			mark.textContent = "π";
-		} else {
-			mark.append(globeIcon(12));
-		}
-		activate.append(mark, element("span", "pb-tab-title", tab.title || t("newTab")));
-		const close = iconButton(closeIcon(8), `${t("closeTab")}: ${tab.title || t("newTab")}`, () =>
-			call("tabs.close", { id: tab.id }),
-		);
-		close.classList.add("pb-tab-close");
-		row.addEventListener("auxclick", (event) => {
-			if (event.button === 1) {
-				event.preventDefault();
-				void call("tabs.close", { id: tab.id }).catch(reportError);
+	const tabsSignature = `${next.activeTabId ?? ""}\n${next.tabs
+		.map(
+			(tab) =>
+				`${tab.id}\0${tab.title}\0${tab.url}\0${tab.favicon ?? ""}\0${tab.loading ? 1 : 0}\0${tab.internal ? 1 : 0}`,
+		)
+		.join("\n")}`;
+	if (tabsSignature !== lastTabsSignature) {
+		lastTabsSignature = tabsSignature;
+		tabs.replaceChildren();
+		for (const tab of next.tabs) {
+			const row = element("div", `pb-tab${tab.id === next.activeTabId ? " pb-active" : ""}`);
+			const activate = button("", () => browserAction("tabs.activate", { id: tab.id }), "pb-tab-activate");
+			activate.setAttribute("role", "tab");
+			activate.setAttribute("aria-selected", String(tab.id === next.activeTabId));
+			activate.title = tab.url;
+			const mark = element("span", tab.loading ? "pb-tab-mark pb-spinning" : "pb-tab-mark");
+			if (tab.loading) {
+				mark.append(spinnerIcon(12));
+			} else if (tab.favicon) {
+				// 站点图标：http(s) 或 data:image，两类都在 shell 的 img-src 白名单里
+				const icon = element("img", "pb-tab-favicon");
+				icon.src = tab.favicon;
+				icon.alt = "";
+				icon.decoding = "async";
+				icon.addEventListener("error", () => {
+					// 站点图标 404 / 被拦：退回地球图标，别留一个空白框
+					icon.replaceWith(globeIcon(12));
+				});
+				mark.append(icon);
+			} else if (tab.internal) {
+				mark.textContent = "π";
+			} else {
+				mark.append(globeIcon(12));
 			}
-		});
-		// 整块高亮区域都可点：激活按钮之外的左右留白（关闭键旁边那几像素）也算点标签
-		row.addEventListener("click", (event) => {
-			const target = event.target as Element | null;
-			if (target?.closest(".pb-tab-close, .pb-tab-activate")) return;
-			void browserAction("tabs.activate", { id: tab.id });
-		});
-		// 右键：原生菜单（引用到输入框 / 复制链接 / 重新加载 / 关闭…），菜单位置就放在鼠标那一点
-		row.addEventListener("contextmenu", (event) => {
-			event.preventDefault();
-			void call<string>("tabs.menu", { id: tab.id, x: event.clientX, y: event.clientY })
-				.then((message) => {
-					if (message) notify(message);
-				})
-				.catch(reportError);
-		});
-		row.append(activate, close);
-		tabs.append(row);
+			activate.append(mark, element("span", "pb-tab-title", tab.title || t("newTab")));
+			const close = iconButton(closeIcon(8), `${t("closeTab")}: ${tab.title || t("newTab")}`, () =>
+				call("tabs.close", { id: tab.id }),
+			);
+			close.classList.add("pb-tab-close");
+			row.addEventListener("auxclick", (event) => {
+				if (event.button === 1) {
+					event.preventDefault();
+					void call("tabs.close", { id: tab.id }).catch(reportError);
+				}
+			});
+			// 整块高亮区域都可点：激活按钮之外的左右留白（关闭键旁边那几像素）也算点标签
+			row.addEventListener("click", (event) => {
+				const target = event.target as Element | null;
+				if (target?.closest(".pb-tab-close, .pb-tab-activate")) return;
+				void browserAction("tabs.activate", { id: tab.id });
+			});
+			// 右键：原生菜单（引用到输入框 / 复制链接 / 重新加载 / 关闭…），菜单位置就放在鼠标那一点
+			row.addEventListener("contextmenu", (event) => {
+				event.preventDefault();
+				void call<string>("tabs.menu", { id: tab.id, x: event.clientX, y: event.clientY })
+					.then((message) => {
+						if (message) notify(message);
+					})
+					.catch(reportError);
+			});
+			row.append(activate, close);
+			tabs.append(row);
+		}
 	}
 	if (previous?.activeTabId !== next.activeTabId || previous?.tabs.length !== next.tabs.length)
 		tabs.querySelector(".pb-active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
 
-	const modeConfig: Record<BrowserMode, { icon: () => SVGSVGElement; title: string }> = {
-		browser: { icon: () => browserModeIcon(15), title: "当前：浏览器模式 (点击切换为分栏协作)" },
-		split: { icon: () => splitModeIcon(15), title: "当前：分栏协作模式 (点击切换为智能体模式)" },
-		agent: { icon: () => agentModeIcon(15), title: "当前：智能体模式 (点击切换为浏览器模式)" },
-	};
-	const cfg = modeConfig[next.mode] || modeConfig.browser;
-	modeBtn.replaceChildren(cfg.icon());
-	modeBtn.title = `${cfg.title} (Ctrl+Alt+M)`;
+	if (previous?.mode !== next.mode) {
+		const modeConfig: Record<BrowserMode, { icon: () => SVGSVGElement; title: string }> = {
+			browser: { icon: () => browserModeIcon(15), title: "当前：浏览器模式 (点击切换为分栏协作)" },
+			split: { icon: () => splitModeIcon(15), title: "当前：分栏协作模式 (点击切换为智能体模式)" },
+			agent: { icon: () => agentModeIcon(15), title: "当前：智能体模式 (点击切换为浏览器模式)" },
+		};
+		const cfg = modeConfig[next.mode] || modeConfig.browser;
+		modeBtn.replaceChildren(cfg.icon());
+		modeBtn.title = `${cfg.title} (Ctrl+Alt+M)`;
+	}
 
 	// 后退/前进不可用时置灰：依旧可点（点了就是无操作），但看得出“到头了”
 	const activeTab = next.tabs.find((tab) => tab.id === next.activeTabId);

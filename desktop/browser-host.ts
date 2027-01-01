@@ -289,6 +289,10 @@ export class DesktopBrowserHost {
 	private disposed = false;
 	private fileGrants = new Set<string>();
 	private shortcutContents = new WeakSet<WebContents>();
+	/** 上一次已应用的布局签名（含窗口尺寸/模式/分栏/浮层/活动标签），未变时跳过重复重排 */
+	private lastLayoutKey = "";
+	/** 上一次绑定快捷键时的标签 ID 集合签名，仅标签集合变化时扫描绑定 */
+	private lastShortcutTabIds = "";
 	/** 主题覆盖在外壳 / 面板上的注入 key：换样式先撤旧的，不叠层 */
 	private readonly themeKeys = new WeakMap<WebContents, string>();
 	/** 自定义新标签页 / 主题的自动化入口（`browser_design` 工具经 page-call 走进来） */
@@ -1095,9 +1099,14 @@ export class DesktopBrowserHost {
 	private publish(): void {
 		if (this.disposed || !this.browser || this.window.isDestroyed()) return;
 		const state = this.getState();
-		for (const tab of this.browser.getTabs()) {
-			const contents = this.browser.getWebContents(tab.id);
-			if (contents) this.attachShortcuts(contents);
+		const tabs = this.browser.getTabs();
+		const tabIdsKey = tabs.map((tab) => tab.id).join("\0");
+		if (tabIdsKey !== this.lastShortcutTabIds) {
+			this.lastShortcutTabIds = tabIdsKey;
+			for (const tab of tabs) {
+				const contents = this.browser.getWebContents(tab.id);
+				if (contents) this.attachShortcuts(contents);
+			}
 		}
 		this.broadcast("pi-browser:state", state);
 		this.layout();
@@ -1121,6 +1130,10 @@ export class DesktopBrowserHost {
 	private layout(): void {
 		if (this.disposed || this.window.isDestroyed() || !this.browser) return;
 		const { width, height } = this.window.getContentBounds();
+		const agentReady = Boolean(this.agent && !this.agent.webContents.isDestroyed());
+		const layoutKey = `${width}x${height}|${this.mode}|${this.splitRatio}|${this.overlay ? 1 : 0}|${this.agentError === undefined ? 1 : 0}|${agentReady ? 1 : 0}|${this.browser.getActiveTabId() ?? ""}|${this.panelVisible ? 1 : 0}|${this.panelName ?? ""}|${this.panelSize?.width ?? 0}x${this.panelSize?.height ?? 0}`;
+		if (layoutKey === this.lastLayoutKey) return;
+		this.lastLayoutKey = layoutKey;
 		const layout = browserLayout(width, height, this.mode, this.splitRatio);
 		this.browser.layout(layout.browser);
 		this.browser.setVisible(!this.overlay && layout.showBrowser);
@@ -1618,6 +1631,8 @@ export class DesktopBrowserHost {
 				return this.browser.storage.isEncryptionAvailable();
 			case "totp.list":
 				return this.totpEntries();
+			case "totp.origins":
+				return this.browser.storage.listTotpOrigins();
 			case "totp.scan":
 				return this.scanTotp();
 			case "totp.importImage":
