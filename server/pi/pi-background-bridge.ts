@@ -13,7 +13,7 @@ import type { DeliveryMode } from "../conversation-delivery.js";
 import { conversationIdentity } from "../conversation-identity.js";
 import type { JobSnapshot } from "../job-runner.js";
 import { SUBAGENT_RECYCLE_IDLE_MS } from "../pi-session-helpers.js";
-import { promptSession } from "../session-turns.js";
+import { steerSession } from "../session-turns.js";
 import { subagentLedgerStateOf, subagentRunOutcome } from "../subagent-helpers.js";
 import { ledgerBootId, toLedgerEvidence, type LedgerRunState } from "../subagent-ledger.js";
 import { stripAnsi, type TerminalManager } from "../terminals.js";
@@ -141,7 +141,8 @@ export function runPiNotifyTerminalIdle(
 	if (!conv || deps.disposed) return;
 	if (!conv.runtime.session.isStreaming) return;
 	const seconds = Math.max(1, Math.round(idleMs / 1000));
-	void promptSession(
+	// 流式态必须走 steerSession，否则无 streamingBehavior 的 promptSession 必然抛 Agent is already processing
+	void steerSession(
 		conv.runtime.session,
 		`（系统自动提醒：你启动的终端「${title}」（id=${terminalId}）已连续 ${seconds} 秒没有任何新输出。` +
 			`进程可能在等待输入、卡住或已挂起。\n最近输出：\n${lastLines || "（无输出）"}\n` +
@@ -172,7 +173,7 @@ export function runPiNotifyTerminalBashDone(
 		`最后输出：\n${stripAnsi(tail).trim() || "（无输出）"}）`;
 	const session = conv.runtime.session;
 	if (session.isStreaming) {
-		void promptSession(session, text).catch(() => {});
+		void steerSession(session, text).catch(() => {});
 	} else {
 		void session
 			.sendCustomMessage(
@@ -227,7 +228,7 @@ export function runPiNotifyBackgroundJobDone(deps: PiBackgroundBridgeDeps, job: 
 		`日志：${job.logPath}\n最后输出：\n${tail}）`;
 	const session = conv.runtime.session;
 	if (session.isStreaming) {
-		void promptSession(session, text).catch(() => {});
+		void steerSession(session, text).catch(() => {});
 	} else {
 		void session
 			.sendCustomMessage(

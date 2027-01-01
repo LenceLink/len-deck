@@ -914,7 +914,7 @@ export class ClientSession implements DispatchSession {
 			peekActiveConv: () => this.peekActive(),
 			getConversation: (id) => this.convs.get(id),
 			listConversations: () => this.convs.values(),
-			botOf: () => this.botOf(),
+			botOf: (conv) => this.botOf(conv?.id),
 			emit: (msg) => this.emit(msg),
 			flushSnapshot: () => this.flushSnapshot(),
 			pushSettings: () => this.pushSettings(),
@@ -6112,6 +6112,7 @@ export class ClientSession implements DispatchSession {
 
 	private convOfSession(session: AgentSession): Conversation | undefined {
 		for (const c of this.convs.values()) if (c.session === session) return c;
+		for (const c of this.pendingNativeCliConversations.values()) if (c.session === session) return c;
 		return undefined;
 	}
 

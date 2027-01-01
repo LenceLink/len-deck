@@ -26,6 +26,20 @@ import type { PiSessionCore } from "./pi-session-core.js";
 
 const agentLog = createLogger("agent-service");
 
+/** 复用每个 Conversation 的计价入参对象，使 model-pricing.ts 的 WeakMap 记忆化真正命中 */
+const piPricingConvCache = new WeakMap<
+	Conversation,
+	{
+		lastModel?: string;
+		messages: Array<{
+			role: "assistant";
+			model?: string;
+			usage: { inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number };
+		}>;
+		stats: { cost: number; tokens: { input: number; output: number; cacheRead: number; cacheWrite: number } };
+	}
+>();
+
 /** 状态投影与会话切换依赖接口（继承强类型 PiSessionCore，仅声明本域特有回调） */
 export interface PiStateProjectionDeps extends PiSessionCore {
 	sessionStats: (session: AgentSession) => ReturnType<AgentSession["getSessionStats"]>;
@@ -100,11 +114,16 @@ export function runPiBuildLightState(
 				},
 			});
 		}
-		const costInfo = computeConversationCostBreakdown(
-			{ lastModel: model?.id, messages: pricingMessages, stats: { cost: s.cost, tokens: s.tokens } },
-			model?.id,
-			model?.provider,
-		);
+		let pricingConv = piPricingConvCache.get(conv);
+		if (!pricingConv) {
+			pricingConv = { lastModel: model?.id, messages: pricingMessages, stats: { cost: s.cost, tokens: s.tokens } };
+			piPricingConvCache.set(conv, pricingConv);
+		} else {
+			pricingConv.lastModel = model?.id;
+			pricingConv.messages = pricingMessages;
+			pricingConv.stats = { cost: s.cost, tokens: s.tokens };
+		}
+		const costInfo = computeConversationCostBreakdown(pricingConv, model?.id, model?.provider);
 		stats = {
 			totalMessages: s.totalMessages,
 			tokens: s.tokens,

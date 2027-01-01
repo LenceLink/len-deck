@@ -182,7 +182,21 @@ export function runPiRestoreTakeoverState(
 	mainId: string,
 	fix: (id: string) => string = (id) => id,
 ): void {
-	for (const conv of payload.convs) registerConversationHome(conv, deps.homeToken);
+	for (const conv of payload.convs) {
+		registerConversationHome(conv, deps.homeToken);
+		// 过户失败回退（stillOwned）时，prepare 阶段已摘除订阅并清空 watchdog，必须为全部会话恢复订阅与在飞工具 watchdog
+		if (!conv.unsubscribe) {
+			conv.unsubscribe = conv.session.subscribe((event) => deps.onEvent(conv, event));
+		}
+		for (const [toolCallId, start] of conv.toolStartTimes) {
+			if (!conv.toolWatchdogs.has(toolCallId)) {
+				const baseMs = deps.getBaseToolWatchdogTimeoutMs();
+				if (baseMs > 0) {
+					deps.rearmToolWatchdog(conv, toolCallId, baseMs - (Date.now() - start), baseMs);
+				}
+			}
+		}
+	}
 	for (const q of payload.questions) {
 		q.conversationId = fix(q.conversationId);
 		deps.registerQuestion(q);

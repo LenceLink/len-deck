@@ -103,6 +103,9 @@ export async function runPiPerformForceResetConversation(
 	let oldDisposed = false;
 	const sessionBaseDir = resolveWorkspaceSessionDir(deps.stateStore?.dataDir, conv.cwd);
 	try {
+		// 一旦开始摘除订阅与释放旧 runtime，就标记旧 runtime 已污染：即便 expectedRuntime.dispose() 异步抛错，
+		// 其内部 session.dispose() 可能已将 session 退役，catch 必须走 fallback 重建而不是留下僵尸会话。
+		oldDisposed = true;
 		conv.unsubscribe?.();
 		conv.unsubscribe = undefined;
 		deps.clearConversationToolStates(conv);
@@ -110,7 +113,6 @@ export async function runPiPerformForceResetConversation(
 		conv.pendingPluginRunId = undefined;
 		disposeEvalSession(conv.id);
 		await expectedRuntime.dispose();
-		oldDisposed = true;
 		if (!current()) return;
 		deps.releaseConversationClaims(conv);
 		let healedCount = 0;

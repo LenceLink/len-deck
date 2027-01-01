@@ -681,8 +681,10 @@ export class MultiEngineBroker {
 			});
 			if (!this.disposed && seq === this.switchSeq) {
 				this.activeEngine = prevEngine;
+				this.cliOverlayActive = wasCliOverlay;
 				this.needsFullSnapshot.delete(targetEngine);
 				this.options.onEngineChanged(prevEngine);
+				if (wasCliOverlay) this.emitMergedConversations();
 			}
 			const message = err instanceof Error ? err.message : String(err);
 			this.options.send({

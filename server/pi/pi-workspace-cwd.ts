@@ -327,48 +327,57 @@ export async function runPiCoordinateSandboxLifecycle<T extends "reset" | "destr
 			: Awaited<ReturnType<SandboxManager["applyToSource"]>>
 > {
 	const restoreOwners: Array<{ owner: PiSandboxOwnerLike; cwd: string }> = [];
-	const outcome = await deps.sandboxes.withLifecycle(target, async (info, lifecycle) => {
-		const owners = deps.allSandboxOwners();
-		for (const owner of owners) {
-			if (owner.sandboxes.sandboxesRoot !== deps.sandboxes.sandboxesRoot) continue;
-			for (const terminal of owner.userTerminals?.list() ?? []) {
-				if (isSameOrSubpath(terminal.cwd, info.path)) owner.userTerminals?.kill(terminal.id);
-			}
-			const conversations = [...owner.convs.values()].filter((conv) => isSameOrSubpath(conv.cwd, info.path));
-			for (const conv of conversations) {
-				conv.activePromptAc?.abort();
-				owner.settlePendingsForConv(conv.id);
-				conv.terminals.killAll();
-				owner.clearConversationToolStates(conv);
-				owner.notifyGoalConversationRemoved(conv as unknown as GoalConversation);
-				await conv.session.abort();
-				await conv.runtime.dispose();
-				conv.unsubscribe?.();
-				conv.unsubscribe = undefined;
-				disposeEvalSession(conv.id);
-				conv.promptInFlight = false;
-				if (owner.activeId === conv.id) owner.activeId = "";
-				owner.removeConversation(conv.id, true);
-			}
-			if (isSameOrSubpath(owner.cwd, info.path)) {
-				const previousCwd = owner.cwd;
-				await owner.setCwd(info.sourcePath && existsSync(info.sourcePath) ? info.sourcePath : homedir());
-				if (isSameOrSubpath(owner.cwd, info.path)) {
-					throw new Error("Failed to move sandbox owner to a safe workspace");
+	try {
+		return await deps.sandboxes.withLifecycle(target, async (info, lifecycle) => {
+			const owners = deps.allSandboxOwners();
+			for (const owner of owners) {
+				if (owner.sandboxes.sandboxesRoot !== deps.sandboxes.sandboxesRoot) continue;
+				for (const terminal of owner.userTerminals?.list() ?? []) {
+					if (isSameOrSubpath(terminal.cwd, info.path)) owner.userTerminals?.kill(terminal.id);
 				}
-				if (action !== "destroy") restoreOwners.push({ owner, cwd: previousCwd });
+				const conversations = [...owner.convs.values()].filter((conv) => isSameOrSubpath(conv.cwd, info.path));
+				for (const conv of conversations) {
+					conv.activePromptAc?.abort();
+					owner.settlePendingsForConv(conv.id);
+					conv.terminals.killAll();
+					owner.clearConversationToolStates(conv);
+					owner.notifyGoalConversationRemoved(conv as unknown as GoalConversation);
+					await conv.session.abort();
+					await conv.runtime.dispose();
+					conv.unsubscribe?.();
+					conv.unsubscribe = undefined;
+					disposeEvalSession(conv.id);
+					conv.promptInFlight = false;
+					if (owner.activeId === conv.id) owner.activeId = "";
+					owner.removeConversation(conv.id, true);
+				}
+				if (isSameOrSubpath(owner.cwd, info.path)) {
+					const previousCwd = owner.cwd;
+					await owner.setCwd(info.sourcePath && existsSync(info.sourcePath) ? info.sourcePath : homedir());
+					if (isSameOrSubpath(owner.cwd, info.path)) {
+						throw new Error("Failed to move sandbox owner to a safe workspace");
+					}
+					if (action !== "destroy") restoreOwners.push({ owner, cwd: previousCwd });
+				}
+			}
+			const result =
+				action === "reset"
+					? await lifecycle.reset()
+					: action === "destroy"
+						? await lifecycle.destroy()
+						: await lifecycle.applyToSource(expectedRevision);
+			return result as never;
+		});
+	} finally {
+		// 无论生命周期操作成功还是抛错，都恢复非 destroy 操作临时移出的 cwd，且单个恢复失败不阻断其余 owner
+		for (const { owner, cwd } of restoreOwners) {
+			try {
+				await owner.setCwd(cwd);
+			} catch (err) {
+				agentLog.warn("sandbox_lifecycle_restore_cwd_failed", { cwd, err });
 			}
 		}
-		const result =
-			action === "reset"
-				? await lifecycle.reset()
-				: action === "destroy"
-					? await lifecycle.destroy()
-					: await lifecycle.applyToSource(expectedRevision);
-		return result as never;
-	});
-	for (const { owner, cwd } of restoreOwners) await owner.setCwd(cwd);
-	return outcome;
+	}
 }
 
 export async function runPiListModels(deps: PiWorkspaceCwdDeps): Promise<void> {

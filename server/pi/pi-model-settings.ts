@@ -147,7 +147,7 @@ export class PiModelSettings {
 				}
 				return;
 			}
-			await this.applySessionModel(conv.session, model);
+			await this.applySessionModel(conv.session, model, conv);
 		} catch {}
 	}
 
@@ -267,9 +267,13 @@ export class PiModelSettings {
 		}
 	}
 
-	/** 唯一换模型出口：校验 Bot 固定模型、对齐思考档位并重算压缩软上限 */
-	async applySessionModel(session: AgentSession, model: Parameters<AgentSession["setModel"]>[0]): Promise<void> {
-		const bot = this.deps.botOf();
+	/** 唯一换模型出口：校验目标会话的 Bot 固定模型、对齐思考档位并重算压缩软上限 */
+	async applySessionModel(
+		session: AgentSession,
+		model: Parameters<AgentSession["setModel"]>[0],
+		conv?: Conversation,
+	): Promise<void> {
+		const bot = this.deps.botOf(conv);
 		if (bot) {
 			const fixed = bot.captureModel(undefined);
 			if (model.provider !== fixed.provider || model.id !== fixed.modelId)
@@ -363,7 +367,7 @@ export class PiModelSettings {
 			if (!model) throw new Error(`模型不存在：${modelId}`);
 			await this.restoreKeyForModel(modelId, conv.cwd);
 			if (this.deps.getConversation(conv.id) !== conv) return;
-			await this.applySessionModel(conv.session, model);
+			await this.applySessionModel(conv.session, model, conv);
 			if (conv === this.deps.peekActiveConv()) {
 				this.rememberProjectModel(modelId);
 				try {
