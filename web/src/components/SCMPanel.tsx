@@ -1776,12 +1776,7 @@ export function ScmPanel({
 				fileDiffCache={fileDiffCache}
 				loadingDiffPaths={loadingDiffPaths}
 				onRequestFileDiff={requestExtraFileDiff}
-				showBlame={showBlame}
-				onToggleBlame={handleBlameToggle}
 				error={error}
-				blameLoading={blameLoading}
-				blameLines={blameLines}
-				blameError={blameError}
 				onClose={closeDiffDetail}
 			/>
 

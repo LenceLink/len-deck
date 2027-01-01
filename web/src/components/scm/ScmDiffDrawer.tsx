@@ -27,7 +27,6 @@ import {
 	splitCommitPatchByFile,
 	type ScmReviewStatus,
 } from "./scm-review-diff";
-import type { ScmBlameLine } from "./scm-text-parsers";
 
 /**
  * 监测 SCM 主体容器宽度：
@@ -80,12 +79,7 @@ export interface ScmDiffDrawerProps {
 	fileDiffCache: Record<string, ScmFileDiff>;
 	loadingDiffPaths: Record<string, boolean>;
 	onRequestFileDiff: (file: ScmFile) => void;
-	showBlame: boolean;
-	onToggleBlame: () => void;
 	error: string | null;
-	blameLoading: boolean;
-	blameLines: ScmBlameLine[] | null;
-	blameError: string | null;
 	onClose: () => void;
 }
 
@@ -146,12 +140,7 @@ export function ScmDiffDrawer(props: ScmDiffDrawerProps) {
 		fileDiffCache,
 		loadingDiffPaths,
 		onRequestFileDiff,
-		showBlame,
-		onToggleBlame,
 		error,
-		blameLoading,
-		blameLines,
-		blameError,
 		onClose,
 	} = props;
 
@@ -502,17 +491,6 @@ export function ScmDiffDrawer(props: ScmDiffDrawerProps) {
 						{isHeaderLoading && <span className="scm-diff-loading">{t("scmLoading")}</span>}
 					</div>
 					<div className="turn-review-header-actions">
-						{viewMode !== "history" && selected && !fileDiff?.untracked && !fileDiff?.missing && (
-							<button
-								type="button"
-								className="turn-diff-btn mini"
-								style={showBlame ? { borderColor: "var(--accent)", color: "var(--accent)" } : undefined}
-								title={t("scmBlameTip")}
-								onClick={onToggleBlame}
-							>
-								{showBlame ? t("scmBlameHide") : t("scmBlame")}
-							</button>
-						)}
 						<button type="button" className="turn-review-close" onClick={onClose} aria-label={t("close")}>
 							✕
 						</button>
@@ -529,58 +507,6 @@ export function ScmDiffDrawer(props: ScmDiffDrawerProps) {
 						>
 							{commitParsed.headerText}
 						</pre>
-					)}
-
-					{viewMode !== "history" && showBlame && selected && !fileDiff?.untracked && !fileDiff?.missing && (
-						<div className="turn-review-file-card">
-							<div className="turn-review-file-head" style={{ cursor: "default" }}>
-								<span className="turn-review-file-base">
-									{t("scmBlame")} · {selected.path}
-								</span>
-								{blameLoading && <span className="scm-diff-loading">{t("scmBlameLoading")}</span>}
-							</div>
-							<div className="turn-review-diff-box" style={{ maxHeight: 240, overflowY: "auto" }}>
-								{blameLoading && !blameLines && <div className="turn-review-empty">{t("scmBlameLoading")}</div>}
-								{!blameLoading && blameError && <div className="scm-error">{blameError}</div>}
-								{!blameLoading && !blameError && (!blameLines || blameLines.length === 0) && (
-									<div className="turn-review-empty">{t("scmBlameEmpty")}</div>
-								)}
-								{!blameError && blameLines && blameLines.length > 0 && (
-									<pre className="scm-diff-pre" style={{ margin: 0 }}>
-										{blameLines.map((bl) => (
-											<div
-												key={bl.lineNo}
-												className="scm-diff-line"
-												style={{ display: "flex", gap: 8 }}
-												title={`${bl.hash} · ${bl.author} · ${bl.date}`}
-											>
-												<span style={{ flexShrink: 0, width: 36, textAlign: "right", color: "var(--text-faint)" }}>
-													{bl.lineNo}
-												</span>
-												<span style={{ flexShrink: 0, width: 62, fontFamily: "var(--mono)", color: "var(--accent)" }}>
-													{bl.shortHash}
-												</span>
-												<span
-													style={{
-														flexShrink: 0,
-														maxWidth: 110,
-														overflow: "hidden",
-														textOverflow: "ellipsis",
-														whiteSpace: "nowrap",
-													}}
-												>
-													{bl.author}
-												</span>
-												<span style={{ flexShrink: 0, color: "var(--text-faint)" }}>{bl.date}</span>
-												<span style={{ flex: 1, minWidth: 0, whiteSpace: "pre-wrap", wordBreak: "break-word" }}>
-													{bl.content || " "}
-												</span>
-											</div>
-										))}
-									</pre>
-								)}
-							</div>
-						</div>
 					)}
 
 					{viewMode === "history" && !selectedCommit && !error && (
