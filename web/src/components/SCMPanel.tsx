@@ -176,7 +176,7 @@ export function ScmPanel({
 	sidebarWidthRef.current = sidebarWidth;
 	const bodyRef = useRef<HTMLDivElement | null>(null);
 	const dividerDragCleanupRef = useRef<(() => void) | null>(null);
-	const compactLayout = useScmCompactLayout(bodyRef, active, isNarrow);
+	const compactLayout = useScmCompactLayout(bodyRef, active);
 	const useDiffDrawer = compactLayout.useDiffDrawer;
 	const diffDrawerOpen = active && useDiffDrawer && viewMode !== "stash" && Boolean(selected || selectedCommit);
 	const closeDiffDetail = useCallback(() => {

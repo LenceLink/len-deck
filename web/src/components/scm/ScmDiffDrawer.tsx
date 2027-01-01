@@ -31,12 +31,11 @@ import {
 
 /**
  * 监测 SCM 主体容器宽度：
- * 桌面端右栏较窄（< 680px）时切换为单栏列表 + 审查抽屉看 Diff，拉宽后自动恢复栏内并列分栏。
+ * 容器较窄（< 680px，含手机端与桌面窄右栏）时统一切换为单栏列表 + 审查抽屉看 Diff，拉宽后自动恢复栏内并列分栏。
  */
 export function useScmCompactLayout(
 	bodyRef: RefObject<HTMLDivElement | null>,
 	active: boolean,
-	isNarrow: boolean,
 ): { useDiffDrawer: boolean } {
 	const [width, setWidth] = useState(0);
 
@@ -58,7 +57,7 @@ export function useScmCompactLayout(
 	}, [bodyRef, active]);
 
 	return {
-		useDiffDrawer: shouldUseScmDiffDrawer(width, isNarrow),
+		useDiffDrawer: shouldUseScmDiffDrawer(width),
 	};
 }
 

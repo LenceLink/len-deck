@@ -2,12 +2,11 @@ export const SCM_SIDEBAR_DEFAULT = 300;
 export const SCM_SIDEBAR_MIN = 200;
 export const SCM_SIDEBAR_MAX = 720;
 export const SCM_DIFF_MIN = 220;
-/** 容器宽度低于此阈值（且非手机视口）时，SCM 收起栏内分栏，改用单栏列表 + 浮窗展示 Diff */
+/** 容器宽度低于此阈值时，SCM 收起栏内分栏，统一改用单栏列表 + 审查抽屉展示 Diff */
 export const SCM_SPLIT_MIN_WIDTH = 680;
 export const SCM_SIDEBAR_WIDTH_KEY = "pi-web-ui:scm-sidebar-width";
 
-export function shouldUseScmDiffDrawer(containerWidth: number, isNarrowViewport: boolean): boolean {
-	if (isNarrowViewport) return false;
+export function shouldUseScmDiffDrawer(containerWidth: number): boolean {
 	return Number.isFinite(containerWidth) && containerWidth > 0 && containerWidth < SCM_SPLIT_MIN_WIDTH;
 }
 

@@ -140,7 +140,7 @@
 		min-height: 0;
 	}
 
-	/* 桌面端右侧窄栏（< 680px）：单栏全宽展示列表，Diff 通过 FilePreview 同款非模态浮窗打开 */
+	/* 窄容器（< 680px，含手机端与桌面窄右栏）：单栏全宽展示列表，Diff 统一通过审查抽屉打开 */
 	.scm-body.compact-drawer .scm-files,
 	.scm-body.compact-drawer .scm-history {
 		width: 100%;

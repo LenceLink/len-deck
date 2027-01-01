@@ -69,19 +69,15 @@ describe("parseScmSidebarWidth", () => {
 });
 
 describe("shouldUseScmDiffDrawer", () => {
-	it("桌面端窄容器（0 < width < SCM_SPLIT_MIN_WIDTH）启用单栏 + 宽抽屉", () => {
-		expect(shouldUseScmDiffDrawer(380, false)).toBe(true);
-		expect(shouldUseScmDiffDrawer(SCM_SPLIT_MIN_WIDTH - 1, false)).toBe(true);
+	it("窄容器（0 < width < SCM_SPLIT_MIN_WIDTH）统一启用单栏 + 审查抽屉", () => {
+		expect(shouldUseScmDiffDrawer(380)).toBe(true);
+		expect(shouldUseScmDiffDrawer(SCM_SPLIT_MIN_WIDTH - 1)).toBe(true);
 	});
 
 	it("容器宽够用或未测得宽度时保持栏内分栏", () => {
-		expect(shouldUseScmDiffDrawer(SCM_SPLIT_MIN_WIDTH, false)).toBe(false);
-		expect(shouldUseScmDiffDrawer(900, false)).toBe(false);
-		expect(shouldUseScmDiffDrawer(0, false)).toBe(false);
-	});
-
-	it("手机视口沿用既有栏内二级下钻，不弹浮窗", () => {
-		expect(shouldUseScmDiffDrawer(380, true)).toBe(false);
+		expect(shouldUseScmDiffDrawer(SCM_SPLIT_MIN_WIDTH)).toBe(false);
+		expect(shouldUseScmDiffDrawer(900)).toBe(false);
+		expect(shouldUseScmDiffDrawer(0)).toBe(false);
 	});
 });
 
