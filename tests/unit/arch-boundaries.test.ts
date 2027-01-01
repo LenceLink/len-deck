@@ -1076,6 +1076,7 @@ describe("DF-13：Pi 引擎 server/pi/* 拆层架构守卫", () => {
 		"server/pi/pi-session-create.ts",
 		"server/pi/pi-session-ops.ts",
 		"server/pi/pi-session-takeover.ts",
+		"server/pi/pi-session-switch.ts",
 		"server/pi/pi-workspace-cwd.ts",
 		"server/pi/pi-history-ops.ts",
 	]);

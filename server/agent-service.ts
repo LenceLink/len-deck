@@ -730,6 +730,7 @@ import {
 	runPiRollbackSession,
 	type PiSessionLifecycleDeps,
 } from "./pi/pi-session-lifecycle.js";
+import { runPiSwitchSession, type PiSessionSwitchDeps } from "./pi/pi-session-switch.js";
 import {
 	cleanupNativeCliResources,
 	configureNativeCliRuntime,
@@ -910,6 +911,7 @@ const REFS_TAKEOVER = "convs pluginModelKeys turnEndWaiters pendingQuestions pen
 const REFS_SESSION_DISMISS = "agentDir convs stateStore drafts";
 const REFS_SESSION_CREATE = "agentDir convs stateStore planManager pendingBotChat settingsSvc goalSvc cwd activeId";
 const REFS_SESSION_LIFECYCLE = "agentDir convs stateStore schedulerStore";
+const REFS_SESSION_SWITCH = "agentDir convs stateStore openingSessions botExecution disposed";
 const REFS_WORKSPACE_CWD = "agentDir stateStore sandboxes modelAdmin convs";
 
 export class ClientSession implements DispatchSession {
@@ -9823,436 +9825,81 @@ export class ClientSession implements DispatchSession {
 		return null;
 	}
 
-	async switchSession(path: string, sessionId?: string, independent?: boolean, allowedTools?: string[]): Promise<void> {
-		if (this.quiesceBlocked()) return;
-		const normalizedAllowedTools = normalizeSessionAllowedTools(allowedTools);
-		const timing = startLoadTiming();
-		const sessionOpenT0 = performance.now();
-		let outcome: "loaded" | "reused" | "stopped" | "error" = "stopped";
-		let openedRuntime: AgentSessionRuntime | null = null;
-		let openedTerminals: TerminalManager | null = null;
-		// issue #943：同一份 transcript 的并发打开必须共用一次创建，否则两个请求各建一份 runtime、双写同一份记录。
-		let openingKey: string | null = null;
-		let openingPromise: Promise<string | undefined> | null = null;
-		let settleOpening: (conversationId?: string) => void = () => {};
-		let openedConversationId: string | undefined;
-		let staleConvId: string | undefined;
-		try {
-			const emitSwitchAbort = (target: string, text: string, textEn: string) => {
-				this.emit({
-					type: "transition_progress",
-					kind: "session",
-					target,
-					phase: "error",
-					progress: 100,
-					text,
-					textEn,
-				});
-				this.flushSnapshot();
-			};
-			const wantSid = sessionId?.trim() ?? "";
-			if (!path.trim() && wantSid) {
-				for (const conv of this.convs.values()) {
-					let sid = "";
-					try {
-						sid = conv.session.sessionId;
-					} catch {}
-					if (sid === wantSid || conv.id === wantSid) {
-						let sessionFile = "";
-						try {
-							sessionFile = conv.session.sessionFile ?? "";
-						} catch {}
-						if (
-							sessionFile &&
-							this.isTranscriptStaleForConv(conv, resolve(sessionFile)) &&
-							!this.isConversationBusyForReload(conv)
-						) {
-							continue;
-						}
-						// 未传白名单时保留已有会话级白名单，避免查看器/其它客户端打开把受限会话放宽成全量工具
-						if (normalizedAllowedTools) conv.sessionAllowedTools = normalizedAllowedTools;
-						this.applyToolGating(conv.session, conv.agentPreset);
-						if (independent !== undefined) this.setConversationIndependent(conv.id, independent);
-						await this.switchConversation(conv.id);
-						outcome = "reused";
-						this.emit({
-							type: "transition_progress",
-							kind: "session",
-							target: wantSid,
-							phase: "done",
-							progress: 100,
-							text: "会话加载完成",
-							textEn: "Session loaded",
-						});
-						return;
-					}
-				}
-				const resolved = await this.resolveSessionPathById(wantSid);
-				if (!resolved) {
-					this.emit({
-						type: "notice",
-						level: "warning",
-						text: `未找到会话：${wantSid}`,
-						textEn: `Session not found: ${wantSid}`,
-					});
-					emitSwitchAbort(wantSid, `未找到会话：${wantSid}`, `Session not found: ${wantSid}`);
-					return;
-				}
-				path = resolved;
-			}
-			const targetPath = resolve(path);
-			if (!isInsideSessionsDir(this.agentDir, targetPath)) {
-				this.emit({
-					type: "notice",
-					level: "error",
-					text: "只能打开会话目录中的对话记录",
-					textEn: "Only transcripts inside the session directory can be opened",
-				});
-				emitSwitchAbort(
-					targetPath,
-					"只能打开会话目录中的对话记录",
-					"Only transcripts inside the session directory can be opened",
-				);
-				return;
-			}
-
-			for (const conv of this.convs.values()) {
-				const sessionFile = conv.session.sessionFile;
-				if (sessionFile && resolve(sessionFile) === targetPath) {
-					if (this.isTranscriptStaleForConv(conv, targetPath) && !this.isConversationBusyForReload(conv)) {
-						staleConvId = conv.id;
-						break;
-					}
-					// 未传白名单时保留已有会话级白名单，避免查看器/其它客户端打开把受限会话放宽成全量工具
-					if (normalizedAllowedTools) conv.sessionAllowedTools = normalizedAllowedTools;
-					this.applyToolGating(conv.session, conv.agentPreset);
-					if (independent !== undefined) this.setConversationIndependent(conv.id, independent);
-					await this.switchConversation(conv.id);
-					outcome = "reused";
-					this.emit({
-						type: "transition_progress",
-						kind: "session",
-						target: targetPath,
-						phase: "done",
-						progress: 100,
-						text: "会话加载完成",
-						textEn: "Session loaded",
-					});
-					return;
-				}
-			}
-			if (staleConvId && staleConvId !== this.activeId) {
-				this.removeConversation(staleConvId);
-				staleConvId = undefined;
-			}
-			const staleActiveId = staleConvId && staleConvId === this.activeId ? staleConvId : undefined;
-
-			// 正在打开同一份 transcript：等第一次创建的结果直接复用，绝不进第二遍创建（issue #943）。
-			const inflight = this.openingSessions.get(targetPath);
-			if (inflight) {
-				const ongoingId = await inflight.catch(() => undefined);
-				const ongoing = ongoingId ? this.convs.get(ongoingId) : undefined;
-				if (ongoing) {
-					// 未传白名单时保留已有会话级白名单
-					if (normalizedAllowedTools) ongoing.sessionAllowedTools = normalizedAllowedTools;
-					this.applyToolGating(ongoing.session, ongoing.agentPreset);
-					if (independent !== undefined) this.setConversationIndependent(ongoing.id, independent);
-					if (ongoing.id !== this.activeId) await this.switchConversation(ongoing.id);
-					outcome = "reused";
-					this.emit({
-						type: "transition_progress",
-						kind: "session",
-						target: targetPath,
-						phase: "done",
-						progress: 100,
-						text: "会话加载完成",
-						textEn: "Session loaded",
-					});
-					this.flushSnapshot();
-					return;
-				}
-				// 第一份没打开成功：不再重复一轮长耗时创建，让用户重试即可。
-				this.emit({
-					type: "notice",
-					level: "warning",
-					text: "该会话刚刚打开失败，请重试",
-					textEn: "Opening this session just failed — please retry",
-				});
-				emitSwitchAbort(targetPath, "该会话刚刚打开失败，请重试", "Opening this session just failed — please retry");
-				return;
-			}
-			openingKey = targetPath;
-			openingPromise = new Promise<string | undefined>((resolveOpening) => {
-				settleOpening = resolveOpening;
-			});
-			this.openingSessions.set(targetPath, openingPromise);
-
-			if (this.botExecution) {
-				this.botExecution.assertActive();
-				if (targetPath !== resolve(this.botExecution.authorizedResumePath ?? ""))
-					throw new Error("Bot transcript resume is not authorized");
-				await this.prepareBotSessionResume?.(targetPath);
-				this.botExecution.assertActive();
-			}
-			const owner = this.findSessionOwner?.(targetPath);
-			if (owner && this.botExecution) throw new Error("Bot transcript still has an active owner");
-			if (owner?.clientId.startsWith("scheduler:")) {
-				// 定时任务的报告对话就是一条普通对话：不拦，也不做成「另一处」只读行。
-				// 打开前让后台持有方放手（否则两个 writer 抢同一份转录）；正在跑就拒绝，
-				// 让用户等这一轮结束再来（面板/历史随时可以再点）。
-				const released = (await this.releaseSchedulerConversation?.(owner.clientId, owner.convId)) ?? false;
-				if (!released) {
-					this.emit({
-						type: "notice",
-						level: "warning",
-						text: `这条对话正在被定时任务「${owner.title}」使用，等这一轮结束再打开（也可以到「定时任务」面板看进度）。`,
-						textEn: `A scheduled task ("${owner.title}") is still running in this conversation. Open it after this run finishes, or watch progress in the Scheduled tasks panel.`,
-					});
-					emitSwitchAbort(targetPath, "定时任务运行中，暂不可打开", "Scheduled task is still running");
-					return;
-				}
-			} else if (owner) {
-				if (owner.isStreaming) {
-					this.emit({
-						type: "notice",
-						level: "warning",
-						text: `该对话正在另一处运行中（「${owner.title}」），为避免两个 agent 同时写同一份记录，已停止打开。请等它结束后再试，或回到原窗口继续。`,
-						textEn: `This conversation is running in another window ("${owner.title}"). Opening it here would create a second writer for the same transcript, so it was blocked. Wait for it to finish, or continue in the original window.`,
-					});
-					emitSwitchAbort(targetPath, "该对话正在另一处运行中", "Conversation is running in another window");
-					return;
-				}
-				if (this.takeOverConversationElsewhere) {
-					agentLog.info("session_open_takeover", {
-						path: targetPath,
-						ownerClientId: owner.clientId,
-						ownerConvId: owner.convId,
-					});
-					await this.takeOverConversationElsewhere(owner.clientId, owner.convId);
-					outcome = "reused";
-					return;
-				}
-			}
-
-			this.emit({
-				type: "transition_progress",
-				kind: "session",
-				target: targetPath,
-				phase: "fs",
-				progress: 28,
-				text: "正在读取历史会话记录…",
-				textEn: "Reading session transcript…",
-			});
-			await new Promise<void>((r) => setImmediate(r));
-			timing.mark("resolve-and-ownership");
-			await this.repairTranscriptFileBeforeOpen(targetPath);
-			timing.mark("repair");
-			// 原工作目录已不存在（如 pi-delegate 临时 worktree 被清理）时，SDK 建 runtime 会因 stored cwd
-			// 校验抛 MissingSessionCwdError，导致 #s= 深链、历史行点击与共享观战释放回切全部切不过去；
-			// 回退到当前可用目录打开，保留完整转录可读。
-			const storedCwd = readSessionStoredCwd(targetPath);
-			let cwdFallback: string | undefined;
-			if (storedCwd && !existsSync(storedCwd)) {
-				const currentRuntimeCwd = resolveWorkspaceSessionDir(this.stateStore?.dataDir, this.cwd);
-				cwdFallback = currentRuntimeCwd && existsSync(currentRuntimeCwd) ? currentRuntimeCwd : process.cwd();
-			}
-			const sessionManager = await openSessionManagerAsync(targetPath, cwdFallback);
-			if (cwdFallback) {
-				this.emitNotice(
-					"info",
-					`原工作目录已不存在（${storedCwd}），已在 ${cwdFallback} 中打开该会话`,
-					`Original working directory is missing (${storedCwd}); opened the session in ${cwdFallback}`,
-				);
-			}
-			timing.mark("sdk-open");
-			calibrateSessionLeaf(sessionManager);
-			timing.mark("branch-calibration");
-			const conversationId = this.nextConversationId();
-			let previewIdSeed: PreviewIdSeed | undefined;
-			{
-				const { totalMessages, previewMessages, idSeed } = this.extractTranscriptPreview(sessionManager, 16);
-				previewIdSeed = idSeed;
-				this.emit({
-					type: "transition_progress",
-					kind: "session",
-					target: targetPath,
-					phase: "transcript",
-					progress: 62,
-					text:
-						totalMessages > 0
-							? `已流式载入会话记录（${totalMessages} 条消息），正在挂载智能体环境…`
-							: "会话记录已就绪，正在挂载智能体环境…",
-					textEn:
-						totalMessages > 0
-							? `Streamed session transcript (${totalMessages} messages), mounting agent runtime…`
-							: "Transcript ready, mounting agent runtime…",
-					totalMessages,
-					...(previewMessages.length > 0 ? { previewMessages } : {}),
-					...(idSeed ? { conversationId, sessionFile: targetPath } : {}),
-				});
-				await new Promise<void>((r) => setImmediate(r));
-			}
-			timing.mark("preview");
-			const rawSessionCwd = sessionManager.getCwd();
-			const targetCwd = restoreWorkspaceUriFromSessionDir(rawSessionCwd);
-			const runtimeCwd = resolveWorkspaceSessionDir(this.stateStore?.dataDir, targetCwd);
-			if (!this.makeRoomForConversation(targetCwd, 1, () => Boolean(staleActiveId) || this.wouldDisplaceActive())) {
-				this.emitMaxOpenConversationsReached(targetPath);
-				return;
-			}
-			openedTerminals = this.makeTerminalManager(conversationId, targetCwd);
-			openedRuntime = await createAgentSessionRuntime(
-				this.makeRuntimeFactory(openedTerminals, undefined, conversationId),
-				{
-					cwd: runtimeCwd,
-					agentDir: this.agentDir,
-					sessionManager,
+	private buildPiSessionSwitchDeps(): PiSessionSwitchDeps {
+		return cachedPiDeps<PiSessionSwitchDeps>(
+			this,
+			"sessionSwitch",
+			REFS_SESSION_SWITCH,
+			() => ({
+				getActiveId: () => this.activeId,
+				setActiveId: (id) => {
+					this.activeId = id;
 				},
-			);
-
-			timing.mark("runtime-init");
-
-			const oldListed = this.conv.listed;
-			const displaced = this.displaceActive();
-			const displacedForSlots = displaced ?? (staleActiveId ? (this.convs.get(staleActiveId) ?? null) : null);
-			const openInProject = this.projectedOpenSlots(targetCwd, displacedForSlots);
-			const maxOpenConversations = getMaxOpenConversations();
-			if (
-				openInProject > maxOpenConversations &&
-				!this.makeRoomForConversation(
-					targetCwd,
-					1,
-					Boolean(staleActiveId) || (displaced?.cwd === targetCwd && !displaced?.isSubagent && !displaced?.pinned),
-				)
-			) {
-				this.conv.listed = oldListed;
-				openedTerminals.killAll();
-				await openedRuntime.dispose();
-				openedRuntime = null;
-				openedTerminals = null;
-				this.emitMaxOpenConversationsReached(targetPath);
-				return;
-			}
-
-			const conv = this.makeConversation(openedRuntime, conversationId, openedTerminals);
-			this.seedConversationIds(conv, previewIdSeed);
-			if (independent !== undefined) {
-				conv.session.sessionManager.appendCustomEntry("webui/independent", { independent });
-				conv.independent = independent;
-			}
-			// 本端追加后立即刷新转录指纹，避免同一转录的并发打开把它误判为外部修改而驱逐重建
-			this.refreshTranscriptSig(conv);
-			conv.sessionAllowedTools = normalizedAllowedTools;
-			conv.listed = true;
-			conv.promptedSinceActive = true;
-			conv.viewOnly = true;
-			if (this.stateStore?.isSessionPinned(targetCwd, targetPath)) {
-				conv.pinned = true;
-				conv.listed = true;
-				conv.viewOnly = false;
-			}
-			this.noticeInterruptedCompaction(conv);
-			const prevActiveId = this.activeId;
-			this.convs.set(conv.id, conv);
-			this.activeId = conv.id;
-			// 必须在 conv 注册进 convs 后再门控：applyToolGating 通过 convOfSession 查 conv 读取白名单
-			this.applyToolGating(conv.session, conv.agentPreset);
-			try {
-				await this.bindSession(conv);
-			} catch (bindErr) {
-				// bindSession 失败时回滚新会话与 activeId，并保留 openedRuntime/openedTerminals 供外层 catch 释放
-				if (this.convs.get(conv.id) === conv) this.convs.delete(conv.id);
-				if (this.activeId === conv.id && prevActiveId && this.convs.has(prevActiveId)) {
-					this.activeId = prevActiveId;
-				}
-				throw bindErr;
-			}
-			openedConversationId = conv.id;
-			openedRuntime = null;
-			openedTerminals = null;
-			if (displaced) this.removeConversation(displaced.id);
-			if (staleActiveId && staleActiveId !== conv.id && this.convs.has(staleActiveId)) {
-				this.removeConversation(staleActiveId);
-			}
-			timing.mark("bind-session");
-			this.cwd = targetCwd;
-			this.files.unwatchGit();
-			this.applyCwdSideEffects(targetCwd);
+				getCwd: () => this.cwd,
+				setCwd: (cwd) => {
+					this.cwd = cwd;
+				},
+				getConv: () => this.conv,
+				quiesceBlocked: () => this.quiesceBlocked(),
+				emit: (msg) => this.emit(msg),
+				flushSnapshot: (forceFull) => this.flushSnapshot(forceFull),
+				emitNotice: (level, text, textEn) => this.emitNotice(level, text, textEn),
+				emitConversations: () => this.emitConversations(),
+				pushTerminals: () => this.pushTerminals(),
+				pushSlashCommands: () => {
+					void this.pushSlashCommands();
+				},
+				pushSettings: () => this.pushSettings(),
+				notifyConversationChanged: () => this.notifyConversationChanged(),
+				refreshWebUi: () => this.webUi.refresh(),
+				emitGoalStatus: () => this.goalSvc.emitGoalStatus(),
+				unwatchGit: () => this.files.unwatchGit(),
+				switchConversation: (id) => this.switchConversation(id),
+				resolveSessionPathById: (sid) => this.resolveSessionPathById(sid),
+				applyToolGating: (session, preset) => this.applyToolGating(session, preset),
+				setConversationIndependent: (convId, independent) => this.setConversationIndependent(convId, independent),
+				isTranscriptStaleForConv: (conv, targetPath) => this.isTranscriptStaleForConv(conv, targetPath),
+				isConversationBusyForReload: (conv) => this.isConversationBusyForReload(conv),
+				removeConversation: (id, runtimeDisposed) => this.removeConversation(id, runtimeDisposed),
+				repairTranscriptFileBeforeOpen: (targetPath) => this.repairTranscriptFileBeforeOpen(targetPath),
+				findSessionOwner: (abs) => this.findSessionOwner?.(abs),
+				nextConversationId: () => this.nextConversationId(),
+				extractTranscriptPreview: (manager, maxPreview) => this.extractTranscriptPreview(manager, maxPreview),
+				seedConversationIds: (conv, seed) => this.seedConversationIds(conv, seed),
+				makeRoomForConversation: (cwd, needed, activeWillBeFreed) =>
+					this.makeRoomForConversation(cwd, needed, activeWillBeFreed),
+				wouldDisplaceActive: () => this.wouldDisplaceActive(),
+				emitMaxOpenConversationsReached: (targetPath) => this.emitMaxOpenConversationsReached(targetPath),
+				makeTerminalManager: (conversationId, cwd) => this.makeTerminalManager(conversationId, cwd),
+				makeRuntimeFactory: (terminals, _apply, ownerId) => this.makeRuntimeFactory(terminals, undefined, ownerId),
+				makeConversation: (runtime, id, terminals) => this.makeConversation(runtime, id, terminals),
+				displaceActive: () => this.displaceActive(),
+				projectedOpenSlots: (cwd, displaced) => this.projectedOpenSlots(cwd, displaced),
+				refreshTranscriptSig: (conv) => this.refreshTranscriptSig(conv),
+				noticeInterruptedCompaction: (conv) => this.noticeInterruptedCompaction(conv),
+				bindSession: (target) => this.bindSession(target),
+				restoreProjectProviderKeysForCwd: (cwd) => this.restoreProjectProviderKeysForCwd(cwd),
+				restoreProjectModelForCwd: (cwd) => this.restoreProjectModelForCwd(cwd),
+				applyCwdSideEffects: (abs) => this.applyCwdSideEffects(abs),
+			}),
 			{
-				const convId = this.activeId;
-				void (async () => {
-					try {
-						await this.restoreProjectProviderKeysForCwd(targetCwd);
-						if (this.disposed || this.activeId !== convId || this.cwd !== targetCwd) return;
-						if (!this.botExecution) await this.restoreProjectModelForCwd(targetCwd);
-						if (this.disposed || this.activeId !== convId || this.cwd !== targetCwd) return;
-						this.flushSnapshot();
-					} catch (err) {
-						agentLog.warn("project_restore_failed", { convId, cwd: targetCwd, err });
-					}
-				})();
-			}
-			this.conv.lastActiveAt = Date.now();
-			this.webUi.refresh();
-			this.emitConversations();
-			this.goalSvc.emitGoalStatus();
-			this.pushTerminals();
-			void this.pushSlashCommands();
-			this.notifyConversationChanged();
-			this.pushSettings();
-			this.emit({
-				type: "transition_progress",
-				kind: "session",
-				target: targetPath,
-				phase: "done",
-				progress: 100,
-				text: "会话加载完成",
-				textEn: "Session loaded",
-			});
-			outcome = "loaded";
-			const openDurMs = Math.round(performance.now() - sessionOpenT0);
-			agentLog.info("session_open", { path: targetPath, convId: conv.id, cwd: targetCwd, durMs: openDurMs });
-			if (openDurMs >= 2000) {
-				agentLog.warn("session_open_slow", { convId: conv.id, durMs: openDurMs });
-			}
-			timing.mark("workspace-and-settings");
-			this.flushSnapshot();
-			timing.mark("snapshot-send");
-		} catch (err) {
-			outcome = "error";
-			const failDurMs = Math.round(performance.now() - sessionOpenT0);
-			agentLog.warn("session_open_failed", { path: path || sessionId || "", err, durMs: failDurMs });
-			if (failDurMs >= 2000) {
-				agentLog.warn("session_open_slow", {
-					convId: openedConversationId ?? (path || sessionId || ""),
-					durMs: failDurMs,
-				});
-			}
-			openedTerminals?.killAll();
-			if (openedRuntime) await openedRuntime.dispose().catch(() => {});
-			this.emit({
-				type: "transition_progress",
-				kind: "session",
-				target: path || sessionId || "",
-				phase: "error",
-				progress: 100,
-				text: `切换会话失败：${(err as Error).message}`,
-				textEn: `Failed to switch session: ${(err as Error).message}`,
-			});
-			this.emit({
-				type: "notice",
-				level: "error",
-				text: `切换会话失败：${(err as Error).message}`,
-				textEn: `Failed to switch session: ${(err as Error).message}`,
-			});
-		} finally {
-			settleOpening(openedConversationId);
-			if (openingKey && openingPromise && this.openingSessions.get(openingKey) === openingPromise) {
-				this.openingSessions.delete(openingKey);
-			}
-			timing.finish(outcome);
-		}
-		if (outcome !== "loaded") this.flushSnapshot();
+				// 三个回调由 daemon 在构造后注入，必须每次读取当前值（不能在建缓存时固化）。
+				takeOverConversationElsewhere: () =>
+					this.takeOverConversationElsewhere
+						? (ownerId: string, convId: string) => this.takeOverConversationElsewhere!(ownerId, convId)
+						: undefined,
+				releaseSchedulerConversation: () =>
+					this.releaseSchedulerConversation
+						? (ownerId: string, convId: string) => this.releaseSchedulerConversation!(ownerId, convId)
+						: undefined,
+				prepareBotSessionResume: () =>
+					this.prepareBotSessionResume ? (targetPath: string) => this.prepareBotSessionResume!(targetPath) : undefined,
+			},
+		);
+	}
+
+	async switchSession(path: string, sessionId?: string, independent?: boolean, allowedTools?: string[]): Promise<void> {
+		return runPiSwitchSession(this.buildPiSessionSwitchDeps(), path, sessionId, independent, allowedTools);
 	}
 
 	private resolveUserMessageEntryId(messageId: string, targetConversation?: Conversation): string | null {
