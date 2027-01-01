@@ -119,6 +119,8 @@ export function ScmPanel({
 	// missing：路径在工作区已不存在（已删除文件点了预览），与 untracked 分开提示。
 	const [fileDiff, setFileDiff] = useState<ScmFileDiff | null>(null);
 	const [fileDiffCache, setFileDiffCache] = useState<Record<string, ScmFileDiff>>({});
+	const fileDiffCacheRef = useRef<Record<string, ScmFileDiff>>({});
+	fileDiffCacheRef.current = fileDiffCache;
 	const [loadingDiffPaths, setLoadingDiffPaths] = useState<Record<string, boolean>>({});
 	const [diffLoading, setDiffLoading] = useState(false);
 	const [busy, setBusy] = useState(false);
@@ -517,9 +519,10 @@ export function ScmPanel({
 			setSelected(f);
 			setSelectedCommit(null);
 			selectedFileRef.current = f;
-			setFileDiff((prev) => (prev && prev.file.path === f.path ? prev : null));
-			// 未跟踪文件也照常请求：服务端用 `diff --no-index` 给出整文件新增内容
-			setDiffLoading(true);
+			const cached = fileDiffCacheRef.current[f.path] ?? null;
+			setFileDiff((prev) => (prev && prev.file.path === f.path ? prev : cached));
+			// 命中缓存时直接展示旧内容并在后台静默拉取最新 diff；仅首次未缓存时展示加载态
+			setDiffLoading(!cached);
 			setError(null);
 			if (!sendScm({ type: "scm_filediff", path: f.path }, diffReqRef)) {
 				setDiffLoading(false);

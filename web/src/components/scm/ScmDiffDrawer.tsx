@@ -386,7 +386,8 @@ export function ScmDiffDrawer(props: ScmDiffDrawerProps) {
 					next.delete(card.key);
 				} else {
 					next.add(card.key);
-					if (card.file && !card.hasLoadedDiff && !card.loading) {
+					// 展开时触发按需拉取；若已命中缓存则直接展示旧缓存并在后台静默刷新
+					if (card.file && !card.loading) {
 						onRequestFileDiff(card.file);
 					}
 				}
@@ -577,7 +578,7 @@ export function ScmDiffDrawer(props: ScmDiffDrawerProps) {
 
 								{isExpanded && (
 									<div className="turn-review-diff-box">
-										{card.loading ? (
+										{card.loading && !card.hasLoadedDiff ? (
 											<div className="turn-review-diff-raw">{t("scmLoading")}</div>
 										) : card.missing ? (
 											<div className="turn-review-diff-raw">{t("scmMissingNote")}</div>
