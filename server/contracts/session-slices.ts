@@ -279,13 +279,14 @@ export interface SettingsPluginSession {
 	deleteSubagentTemplate(name: string): Promise<void>;
 }
 
-/** 目标与计划能力：目标、计划步骤、计划/委派模式与审批策略。 */
-export interface GoalPlanSession {
+/** 目标、计划与审批域端口（DF-A4）：支持引擎按自身能力挂载，不支持子项标 `?` 可选。 */
+export interface GoalPlanPort {
+	updatePlan?(steps: import("../protocol.js").PlanStep[], activeStepId?: string | null, conversationId?: string): void;
 	updatePlanStep?(stepId: string, patch: Partial<import("../protocol.js").PlanStep>, conversationId?: string): void;
 	deletePlanStep?(stepId: string, conversationId?: string): void;
 	addPlanStep?(step: import("../protocol.js").PlanStep, afterStepId?: string, conversationId?: string): void;
 	planCleanHandoff?(steps: import("../protocol.js").PlanStep[], promptText: string): Promise<void>;
-	setGoal(
+	setGoal?(
 		goal: string,
 		opts?: {
 			reviewModel?: string;
@@ -294,10 +295,11 @@ export interface GoalPlanSession {
 			execModel?: string;
 			materials?: string[];
 			materialBlobs?: MaterialBlob[];
+			conversationId?: string;
 		},
 	): Promise<void>;
-	clearGoal(): Promise<void>;
-	startGoalWizard(
+	clearGoal?(conversationId?: string): Promise<void>;
+	startGoalWizard?(
 		text: string,
 		opts?: {
 			wizardModel?: string;
@@ -305,13 +307,15 @@ export interface GoalPlanSession {
 			locked?: boolean;
 			materials?: string[];
 			materialBlobs?: MaterialBlob[];
+			conversationId?: string;
 		},
 	): Promise<void>;
-	setGoalPrefs(opts?: {
+	setGoalPrefs?(opts?: {
 		reviewModel?: string;
 		maxRounds?: number;
 		locked?: boolean;
 		execModel?: string;
+		conversationId?: string;
 	}): Promise<void>;
 	resolveToolApproval?(
 		id: string,
@@ -321,9 +325,13 @@ export interface GoalPlanSession {
 		scope?: "once" | "category" | "all",
 	): boolean;
 	setApprovalPolicy?(partial: { conversationId?: string; allowAll?: boolean; categories?: string[] }): void;
-	updatePlan?(steps: import("../protocol.js").PlanStep[], activeStepId?: string | null, conversationId?: string): void;
 	setPlanMode?(enabled: boolean, conversationId?: string): Promise<void>;
 	setDelegateMode?(enabled: boolean, conversationId?: string): Promise<void>;
+}
+
+/** 目标与计划能力：通过可选域端口 `goals` 暴露，不支持该域的引擎可不挂载。 */
+export interface GoalPlanSession {
+	readonly goals?: GoalPlanPort;
 }
 
 /** 会话协作能力：会话切换/管理、消息编辑、分叉回滚与交互问答。 */

@@ -7,6 +7,7 @@
  */
 import { isDeviceTaskClientId, isPseudoClientId } from "./client-id-utils.js";
 import type { Conversation } from "./contracts/agent-contracts.js";
+import type { GoalPlanPort } from "./contracts/session-slices.js";
 import type { RoomAttachModeSource } from "./conversation-registry.js";
 import {
 	findStreamingSessionOwner as findStreamingSessionOwnerImpl,
@@ -33,13 +34,7 @@ export interface SharedClient {
 	detachSink(send: (msg: ServerMessage) => void): void;
 	sharedPendingMessages(): ServerMessage[];
 	resolveQuestion(id: string, answers: QuestionAnswer[], cancelled?: boolean, cancelReason?: string): boolean;
-	resolveToolApproval(
-		id: string,
-		decision: "approve" | "deny" | "edit",
-		editedParams?: unknown,
-		reason?: string,
-		scope?: "once" | "category" | "all",
-	): boolean;
+	readonly goals?: Pick<GoalPlanPort, "resolveToolApproval">;
 	emitSharedInteraction(msg: ServerMessage): void;
 }
 
@@ -409,14 +404,14 @@ export function resolveSharedToolApproval<C extends SharedClient>(
 					pending.conversationId === shared.conversationId,
 			)
 	) {
-		shared.owner.resolveToolApproval(...args);
+		shared.owner.goals?.resolveToolApproval?.(...args);
 		return true;
 	}
 	for (const [ownerId, owner] of host.clients) {
 		if (!isSharedExecutionClientId(ownerId)) continue;
 		if (!owner.sharedPendingMessages().some((msg) => msg.type === "tool_approval_pending" && msg.id === args[0]))
 			continue;
-		owner.resolveToolApproval(...args);
+		owner.goals?.resolveToolApproval?.(...args);
 		return true;
 	}
 	return false;

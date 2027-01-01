@@ -138,7 +138,7 @@ import {
 	refreshHostWorktreeInfo,
 	type WorkspaceSandboxHost,
 } from "../domains/workspace-sandbox.js";
-import type { SandboxPort } from "../contracts/session-slices.js";
+import type { GoalPlanPort, SandboxPort } from "../contracts/session-slices.js";
 import { pickFallbackCwdAfterProjectRemoval } from "../domains/project-registry.js";
 import { MarkerService } from "../marker-service.js";
 import { UniversalConversationStateStore, type UniversalConversationStateSlice } from "./universal-conv-state.js";
@@ -2518,17 +2518,6 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 		requestApprovalImpl(this, requestId, toolName, params, driver, opts);
 	}
 
-	/** Resolve an approval initiated by this session or one of its subagents. */
-	resolveToolApproval(
-		id: string,
-		decision: "approve" | "edit" | "deny",
-		editedParams?: Record<string, unknown>,
-		reason?: string,
-		_scope?: unknown,
-	): boolean {
-		return resolveToolApprovalImpl(this, id, decision, editedParams, reason, _scope);
-	}
-
 	/** Strictly local approval resolution: reject cross-conversation decisions. */
 	public resolveToolApprovalLocal(
 		id: string,
@@ -3697,7 +3686,7 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 		return false;
 	}
 
-	updatePlan(steps: PlanStep[], activeStepId?: string | null, conversationId?: string): void {
+	private updatePlanInternal(steps: PlanStep[], activeStepId?: string | null, conversationId?: string): void {
 		const targetConvId = conversationId || this.activeConvId;
 		if (!targetConvId) return;
 		this.clearPlanClearTimer(targetConvId);
@@ -3724,19 +3713,27 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 		}
 	}
 
-	updatePlanStep(stepId: string, patch: Partial<PlanStep>, conversationId?: string): void {
-		const targetConvId = conversationId || this.activeConvId;
-		if (!targetConvId) return;
-		const existing = this.convPlans.get(targetConvId);
-		if (!existing) return;
-		const nextSteps = existing.steps.map((s) => (s.id === stepId ? { ...s, ...patch } : s));
-		const nextActiveId =
-			patch.status === "in_progress"
-				? stepId
-				: existing.activeStepId === stepId && patch.status
-					? null
-					: existing.activeStepId;
-		this.updatePlan(nextSteps, nextActiveId, targetConvId);
+	private goalsPortCache?: GoalPlanPort;
+	get goals(): GoalPlanPort {
+		return (this.goalsPortCache ??= {
+			resolveToolApproval: (id, decision, editedParams, reason, scope) =>
+				resolveToolApprovalImpl(this, id, decision, editedParams as Record<string, unknown> | undefined, reason, scope),
+			updatePlan: (steps, activeStepId, conversationId) => this.updatePlanInternal(steps, activeStepId, conversationId),
+			updatePlanStep: (stepId, patch, conversationId) => {
+				const targetConvId = conversationId || this.activeConvId;
+				if (!targetConvId) return;
+				const existing = this.convPlans.get(targetConvId);
+				if (!existing) return;
+				const nextSteps = existing.steps.map((s) => (s.id === stepId ? { ...s, ...patch } : s));
+				const nextActiveId =
+					patch.status === "in_progress"
+						? stepId
+						: existing.activeStepId === stepId && patch.status
+							? null
+							: existing.activeStepId;
+				this.updatePlanInternal(nextSteps, nextActiveId, targetConvId);
+			},
+		});
 	}
 
 	setBackgroundKeep(port: number, keep: boolean): boolean {
@@ -4507,23 +4504,6 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 
 	abortEnrichModels(reqId?: number): void {
 		this.modelAdmin.abortEnrichModels(reqId);
-	}
-
-	setGoal(): Promise<void> {
-		this.emitNotice("warning", "通用 Agent 模式暂不支持目标模式", "Goal mode not supported in universal agent");
-		return Promise.resolve();
-	}
-
-	clearGoal(): Promise<void> {
-		return Promise.resolve();
-	}
-
-	startGoalWizard(): Promise<void> {
-		return Promise.resolve();
-	}
-
-	setGoalPrefs(): Promise<void> {
-		return Promise.resolve();
 	}
 
 	private presetHostCache: SettingsPresetHost | null = null;

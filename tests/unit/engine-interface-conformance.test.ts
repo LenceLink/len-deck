@@ -107,6 +107,38 @@ describe("引擎接口一致性门禁 (DispatchSession Interface Conformance)", 
 		}
 	});
 
+	it("目标、计划与审批能力在三大引擎上通过 goals 端口按真实能力暴露（零空壳）", () => {
+		const pi = Object.create(ClientSession.prototype) as { goals: Record<string, unknown> };
+		for (const m of [
+			"setGoal",
+			"clearGoal",
+			"startGoalWizard",
+			"setGoalPrefs",
+			"updatePlan",
+			"updatePlanStep",
+			"deletePlanStep",
+			"addPlanStep",
+			"planCleanHandoff",
+			"setPlanMode",
+			"setDelegateMode",
+			"resolveToolApproval",
+			"setApprovalPolicy",
+		]) {
+			expect(typeof pi.goals[m], `ClientSession.goals 必须实现 ${m}`).toBe("function");
+		}
+		const dsh = Object.create(DshClientSession.prototype) as { goals: Record<string, unknown> };
+		for (const m of ["setGoal", "clearGoal", "startGoalWizard", "setGoalPrefs", "setDelegateMode"]) {
+			expect(typeof dsh.goals[m], `DshClientSession.goals 必须实现 ${m}`).toBe("function");
+		}
+		const uni = Object.create(UniversalSession.prototype) as { goals: Record<string, unknown> };
+		for (const m of ["resolveToolApproval", "updatePlan", "updatePlanStep"]) {
+			expect(typeof uni.goals[m], `UniversalSession.goals 必须实现 ${m}`).toBe("function");
+		}
+		// Universal 不支持目标模式：绝不挂空壳方法
+		expect(uni.goals.setGoal).toBeUndefined();
+		expect(uni.goals.clearGoal).toBeUndefined();
+	});
+
 	it("会话回滚与分叉在 UniversalSession 上具备统一实现", () => {
 		const proto = UniversalSession.prototype as unknown as Record<string, unknown>;
 		expect(typeof proto.forkSession, "UniversalSession 必须实现 forkSession").toBe("function");

@@ -29,7 +29,7 @@ describe("global shared interaction authority", () => {
 		const owner = {
 			...pendingOwner("browser-owner"),
 			resolveQuestion: vi.fn(() => true),
-			resolveToolApproval: vi.fn(),
+			goals: { resolveToolApproval: vi.fn() },
 		};
 		service.clients = new Map<string, unknown>([
 			["viewer", {}],
@@ -39,7 +39,7 @@ describe("global shared interaction authority", () => {
 		expect(service.resolveSharedQuestion("viewer", "browser-owner-question", [])).toBe(true);
 		expect(owner.resolveQuestion).toHaveBeenCalledWith("browser-owner-question", [], undefined, undefined);
 		expect(service.resolveSharedToolApproval("viewer", "browser-owner-approval", "approve")).toBe(true);
-		expect(owner.resolveToolApproval).toHaveBeenCalledWith("browser-owner-approval", "approve");
+		expect(owner.goals.resolveToolApproval).toHaveBeenCalledWith("browser-owner-approval", "approve");
 	});
 	it("includes Bot and channel requests with original owner identity despite identical local conversation IDs", () => {
 		const service = fakeAgentService() as any;

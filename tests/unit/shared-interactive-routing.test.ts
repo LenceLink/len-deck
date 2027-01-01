@@ -32,7 +32,7 @@ describe("shared conversation interactive responses", () => {
 				reason: "reviewed",
 				scope: "once",
 			},
-			{ resolveToolApproval: localResolve } as unknown as DispatchSession,
+			{ goals: { resolveToolApproval: localResolve } } as unknown as DispatchSession,
 			{ resolveSharedToolApproval },
 			"browser",
 			vi.fn(),

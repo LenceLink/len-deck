@@ -69,7 +69,7 @@ describe("UniversalSession PlanBoard 生命周期与自动清理", () => {
 		});
 
 		try {
-			session.updatePlan(
+			session.goals.updatePlan?.(
 				[
 					{ id: "step-1", title: "步骤一", status: "done" },
 					{ id: "step-2", title: "步骤二", status: "in_progress" },
@@ -81,7 +81,7 @@ describe("UniversalSession PlanBoard 生命周期与自动清理", () => {
 			peerBroadcasts.length = 0;
 
 			// 模拟前端点击状态徽章，将 step-2 从 in_progress 切到 done
-			session.updatePlanStep("step-2", { status: "done" });
+			session.goals.updatePlanStep?.("step-2", { status: "done" });
 
 			const updatedMsg = emitted.find((m) => m.type === "plan_updated");
 			expect(updatedMsg).toBeDefined();
@@ -120,12 +120,12 @@ describe("UniversalSession PlanBoard 生命周期与自动清理", () => {
 		});
 
 		try {
-			session.updatePlan([{ id: "step-1", title: "步骤一", status: "in_progress" }], "step-1");
+			session.goals.updatePlan?.([{ id: "step-1", title: "步骤一", status: "in_progress" }], "step-1");
 			emitted.length = 0;
 			peerBroadcasts.length = 0;
 
 			// 模拟非计划模式点击关闭按钮
-			session.updatePlan([]);
+			session.goals.updatePlan?.([]);
 			expect(emitted.some((m) => m.type === "plan_updated" && m.plan === null)).toBe(true);
 			expect(peerBroadcasts.some((b) => b.msg.type === "plan_updated" && b.msg.plan === null)).toBe(true);
 		} finally {

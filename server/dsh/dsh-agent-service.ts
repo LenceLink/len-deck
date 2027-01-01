@@ -31,7 +31,7 @@ import { loadTurnDiffs, saveTurnDiffs, upsertTurnDiff } from "../domains/turn-di
 import type { UiTurnDiff } from "../protocol.js";
 import { resolveEngineProjectList } from "../domains/project-registry.js";
 import { createWorkspaceSandboxPort, type WorkspaceSandboxHost } from "../domains/workspace-sandbox.js";
-import type { SandboxPort } from "../contracts/session-slices.js";
+import type { GoalPlanPort, SandboxPort } from "../contracts/session-slices.js";
 import { existsSync, mkdirSync } from "node:fs";
 import { access, mkdir, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve, sep } from "node:path";
@@ -3788,20 +3788,15 @@ export class DshClientSession implements DispatchSession {
 		applyGoalChangeHost(this, conv, data);
 	}
 
-	setGoal(goal: string, opts?: DshGoalOptions): Promise<void> {
-		return setGoalHost(this, goal, opts);
-	}
-
-	clearGoal(): Promise<void> {
-		return clearGoalHost(this);
-	}
-
-	startGoalWizard(text: string, opts?: DshGoalWizardOptions): Promise<void> {
-		return startGoalWizardHost(this, text, opts);
-	}
-
-	setGoalPrefs(opts?: DshGoalOptions): Promise<void> {
-		return setGoalPrefsHost(this, opts);
+	private goalsPortCache?: GoalPlanPort;
+	get goals(): GoalPlanPort {
+		return (this.goalsPortCache ??= {
+			setGoal: (goal, opts) => setGoalHost(this, goal, opts),
+			clearGoal: () => clearGoalHost(this),
+			startGoalWizard: (text, opts) => startGoalWizardHost(this, text, opts),
+			setGoalPrefs: (opts) => setGoalPrefsHost(this, opts),
+			setDelegateMode: (enabled) => this.setDelegateMode(enabled),
+		});
 	}
 
 	async pushSlashCommands(): Promise<void> {

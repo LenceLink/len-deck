@@ -790,10 +790,10 @@ describe("subagent-notify (Issue #713)", () => {
 				},
 				emit: vi.fn(),
 				flushSnapshot: vi.fn(),
-				resolveToolApproval: (ClientSession.prototype as any).resolveToolApproval,
 			};
+			Object.setPrototypeOf(cs, ClientSession.prototype);
 
-			const ok = cs.resolveToolApproval("app-1", "approve");
+			const ok = (cs as unknown as ClientSession).goals.resolveToolApproval?.("app-1", "approve");
 			expect(ok).toBe(true);
 			expect(conv.autonomousTurnsWithoutUser).toBe(0);
 			expect(conv.consecutiveIdleWakeTurns).toBe(0);

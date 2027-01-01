@@ -961,7 +961,10 @@ export class AgentService implements EngineService {
 		return false;
 	}
 
-	resolveSharedToolApproval(viewerId: string, ...args: Parameters<ClientSession["resolveToolApproval"]>): boolean {
+	resolveSharedToolApproval(
+		viewerId: string,
+		...args: Parameters<NonNullable<NonNullable<ClientSession["goals"]>["resolveToolApproval"]>>
+	): boolean {
 		return resolveSharedToolApprovalImpl(this.sharedHost, viewerId, args);
 	}
 

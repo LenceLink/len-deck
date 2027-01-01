@@ -319,7 +319,7 @@ async function runApproval(harness: DriverContractHarness, hooks: DriverContract
 			"待处理审批",
 		));
 	expect(approvalId).toBeTruthy();
-	expect(harness.session.resolveToolApproval(approvalId, "approve")).toBe(true);
+	expect(harness.session.goals?.resolveToolApproval?.(approvalId, "approve")).toBe(true);
 	await harness.waitForIdle();
 	expect(await withTimeout(promptSettled, CONTRACT_WAIT_TIMEOUT_MS, "审批后回合收敛")).toBeUndefined();
 	const state = harness.getLatestState();

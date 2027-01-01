@@ -108,15 +108,16 @@ describe("shared dispatch actual routes", () => {
 	});
 	it("routes goals, wizard, prefs, preset and lifecycle explicitly without activation", async () => {
 		const { owner, conv, dispatch } = fixture();
-		for (const method of [
-			"setGoal",
-			"clearGoal",
-			"startGoalWizard",
-			"setGoalPrefs",
-			"applyPreset",
-			"persistConversation",
-			"dismissConversation",
-		])
+		Object.defineProperty(owner, "goals", {
+			value: {
+				setGoal: vi.fn().mockResolvedValue(undefined),
+				clearGoal: vi.fn().mockResolvedValue(undefined),
+				startGoalWizard: vi.fn().mockResolvedValue(undefined),
+				setGoalPrefs: vi.fn().mockResolvedValue(undefined),
+			},
+			configurable: true,
+		});
+		for (const method of ["applyPreset", "persistConversation", "dismissConversation"])
 			owner[method] = vi.fn().mockResolvedValue(undefined);
 		dispatch({ type: "set_goal", goal: "goal", maxRounds: 3, locked: false });
 		dispatch({ type: "clear_goal" });
@@ -126,10 +127,10 @@ describe("shared dispatch actual routes", () => {
 		dispatch({ type: "persist_conversation", id: conv.id });
 		// 别的行不是共享操作：交回调用方分发，不会被当成共享会话的删除去驱动 owner
 		dispatch({ type: "dismiss_conversation", id: "other" });
-		expect(owner.setGoal.mock.calls[0][2]).toBe(conv);
-		expect(owner.clearGoal).toHaveBeenCalledWith(conv);
-		expect(owner.startGoalWizard.mock.calls[0][2]).toBe(conv);
-		expect(owner.setGoalPrefs.mock.calls[0][1]).toBe(conv);
+		expect(owner.goals.setGoal.mock.calls[0][1]?.conversationId).toBe(conv.id);
+		expect(owner.goals.clearGoal).toHaveBeenCalledWith(conv.id);
+		expect(owner.goals.startGoalWizard.mock.calls[0][1]?.conversationId).toBe(conv.id);
+		expect(owner.goals.setGoalPrefs.mock.calls[0][0]?.conversationId).toBe(conv.id);
 		expect(owner.applyPreset).toHaveBeenCalledWith("preset", conv);
 		expect(owner.persistConversation).toHaveBeenCalledWith(conv.id);
 		expect(owner.dismissConversation).not.toHaveBeenCalled();

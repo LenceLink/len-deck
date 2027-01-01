@@ -198,7 +198,7 @@ describe("审批归属、部署姿态与拍板插件安全加固 (Issue #723 方
 
 		it("resolveToolApproval 找不到对应会话中挂起的审批 ID 时拒绝执行", () => {
 			const cs = createFakeClientSession();
-			const res = cs.resolveToolApproval("unknown-appr-id", "approve");
+			const res = cs.goals.resolveToolApproval?.("unknown-appr-id", "approve");
 			expect(res).toBe(false);
 		});
 
@@ -266,10 +266,10 @@ describe("审批归属、部署姿态与拍板插件安全加固 (Issue #723 方
 			const subConv = { id: "sub-1", isSubagent: true, approvalPolicy: undefined };
 			cs.convs.set("sub-1", subConv);
 
-			cs.setApprovalPolicy({ conversationId: "sub-1", allowAll: true });
+			cs.goals.setApprovalPolicy?.({ conversationId: "sub-1", allowAll: true });
 			expect(subConv.approvalPolicy).toBeUndefined();
 
-			cs.setApprovalPolicy({ conversationId: "does-not-exist", allowAll: true });
+			cs.goals.setApprovalPolicy?.({ conversationId: "does-not-exist", allowAll: true });
 			expect(cs.convs.has("does-not-exist")).toBe(false);
 		});
 	});

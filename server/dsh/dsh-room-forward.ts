@@ -4,7 +4,7 @@
  */
 import type { ClientMessage, PromptAttachment, QuestionAnswer, ServerMessage, UiState } from "../protocol.js";
 import { classifyRoomAccess, isEngineLevelCommand } from "../domains/command-routing.js";
-import type { DshGoalOptions, DshGoalWizardOptions } from "./dsh-goal-host.js";
+import type { GoalPlanPort } from "../contracts/session-slices.js";
 
 /** 转发所需的 ownerSession 最小能力面。 */
 export interface DshRoomForwardSession {
@@ -30,11 +30,7 @@ export interface DshRoomForwardSession {
 	setThinking(level: string): void;
 	setPermissionPreset(preset: string): Promise<void>;
 	selectAgentPreset?(preset: string): Promise<void>;
-	setGoal?(goal: string, opts?: DshGoalOptions): Promise<void>;
-	clearGoal?(): Promise<void>;
-	startGoalWizard?(text: string, opts?: DshGoalWizardOptions): Promise<void>;
-	setGoalPrefs?(opts?: DshGoalOptions): Promise<void>;
-	setApprovalPolicy?(partial: { conversationId?: string; allowAll?: boolean; categories?: string[] }): void;
+	readonly goals?: GoalPlanPort;
 	answerQuestion?(id: string, answers: QuestionAnswer[], cancelled?: boolean, cancelReason?: string): Promise<void>;
 }
 
@@ -139,7 +135,7 @@ export function forwardDshRoomMessage<S extends DshRoomForwardSession>(
 			return run((o) => o.selectAgentPreset?.(message.preset));
 		case "set_goal":
 			return run((o) =>
-				o.setGoal?.(message.goal, {
+				o.goals?.setGoal?.(message.goal, {
 					reviewModel: message.reviewModel,
 					maxRounds: message.maxRounds,
 					locked: message.locked,
@@ -147,10 +143,10 @@ export function forwardDshRoomMessage<S extends DshRoomForwardSession>(
 				}),
 			);
 		case "clear_goal":
-			return run((o) => o.clearGoal?.());
+			return run((o) => o.goals?.clearGoal?.());
 		case "start_goal_wizard":
 			return run((o) =>
-				o.startGoalWizard?.(message.text, {
+				o.goals?.startGoalWizard?.(message.text, {
 					wizardModel: message.wizardModel,
 					maxRounds: message.maxRounds,
 					locked: message.locked,
@@ -158,7 +154,7 @@ export function forwardDshRoomMessage<S extends DshRoomForwardSession>(
 			);
 		case "set_goal_prefs":
 			return run((o) =>
-				o.setGoalPrefs?.({
+				o.goals?.setGoalPrefs?.({
 					reviewModel: message.reviewModel,
 					maxRounds: message.maxRounds,
 					locked: message.locked,
@@ -167,7 +163,7 @@ export function forwardDshRoomMessage<S extends DshRoomForwardSession>(
 			);
 		case "set_approval_policy":
 			return run((o) =>
-				o.setApprovalPolicy?.({
+				o.goals?.setApprovalPolicy?.({
 					conversationId: message.conversationId ?? convId,
 					allowAll: message.allowAll,
 					categories: message.categories,

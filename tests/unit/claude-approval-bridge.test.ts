@@ -101,7 +101,7 @@ describe("Claude 权限桥：宿主侧审批", () => {
 		expect(pending[0]).toMatchObject({ toolName: "Bash", params: { command: "ls" }, scopeless: true });
 
 		// 答一次就走一次：结论要带着原 request id 回给 CLI
-		expect(session.resolveToolApproval(pending[0].id, "approve")).toBe(true);
+		expect(session.goals.resolveToolApproval?.(pending[0].id, "approve")).toBe(true);
 		expect(driver.respondApproval).toHaveBeenCalledWith("req-1", "approve", undefined, undefined);
 		expect(sent.some((m) => m.type === "tool_approval_resolved")).toBe(true);
 		session.dispose();

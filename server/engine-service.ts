@@ -29,6 +29,7 @@ import type {
 	CollaborationSession,
 	CoreSession,
 	FileSession,
+	GoalPlanPort,
 	GoalPlanSession,
 	ModelProviderSession,
 	SandboxPort,
@@ -40,6 +41,7 @@ export type {
 	CollaborationSession,
 	CoreSession,
 	FileSession,
+	GoalPlanPort,
 	GoalPlanSession,
 	ModelProviderSession,
 	SandboxPort,
@@ -117,6 +119,7 @@ export interface DispatchSession
 		SandboxSession,
 		TerminalSession,
 		SettingsPluginSession,
+		GoalPlanPort,
 		GoalPlanSession,
 		CollaborationSession {}
 
@@ -237,7 +240,7 @@ export interface SharedConversationEngine {
 	): boolean;
 	resolveSharedToolApproval?(
 		viewerId: string,
-		...args: Parameters<NonNullable<DispatchSession["resolveToolApproval"]>>
+		...args: Parameters<NonNullable<GoalPlanPort["resolveToolApproval"]>>
 	): boolean;
 	takeOverConversation?(targetId: string, ownerId: string, convId: string): Promise<void>;
 	peekElsewhereQuestion?(targetId: string, ownerId: string, convId: string): Promise<void>;

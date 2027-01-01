@@ -451,7 +451,7 @@ import { makeBotMemoryTool } from "./bot-memory-tool.js";
 import { agentBotToolAvailable, makeAgentBotTool } from "./device-center/bot-creation-tool.js";
 import { makeCanvasTool } from "./canvas/canvas-agent-tool.js";
 import { createWorkspaceSandboxPort, type WorkspaceSandboxHost } from "./domains/workspace-sandbox.js";
-import type { SandboxPort } from "./contracts/session-slices.js";
+import type { GoalPlanPort, SandboxPort } from "./contracts/session-slices.js";
 import { pickFallbackCwdAfterProjectRemoval, resolveEngineProjectList } from "./domains/project-registry.js";
 import type { WorktreeInfo, MaterialBlob } from "./protocol.js";
 import { type SchedulerStore } from "./scheduler-tasks.js";
@@ -3391,7 +3391,7 @@ export class ClientSession implements DispatchSession {
 			getPlan: (convId) => this.planManager.getPlan(convId),
 			describePlan: (convId) => this.planManager.describePlan(convId),
 			setPlan: (convId, steps) => {
-				this.updatePlan(steps, undefined, convId);
+				runPiUpdatePlan(this.buildPiGoalPlanDeps(), steps, undefined, convId);
 			},
 			isGitRepo: async (cwd) => {
 				const result = await runGit(["rev-parse", "--is-inside-work-tree"], {
@@ -5645,23 +5645,6 @@ export class ClientSession implements DispatchSession {
 		);
 	}
 
-	resolveToolApproval(
-		id: string,
-		decision: "approve" | "deny" | "edit",
-		editedParams?: unknown,
-		reason?: string,
-		scope?: "once" | "category" | "all",
-	): boolean {
-		return runPiResolveToolApproval(
-			ClientSession.prototype.buildPiApprovalDeps.call(this),
-			id,
-			decision,
-			editedParams,
-			reason,
-			scope,
-		);
-	}
-
 	private ensureApprovalPolicy(conv: Conversation): ApprovalPolicy {
 		return ensureApprovalPolicy(conv);
 	}
@@ -5676,10 +5659,6 @@ export class ClientSession implements DispatchSession {
 
 	getAuditLogger(): ApprovalAuditLogger {
 		return this.auditLogger;
-	}
-
-	setApprovalPolicy(partial: { conversationId?: string; allowAll?: boolean; categories?: string[] }): void {
-		runPiSetApprovalPolicy(this.buildPiApprovalDeps(), partial);
 	}
 
 	private pendingApprovalsForSnapshot(): NonNullable<UiState["pendingApprovals"]> {
@@ -5719,28 +5698,8 @@ export class ClientSession implements DispatchSession {
 		writePiPlan(this.buildPiGoalPlanDeps(), conv, plan, conversationId);
 	}
 
-	updatePlan(steps: import("./protocol.js").PlanStep[], activeStepId?: string | null, conversationId?: string): void {
-		runPiUpdatePlan(this.buildPiGoalPlanDeps(), steps, activeStepId, conversationId);
-	}
-
-	updatePlanStep(stepId: string, patch: Partial<import("./protocol.js").PlanStep>, conversationId?: string): void {
-		runPiUpdatePlanStep(this.buildPiGoalPlanDeps(), stepId, patch, conversationId);
-	}
-
-	deletePlanStep(stepId: string, conversationId?: string): void {
-		runPiDeletePlanStep(this.buildPiGoalPlanDeps(), stepId, conversationId);
-	}
-
-	addPlanStep(step: import("./protocol.js").PlanStep, afterStepId?: string, conversationId?: string): void {
-		runPiAddPlanStep(this.buildPiGoalPlanDeps(), step, afterStepId, conversationId);
-	}
-
 	private syncSolUpdatePlan(conv: Conversation, params: unknown): void {
 		runPiSyncSolUpdatePlan(this.buildPiGoalPlanDeps(), conv, params);
-	}
-
-	async planCleanHandoff(steps: import("./protocol.js").PlanStep[], promptText: string): Promise<void> {
-		return runPiPlanCleanHandoff(this.buildPiGoalPlanDeps(), steps, promptText);
 	}
 
 	cancelPendingQuestions(): void {
@@ -9399,50 +9358,47 @@ export class ClientSession implements DispatchSession {
 		return runPiListModels(this.buildPiWorkspaceCwdDeps());
 	}
 
-	async setGoal(
-		goalText: string,
-		opts?: {
-			reviewModel?: string;
-			maxRounds?: number;
-			locked?: boolean;
-			execModel?: string;
-			autoStart?: boolean;
-			materials?: string[];
-			materialBlobs?: MaterialBlob[];
-		},
-		conv?: Conversation,
-	): Promise<void> {
-		return this.goalSvc.setGoal(goalText, { ...opts, ...(conv ? { targetConvId: conv.id } : {}) });
-	}
-
-	async startGoalWizard(
-		text: string,
-		opts?: {
-			wizardModel?: string;
-			maxRounds?: number;
-			locked?: boolean;
-			materials?: string[];
-			materialBlobs?: MaterialBlob[];
-		},
-		conv?: Conversation,
-	): Promise<void> {
-		return this.goalSvc.startGoalWizard(text, opts, conv);
-	}
-
-	async setGoalPrefs(
-		opts?: {
-			reviewModel?: string;
-			maxRounds?: number;
-			locked?: boolean;
-			execModel?: string;
-		},
-		conv?: Conversation,
-	): Promise<void> {
-		return this.goalSvc.setGoalPrefs(opts, conv);
-	}
-
-	async clearGoal(conv?: Conversation): Promise<void> {
-		return this.goalSvc.clearGoal(conv);
+	private goalsPortCache?: GoalPlanPort;
+	get goals(): GoalPlanPort {
+		return (this.goalsPortCache ??= {
+			setGoal: (goalText, opts) => {
+				const conv = opts?.conversationId ? this.convs.get(opts.conversationId) : undefined;
+				return this.goalSvc.setGoal(goalText, { ...opts, ...(conv ? { targetConvId: conv.id } : {}) });
+			},
+			clearGoal: (conversationId) => {
+				const conv = conversationId ? this.convs.get(conversationId) : undefined;
+				return this.goalSvc.clearGoal(conv);
+			},
+			startGoalWizard: (text, opts) => {
+				const conv = opts?.conversationId ? this.convs.get(opts.conversationId) : undefined;
+				return this.goalSvc.startGoalWizard(text, opts, conv);
+			},
+			setGoalPrefs: (opts) => {
+				const conv = opts?.conversationId ? this.convs.get(opts.conversationId) : undefined;
+				return this.goalSvc.setGoalPrefs(opts, conv);
+			},
+			updatePlan: (steps, activeStepId, conversationId) =>
+				runPiUpdatePlan(this.buildPiGoalPlanDeps(), steps, activeStepId, conversationId),
+			updatePlanStep: (stepId, patch, conversationId) =>
+				runPiUpdatePlanStep(this.buildPiGoalPlanDeps(), stepId, patch, conversationId),
+			deletePlanStep: (stepId, conversationId) =>
+				runPiDeletePlanStep(this.buildPiGoalPlanDeps(), stepId, conversationId),
+			addPlanStep: (step, afterStepId, conversationId) =>
+				runPiAddPlanStep(this.buildPiGoalPlanDeps(), step, afterStepId, conversationId),
+			planCleanHandoff: (steps, promptText) => runPiPlanCleanHandoff(this.buildPiGoalPlanDeps(), steps, promptText),
+			setPlanMode: (enabled, conversationId) => this.setPlanMode(enabled, conversationId),
+			setDelegateMode: (enabled, conversationId) => this.setDelegateMode(enabled, conversationId),
+			resolveToolApproval: (id, decision, editedParams, reason, scope) =>
+				runPiResolveToolApproval(
+					ClientSession.prototype.buildPiApprovalDeps.call(this),
+					id,
+					decision,
+					editedParams,
+					reason,
+					scope,
+				),
+			setApprovalPolicy: (partial) => runPiSetApprovalPolicy(this.buildPiApprovalDeps(), partial),
+		});
 	}
 
 	private async gitDiff(cwd: string): Promise<string> {

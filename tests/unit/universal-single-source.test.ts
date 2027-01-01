@@ -176,7 +176,7 @@ describe("Universal 跨端会话状态单源化", () => {
 			sinkA.onToolStart("c1", "read", { path: "a.txt" });
 			sinkA.onToolEnd("c1", { output: "file-content" });
 
-			sessionA.updatePlan([{ id: "s1", title: "进行中步骤", status: "in_progress" }], "s1", convId);
+			sessionA.goals.updatePlan?.([{ id: "s1", title: "进行中步骤", status: "in_progress" }], "s1", convId);
 			await sessionA.markerSvc.handleAssistantText(convId, "[[action:suggest:继续]]");
 			await sessionA.markerSvc.flush(convId);
 
@@ -254,7 +254,7 @@ describe("Universal 跨端会话状态单源化", () => {
 			await waitFor(() => !sessionA.isStreaming);
 
 			// 非流式期写入单源状态
-			sessionA.updatePlan([{ id: "s1", title: "非流式计划", status: "in_progress" }], "s1", convId);
+			sessionA.goals.updatePlan?.([{ id: "s1", title: "非流式计划", status: "in_progress" }], "s1", convId);
 			await sessionA.markerSvc.handleAssistantText(convId, "[[action:suggest:非流式动作]]");
 			await sessionA.markerSvc.flush(convId);
 
@@ -296,7 +296,7 @@ describe("Universal 跨端会话状态单源化", () => {
 			await service.attach("B", sendB);
 			expect(await service.attachConversation("B", { conversationId: convId, viewSeq: 3 }, sendB)).toBe(true);
 
-			sessionA.updatePlan([{ id: "s1", title: "完成步骤", status: "done" }], null, convId);
+			sessionA.goals.updatePlan?.([{ id: "s1", title: "完成步骤", status: "done" }], null, convId);
 			// 发起端在 1.5s 自动清空前立刻关闭页签（触发 dispose）
 			service.detach("A");
 			sentB.length = 0;
@@ -343,7 +343,7 @@ describe("Universal 跨端会话状态单源化", () => {
 
 			sinkA.onApprovalRequest?.("req-a", "bash", { command: "ls" });
 			sinkA.onQuestionRequest?.("req-q", [{ id: "q1", question: "是否继续?" }]);
-			expect(sessionB.resolveToolApproval("ua-req-a", "approve")).toBe(false);
+			expect(sessionB.goals.resolveToolApproval?.("ua-req-a", "approve")).toBe(false);
 			expect(sessionB.resolveQuestion("uq-req-q", [{ id: "q1", selected: ["继续"] }])).toBe(false);
 			expect(driverA.approvals.length).toBe(0);
 			expect(driverA.questions.length).toBe(0);
@@ -351,7 +351,7 @@ describe("Universal 跨端会话状态单源化", () => {
 			// 解锁 rw 后审批/问卷/abort 均转发到正在运行的 A 端
 			expect(service.setRoomMode("B", convId, "rw")).toBe(true);
 
-			expect(sessionB.resolveToolApproval("ua-req-a", "approve")).toBe(true);
+			expect(sessionB.goals.resolveToolApproval?.("ua-req-a", "approve")).toBe(true);
 			expect(driverA.approvals.some((a) => a.requestId === "req-a" && a.decision === "approve")).toBe(true);
 
 			expect(sessionB.resolveQuestion("uq-req-q", [{ id: "q1", selected: ["继续"] }])).toBe(true);
@@ -420,7 +420,7 @@ describe("Universal 跨端会话状态单源化", () => {
 			expect(service.setRoomMode("B", convC, "rw")).toBe(true);
 			const sessionB = (await service.get("B")) as any;
 
-			expect(sessionB.resolveToolApproval("ua-dup-1", "approve")).toBe(true);
+			expect(sessionB.goals.resolveToolApproval?.("ua-dup-1", "approve")).toBe(true);
 			expect(driverC.approvals.some((a) => a.requestId === "dup-1" && a.decision === "approve")).toBe(true);
 			expect(driverA.approvals.length).toBe(0);
 
@@ -455,7 +455,7 @@ describe("Universal 跨端会话状态单源化", () => {
 			const sessionB = (await service.get("B")) as any;
 
 			// A 未触碰 plan，但 B 在 A 回合期间写入了新计划
-			sessionB.updatePlan([{ id: "s1", title: "B 端新计划", status: "in_progress" }], "s1", convId);
+			sessionB.goals.updatePlan?.([{ id: "s1", title: "B 端新计划", status: "in_progress" }], "s1", convId);
 			sinkA.onTurnComplete({});
 			await promptA;
 			await waitFor(() => !sessionA.isStreaming);

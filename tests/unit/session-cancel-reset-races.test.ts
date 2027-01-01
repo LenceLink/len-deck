@@ -418,7 +418,7 @@ describe("approval stable request settlement", () => {
 			}
 			await expect(waiting).resolves.toMatchObject({ decision: "deny" });
 			expect(conv.pendingApprovals.size).toBe(0);
-			expect(target.resolveToolApproval(request.id, "approve")).toBe(false);
+			expect(target.goals.resolveToolApproval?.(request.id, "approve")).toBe(false);
 		},
 	);
 	it("cancels a renumbered request once while preserving a colliding old ID", async () => {

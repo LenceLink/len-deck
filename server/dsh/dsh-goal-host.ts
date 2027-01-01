@@ -81,10 +81,6 @@ export interface DshGoalHost {
 	getLang(): ServerLang;
 	emitGoalStatus(): void;
 	applyGoalChange(conv: DshGoalConversation, data: DshGoalChangeData): void;
-	setGoal(goal: string, opts?: DshGoalOptions): Promise<void>;
-	clearGoal(): Promise<void>;
-	startGoalWizard(text: string, opts?: DshGoalWizardOptions): Promise<void>;
-	setGoalPrefs(opts?: DshGoalOptions): Promise<void>;
 }
 
 /** 向客户端推送当前活动会话的目标状态 */
@@ -164,7 +160,7 @@ export function applyGoalChangeHost(host: DshGoalHost, conv: DshGoalConversation
 /** 设置当前会话目标并同步到运行时 */
 export async function setGoalHost(host: DshGoalHost, goal: string, opts?: DshGoalOptions): Promise<void> {
 	if (goal.trim() === "") {
-		await host.clearGoal();
+		await clearGoalHost(host);
 		return;
 	}
 	if (host.quiesceBlocked()) return;
@@ -361,7 +357,7 @@ export async function startGoalWizardHost(host: DshGoalHost, text: string, opts?
 	}
 	host.emitGoalStatus();
 	if (refined) {
-		await host.setGoal(refined, {
+		await setGoalHost(host, refined, {
 			reviewModel: opts?.wizardModel,
 			maxRounds: opts?.maxRounds,
 			locked: opts?.locked,

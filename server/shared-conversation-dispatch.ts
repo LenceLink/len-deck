@@ -287,29 +287,27 @@ export function dispatchSharedConversationMessage(
 		}
 		case "set_goal":
 			return run(() =>
-				owner.setGoal(
-					message.goal,
-					{
-						reviewModel: message.reviewModel,
-						maxRounds: message.maxRounds,
-						locked: message.locked,
-						execModel: message.execModel,
-					},
-					conv,
-				),
+				owner.goals?.setGoal?.(message.goal, {
+					reviewModel: message.reviewModel,
+					maxRounds: message.maxRounds,
+					locked: message.locked,
+					execModel: message.execModel,
+					conversationId: conv.id,
+				}),
 			);
 		case "clear_goal":
-			return run(() => owner.clearGoal(conv));
+			return run(() => owner.goals?.clearGoal?.(conv.id));
 		case "start_goal_wizard":
 			return run(() =>
-				owner.startGoalWizard(
-					message.text,
-					{ wizardModel: message.wizardModel, maxRounds: message.maxRounds, locked: message.locked },
-					conv,
-				),
+				owner.goals?.startGoalWizard?.(message.text, {
+					wizardModel: message.wizardModel,
+					maxRounds: message.maxRounds,
+					locked: message.locked,
+					conversationId: conv.id,
+				}),
 			);
 		case "set_goal_prefs":
-			return run(() => owner.setGoalPrefs(message, conv));
+			return run(() => owner.goals?.setGoalPrefs?.({ ...message, conversationId: conv.id }));
 		case "apply_preset":
 			return run(() => owner.applyPreset(message.name, conv));
 		case "persist_conversation":
@@ -329,7 +327,7 @@ export function dispatchSharedConversationMessage(
 			return reject();
 		case "set_approval_policy":
 			return !message.conversationId || message.conversationId === conv.id
-				? run(() => owner.setApprovalPolicy({ ...message, conversationId: conv.id }))
+				? run(() => owner.goals?.setApprovalPolicy?.({ ...message, conversationId: conv.id }))
 				: reject();
 	}
 	if (message.type === "get_state") {
@@ -364,17 +362,17 @@ export function dispatchSharedConversationMessage(
 		case "get_turn_diff":
 			return run(() => owner.getTurnDiff(message.turnId, conv.id, send));
 		case "plan_update":
-			return run(() => owner.updatePlan(message.steps, message.activeStepId, conv.id));
+			return run(() => owner.goals?.updatePlan?.(message.steps, message.activeStepId, conv.id));
 		case "plan_step_update":
-			return run(() => owner.updatePlanStep(message.stepId, message.patch, conv.id));
+			return run(() => owner.goals?.updatePlanStep?.(message.stepId, message.patch, conv.id));
 		case "plan_step_delete":
-			return run(() => owner.deletePlanStep(message.stepId, conv.id));
+			return run(() => owner.goals?.deletePlanStep?.(message.stepId, conv.id));
 		case "plan_step_add":
-			return run(() => owner.addPlanStep(message.step, message.afterStepId, conv.id));
+			return run(() => owner.goals?.addPlanStep?.(message.step, message.afterStepId, conv.id));
 		case "set_plan_mode":
-			return run(() => owner.setPlanMode(message.enabled, conv.id));
+			return run(() => owner.goals?.setPlanMode?.(message.enabled, conv.id));
 		case "set_delegate_mode":
-			return run(() => owner.setDelegateMode(message.enabled, conv.id));
+			return run(() => owner.goals?.setDelegateMode?.(message.enabled, conv.id));
 		case "fork_session":
 			return run(() => owner.forkSession(message.messageId, message.position, conv.id));
 		case "rollback_session":

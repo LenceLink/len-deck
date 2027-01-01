@@ -1,7 +1,7 @@
 /** 交互应答（问答 / 工具审批 / 页面与电话调用）域消息处理。 */
 import type { ClientMessage, ServerMessage } from "../../protocol.js";
-import type { DispatchSession } from "../../engine-service.js";
-import { invokeSessionCapability } from "../../domains/session-capability.js";
+import type { DispatchSession, GoalPlanPort } from "../../engine-service.js";
+import { invokePortCapability, invokeSessionCapability } from "../../domains/session-capability.js";
 
 export function handleInteractiveResponseMessage(
 	msg: ClientMessage,
@@ -16,7 +16,7 @@ export function handleInteractiveResponseMessage(
 		) => boolean;
 		resolveSharedToolApproval?: (
 			viewerId: string,
-			...args: Parameters<NonNullable<DispatchSession["resolveToolApproval"]>>
+			...args: Parameters<NonNullable<GoalPlanPort["resolveToolApproval"]>>
 		) => boolean;
 		resolveGlobalQuestion?: (
 			id: string,
@@ -90,22 +90,22 @@ export function handleInteractiveResponseMessage(
 				service.resolveSharedToolApproval?.(clientId, msg.id, msg.decision, msg.editedParams, msg.reason, msg.scope)
 			)
 				return true;
-			invokeSessionCapability(
-				cs,
+			invokePortCapability(
+				cs.goals,
 				"resolveToolApproval",
 				{ code: "tool_approval", labelZh: "工具审批响应", labelEn: "tool approval responses" },
 				send,
-				(fn) => fn.call(cs, msg.id, msg.decision, msg.editedParams, msg.reason, msg.scope),
+				(fn) => fn.call(cs.goals, msg.id, msg.decision, msg.editedParams, msg.reason, msg.scope),
 			);
 			return true;
 		case "set_approval_policy":
-			invokeSessionCapability(
-				cs,
+			invokePortCapability(
+				cs.goals,
 				"setApprovalPolicy",
 				{ code: "approval_policy", labelZh: "工具审批策略配置", labelEn: "tool approval policy settings" },
 				send,
 				(fn) =>
-					fn.call(cs, {
+					fn.call(cs.goals, {
 						conversationId: msg.conversationId,
 						allowAll: msg.allowAll,
 						categories: msg.categories,

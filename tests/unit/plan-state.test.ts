@@ -402,10 +402,10 @@ describe("结构化任务计划状态机与看板管理 (PlanManager / Plan Mode
 			flushSnapshot: vi.fn(),
 			activeId: "c1",
 		});
-		cs.updatePlan([{ id: "1", title: "第一步", status: "pending" }], null, "c1");
-		cs.addPlanStep({ id: "2", title: "第二步", status: "pending" }, undefined, "c1");
-		cs.updatePlanStep("2", { status: "in_progress" }, "c1");
-		cs.deletePlanStep("2", "c1");
+		cs.goals.updatePlan?.([{ id: "1", title: "第一步", status: "pending" }], null, "c1");
+		cs.goals.addPlanStep?.({ id: "2", title: "第二步", status: "pending" }, undefined, "c1");
+		cs.goals.updatePlanStep?.("2", { status: "in_progress" }, "c1");
+		cs.goals.deletePlanStep?.("2", "c1");
 		expect(appended.map((event) => event.type)).toEqual(["plan/update", "plan/update", "plan/update", "plan/update"]);
 		expect(appended[0].data.plan?.steps.map((step) => step.title)).toEqual(["第一步"]);
 		expect(appended[1].data.plan?.steps.map((step) => step.title)).toEqual(["第一步", "第二步"]);

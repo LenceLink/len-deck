@@ -2,7 +2,13 @@
 import type { ClientMessage, ServerMessage } from "../../protocol.js";
 import type { DispatchSession } from "../../engine-service.js";
 import { SchedulerValidationError, type SchedulerStore } from "../../scheduler-tasks.js";
-import { invokeSessionCapability } from "../../domains/session-capability.js";
+import { invokePortCapability } from "../../domains/session-capability.js";
+
+const GOAL_MODE_DESC = {
+	code: "goal_mode",
+	labelZh: "目标模式",
+	labelEn: "goal mode",
+} as const;
 
 const PLAN_MODE_DESC = {
 	capability: "planMode",
@@ -23,74 +29,89 @@ export function handlePlanAndGoalMessage(
 	cs: DispatchSession,
 	send?: (msg: ServerMessage) => void,
 ): boolean {
+	const goals = cs.goals;
 	switch (msg.type) {
-		case "set_goal":
-			void cs.setGoal(msg.goal, {
-				reviewModel: msg.reviewModel,
-				maxRounds: msg.maxRounds,
-				locked: msg.locked,
-				execModel: msg.execModel,
-				materials: msg.materials,
-				materialBlobs: msg.materialBlobs,
-			});
+		case "set_goal": {
+			const res = invokePortCapability(goals, "setGoal", GOAL_MODE_DESC, send, (fn) =>
+				fn.call(goals, msg.goal, {
+					reviewModel: msg.reviewModel,
+					maxRounds: msg.maxRounds,
+					locked: msg.locked,
+					execModel: msg.execModel,
+					materials: msg.materials,
+					materialBlobs: msg.materialBlobs,
+				}),
+			);
+			if (res.supported) void res.result;
 			return true;
-		case "clear_goal":
-			void cs.clearGoal();
+		}
+		case "clear_goal": {
+			const res = invokePortCapability(goals, "clearGoal", GOAL_MODE_DESC, send, (fn) => fn.call(goals));
+			if (res.supported) void res.result;
 			return true;
-		case "start_goal_wizard":
-			void cs.startGoalWizard(msg.text, {
-				wizardModel: msg.wizardModel,
-				maxRounds: msg.maxRounds,
-				locked: msg.locked,
-				materials: msg.materials,
-				materialBlobs: msg.materialBlobs,
-			});
+		}
+		case "start_goal_wizard": {
+			const res = invokePortCapability(goals, "startGoalWizard", GOAL_MODE_DESC, send, (fn) =>
+				fn.call(goals, msg.text, {
+					wizardModel: msg.wizardModel,
+					maxRounds: msg.maxRounds,
+					locked: msg.locked,
+					materials: msg.materials,
+					materialBlobs: msg.materialBlobs,
+				}),
+			);
+			if (res.supported) void res.result;
 			return true;
-		case "set_goal_prefs":
-			void cs.setGoalPrefs({
-				reviewModel: msg.reviewModel,
-				maxRounds: msg.maxRounds,
-				locked: msg.locked,
-				execModel: msg.execModel,
-			});
+		}
+		case "set_goal_prefs": {
+			const res = invokePortCapability(goals, "setGoalPrefs", GOAL_MODE_DESC, send, (fn) =>
+				fn.call(goals, {
+					reviewModel: msg.reviewModel,
+					maxRounds: msg.maxRounds,
+					locked: msg.locked,
+					execModel: msg.execModel,
+				}),
+			);
+			if (res.supported) void res.result;
 			return true;
+		}
 		case "plan_update":
-			invokeSessionCapability(cs, "updatePlan", PLAN_MODE_DESC, send, (fn) =>
-				fn.call(cs, msg.steps, msg.activeStepId, msg.conversationId),
+			invokePortCapability(goals, "updatePlan", PLAN_MODE_DESC, send, (fn) =>
+				fn.call(goals, msg.steps, msg.activeStepId, msg.conversationId),
 			);
 			return true;
 		case "plan_step_update":
-			invokeSessionCapability(cs, "updatePlanStep", PLAN_MODE_DESC, send, (fn) =>
-				fn.call(cs, msg.stepId, msg.patch, msg.conversationId),
+			invokePortCapability(goals, "updatePlanStep", PLAN_MODE_DESC, send, (fn) =>
+				fn.call(goals, msg.stepId, msg.patch, msg.conversationId),
 			);
 			return true;
 		case "plan_step_delete":
-			invokeSessionCapability(cs, "deletePlanStep", PLAN_MODE_DESC, send, (fn) =>
-				fn.call(cs, msg.stepId, msg.conversationId),
+			invokePortCapability(goals, "deletePlanStep", PLAN_MODE_DESC, send, (fn) =>
+				fn.call(goals, msg.stepId, msg.conversationId),
 			);
 			return true;
 		case "plan_step_add":
-			invokeSessionCapability(cs, "addPlanStep", PLAN_MODE_DESC, send, (fn) =>
-				fn.call(cs, msg.step, msg.afterStepId, msg.conversationId),
+			invokePortCapability(goals, "addPlanStep", PLAN_MODE_DESC, send, (fn) =>
+				fn.call(goals, msg.step, msg.afterStepId, msg.conversationId),
 			);
 			return true;
 		case "plan_clean_handoff": {
-			const res = invokeSessionCapability(cs, "planCleanHandoff", PLAN_MODE_DESC, send, (fn) =>
-				fn.call(cs, msg.steps, msg.prompt),
+			const res = invokePortCapability(goals, "planCleanHandoff", PLAN_MODE_DESC, send, (fn) =>
+				fn.call(goals, msg.steps, msg.prompt),
 			);
 			if (res.supported) void res.result;
 			return true;
 		}
 		case "set_plan_mode": {
-			const res = invokeSessionCapability(cs, "setPlanMode", PLAN_MODE_DESC, send, (fn) =>
-				fn.call(cs, msg.enabled, msg.conversationId),
+			const res = invokePortCapability(goals, "setPlanMode", PLAN_MODE_DESC, send, (fn) =>
+				fn.call(goals, msg.enabled, msg.conversationId),
 			);
 			if (res.supported) void res.result;
 			return true;
 		}
 		case "set_delegate_mode": {
-			const res = invokeSessionCapability(cs, "setDelegateMode", DELEGATE_MODE_DESC, send, (fn) =>
-				fn.call(cs, msg.enabled, msg.conversationId),
+			const res = invokePortCapability(goals, "setDelegateMode", DELEGATE_MODE_DESC, send, (fn) =>
+				fn.call(goals, msg.enabled, msg.conversationId),
 			);
 			if (res.supported) void res.result;
 			return true;
