@@ -24,6 +24,8 @@ export interface CapabilityRenewer {
 	record(deviceId: string, access: Pick<DeviceAccess, "serverUrl" | "expiresAt">): void;
 	clear(): void;
 	isDue(now?: number): boolean;
+	/** 返回距离下次需要静默续期的毫秒数；已到期返回 0，未激活返回 null */
+	nextDueInMs(now?: number): number | null;
 	maybeRenew(force?: boolean): Promise<CapabilityRenewOutcome>;
 }
 
@@ -42,12 +44,18 @@ export function createCapabilityRenewer(options: CapabilityRenewerOptions): Capa
 	let generation = 0;
 	let inFlight: { gen: number; promise: Promise<CapabilityRenewOutcome> } | null = null;
 
+	const nextDueInMs = (at = now()): number | null => {
+		if (!deviceId || createdAt <= 0) return null;
+		const dueAt =
+			typeof expiresAt === "number" && Number.isFinite(expiresAt) && expiresAt > 0
+				? expiresAt - CAPABILITY_RENEW_LEAD_MS
+				: createdAt + CAPABILITY_RENEW_AFTER_MS;
+		return Math.max(0, dueAt - at);
+	};
+
 	const isDue = (at = now()): boolean => {
-		if (!deviceId || createdAt <= 0) return false;
-		if (typeof expiresAt === "number" && Number.isFinite(expiresAt) && expiresAt > 0) {
-			return at >= expiresAt - CAPABILITY_RENEW_LEAD_MS;
-		}
-		return at - createdAt >= CAPABILITY_RENEW_AFTER_MS;
+		const remaining = nextDueInMs(at);
+		return remaining !== null && remaining <= 0;
 	};
 
 	const writeState = (nextDeviceId: string, access: Pick<DeviceAccess, "serverUrl" | "expiresAt">): void => {
@@ -109,5 +117,5 @@ export function createCapabilityRenewer(options: CapabilityRenewerOptions): Capa
 		return promise;
 	};
 
-	return { record, clear, isDue, maybeRenew };
+	return { record, clear, isDue, nextDueInMs, maybeRenew };
 }

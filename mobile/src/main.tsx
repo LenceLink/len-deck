@@ -31,6 +31,7 @@ import {
 import { ConnectionScreen } from "./ConnectionScreen";
 import { accessHubDevice, listHubDevices, renewHubDeviceAccess, type HubDevice } from "./hub";
 import { createCapabilityRenewer } from "./capability-renew";
+import { clearPendingAccess, consumePendingAccess, savePendingAccess } from "./pending-access";
 import { mobileRequest } from "./connection";
 import { PushController } from "./push-controller";
 import { showPushToast } from "./push-toast";
@@ -73,6 +74,38 @@ let activeDevice: HubDevice | null = null;
 let sharedUiStarted = false;
 let initializing = true;
 let pendingTarget: NotificationTarget | null = null;
+/** 前台常驻主动续期定时器（单次最大 30 分钟分片，避免长定时器漂移与 32 位溢出） */
+const FOREGROUND_RENEW_MAX_SLICE_MS = 30 * 60 * 1000;
+const FOREGROUND_RENEW_RETRY_MS = 60 * 1000;
+let renewTimer: ReturnType<typeof setTimeout> | null = null;
+
+function clearRenewTimer(): void {
+	if (renewTimer !== null) {
+		clearTimeout(renewTimer);
+		renewTimer = null;
+	}
+}
+
+function scheduleCapabilityRenew(overrideDelayMs?: number): void {
+	clearRenewTimer();
+	if (activeConnection?.mode !== "hub") return;
+	const remaining = overrideDelayMs ?? capabilityRenewer.nextDueInMs();
+	if (remaining === null) return;
+	const delay = Math.max(1_000, Math.min(FOREGROUND_RENEW_MAX_SLICE_MS, remaining));
+	renewTimer = setTimeout(() => {
+		renewTimer = null;
+		if (activeConnection?.mode !== "hub") return;
+		if (!capabilityRenewer.isDue()) {
+			scheduleCapabilityRenew();
+			return;
+		}
+		void capabilityRenewer.maybeRenew().then((outcome) => {
+			if (outcome.status === "renewed") scheduleCapabilityRenew();
+			else if (outcome.status === "retryable_error") scheduleCapabilityRenew(FOREGROUND_RENEW_RETRY_MS);
+		});
+	}, delay);
+}
+
 const capabilityRenewer = createCapabilityRenewer({
 	renew: (deviceId, previousServerUrl) => renewHubDeviceAccess(hubConnection!, deviceId, previousServerUrl),
 	applyEndpoint: (access) => {
@@ -80,6 +113,8 @@ const capabilityRenewer = createCapabilityRenewer({
 	},
 	onAuthExpired: (error) => {
 		// Hub 登录态已失效：锁定重登录弹层直至认证成功，避免返回键关闭后陷入不可恢复死状态
+		clearRenewTimer();
+		clearPendingAccess();
 		capabilityRenewer.clear();
 		loginRequired = true;
 		closeSettings(true);
@@ -87,6 +122,8 @@ const capabilityRenewer = createCapabilityRenewer({
 	},
 	onDeviceUnavailable: () => {
 		// 设备已解绑：清空续期状态防止每次唤醒重复 404，并弹出设备选择
+		clearRenewTimer();
+		clearPendingAccess();
 		capabilityRenewer.clear();
 		if (sharedUiStarted) openDeviceCenter("当前设备已解绑或不可用，请重新选择工作设备。");
 	},
@@ -283,6 +320,7 @@ async function enterConnection(connection: SavedConnection, options: { minted?: 
 	loginRequired = false;
 	hubConnection = connection.mode === "hub" ? connection : null;
 	activeDevice = null;
+	clearRenewTimer();
 	capabilityRenewer.clear();
 	pendingTarget = null;
 	if (controller) await controller.dispose();
@@ -331,16 +369,18 @@ async function selectDevice(id: string): Promise<void> {
 			}
 			return;
 		}
-		await accessHubDevice(hubConnection!, id);
+		const access = await accessHubDevice(hubConnection!, id);
+		savePendingAccess(hubConnection!.serverUrl, id, access);
 		localStorage.setItem(selectedKey(), id);
 		if (pendingTarget) sessionStorage.setItem(PENDING_TARGET, savePendingTarget(activeConnection!, pendingTarget));
 		window.history.replaceState(null, "", window.location.pathname);
 		window.location.reload();
 		return;
 	}
-	const access = await accessHubDevice(hubConnection!, id);
+	const access = consumePendingAccess(hubConnection!.serverUrl, id) ?? (await accessHubDevice(hubConnection!, id));
 	activeDevice = device;
 	capabilityRenewer.record(device.id, access);
+	scheduleCapabilityRenew();
 	localStorage.setItem(selectedKey(), id);
 	await startSharedUi(access);
 }
@@ -361,6 +401,17 @@ async function startSharedUi(connection: MobileConnection): Promise<void> {
 			openDeviceCenter,
 		},
 		openNativeSettings: openSettings,
+		onUnauthorized:
+			activeConnection?.mode === "hub"
+				? async () => {
+						const outcome = await capabilityRenewer.maybeRenew(true);
+						if (outcome.status === "renewed") {
+							scheduleCapabilityRenew();
+							return true;
+						}
+						return false;
+					}
+				: undefined,
 	});
 	if (pendingTarget) {
 		openMobileNotificationTarget(pendingTarget);
@@ -538,6 +589,7 @@ function installLifecycle(): void {
 			// Capabilities expire; renew them silently through the authenticated hub and reconnect in place.
 			if (activeConnection?.mode === "hub" && capabilityRenewer.isDue()) {
 				void capabilityRenewer.maybeRenew().then((outcome) => {
+					if (outcome.status === "renewed") scheduleCapabilityRenew();
 					if (outcome.status !== "auth_expired") triggerRefresh();
 				});
 				return;

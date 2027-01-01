@@ -31,6 +31,8 @@ export interface MobileRuntimeConfig {
 	deviceAdapter?: MobileDeviceAdapter;
 	/** 打开手机壳原生设置面板（连接与通知 / 手机文件）。 */
 	openNativeSettings?: () => void;
+	/** 请求返回 401/403 时触发的单飞静默续期钩子；返回 true 表示端点/口令已更新，可安全重试一次。 */
+	onUnauthorized?: () => Promise<boolean>;
 }
 
 export interface MobileNotificationTarget {
@@ -148,13 +150,45 @@ export function configureMobileRuntime(config: MobileRuntimeConfig): void {
 	if (previousServerUrl && previousServerUrl !== serverUrl) emitRuntimeUpdated(serverUrl, previousServerUrl);
 	if (globalThis.fetch === installedFetch) return;
 	const fetchService = globalThis.fetch.bind(globalThis);
-	installedFetch = (input, init) => {
+	const canReplay = (input: RequestInfo | URL, init?: RequestInit): boolean => {
+		if (typeof ReadableStream !== "undefined" && init?.body instanceof ReadableStream) return false;
+		if (typeof Request !== "undefined" && input instanceof Request && input.body !== null) return false;
+		return true;
+	};
+	const rewriteUrlForUpdatedEndpoint = (url: string, oldBase: string, newBase: string): string => {
+		if (oldBase === newBase || !url.startsWith(oldBase)) return url;
+		return `${newBase}${url.slice(oldBase.length)}`;
+	};
+	installedFetch = async (input, init) => {
 		const request = typeof Request !== "undefined" && input instanceof Request ? input : null;
 		const url = request ? request.url : String(input);
-		if (!runtime?.token || !isMobileServerUrl(url)) return fetchService(input, init);
+		const snap = runtime;
+		if (!snap?.token || !isMobileServerUrl(url)) return fetchService(input, init);
 		const headers = new Headers(init?.headers ?? request?.headers);
-		headers.set("Authorization", `Bearer ${runtime.token}`);
-		return fetchService(input, { ...init, headers, credentials: "omit", redirect: "error" });
+		headers.set("Authorization", `Bearer ${snap.token}`);
+		const response = await fetchService(input, { ...init, headers, credentials: "omit", redirect: "error" });
+		if ((response.status !== 401 && response.status !== 403) || !snap.onUnauthorized || !canReplay(input, init)) {
+			return response;
+		}
+		let renewed = false;
+		try {
+			renewed = await snap.onUnauthorized();
+		} catch {
+			return response;
+		}
+		const latest = runtime;
+		if (!renewed || !latest?.token) return response;
+		const retryHeaders = new Headers(init?.headers ?? request?.headers);
+		retryHeaders.set("Authorization", `Bearer ${latest.token}`);
+		const retryTarget = request
+			? rewriteUrlForUpdatedEndpoint(request.url, snap.serverUrl, latest.serverUrl)
+			: rewriteUrlForUpdatedEndpoint(url, snap.serverUrl, latest.serverUrl);
+		return fetchService(request && retryTarget === request.url ? request : retryTarget, {
+			...init,
+			headers: retryHeaders,
+			credentials: "omit",
+			redirect: "error",
+		});
 	};
 	globalThis.fetch = installedFetch;
 }
