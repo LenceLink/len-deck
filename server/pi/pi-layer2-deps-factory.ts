@@ -184,7 +184,7 @@ export function createPiPromptDeps(core: PiSessionCore, host: HostLike): PiPromp
 			deliveryModeOf: (conv) => host.deliveryModeOf(conv),
 			parkGatedPrompt: (conv, text, attachments) => host.parkGatedPrompt(conv, text, attachments),
 			drainSuspendedSubagents: (conv) => {
-				const drainer = host.drainSuspendedSubagents ?? Object.getPrototypeOf(host).drainSuspendedSubagents;
+				const drainer = host.drainSuspendedSubagents ?? Object.getPrototypeOf(host)?.drainSuspendedSubagents;
 				return drainer ? drainer.call(host, conv) : [];
 			},
 			markProjectConversationActivity: (cwd) => host.markProjectConversationActivity(cwd),

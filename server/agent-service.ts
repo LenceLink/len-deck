@@ -6140,6 +6140,12 @@ export class ClientSession implements DispatchSession {
 				home.client.toolOverrideSpecs(home.conv.id, home.conv.cwd, home.conv.terminals, undefined, anchor.session),
 		);
 	}
+	private conversationReadHost() {
+		return createPiConversationReadHost(this);
+	}
+	private loadToolsHost(ownerId: string | undefined) {
+		return createPiLoadToolsHost(this, ownerId);
+	}
 	private applyToolGating(session: AgentSession, preset?: string): void {
 		toolGatingHost.applyToolGatingHost(this as unknown as toolGatingHost.ToolGatingHost, session, preset);
 	}

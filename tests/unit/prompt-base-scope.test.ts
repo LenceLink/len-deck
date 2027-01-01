@@ -34,13 +34,17 @@ describe("提示词 base 作用域", () => {
 	});
 
 	it("composeInputs 只从目标会话的 loader 读 base", () => {
-		const service = readFileSync(join(SERVER, "agent-service.ts"), "utf8");
-		expect(service).toMatch(/readPromptBase\(src\.session\?\.resourceLoader\)/);
-		expect(service).toMatch(/session:\s*sess,?/);
-		expect(service).toMatch(/createPromptBaseObservers\(\{/);
-		expect(service).toMatch(/systemPromptOverride: promptBase\.systemPromptOverride/);
-		expect(service).toMatch(/appendSystemPromptOverride: promptBase\.appendSystemPromptOverride/);
-		expect(service).toMatch(/promptBase\.bind\(services\.resourceLoader\)/);
+		const combined = [
+			readFileSync(join(SERVER, "agent-service.ts"), "utf8"),
+			readFileSync(join(SERVER, "pi", "pi-layer2-deps-factory.ts"), "utf8"),
+			readFileSync(join(SERVER, "pi", "pi-runtime-factory.ts"), "utf8"),
+		].join("\n");
+		expect(combined).toMatch(/readPromptBase\(src\.session\?\.resourceLoader\)/);
+		expect(combined).toMatch(/session:\s*sess,?/);
+		expect(combined).toMatch(/createPromptBaseObservers\(\{/);
+		expect(combined).toMatch(/systemPromptOverride: promptBase\.systemPromptOverride/);
+		expect(combined).toMatch(/appendSystemPromptOverride: promptBase\.appendSystemPromptOverride/);
+		expect(combined).toMatch(/promptBase\.bind\(services\.resourceLoader\)/);
 	});
 
 	it("主会话 override 返回 base（组合模板未激活时 SYSTEM.md 不被丢弃）", () => {
