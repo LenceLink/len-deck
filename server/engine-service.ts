@@ -119,7 +119,6 @@ export interface DispatchSession
 		SandboxSession,
 		TerminalSession,
 		SettingsPluginSession,
-		GoalPlanPort,
 		GoalPlanSession,
 		CollaborationSession {}
 

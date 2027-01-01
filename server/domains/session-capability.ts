@@ -47,7 +47,7 @@ export function invokeSessionCapability<TSession extends object, TKey extends ke
 /**
  * 安全调用会话可选域端口（如 `cs.goals`、`cs.terminals`）上的方法：
  * - 端口缺失或对应方法缺失时统一发送结构化双语 `notice` 并返回 `{ supported: false }`；
- * - 存在时绑定端口上下文执行 `invoke(fn)` 并返回 `{ supported: true, result }`。
+ * - 存在时执行 `invoke(fn)`（需要 `this` 时由调用方通过 `fn.call(port, ...)` 绑定）并返回 `{ supported: true, result }`。
  */
 export function invokePortCapability<TPort extends object, TKey extends keyof TPort, TResult = unknown>(
 	port: TPort | undefined,

@@ -292,6 +292,8 @@ export function dispatchSharedConversationMessage(
 					maxRounds: message.maxRounds,
 					locked: message.locked,
 					execModel: message.execModel,
+					materials: message.materials,
+					materialBlobs: message.materialBlobs,
 					conversationId: conv.id,
 				}),
 			);
@@ -303,6 +305,8 @@ export function dispatchSharedConversationMessage(
 					wizardModel: message.wizardModel,
 					maxRounds: message.maxRounds,
 					locked: message.locked,
+					materials: message.materials,
+					materialBlobs: message.materialBlobs,
 					conversationId: conv.id,
 				}),
 			);

@@ -4898,7 +4898,7 @@ export class DshAgentService implements EngineService {
 	/** DSH 无工具审批：共享附着端显式返回 false。 */
 	resolveSharedToolApproval(
 		viewerClientId: string,
-		...args: Parameters<NonNullable<DispatchSession["resolveToolApproval"]>>
+		...args: Parameters<NonNullable<GoalPlanPort["resolveToolApproval"]>>
 	): boolean {
 		return this.rooms.resolveSharedToolApproval(viewerClientId, ...args);
 	}
