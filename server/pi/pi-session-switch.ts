@@ -22,7 +22,7 @@ import { startLoadTiming } from "../load-timing.js";
 import { createLogger } from "../logger.js";
 import type { PreviewIdSeed } from "../pi-session-helpers.js";
 import type { ServerMessage, UiMessage } from "../protocol.js";
-import { resolveWorkspaceSessionDir } from "../remote-ssh-service.js";
+import { resolveWorkspaceSessionDir, restoreWorkspaceUriFromSessionDir } from "../remote-ssh-service.js";
 import { calibrateSessionLeaf } from "../session-branch.js";
 import { openSessionManagerAsync, readSessionStoredCwd } from "../session-open.js";
 import { isInsideSessionsDir } from "../session-search.js";
