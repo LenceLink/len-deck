@@ -6,7 +6,7 @@ import {
 	isAgyConversationWorking,
 	isAgyTranscriptWorking,
 	readJsonlIncremental,
-} from "../../server/universal/agy-session-sync.js";
+} from "../../server/universal/agy/agy-session-sync.js";
 
 describe("wave3 · 主题 3A agy transcript 增量读与截断/半行回退（E-05）", () => {
 	it("E-05: 追加写入只读增量行，未落盘完的半行暂存 carry 并在下次补全", () => {

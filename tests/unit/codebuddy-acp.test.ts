@@ -29,7 +29,7 @@ import {
 	type CodebuddyAcpDriverOptions,
 } from "../../server/universal/drivers/codebuddy-acp.js";
 import type { AgentEventSink } from "../../server/universal/driver-base.js";
-import { findCodebuddyTurnUsage, prefetchBiliCacheSamples } from "../../server/universal/agy-session-sync.js";
+import { findCodebuddyTurnUsage, prefetchBiliCacheSamples } from "../../server/universal/agy/agy-session-sync.js";
 
 // 在 fake timers 生效前捕获真实定时器，确保等待真实 I/O / 流事件的辅助函数不会被冻结。
 const realSetTimeout = globalThis.setTimeout.bind(globalThis);

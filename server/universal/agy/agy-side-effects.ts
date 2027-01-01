@@ -5,7 +5,7 @@
  *   收拢到唯一实现，供 `AgyNativeDriver`（主动流 + 单流外部旁观/后台唤醒）与 `agy-live-bridge` 共同复用；
  * - 消息正文的写入策略（主动流逐字流式、`agy-*` 全量对齐、`uconv-*` 增量追加）仍由各自调用方负责，互不耦合。
  */
-import type { UiQuestion } from "../protocol.js";
+import type { UiQuestion } from "../../protocol.js";
 import type { AgyStateUpdateEnvelope } from "./agy-connect-client.js";
 import {
 	type AgyPendingInteractionMeta,

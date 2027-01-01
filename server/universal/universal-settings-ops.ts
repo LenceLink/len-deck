@@ -39,7 +39,7 @@ import {
 } from "../preset-share.js";
 import type { SettingsPluginPort } from "../contracts/session-slices.js";
 import type { ClientMessage, EngineRuleScope, ServerMessage, SkillEngineId, UiSettingsState } from "../protocol.js";
-import { resolveEngineRuleEngineId } from "./agy-session-adapter.js";
+import { resolveEngineRuleEngineId } from "./agy/agy-session-adapter.js";
 import type { DiscoveredSkill } from "../skill-discovery.js";
 import { discoverDiskSkills } from "../skill-discovery.js";
 import { DEFAULT_TEMPLATES, type SubagentTemplatesStore } from "../subagent-templates.js";

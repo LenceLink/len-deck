@@ -10,7 +10,7 @@ import {
 	syncAgyBackgroundTasks,
 	syncAgyPlanSteps,
 	type AgySessionAdapterHost,
-} from "../../server/universal/agy-session-adapter.js";
+} from "../../server/universal/agy/agy-session-adapter.js";
 import type { UniversalConversation } from "../../server/universal/universal-types.js";
 
 function makeConv(id: string, extra: Partial<UniversalConversation> = {}): UniversalConversation {

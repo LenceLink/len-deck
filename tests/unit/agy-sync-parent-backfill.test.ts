@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { syncAgyCliSessions, type AgySessionSyncStore } from "../../server/universal/agy-session-sync.js";
+import { syncAgyCliSessions, type AgySessionSyncStore } from "../../server/universal/agy/agy-session-sync.js";
 
 /**
  * 校验 agy 同步时的「父会话定向兜底导入」：

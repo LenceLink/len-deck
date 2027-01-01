@@ -9,10 +9,10 @@ import { readFile, readdir } from "node:fs/promises";
 import { Agent as UndiciAgent, fetch as undiciFetch, type RequestInit as UndiciRequestInit } from "undici";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { resolveAgyProxyEnv } from "../domains/billion-context-proxy.js";
-import { resolveEngineCliLaunch } from "../engine-cli.js";
-import { spawnChild } from "../spawn-child.js";
-import { createLogger } from "../logger.js";
+import { resolveAgyProxyEnv } from "../../domains/billion-context-proxy.js";
+import { resolveEngineCliLaunch } from "../../engine-cli.js";
+import { spawnChild } from "../../spawn-child.js";
+import { createLogger } from "../../logger.js";
 
 const connectLog = createLogger("agy-connect");
 

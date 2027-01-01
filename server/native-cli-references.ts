@@ -1,5 +1,6 @@
 import { realpath, rm, stat } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { isInsideRoots } from "./path-boundary.js";
 import type { PageCallRequest, PageCallResult } from "./browser-page-tool.js";
 import { isSafeGraphId, loadCanvasGraph } from "./canvas/canvas-store.js";
 import { MAX_NATIVE_CLI_PASTE, sanitizeNativeCliPaste } from "./native-cli.js";
@@ -35,8 +36,7 @@ function referenceString(value: unknown, label: string): string {
 }
 
 function assertWithin(root: string, path: string): void {
-	const rel = relative(root, path);
-	if (rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel))
+	if (!isInsideRoots(path, [root], root))
 		throw new Error("Uploaded reference belongs to a different client or is outside uploads");
 }
 

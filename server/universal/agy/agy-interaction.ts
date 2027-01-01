@@ -1,4 +1,4 @@
-import type { QuestionAnswer, UiQuestion, UiQuestionOption } from "../protocol.js";
+import type { QuestionAnswer, UiQuestion, UiQuestionOption } from "../../protocol.js";
 import type { AgyRawStep } from "./agy-state-mapper.js";
 
 /** Antigravity 原生待交互记录（供 AgyNativeDriver 与 agy-live-bridge 共享） */

@@ -5,7 +5,7 @@
  * - 配额响应提取与兜底文本格式化。
  * 全部为无状态纯逻辑，不引入 I/O 或子进程调用。
  */
-import { AgyPermissionPreset, type AgyModelOrAlias, slugifyAgyModelLabel } from "../agy-connect-client.js";
+import { AgyPermissionPreset, type AgyModelOrAlias, slugifyAgyModelLabel } from "../agy/agy-connect-client.js";
 import {
 	canonicalModelAliasKey as canonicalAgyModelAliasKey,
 	normalizeModelVersionPunctuation as normalizeAgyModelVersionPunctuation,

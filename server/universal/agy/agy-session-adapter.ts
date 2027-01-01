@@ -1,10 +1,10 @@
-import type { BaseAgentDriver } from "./driver-base.js";
-import { normalizePathKey } from "../client-state.js";
-import type { BgServer, PlanStep, PlanStepStatus, ServerMessage, UiQuestion } from "../protocol.js";
-import { applyTokenBillingDelta, matchesTurnReceipt } from "../domains/turn-normalizer.js";
-import { isBillionContextEnabled } from "../domains/billion-context-proxy.js";
-import { getAgyMagpieDualRoute, isMagpieGatewayModelId } from "../domains/agy-magpie-route.js";
-import { stripAgyEnginePrefix } from "./drivers/agy.js";
+import type { BaseAgentDriver } from "../driver-base.js";
+import { normalizePathKey } from "../../client-state.js";
+import type { BgServer, PlanStep, PlanStepStatus, ServerMessage, UiQuestion } from "../../protocol.js";
+import { applyTokenBillingDelta, matchesTurnReceipt } from "../../domains/turn-normalizer.js";
+import { isBillionContextEnabled } from "../../domains/billion-context-proxy.js";
+import { getAgyMagpieDualRoute, isMagpieGatewayModelId } from "../../domains/agy-magpie-route.js";
+import { stripAgyEnginePrefix } from "../drivers/agy.js";
 import type { AgyProjectedSnapshot } from "./agy-state-mapper.js";
 import type { AgySubagentSpawnInfo } from "./agy-side-effects.js";
 import {
@@ -24,8 +24,8 @@ import {
 	onAgyExternalInteractionResolved,
 	type AgyToolCallMeta,
 } from "./agy-session-helpers.js";
-import type { UniversalConversation } from "./universal-types.js";
-import { createLogger } from "../logger.js";
+import type { UniversalConversation } from "../universal-types.js";
+import { createLogger } from "../../logger.js";
 
 const agyAdapterLog = createLogger("agy-adapter");
 
@@ -740,7 +740,7 @@ export function bindAgyNativeDriverListeners(host: AgySessionAdapterHost, driver
 	const nativeDriver = driver as BaseAgentDriver & {
 		setExternalStateListener?: (listener: ((cascadeId: string, snapshot: AgyProjectedSnapshot) => void) | null) => void;
 		setExternalSideEffectsListener?: (
-			listener: import("./drivers/agy-native.js").AgyExternalSideEffectsListener | null,
+			listener: import("../drivers/agy-native.js").AgyExternalSideEffectsListener | null,
 		) => void;
 	};
 	if (driver.id === "agy" && typeof nativeDriver.setExternalStateListener === "function") {

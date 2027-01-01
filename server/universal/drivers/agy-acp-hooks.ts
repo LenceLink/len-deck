@@ -2,7 +2,11 @@ import { closeSync, existsSync, openSync, readFileSync, readSync, statSync } fro
 import { createLogger } from "../../logger.js";
 import { extractHookSystemMessage } from "../../domains/hook-observer.js";
 import { inferHookPhase } from "../hook-stream-anchor.js";
-import { findLatestToolOutput, findLatestUnclosedGenericOutput, getAgyTranscriptPath } from "../agy-session-sync.js";
+import {
+	findLatestToolOutput,
+	findLatestUnclosedGenericOutput,
+	getAgyTranscriptPath,
+} from "../agy/agy-session-sync.js";
 import { extractAgyToolOutput, type AgySessionUpdate, type AgyTurnState } from "./agy-acp-protocol.js";
 
 const agyAcpLog = createLogger("driver-agy-acp");

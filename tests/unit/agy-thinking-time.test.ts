@@ -6,7 +6,7 @@ import {
 	backfillAgyThinkingTimestamps,
 	collectAgyWakeupMessages,
 	rebuildAgyConversationFromTranscript,
-} from "../../server/universal/agy-session-sync.js";
+} from "../../server/universal/agy/agy-session-sync.js";
 import type { UiMessage, UiThinkingBlock } from "../../server/protocol.js";
 import { resolveThinkingBlockTime } from "../../web/src/tool-time.js";
 

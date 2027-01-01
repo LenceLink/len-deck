@@ -2,8 +2,8 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { scheduleAgyTurnFinalizeRefresh } from "../../server/universal/agy-session-adapter.js";
-import { findAgyTurnLiveUsage, prefetchAgyBiliSamples } from "../../server/universal/agy-session-sync.js";
+import { scheduleAgyTurnFinalizeRefresh } from "../../server/universal/agy/agy-session-adapter.js";
+import { findAgyTurnLiveUsage, prefetchAgyBiliSamples } from "../../server/universal/agy/agy-session-sync.js";
 
 function jsonResponse(body: unknown, status = 200): Response {
 	return new Response(JSON.stringify(body), { status });

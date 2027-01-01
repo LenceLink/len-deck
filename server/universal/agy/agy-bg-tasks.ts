@@ -1,11 +1,11 @@
 import { closeSync, existsSync, openSync, readSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { isEngineId } from "../engine-catalog.js";
-import { resolveAgyTranscriptPath } from "../domains/agy-magpie-route.js";
-import type { BgServer } from "../protocol.js";
+import { isEngineId } from "../../engine-catalog.js";
+import { resolveAgyTranscriptPath } from "../../domains/agy-magpie-route.js";
+import type { BgServer } from "../../protocol.js";
 import { extractAgyWakeupSenderIds, isAgyOneShotTimerText } from "./agy-session-sync.js";
-import type { UniversalConversation } from "./universal-types.js";
+import type { UniversalConversation } from "../universal-types.js";
 
 /**
  * transcript 尾部窗口缓存：轮询后台任务状态时只读文件末尾若干 KB，并按 (mtime, size, 窗口大小) 命中缓存。

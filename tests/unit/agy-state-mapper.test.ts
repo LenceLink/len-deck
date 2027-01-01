@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
-import type { AgyStateUpdateEnvelope } from "../../server/universal/agy-connect-client.js";
+import type { AgyStateUpdateEnvelope } from "../../server/universal/agy/agy-connect-client.js";
 import {
 	AgyCascadeProjection,
 	isAgyStatusRunning,
 	parseAgyDurationMs,
 	parseAgyTimestampMs,
-} from "../../server/universal/agy-state-mapper.js";
+} from "../../server/universal/agy/agy-state-mapper.js";
 
 /** 构造一帧 stepsUpdate（indices 与 steps 一一对应） */
 function stepsEnvelope(

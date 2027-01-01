@@ -1,13 +1,11 @@
 import { access, lstat, mkdir, readdir, realpath } from "node:fs/promises";
-import { basename, dirname, extname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
+import { basename, dirname, extname, join, parse, relative, resolve, sep } from "node:path";
 import { publishFileExclusive } from "../atomic-file.js";
+import { isInsideRoots } from "../path-boundary.js";
 
 /** Filesystem paths belong to the authenticated machine, never to the relay. */
 export function desktopFilePaths(home: string, restricted: boolean) {
-	const within = (root: string, path: string) => {
-		const rest = relative(root, path);
-		return !rest || (!rest.startsWith(".." + sep) && rest !== ".." && !isAbsolute(rest));
-	};
+	const within = (root: string, path: string) => isInsideRoots(path, [root], root);
 	async function source(value: unknown = "") {
 		if (typeof value !== "string" || value.length > 4096 || /[\x00-\x1f]/.test(value) || /^\\\\|^\/\//.test(value))
 			throw new Error("Invalid path");

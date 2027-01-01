@@ -1,8 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, rm } from "node:fs/promises";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import { writeAtomic } from "../atomic-file.js";
 import { createLogger } from "../logger.js";
+import { isInsideRoots } from "../path-boundary.js";
 
 const memoryLog = createLogger("bot-memory");
 
@@ -412,8 +413,7 @@ export function createBotMemory(options: BotMemoryOptions) {
 	}
 
 	function assertInsideRoot(path: string): void {
-		const rel = relative(root, path);
-		if (rel.startsWith("..") || isAbsolute(rel) || rel.split(sep).includes(".."))
+		if (!isInsideRoots(path, [root], root))
 			throw new MemoryError("MEMORY_PATH", "Resolved memory path escapes the Bot memory directory");
 	}
 

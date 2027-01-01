@@ -118,15 +118,15 @@ const STAGE_B2_PURE_UNIVERSAL_FILES = [
 
 /** 全目录 server/universal/ AGY 依赖棘轮基线（只降不升；新增文件默认必须为 0） */
 const STAGE_B2_UNIVERSAL_AGY_BASELINE: Record<string, { agyImports: number; agyFields: number }> = {
-	"server/universal/agy-bg-tasks.ts": { agyImports: 2, agyFields: 0 },
-	"server/universal/agy-interaction.ts": { agyImports: 1, agyFields: 0 },
-	"server/universal/agy-session-adapter.ts": { agyImports: 8, agyFields: 11 },
-	"server/universal/agy-session-helpers.ts": { agyImports: 2, agyFields: 21 },
-	"server/universal/agy-session-hooks.ts": { agyImports: 2, agyFields: 5 },
-	"server/universal/agy-session-sync.ts": { agyImports: 1, agyFields: 0 },
-	"server/universal/agy-side-effects.ts": { agyImports: 3, agyFields: 0 },
-	"server/universal/agy-state-mapper.ts": { agyImports: 1, agyFields: 0 },
-	"server/universal/agy-wakeup-sync.ts": { agyImports: 3, agyFields: 5 },
+	"server/universal/agy/agy-bg-tasks.ts": { agyImports: 2, agyFields: 0 },
+	"server/universal/agy/agy-interaction.ts": { agyImports: 1, agyFields: 0 },
+	"server/universal/agy/agy-session-adapter.ts": { agyImports: 8, agyFields: 11 },
+	"server/universal/agy/agy-session-helpers.ts": { agyImports: 2, agyFields: 21 },
+	"server/universal/agy/agy-session-hooks.ts": { agyImports: 2, agyFields: 5 },
+	"server/universal/agy/agy-session-sync.ts": { agyImports: 1, agyFields: 0 },
+	"server/universal/agy/agy-side-effects.ts": { agyImports: 3, agyFields: 0 },
+	"server/universal/agy/agy-state-mapper.ts": { agyImports: 1, agyFields: 0 },
+	"server/universal/agy/agy-wakeup-sync.ts": { agyImports: 3, agyFields: 5 },
 	"server/universal/driver-session-hooks.ts": { agyImports: 1, agyFields: 0 },
 	"server/universal/drivers/agy-acp.ts": { agyImports: 3, agyFields: 0 },
 	"server/universal/drivers/agy-native-media.ts": { agyImports: 1, agyFields: 0 },
@@ -641,7 +641,7 @@ describe("architecture boundaries", () => {
 		const postEffectsSrc = readFileSync(postEffectsAbs, "utf8");
 		for (const imp of extractImports(postEffectsSrc)) {
 			const resolved = resolveRepoImport(postEffectsAbs, imp.specifier);
-			if (resolved === "server/universal/agy-session-adapter.ts") {
+			if (resolved === "server/universal/agy/agy-session-adapter.ts") {
 				violations.push(`${postEffectsRel} 禁止 import ${resolved}，通用标题同步须直接操作 DriverHookHost`);
 			}
 		}
@@ -735,10 +735,10 @@ describe("architecture boundaries", () => {
 			"server/universal/drivers/agy-native-stream.ts",
 			"server/universal/drivers/agy-native-config.ts",
 			"server/universal/drivers/agy-native-revert.ts",
-			"server/universal/agy-session-sync.ts",
-			"server/universal/agy-transcript-reader.ts",
-			"server/universal/agy-transcript-metrics.ts",
-			"server/universal/agy-transcript-wakeup.ts",
+			"server/universal/agy/agy-session-sync.ts",
+			"server/universal/agy/agy-transcript-reader.ts",
+			"server/universal/agy/agy-transcript-metrics.ts",
+			"server/universal/agy/agy-transcript-wakeup.ts",
 		]);
 		const files = walkSourceFiles(universalDir, [".ts"]);
 		expect(files.length).toBeGreaterThan(0);
@@ -953,12 +953,12 @@ describe("Stage F2：AGY ACP 收编与 AGY Native/Sync 拆层守卫", () => {
 				],
 			},
 			{
-				entry: "server/universal/agy-session-sync.ts",
+				entry: "server/universal/agy/agy-session-sync.ts",
 				entryMaxLines: 600,
 				helpers: [
-					"server/universal/agy-transcript-reader.ts",
-					"server/universal/agy-transcript-metrics.ts",
-					"server/universal/agy-transcript-wakeup.ts",
+					"server/universal/agy/agy-transcript-reader.ts",
+					"server/universal/agy/agy-transcript-metrics.ts",
+					"server/universal/agy/agy-transcript-wakeup.ts",
 				],
 			},
 		];

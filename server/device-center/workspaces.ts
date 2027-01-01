@@ -1,6 +1,7 @@
 import { lstat, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, parse, posix, relative, resolve, sep } from "node:path";
+import { isInsideRoots } from "../path-boundary.js";
 
 export class DeviceWorkspaceError extends Error {
 	constructor(
@@ -15,8 +16,7 @@ function invalid(message: string): never {
 	throw new DeviceWorkspaceError(400, "WORKSPACE_INVALID", message);
 }
 function contains(root: string, target: string): boolean {
-	const rel = relative(root, target);
-	return !rel || (!isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${sep}`));
+	return isInsideRoots(target, [root], root);
 }
 
 /**

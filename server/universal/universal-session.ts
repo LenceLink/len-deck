@@ -66,7 +66,7 @@ import { WebUIContext } from "../webui-context.js";
 import { ScopedAgentEventSink, type BaseAgentDriver, type AgentEventSink, type AgentTurnMeta } from "./driver-base.js";
 import { ClaudeCodeDriver, normalizeClaudeModelId, probeClaudeCode } from "./drivers/claude-code.js";
 import { CodexDriver, probeCodex } from "./drivers/codex.js";
-import { findAgyTurnLiveUsage } from "./agy-session-sync.js";
+import { findAgyTurnLiveUsage } from "./agy/agy-session-sync.js";
 import {
 	ensureAgyThinkingTimestamps,
 	hasActiveAgyNativeSessionStream,
@@ -81,8 +81,8 @@ import {
 	refreshLiveRequestUsage,
 	syncAgyBackgroundTasks,
 	syncAgyPlanSteps,
-} from "./agy-session-adapter.js";
-import { appendSubagentThinkingDelta as appendSubagentThinkingDeltaImpl } from "./agy-session-helpers.js";
+} from "./agy/agy-session-adapter.js";
+import { appendSubagentThinkingDelta as appendSubagentThinkingDeltaImpl } from "./agy/agy-session-helpers.js";
 import { createDriverSessionHooks, type DriverHookHost, type DriverSessionHooks } from "./driver-session-hooks.js";
 import { clearTurnSteeringTimers, finalizeUniversalTurn } from "./universal-turn-finalizer.js";
 import {
@@ -92,8 +92,8 @@ import {
 	ensureAgyBgPoll,
 	pushLocalBgTasksChanged,
 	stopAgyBgPoll,
-} from "./agy-bg-tasks.js";
-import type { AgyProjectedSnapshot } from "./agy-state-mapper.js";
+} from "./agy/agy-bg-tasks.js";
+import type { AgyProjectedSnapshot } from "./agy/agy-state-mapper.js";
 import {
 	agyWakeupState,
 	applyAgyNativeExternalSnapshot,
@@ -108,7 +108,7 @@ import {
 	syncAgyWakeupForConv,
 	watchAgyTranscript,
 	type AgyWatcherEntry,
-} from "./agy-wakeup-sync.js";
+} from "./agy/agy-wakeup-sync.js";
 import {
 	pushSessionsForCwd,
 	refreshSessions,
@@ -269,7 +269,7 @@ import {
 	waitSubagents as waitSubagentsOpsImpl,
 } from "./universal-subagents.js";
 
-export { readTranscriptTailCached } from "./agy-bg-tasks.js";
+export { readTranscriptTailCached } from "./agy/agy-bg-tasks.js";
 
 /**
  * universal 内部快照节流间隔：降低流式期间高频回调触发全量快照的压力。

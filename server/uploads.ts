@@ -4,7 +4,8 @@ import { randomUUID } from "node:crypto";
 import { publishFileExclusiveSync } from "./atomic-file.js";
 import { shellQuotePosix, type RemoteSshService } from "./remote-ssh-service.js";
 import { resolveDataDir } from "./data-dir.js";
-import { isAbsolute, join, posix, relative, resolve, sep } from "node:path";
+import { isInsideRoots } from "./path-boundary.js";
+import { join, posix, resolve } from "node:path";
 
 export function uploadsRoot(dataDir = resolveDataDir()): string {
 	return join(dataDir, "uploads");
@@ -39,8 +40,7 @@ export function resolveClientUploadPath(
 	const root = uploadsRoot(dataDir);
 	const clientDir = resolve(root, clientId);
 	const abs = resolve(root, uploadPath);
-	const rel = relative(clientDir, abs);
-	if (!rel || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
+	if (abs === clientDir || !isInsideRoots(abs, [clientDir], clientDir)) {
 		return { ok: false, reason: "outside" };
 	}
 	try {
@@ -50,8 +50,7 @@ export function resolveClientUploadPath(
 			return { ok: false, reason: "outside" };
 		}
 		const realAbs = realpathSync(abs);
-		const realRel = relative(realClientDir, realAbs);
-		if (!realRel || realRel === ".." || realRel.startsWith(`..${sep}`) || isAbsolute(realRel)) {
+		if (realAbs === realClientDir || !isInsideRoots(realAbs, [realClientDir], realClientDir)) {
 			return { ok: false, reason: "outside" };
 		}
 		const st = statSync(realAbs);

@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
 import type { Dirent } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { isInsideRoots } from "./path-boundary.js";
 
 export const HL_HASH_LENGTH = 4;
 
@@ -550,14 +551,7 @@ export function applyHashlinePatch(
 	const results: ApplySectionResult[] = [];
 
 	for (const sec of sections) {
-		const rel = relative(cwd, resolve(cwd, sec.filePath));
-		if (
-			rel === ".." ||
-			rel.startsWith(".." + sep) ||
-			rel.startsWith("../") ||
-			rel.startsWith("..\\") ||
-			isAbsolute(rel)
-		) {
+		if (!isInsideRoots(sec.filePath, [cwd], cwd)) {
 			return {
 				ok: false,
 				summary: `路径越界：禁止修改工作区外的文件 ${sec.filePath}`,
@@ -657,14 +651,7 @@ export function applyHashlinePatch(
 			}
 			if (h.kind === "move_file") {
 				if (!h.targetPath) continue;
-				const destRel = relative(cwd, resolve(cwd, h.targetPath));
-				if (
-					destRel === ".." ||
-					destRel.startsWith(".." + sep) ||
-					destRel.startsWith("../") ||
-					destRel.startsWith("..\\") ||
-					isAbsolute(destRel)
-				) {
+				if (!isInsideRoots(h.targetPath, [cwd], cwd)) {
 					return {
 						ok: false,
 						summary: `路径越界：禁止移动文件到工作区外 ${h.targetPath}`,

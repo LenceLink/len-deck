@@ -2,10 +2,10 @@ import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
-import { normalizePathKey } from "../client-state.js";
-import { createLogger } from "../logger.js";
-import { getAgyCliDataDirs } from "../domains/agy-magpie-route.js";
-import type { UniversalConversation } from "./universal-types.js";
+import { normalizePathKey } from "../../client-state.js";
+import { createLogger } from "../../logger.js";
+import { getAgyCliDataDirs } from "../../domains/agy-magpie-route.js";
+import type { UniversalConversation } from "../universal-types.js";
 import {
 	formatStepToolLabel,
 	getBiliAdminBaseUrl,
@@ -14,9 +14,9 @@ import {
 	mergeBiliInternalSteps,
 	prefetchBiliCacheSamples,
 	type BiliCacheSample,
-} from "../domains/bili-samples.js";
-import { extractHookSystemMessage } from "../domains/hook-observer.js";
-import { cleanAgyToolOutput } from "./drivers/agy.js";
+} from "../../domains/bili-samples.js";
+import { extractHookSystemMessage } from "../../domains/hook-observer.js";
+import { cleanAgyToolOutput } from "../drivers/agy.js";
 import {
 	MAX_BG_TOOL_OUTPUT_CHARS,
 	type AgyMessageUsage,

@@ -12,6 +12,7 @@ import { spawnChildPiped, type SpawnedChild } from "./spawn-child.js";
 import { sleep } from "./async-utils.js";
 import { resolveDataDir } from "./data-dir.js";
 import { createLogger } from "./logger.js";
+import { isInsideRoots } from "./path-boundary.js";
 
 const log = createLogger("lsp");
 
@@ -1130,14 +1131,7 @@ export function makeLspTool(options: LspToolOptions) {
 			const character = typeof params.character === "number" ? Math.max(1, params.character) : 1;
 			const timeoutMs = Math.max(1000, Math.min(120_000, Math.floor((params.timeout ?? 15) * 1000)));
 
-			const rel = relative(cwd, absPath);
-			if (
-				rel === ".." ||
-				rel.startsWith(".." + sep) ||
-				rel.startsWith("../") ||
-				rel.startsWith("..\\") ||
-				isAbsolute(rel)
-			) {
+			if (!isInsideRoots(absPath, [cwd], cwd)) {
 				return {
 					content: [
 						{
@@ -1152,6 +1146,7 @@ export function makeLspTool(options: LspToolOptions) {
 					details: { ok: false, error: "Path traversal denied" },
 				};
 			}
+			const rel = relative(cwd, absPath);
 
 			if (!existsSync(absPath)) {
 				return {
@@ -1615,10 +1610,10 @@ export function makeLspTool(options: LspToolOptions) {
 								continue;
 							}
 							if (normalizePath(refPath) === selfNorm) continue;
-							const relRef = relative(cwd, refPath);
-							if (relRef === ".." || relRef.startsWith(".." + sep) || relRef.startsWith("../") || isAbsolute(relRef)) {
+							if (!isInsideRoots(refPath, [cwd], cwd)) {
 								continue;
 							}
+							const relRef = relative(cwd, refPath);
 							if (relRef.split(sep).includes("node_modules")) continue;
 							depPaths.add(refPath);
 						}

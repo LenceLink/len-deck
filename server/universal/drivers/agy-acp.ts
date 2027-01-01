@@ -20,7 +20,7 @@ import {
 	resolveAgyGeminiRoute,
 } from "../../domains/agy-magpie-route.js";
 import { stripAgyEnginePrefix } from "./agy.js";
-import { getAgyTranscriptPath } from "../agy-session-sync.js";
+import { getAgyTranscriptPath } from "../agy/agy-session-sync.js";
 import {
 	buildAgyPrompt,
 	execAgySlashCommand,
@@ -47,7 +47,7 @@ import {
 	type AcpAdapterFlavor,
 } from "../acp/index.js";
 import { AcpSessionRestartRequested } from "../acp/acp-session-slot.js";
-import { AGY_QUICK_ASK_AGENT_NAME, ensureAgyQuickAskDir } from "../agy-quick-ask-prompt.js";
+import { AGY_QUICK_ASK_AGENT_NAME, ensureAgyQuickAskDir } from "../agy/agy-quick-ask-prompt.js";
 import {
 	AGY_DEFAULT_PERMISSION_MODE,
 	AGY_PERMISSION_MODES,

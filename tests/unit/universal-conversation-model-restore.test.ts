@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { UniversalSession } from "../../server/universal/universal-session.js";
-import { applyAgyNativeExternalSnapshot, type AgyWakeupHost } from "../../server/universal/agy-wakeup-sync.js";
+import { applyAgyNativeExternalSnapshot, type AgyWakeupHost } from "../../server/universal/agy/agy-wakeup-sync.js";
 import { UniversalSessionStore } from "../../server/universal/session-store.js";
 import { ClientStateStore } from "../../server/client-state.js";
 import { flushModelThinkingLevelWrites, saveModelThinkingLevelToSettings } from "../../server/model-resolver.js";

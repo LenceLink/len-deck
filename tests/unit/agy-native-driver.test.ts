@@ -9,10 +9,10 @@ import {
 	AgyConnectError,
 	type AgyConnectClient,
 	type AgyStateUpdateEnvelope,
-} from "../../server/universal/agy-connect-client.js";
+} from "../../server/universal/agy/agy-connect-client.js";
 import type { AgentEventSink, DriverModelInfo } from "../../server/universal/driver-base.js";
 import { AgyNativeDriver } from "../../server/universal/drivers/agy-native.js";
-import { AgyCascadeProjection } from "../../server/universal/agy-state-mapper.js";
+import { AgyCascadeProjection } from "../../server/universal/agy/agy-state-mapper.js";
 import type { UniversalConversation } from "../../server/universal/universal-types.js";
 import {
 	applyAgyNativeExternalSnapshot,
@@ -20,7 +20,7 @@ import {
 	setDriverSessionId,
 	stopAgyWatcher,
 	type AgyWakeupHost,
-} from "../../server/universal/agy-wakeup-sync.js";
+} from "../../server/universal/agy/agy-wakeup-sync.js";
 import { AGY_DEFAULT_MODELS } from "../../server/universal/drivers/agy.js";
 import { getAgyMagpieDualRoute, setAgyMagpieDualRoute } from "../../server/domains/agy-magpie-route.js";
 

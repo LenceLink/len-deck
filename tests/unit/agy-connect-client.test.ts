@@ -8,7 +8,7 @@ import {
 	ConnectFrameDecoder,
 	MAX_CONNECT_FRAME_BYTES,
 	encodeConnectFrame,
-} from "../../server/universal/agy-connect-client.js";
+} from "../../server/universal/agy/agy-connect-client.js";
 
 /** 构造带 csrfToken 的 cli-server.json，pid 用当前进程保证 isPidAlive 为真 */
 async function writeMeta(token = "token-测试-密钥"): Promise<string> {
@@ -674,7 +674,7 @@ describe("AgyConnectClient", () => {
 			resolveEngineCliLaunch: () => ({ file: "agy", args: ["server", "start"] }),
 		}));
 		try {
-			const mod = await import("../../server/universal/agy-connect-client.js");
+			const mod = await import("../../server/universal/agy/agy-connect-client.js");
 			await mod.spawnAgyServerStart();
 			expect(resolveAgyProxyEnv).toHaveBeenCalledTimes(1);
 			expect(spawnChild).toHaveBeenCalledWith(

@@ -10,7 +10,7 @@ import {
 	isQuickAskWorkspace,
 	syncAgyCliSessions,
 	type AgySessionSyncStore,
-} from "../../server/universal/agy-session-sync.js";
+} from "../../server/universal/agy/agy-session-sync.js";
 
 describe("agy-acp 随手问目录预挂载", () => {
 	it("常规模式下会为主工作区预挂载 --add-dir", () => {

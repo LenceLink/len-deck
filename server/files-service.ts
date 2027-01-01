@@ -164,11 +164,9 @@ function ignoredEntries(): Set<string> {
 }
 
 export function workspacePath(root: string, raw: string): { abs: string; rel: string } | null {
+	if (!isInsideRoots(raw, [root], root)) return null;
 	const abs = resolve(root, raw);
 	const rawRel = relative(root, abs);
-	if (rawRel.startsWith("..") || rawRel.includes(`${sep}..`) || isAbsolute(rawRel)) return null;
-	// 叠加 path-boundary.ts 的 realpath 校验，阻断工作区内指向区外的软链接逃逸
-	if (!isInsideRoots(raw, [root], root)) return null;
 	return { abs, rel: rawRel.split(sep).join("/") };
 }
 
@@ -375,8 +373,7 @@ export class FilesService {
 				await fsp.mkdir(target, { recursive: true });
 			} catch {}
 		}
-		const rawRel = relative(root, target);
-		if (rawRel.startsWith("..") || rawRel.includes(`${sep}..`)) {
+		if (!isInsideRoots(raw || ".", [root], root)) {
 			this.host.emit({
 				type: "notice",
 				level: "warning",
@@ -385,7 +382,7 @@ export class FilesService {
 			});
 			return;
 		}
-		const rel = rawRel.split(sep).join("/");
+		const rel = relative(root, target).split(sep).join("/");
 		const { entries, truncated, error, errorCode } = await readDirForUI(target, rel);
 		if (error) {
 			this.emitListError(rel === "" ? root : rel, error, errorCode);
@@ -429,10 +426,9 @@ export class FilesService {
 		let walkRel = "";
 		if (normScope !== "" && normScope !== "@root") {
 			const scopeAbs = resolve(root, normScope);
-			const rawRel = relative(root, scopeAbs);
-			if (rawRel !== ".." && !rawRel.startsWith(`..${sep}`) && !rawRel.includes(`${sep}..`)) {
+			if (isInsideRoots(normScope, [root], root)) {
 				walkAbs = scopeAbs;
-				walkRel = rawRel.split(sep).join("/");
+				walkRel = relative(root, scopeAbs).split(sep).join("/");
 			}
 		}
 		const inScope = (p: string) => walkRel === "" || p === walkRel || p.startsWith(`${walkRel}/`);
@@ -603,9 +599,9 @@ export class FilesService {
 						);
 					}
 				} else {
-					const { resolve, relative } = await import("node:path");
-					const rel = relative(resolve(cwd), resolve(cwd, arg.path));
-					if (rel.startsWith("..") || rel === "")
+					const absRoot = resolve(cwd);
+					const absTarget = resolve(absRoot, arg.path);
+					if (!isInsideRoots(arg.path, [absRoot], absRoot) || absTarget === absRoot)
 						throw new Error(
 							pick(this.lang(), "路径超出工作区", "Path is outside the workspace", "files.path.outside.workspace"),
 						);
@@ -1126,12 +1122,11 @@ export class FilesService {
 			if (absDir) {
 				uploadRel = abs.split(sep).join("/");
 			} else {
-				const rawRel = relative(root, abs);
-				if (rawRel.startsWith("..") || rawRel.includes(`${sep}..`)) {
+				if (!isInsideRoots(abs, [root], root)) {
 					emitErr(`文件名不合法：${name}`, `Invalid file name: ${name}`);
 					return;
 				}
-				uploadRel = rawRel.split(sep).join("/");
+				uploadRel = relative(root, abs).split(sep).join("/");
 			}
 			// WS base64 通道会整块解码入内存，硬钳制到 MAX_UPLOAD_BYTES（100MB）；大文件走 HTTP 流式上传。
 			const maxBytes = Math.min(this.host.getUploadMaxBytes?.() ?? uploadLimitBytes({}, "workspace"), MAX_UPLOAD_BYTES);

@@ -9,7 +9,7 @@ import { readFile, stat } from "node:fs/promises";
 import { isAbsolute, resolve as resolvePath } from "node:path";
 import type { PromptAttachment } from "../../protocol.js";
 import { describeCliAttachment } from "../../domains/attachments.js";
-import type { AgyMediaPayload } from "../agy-connect-client.js";
+import type { AgyMediaPayload } from "../agy/agy-connect-client.js";
 
 /** 图片原生内联大小上限（与原生 TUI 的 maxSizeForMIME 对齐） */
 export const MAX_INLINE_IMAGE_BYTES = 10 * 1024 * 1024;

@@ -6,9 +6,12 @@ import {
 	dispatchAgySideEffects,
 	extractAgySubagentSpawnInfo,
 	isAgyInvokeSubagentTool,
-} from "../../server/universal/agy-side-effects.js";
-import { AgyCascadeProjection, type AgyProjectedSnapshot } from "../../server/universal/agy-state-mapper.js";
-import { handleAgySubagentSpawned, type AgySessionAdapterHost } from "../../server/universal/agy-session-adapter.js";
+} from "../../server/universal/agy/agy-side-effects.js";
+import { AgyCascadeProjection, type AgyProjectedSnapshot } from "../../server/universal/agy/agy-state-mapper.js";
+import {
+	handleAgySubagentSpawned,
+	type AgySessionAdapterHost,
+} from "../../server/universal/agy/agy-session-adapter.js";
 import {
 	agyWakeupState,
 	applyAgyNativeExternalSnapshot,
@@ -17,7 +20,7 @@ import {
 	syncAgyWakeupForConv,
 	watchAgyTranscript,
 	type AgyWakeupHost,
-} from "../../server/universal/agy-wakeup-sync.js";
+} from "../../server/universal/agy/agy-wakeup-sync.js";
 import { buildPromptEventSink } from "../../server/universal/universal-prompt-sink.js";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

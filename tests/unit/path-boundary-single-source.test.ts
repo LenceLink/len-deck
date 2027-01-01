@@ -11,29 +11,10 @@ const SERVER = join(root, "server");
 const SINGLE_SOURCE = join(SERVER, "path-boundary.ts");
 
 /**
- * 存量：还把「`relative()` 看 `..`」当越界判定的模块。这些都是本次 brief 之外的文件（各有归属），
- * **只许变短**：谁再新写一份词法边界实现就会在这里挂掉；迁移完请删掉对应行。
+ * 存量白名单（已清零）：所有服务端路径边界判定均已统一走 `server/path-boundary.ts`；
+ * 禁止再新增词法边界重复实现。
  */
-const KNOWN_LEXICAL_DUPLICATES = new Set([
-	"server/attachments.ts",
-	"server/device-center/bot-memory.ts",
-	"server/device-center/desktop-files-fs.ts",
-	"server/device-center/execution-workspace.ts",
-	"server/device-center/file-sync-paths.ts",
-	"server/device-center/workspaces.ts",
-	"server/files-service.ts",
-	"server/hashline-engine.ts",
-	"server/lsp-tool.ts",
-	"server/native-cli-references.ts",
-	"server/native-cli-remote-files.ts",
-	"server/native-cli.ts",
-	"server/remote-ssh-service.ts",
-	"server/terminals.ts",
-	// turn-diff 纯函数的展示路径判定（词法比较，存量；只用于 UI 展示，不参与授权）
-	"server/turn-diff-utils.ts",
-	"server/domains/attachments.ts",
-	"server/workspace-handle.ts",
-]);
+const KNOWN_LEXICAL_DUPLICATES = new Set<string>();
 
 function serverSources(dir = SERVER): string[] {
 	const out: string[] = [];

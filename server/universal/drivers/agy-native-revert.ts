@@ -8,7 +8,7 @@ import { pathToFileURL } from "node:url";
 import { createLogger } from "../../logger.js";
 import type { SlashCommandInfo } from "../../protocol.js";
 import type { AgentEventSink } from "../driver-base.js";
-import type { AgyConnectClient, AgyModelOrAlias } from "../agy-connect-client.js";
+import type { AgyConnectClient, AgyModelOrAlias } from "../agy/agy-connect-client.js";
 import {
 	extractAgyUsageData,
 	formatQuotaFallbackText,
@@ -16,7 +16,7 @@ import {
 } from "./agy-native-models.js";
 import { fetchAgyUsage, formatAgyUsageText, type AgyUsageData } from "./agy.js";
 import { DEFAULT_MODEL_ID, type AgyNativeModelRegistry } from "./agy-native-config.js";
-import { rebuildAgyConversationFromTranscript } from "../agy-transcript-wakeup.js";
+import { rebuildAgyConversationFromTranscript } from "../agy/agy-transcript-wakeup.js";
 
 const agyNativeLog = createLogger("agy-native");
 

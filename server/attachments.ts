@@ -11,7 +11,7 @@ import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { isAbsoluteWirePath, wireToAbs } from "./files-service.js";
-import { isInsideRoots } from "./path-boundary.js";
+import { isInsideRoots, isInsideRootsLexical } from "./path-boundary.js";
 import { buildVisionBridgePrompt, findVisionModels, transcribeImages } from "./vision-bridge.js";
 import { saveAttachment } from "./attachment-store.js";
 import type { ClientSettings } from "./client-state.js";
@@ -95,9 +95,9 @@ export async function buildAttachmentMessages(
 			}
 			if (clean.startsWith("/")) {
 				const abs = posix.normalize(clean);
-				const rawRel = posix.relative(remoteRoot, abs);
-				const isOutside = rawRel.startsWith("..") || rawRel.includes("/..");
-				return { abs, rel: isOutside ? abs : rawRel || ".", isOutside: false };
+				const isOutside = !isInsideRootsLexical(abs, [remoteRoot], remoteRoot);
+				const rawRel = isOutside ? abs : posix.relative(remoteRoot, abs) || ".";
+				return { abs, rel: rawRel, isOutside: false };
 			}
 			const w = resolveRemoteWorkspacePath(remoteRoot, clean);
 			if (!w) return null;
@@ -105,10 +105,8 @@ export async function buildAttachmentMessages(
 		}
 		const absPath = isAbsoluteWirePath(attPath);
 		const abs = absPath ? wireToAbs(attPath) : resolve(root, attPath);
-		const rawRel = absPath ? null : relative(root, abs);
-		const isOutside =
-			!absPath && (rawRel!.startsWith("..") || rawRel!.includes(`${sep}..`) || !isInsideRoots(attPath, [root], root));
-		const rel = absPath ? abs.split(sep).join("/") : rawRel!.split(sep).join("/");
+		const isOutside = !absPath && !isInsideRoots(attPath, [root], root);
+		const rel = absPath ? abs.split(sep).join("/") : relative(root, abs).split(sep).join("/");
 		return { abs, rel, isOutside };
 	};
 

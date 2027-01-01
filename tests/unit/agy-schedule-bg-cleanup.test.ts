@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { extractAgyWakeupSenderIds, isAgyOneShotTimerText } from "../../server/universal/agy-session-sync.js";
+import { extractAgyWakeupSenderIds, isAgyOneShotTimerText } from "../../server/universal/agy/agy-session-sync.js";
 
 describe("agy 一次性定时器后台任务识别与唤醒提取", () => {
 	it("识别实时文本与 JSONL 转义行中的 Timer: 一次性定时器", () => {

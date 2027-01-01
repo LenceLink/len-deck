@@ -12,7 +12,7 @@ import {
 	resetAgyRollbackSyncState,
 	retireSupersededAgyDriverSession,
 	type AgySessionAdapterHost,
-} from "./agy-session-adapter.js";
+} from "./agy/agy-session-adapter.js";
 import type { BaseAgentDriver } from "./driver-base.js";
 import { buildRebuiltContext } from "./universal-context-rebuild.js";
 import type { UniversalPromptCallOpts } from "./universal-prompt-types.js";

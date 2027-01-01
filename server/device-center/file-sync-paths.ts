@@ -5,6 +5,7 @@ import { dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:p
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import type { DeviceFileExclusion } from "./file-sync.js";
+import { isInsideRootsLexical } from "../path-boundary.js";
 
 const run = promisify(execFile);
 const TIMEOUT_MS = 30_000;
@@ -63,8 +64,7 @@ export function safePath(value: unknown, allowDenied = false): string {
 }
 
 export function within(root: string, path: string) {
-	const rel = relative(root, path);
-	return rel === "" || (!isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${sep}`));
+	return isInsideRootsLexical(path, [root], root);
 }
 
 export async function checkChain(path: string, allowMissing = false, signal?: AbortSignal) {

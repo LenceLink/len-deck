@@ -14,6 +14,7 @@ import type { FindOperations, LsOperations, ReadOperations, WriteOperations } fr
 import { openVersionedDoc, type VersionedDoc } from "./versioned-doc.js";
 import { resolveDataDir } from "./data-dir.js";
 import { createLogger } from "./logger.js";
+import { isInsideRoots, isInsideRootsLexical } from "./path-boundary.js";
 import type {
 	RemoteSshDirItem,
 	RemoteSshHostTrustOffer,
@@ -140,10 +141,10 @@ export function resolveRemoteWorkspacePath(remoteRoot: string, rawPath: string):
 		return { abs: root, rel: "" };
 	}
 	const abs = cleaned.startsWith("/") ? path.posix.normalize(cleaned) : path.posix.resolve(root, cleaned);
-	const rel = path.posix.relative(root, abs);
-	if (rel.startsWith("..") || rel.includes("/..") || path.posix.isAbsolute(rel)) {
+	if (!isInsideRootsLexical(abs, [root], root)) {
 		return null;
 	}
+	const rel = path.posix.relative(root, abs);
 	return { abs, rel: rel === "." ? "" : rel };
 }
 
@@ -197,9 +198,11 @@ export function mapResolvedPathToRemote(
 	if (!raw || raw === ".") return remoteRoot;
 
 	try {
-		const rel = path.relative(path.resolve(localSessionDir), path.resolve(raw));
-		if (rel === "") return remoteRoot;
-		if (!rel.startsWith("..") && !path.isAbsolute(rel)) {
+		const sessionRoot = path.resolve(localSessionDir);
+		const targetAbs = path.resolve(raw);
+		if (isInsideRoots(targetAbs, [sessionRoot], sessionRoot)) {
+			const rel = path.relative(sessionRoot, targetAbs);
+			if (rel === "") return remoteRoot;
 			return path.posix.join(remoteRoot, rel.split(path.sep).join("/"));
 		}
 	} catch {}

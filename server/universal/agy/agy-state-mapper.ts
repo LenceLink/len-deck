@@ -7,13 +7,13 @@
  * - 思考块严格从 step.metadata 真实时间与 plannerResponse.thinkingDuration 提取 timestamp/durationMs，缺失留空不伪造；
  * - 对未知 step 类型与残缺字段全面防御，绝不因私有协议版本演进抛出未捕获异常。
  */
-import type { UiContentBlock, UiMessage, UiThinkingBlock, UiToolCallBlock } from "../protocol.js";
-import { buildAttachmentUiMessagesWithIds, parseCliPromptAttachments } from "../domains/attachments.js";
-import { buildHookUiMessages, extractHookSystemMessage } from "../domains/hook-observer.js";
-import { formatStepToolLabel } from "../domains/bili-samples.js";
-import { createLogger } from "../logger.js";
-import { classifyModelError, modelErrorReport } from "../model-error.js";
-import { cleanAgyToolOutput } from "./drivers/agy.js";
+import type { UiContentBlock, UiMessage, UiThinkingBlock, UiToolCallBlock } from "../../protocol.js";
+import { buildAttachmentUiMessagesWithIds, parseCliPromptAttachments } from "../../domains/attachments.js";
+import { buildHookUiMessages, extractHookSystemMessage } from "../../domains/hook-observer.js";
+import { formatStepToolLabel } from "../../domains/bili-samples.js";
+import { createLogger } from "../../logger.js";
+import { classifyModelError, modelErrorReport } from "../../model-error.js";
+import { cleanAgyToolOutput } from "../drivers/agy.js";
 import type { AgyStateUpdateEnvelope } from "./agy-connect-client.js";
 
 const mapperLog = createLogger("agy-state-mapper");

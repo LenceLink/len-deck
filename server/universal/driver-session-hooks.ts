@@ -4,7 +4,7 @@
  * - AGY 族实现位于 agy-session-hooks.ts，由 `createDriverSessionHooks(engine)` 按会话引擎分派。
  */
 import type { DiscoveredSkill } from "../skill-discovery.js";
-import { createAgyDriverSessionHooks } from "./agy-session-hooks.js";
+import { createAgyDriverSessionHooks } from "./agy/agy-session-hooks.js";
 import type { BaseAgentDriver } from "./driver-base.js";
 import type { UniversalConversation } from "./universal-types.js";
 import {

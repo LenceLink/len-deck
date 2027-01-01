@@ -3,7 +3,7 @@ import { normalizePathKey } from "../client-state.js";
 import { conversationRowKind } from "../conversation-rows.js";
 import { isDefaultTitle } from "../domains/session-common.js";
 import type { ConversationSummary, ServerMessage, SessionSummary, UiTextBlock } from "../protocol.js";
-import { findAgyConversationWorkspaces } from "./agy-session-sync.js";
+import { findAgyConversationWorkspaces } from "./agy/agy-session-sync.js";
 import type { UniversalConversation } from "./universal-types.js";
 import { createLogger } from "../logger.js";
 

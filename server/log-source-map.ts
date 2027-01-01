@@ -8,6 +8,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isInsideRootsLexical } from "./path-boundary.js";
 
 interface CachedLineMap {
 	/** 归一化后的相对源码路径（如 server/universal/universal-session.ts） */
@@ -32,9 +33,9 @@ for (let i = 0; i < B64_CHARS.length; i++) {
 }
 
 function toProjectRelative(absPath: string): string {
-	const rel = relative(PROJECT_ROOT, absPath);
-	if (rel && !rel.startsWith("..") && !rel.startsWith(sep)) {
-		return rel.split(sep).join("/");
+	if (isInsideRootsLexical(absPath, [PROJECT_ROOT], PROJECT_ROOT)) {
+		const rel = relative(PROJECT_ROOT, absPath);
+		if (rel) return rel.split(sep).join("/");
 	}
 	return absPath.split(sep).join("/");
 }

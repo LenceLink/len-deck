@@ -10,7 +10,7 @@ import {
 	getAgyTranscriptFingerprint,
 	parseTranscriptWithWatermark,
 	rebuildAgyConversationFromTranscript,
-} from "../../server/universal/agy-session-sync.js";
+} from "../../server/universal/agy/agy-session-sync.js";
 import { UniversalSession } from "../../server/universal/universal-session.js";
 import type { UniversalConversation } from "../../server/universal/universal-types.js";
 import { isUniversalMessagesLastTurnCompleted } from "../../server/domains/restart-resume.js";

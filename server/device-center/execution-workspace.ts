@@ -1,5 +1,6 @@
 import { realpathSync } from "node:fs";
-import { isAbsolute, relative, resolve } from "node:path";
+import { resolve } from "node:path";
+import { isInsideRoots } from "../path-boundary.js";
 
 export function executionRoot(path: string): string {
 	let root = resolve(path);
@@ -10,9 +11,5 @@ export function executionRoot(path: string): string {
 }
 
 export function executionRootsOverlap(left: string, right: string): boolean {
-	const contains = (a: string, b: string) => {
-		const path = relative(a, b);
-		return !path || (!isAbsolute(path) && path !== ".." && !path.startsWith("../") && !path.startsWith("..\\"));
-	};
-	return contains(left, right) || contains(right, left);
+	return isInsideRoots(right, [left], left) || isInsideRoots(left, [right], right);
 }

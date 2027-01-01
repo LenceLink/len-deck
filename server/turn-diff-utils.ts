@@ -1,5 +1,6 @@
-import { isAbsolute, relative } from "node:path";
+import { relative } from "node:path";
 import { extractStringField } from "./json-utils.js";
+import { isInsideRootsLexical } from "./path-boundary.js";
 
 /**
  * turn-diff 纯函数辅助模块：只做路径比较、展示路径生成与文本反推，
@@ -13,8 +14,7 @@ export function normalizeCmpPath(p: string): string {
 
 /** 判断 targetAbs 是否位于 dirAbs 内（含目录自身） */
 export function isInsideDir(targetAbs: string, dirAbs: string): boolean {
-	const rel = relative(normalizeCmpPath(dirAbs), normalizeCmpPath(targetAbs));
-	return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+	return isInsideRootsLexical(normalizeCmpPath(targetAbs), [normalizeCmpPath(dirAbs)], "/");
 }
 
 /** 生成面向用户的展示路径：优先相对 Git 根/工作目录，越界时保留绝对路径 */

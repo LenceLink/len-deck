@@ -65,7 +65,7 @@ export function shouldSurfaceHook(event: string, policy?: (event: string) => boo
  * 构造 Hook 注入事件的工具调用 + 工具结果消息对，
  * 使其自然嵌入当前轮次的工作流时间线并支持折叠查看。
  *
- * 产物与改造前 `server/universal/agy-session-sync.ts` 的私有实现逐字段一致
+ * 产物与改造前 `server/universal/agy/agy-session-sync.ts` 的私有实现逐字段一致
  * （golden 断言见 `tests/unit/hook-observer-domain.test.ts`）。
  */
 export function buildHookUiMessages(

@@ -12,9 +12,9 @@ import {
 	type AgyConnectClient,
 	type AgyModelOrAlias,
 	type AgyStateUpdateEnvelope,
-} from "../agy-connect-client.js";
-import type { AgyPendingInteractionMeta } from "../agy-interaction.js";
-import type { AgyBackgroundTaskItem, AgyCascadeProjection, AgyProjectedSnapshot } from "../agy-state-mapper.js";
+} from "../agy/agy-connect-client.js";
+import type { AgyPendingInteractionMeta } from "../agy/agy-interaction.js";
+import type { AgyBackgroundTaskItem, AgyCascadeProjection, AgyProjectedSnapshot } from "../agy/agy-state-mapper.js";
 
 const agyNativeLog = createLogger("agy-native");
 
@@ -51,7 +51,10 @@ export interface AgyExternalSideEffectsListener {
 	) => boolean | void;
 	onQuestionRequest?: (cascadeId: string, requestId: string, questions: UiQuestion[]) => boolean | void;
 	onInteractionResolved?: (cascadeId: string, requestId: string, kind: "approval" | "question") => void;
-	onSubagentSpawned?: (parentCascadeId: string, info: import("../agy-side-effects.js").AgySubagentSpawnInfo) => void;
+	onSubagentSpawned?: (
+		parentCascadeId: string,
+		info: import("../agy/agy-side-effects.js").AgySubagentSpawnInfo,
+	) => void;
 	onStreamFallback?: (cascadeId: string) => void;
 }
 

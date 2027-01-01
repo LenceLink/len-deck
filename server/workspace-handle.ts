@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { lstat, mkdir, readFile, readlink, realpath, rm } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { gitFailureMessage, runGit, type RunGitResult } from "./git-run.js";
+import { isInsideRoots } from "./path-boundary.js";
 
 export function checkSignal(signal?: AbortSignal): void {
 	signal?.throwIfAborted();
@@ -15,8 +16,7 @@ export function safeId(value: string, context = "workspace"): string {
 }
 
 export function inside(root: string, path: string): boolean {
-	const rel = relative(root, path);
-	return !isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${sep}`);
+	return isInsideRoots(path, [root], root);
 }
 
 function quoteGitPath(path: string): string {

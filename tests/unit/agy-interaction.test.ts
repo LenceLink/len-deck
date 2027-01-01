@@ -3,7 +3,7 @@ import {
 	buildAgyApprovalInteractionPayload,
 	buildAgyQuestionInteractionPayload,
 	type AgyPendingInteractionMeta,
-} from "../../server/universal/agy-interaction.js";
+} from "../../server/universal/agy/agy-interaction.js";
 
 const baseMeta = (
 	interactionType: string,

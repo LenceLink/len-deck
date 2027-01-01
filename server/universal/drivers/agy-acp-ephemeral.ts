@@ -5,7 +5,7 @@ import { AcpSessionRestartRequested } from "../acp/acp-session-slot.js";
 import { ACP_EFFORT_LEVELS } from "../acp/index.js";
 import { isMagpieGatewayModelId } from "../../domains/agy-magpie-route.js";
 import { stripAgyEnginePrefix } from "./agy.js";
-import { ensureAgyQuickAskDir } from "../agy-quick-ask-prompt.js";
+import { ensureAgyQuickAskDir } from "../agy/agy-quick-ask-prompt.js";
 import { quickAskAttachmentText } from "../../quick-ask-context.js";
 import { clearAgyHookRetryTimers, finalizeAgyTurn, readLatestAgyCheckpoint } from "./agy-acp-hooks.js";
 import type { AgyCompactResult } from "./agy.js";

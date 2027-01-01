@@ -17,20 +17,20 @@ import {
 	type AgyStateUpdateEnvelope,
 	getSharedAgyConnectClient,
 	isAgyModelEnumId,
-} from "../agy-connect-client.js";
+} from "../agy/agy-connect-client.js";
 import { createLogger } from "../../logger.js";
 import {
 	type AgyProjectionDelta,
 	type AgyProjectedSnapshot,
 	type AgyTurnLiveUsage,
 	AgyCascadeProjection,
-} from "../agy-state-mapper.js";
+} from "../agy/agy-state-mapper.js";
 import {
 	type AgyPendingInteractionMeta,
 	buildAgyApprovalInteractionPayload,
 	buildAgyQuestionInteractionPayload,
-} from "../agy-interaction.js";
-import { type AgyPendingSubagentArgs, dispatchAgySideEffects } from "../agy-side-effects.js";
+} from "../agy/agy-interaction.js";
+import { type AgyPendingSubagentArgs, dispatchAgySideEffects } from "../agy/agy-side-effects.js";
 import {
 	type AgentCapabilities,
 	type AgentEventSink,

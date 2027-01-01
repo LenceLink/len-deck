@@ -3,8 +3,8 @@ import {
 	AgyConnectError,
 	type AgyConnectClient,
 	type AgyStateUpdateEnvelope,
-} from "../../server/universal/agy-connect-client.js";
-import type { AgyCascadeProjection } from "../../server/universal/agy-state-mapper.js";
+} from "../../server/universal/agy/agy-connect-client.js";
+import type { AgyCascadeProjection } from "../../server/universal/agy/agy-state-mapper.js";
 import {
 	AgyNativeStreamManager,
 	type AgyNativeStreamHost,

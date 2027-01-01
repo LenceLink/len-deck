@@ -2,13 +2,13 @@
  * AGY 族驱动会话钩子实现：将 AGY 专属判断与同步委托 agy-* 适配层。
  * 引擎专属字段访问全部在本模块内通过宿主适配完成，driver-session-hooks.ts 保持零引擎名。
  */
-import type { BaseAgentDriver } from "./driver-base.js";
+import type { BaseAgentDriver } from "../driver-base.js";
 import type {
 	DriverHookHost,
 	DriverSessionHooks,
 	PostTurnUsageRefreshParams,
 	SessionTitleSyncParams,
-} from "./driver-session-hooks.js";
+} from "../driver-session-hooks.js";
 import {
 	bindAgyNativeDriverListeners,
 	notifyAgyAvailability,
@@ -33,7 +33,7 @@ import {
 	shouldAdoptAgyConversationEngine,
 	shouldWatchAgyTranscript,
 } from "./agy-session-helpers.js";
-import type { UniversalConversation } from "./universal-types.js";
+import type { UniversalConversation } from "../universal-types.js";
 
 /** AGY 钩子内部使用的宿主视图：在通用宿主之上补齐 AGY 专属字段 */
 type AgyHookHost = AgySessionAdapterHost & {

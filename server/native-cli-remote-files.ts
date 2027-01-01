@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { open, realpath, stat } from "node:fs/promises";
-import { isAbsolute, posix, relative, resolve, sep } from "node:path";
+import { isAbsolute, posix, resolve } from "node:path";
+import { isInsideRoots, isInsideRootsLexical } from "./path-boundary.js";
 import { MAX_NATIVE_CLI_PASTE, sanitizeNativeCliPaste } from "./native-cli.js";
 import { isUploadDataTooLong, uploadLimitBytes, type UploadLimits } from "./payload-limits.js";
 import type { PromptAttachment } from "./protocol.js";
@@ -41,13 +42,11 @@ function checkedString(value: unknown, label: string): string {
 }
 
 function withinRemote(root: string, target: string): boolean {
-	const rel = posix.relative(root, target);
-	return rel !== ".." && !rel.startsWith("../") && !posix.isAbsolute(rel);
+	return isInsideRootsLexical(target, [root], root);
 }
 
 function assertLocalWithin(root: string, target: string): void {
-	const rel = relative(root, target);
-	if (rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel))
+	if (!isInsideRoots(target, [root], root))
 		throw new Error("Uploaded attachment is outside this client's upload directory");
 }
 

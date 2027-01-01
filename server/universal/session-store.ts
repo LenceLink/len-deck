@@ -8,7 +8,7 @@ import { writeJsonAtomic } from "../atomic-file.js";
 import { createLogger } from "../logger.js";
 import { isInsideRoots } from "../path-boundary.js";
 import { normalizePathKey } from "../client-state.js";
-import { syncAgyCliSessions } from "./agy-session-sync.js";
+import { syncAgyCliSessions } from "./agy/agy-session-sync.js";
 import type { UniversalConversation } from "./universal-types.js";
 
 const FILE_CACHE_MAX_ENTRIES = 32;

@@ -14,7 +14,7 @@ import type { UniversalConversation } from "./universal-types.js";
 import type { UniversalSessionStore } from "./session-store.js";
 import type { UniversalConversationStateStore } from "./universal-conv-state.js";
 import type { DeliveryTicket, UniversalDeliveryGate } from "./universal-delivery-host.js";
-import type { syncAgyBackgroundTasks } from "./agy-session-adapter.js";
+import type { syncAgyBackgroundTasks } from "./agy/agy-session-adapter.js";
 import type { SessionDraftCache } from "../domains/session-meta.js";
 import type { SandboxManager } from "../sandbox-service.js";
 import type { ClientStateStore } from "../client-state.js";

@@ -6,7 +6,7 @@ import {
 	findLatestReadFileOutput,
 	findLatestToolOutput,
 	getAgyTranscriptPath,
-} from "../../server/universal/agy-session-sync.js";
+} from "../../server/universal/agy/agy-session-sync.js";
 import { dispatchAgySessionUpdate } from "../../server/universal/drivers/agy-acp-steer.js";
 
 function writeTranscript(homeDir: string, convId: string, steps: Array<Record<string, unknown>>): void {

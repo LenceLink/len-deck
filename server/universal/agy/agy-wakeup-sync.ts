@@ -1,8 +1,12 @@
-import { createLogger } from "../logger.js";
+import { createLogger } from "../../logger.js";
 import { existsSync, watch, type FSWatcher } from "node:fs";
-import { getAgyMagpieDualRoute, isMagpieGatewayModelId, resolveAgyGeminiRoute } from "../domains/agy-magpie-route.js";
-import type { UiMessage, UiTextBlock } from "../protocol.js";
-import { stripAgyEnginePrefix } from "./drivers/agy.js";
+import {
+	getAgyMagpieDualRoute,
+	isMagpieGatewayModelId,
+	resolveAgyGeminiRoute,
+} from "../../domains/agy-magpie-route.js";
+import type { UiMessage, UiTextBlock } from "../../protocol.js";
+import { stripAgyEnginePrefix } from "../drivers/agy.js";
 import {
 	type AgySyncedConversation,
 	type AgyUiMessage,
@@ -16,7 +20,7 @@ import {
 	isAgyConversationWorking,
 	rebuildAgyConversationFromTranscript,
 } from "./agy-session-sync.js";
-import type { UniversalConversation } from "./universal-types.js";
+import type { UniversalConversation } from "../universal-types.js";
 import type { AgyProjectedSnapshot } from "./agy-state-mapper.js";
 
 const wakeupLog = createLogger("agy-wakeup-sync");

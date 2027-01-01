@@ -18,7 +18,7 @@ import {
 	type AgyMcpServerSpec,
 	type AgyModelConfigData,
 	type AgyModelOrAlias,
-} from "../agy-connect-client.js";
+} from "../agy/agy-connect-client.js";
 import { collectEnabledMcpServers, withInternalMcpServer } from "../engine-mcp.js";
 import type { DriverModelInfo, InternalMcpEndpoint } from "../driver-base.js";
 import { AGY_DEFAULT_MODELS, mergeAgyModels, namespacedAgyModelId, stripAgyEnginePrefix } from "./agy.js";
@@ -35,7 +35,7 @@ import {
 	AGY_QUICK_ASK_AGENT_NAME,
 	buildAgyQuickAskPromptParts,
 	ensureAgyQuickAskDir,
-} from "../agy-quick-ask-prompt.js";
+} from "../agy/agy-quick-ask-prompt.js";
 
 const agyNativeLog = createLogger("agy-native");
 

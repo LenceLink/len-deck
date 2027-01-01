@@ -5,14 +5,14 @@ import {
 	hasAgyConversationDb,
 	resolveAgyCliDataDirForModel,
 	resolveAgyGeminiRoute,
-} from "../domains/agy-magpie-route.js";
-import { discoverAgySkills } from "../domains/engine-skill-config.js";
-import type { BgServer, ServerMessage, UiContentBlock, UiMessage, UiThinkingBlock } from "../protocol.js";
-import type { DiscoveredSkill } from "../skill-discovery.js";
-import { normalizeAgySteerDelaySec } from "../client-state.js";
-import { AGY_DEFAULT_MODELS, probeAgy, stripAgyEnginePrefix } from "./drivers/agy.js";
+} from "../../domains/agy-magpie-route.js";
+import { discoverAgySkills } from "../../domains/engine-skill-config.js";
+import type { BgServer, ServerMessage, UiContentBlock, UiMessage, UiThinkingBlock } from "../../protocol.js";
+import type { DiscoveredSkill } from "../../skill-discovery.js";
+import { normalizeAgySteerDelaySec } from "../../client-state.js";
+import { AGY_DEFAULT_MODELS, probeAgy, stripAgyEnginePrefix } from "../drivers/agy.js";
 import { findAgyConversationWorkspaces, findAgyTurnWatermark, isAgyOneShotTimerText } from "./agy-session-sync.js";
-import type { UniversalConversation } from "./universal-types.js";
+import type { UniversalConversation } from "../universal-types.js";
 /** 工具调用期间暂存的元数据（供 agy / Claude 后台任务识别使用） */
 export interface AgyToolCallMeta {
 	name: string;

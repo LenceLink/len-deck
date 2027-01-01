@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ClientStateStore } from "../../server/client-state.js";
-import { AgyConnectClient } from "../../server/universal/agy-connect-client.js";
+import { AgyConnectClient } from "../../server/universal/agy/agy-connect-client.js";
 import {
 	AgyAcpDriver,
 	MockAgentDriver,

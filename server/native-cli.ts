@@ -1,6 +1,7 @@
 import { existsSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import type { SessionManager } from "@earendil-works/pi-coding-agent";
-import { isAbsolute, relative, resolve, sep } from "node:path";
+import { resolve } from "node:path";
+import { isInsideRoots } from "./path-boundary.js";
 import type { NativeCliConfig, PromptAttachment, ServerMessage } from "./protocol.js";
 import { isUploadDataTooLong, uploadLimitBytes, type UploadLimits } from "./payload-limits.js";
 import { CLIENT_ID_PATTERN, saveUpload, uploadsRoot } from "./uploads.js";
@@ -161,9 +162,7 @@ function checkedString(value: unknown, label: string): string {
 }
 
 function assertWithin(root: string, path: string): void {
-	const rel = relative(root, path);
-	if (rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel))
-		throw new Error("Attachment is outside the allowed directory");
+	if (!isInsideRoots(path, [root], root)) throw new Error("Attachment is outside the allowed directory");
 }
 
 export function prepareNativeCliPaste(

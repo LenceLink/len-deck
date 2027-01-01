@@ -8,7 +8,7 @@ import {
 	AGY_QUICK_ASK_AGENT_NAME,
 	ensureAgyQuickAskDir,
 	buildAgyQuickAskPromptParts,
-} from "../agy-quick-ask-prompt.js";
+} from "../agy/agy-quick-ask-prompt.js";
 import { cleanAgyToolOutput } from "./agy.js";
 import { extractAcpToolOutputText } from "../acp/index.js";
 import type { AcpContentBlock, AcpPermissionOption } from "../acp/types.js";

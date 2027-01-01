@@ -4,20 +4,20 @@
  * 只依赖 `UniversalPromptRunnerHost` 强类型宿主接口与纯工具函数，不反向 import universal-session.ts。
  */
 import { randomUUID } from "node:crypto";
-import { appendStreamingThinkingDelta, isAgyCodingEngineId } from "./agy-session-helpers.js";
+import { appendStreamingThinkingDelta, isAgyCodingEngineId } from "./agy/agy-session-helpers.js";
 import {
 	handleAgySubagentSpawned,
 	parseUpdateStepsArgs,
 	scheduleAgySessionTitleSync,
 	type AgySessionAdapterHost,
-} from "./agy-session-adapter.js";
+} from "./agy/agy-session-adapter.js";
 import { getAgyMagpieDualRoute, isMagpieGatewayModelId } from "../domains/agy-magpie-route.js";
 import { stripAgyEnginePrefix } from "./drivers/agy.js";
 import {
 	extractAgySubagentSpawnInfo,
 	extractPendingSubagentArgs,
 	isAgyInvokeSubagentTool,
-} from "./agy-side-effects.js";
+} from "./agy/agy-side-effects.js";
 import { insertHookEventIntoStream } from "./hook-stream-anchor.js";
 import { upsertStreamingToolCall } from "../domains/turn-normalizer.js";
 import { recordToolPreEdit, isPotentialFileMutatingTool, scheduleLiveTurnDiff } from "../domains/turn-diff.js";

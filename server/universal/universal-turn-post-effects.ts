@@ -24,7 +24,7 @@ import type {
 import type { UniversalConversation } from "./universal-types.js";
 import type { UniversalTurn } from "./universal-prompt-types.js";
 import type { UiMessage } from "../protocol.js";
-import { findCodebuddyTurnUsage, prefetchBiliCacheSamples } from "./agy-session-sync.js";
+import { findCodebuddyTurnUsage, prefetchBiliCacheSamples } from "./agy/agy-session-sync.js";
 
 const sessionLog = createLogger("universal-session");
 

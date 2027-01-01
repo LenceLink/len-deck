@@ -27,9 +27,9 @@ export {
 	stripAgyEnginePrefix,
 } from "./drivers/agy.js";
 export { AgyAcpDriver, probeAgyAcp, getQuickAskAcpDriver } from "./drivers/agy-acp.js";
-export { ensureAgyQuickAskDir } from "./agy-quick-ask-prompt.js";
+export { ensureAgyQuickAskDir } from "./agy/agy-quick-ask-prompt.js";
 export { AgyNativeDriver, type AgyNativeDriverOptions } from "./drivers/agy-native.js";
-export { AgyConnectClient, getSharedAgyConnectClient } from "./agy-connect-client.js";
+export { AgyConnectClient, getSharedAgyConnectClient } from "./agy/agy-connect-client.js";
 export { CodebuddyAcpDriver, probeCodebuddyAcp, extractCodebuddyCachedReadTokens } from "./drivers/codebuddy-acp.js";
 export { QoderAcpDriver, probeQoderAcp } from "./drivers/qoder-acp.js";
 export { CursorAcpDriver, parseCursorCliModelsOutput, probeCursorAcp } from "./drivers/cursor-acp.js";
