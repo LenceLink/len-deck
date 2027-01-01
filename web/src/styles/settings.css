@@ -2424,9 +2424,9 @@
 		flex-shrink: 0;
 	}
 
-	/* 设置弹窗窄屏适配：随 settings.css 按需加载，确保位于设置基础规则之后不被反压 */
+	/* 设置弹窗窄屏适配：随 settings.css 按需加载，确保位于设置基础规则之后不被反压；显式排除移动端整屏外壳 .is-mobile */
 	@media (max-width: 640px) {
-		.modal.settings-modal {
+		.modal.settings-modal:not(.is-mobile) {
 			height: 92vh;
 			height: min(92dvh, calc(var(--vv-height, 100dvh) - 16px));
 			max-height: 94vh;

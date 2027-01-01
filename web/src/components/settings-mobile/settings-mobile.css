@@ -8,7 +8,7 @@
 		align-items: stretch;
 	}
 
-	.settings-modal.is-mobile {
+	.modal.settings-modal.is-mobile {
 		height: 100%;
 		height: min(100dvh, var(--vv-height, 100dvh));
 		max-height: min(100dvh, var(--vv-height, 100dvh));

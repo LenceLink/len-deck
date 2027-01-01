@@ -461,4 +461,94 @@ describe("CSS 分层契约（@layer guard, base, theme）", () => {
 			"懒加载 @layer base 样式在运行时晚于首屏 index.css 插入，会反压首屏 @layer base（含 responsive.css）里的 @media 适配；请将对应 @media 规则迁入懒加载样式文件末尾",
 		).toEqual([]);
 	});
+
+	it("并行懒加载的设置域 CSS（settings.css 与 settings-mobile.css）不得存在同特指度无互斥属性冲突", () => {
+		// 提取单个选择器（无后代组合符）的顶层 compound 类名集合与 (a, b, c) 类特指度，
+		// 专门兜底 Promise.all 并行懒加载时因插入顺序不确定导致的样式竞态（如 .modal.settings-modal vs .settings-modal.is-mobile）。
+		const parseCompoundRules = (css: string) => {
+			const clean = css.replace(/\/\*[\s\S]*?\*\//g, "");
+			const rules: Array<{ sel: string; classes: Set<string>; negated: Set<string>; props: Set<string> }> = [];
+			let i = 0;
+			const walk = () => {
+				let buf = "";
+				while (i < clean.length) {
+					const ch = clean[i++]!;
+					if (ch === "}") return;
+					if (ch === "{") {
+						const head = buf.trim();
+						buf = "";
+						if (head.startsWith("@media") || head.startsWith("@supports") || head.startsWith("@layer")) {
+							walk();
+						} else if (head.startsWith("@keyframes") || head.startsWith("@-webkit-keyframes")) {
+							let depth = 1;
+							while (i < clean.length && depth > 0) {
+								if (clean[i] === "{") depth++;
+								else if (clean[i] === "}") depth--;
+								i++;
+							}
+						} else {
+							let body = "";
+							let depth = 1;
+							while (i < clean.length && depth > 0) {
+								const c = clean[i++]!;
+								if (c === "{") depth++;
+								else if (c === "}") depth--;
+								if (depth > 0) body += c;
+							}
+							const props = new Set([...body.matchAll(/([a-zA-Z-]+)\s*:/g)].map((m) => m[1]!));
+							for (const sel of head
+								.split(",")
+								.map((s) => s.replace(/\s+/g, " ").trim())
+								.filter(Boolean)) {
+								// 仅检查根级 compound 选择器（如 .modal.settings-modal / .settings-modal.is-mobile）
+								if (/[\s>+~]/.test(sel)) continue;
+								const negated = new Set<string>();
+								const withoutNot = sel.replace(/:not\(([^)]*)\)/g, (_, inner: string) => {
+									for (const cm of inner.matchAll(/\.([a-zA-Z0-9_-]+)/g)) negated.add(cm[1]!);
+									return "";
+								});
+								const classes = new Set([...withoutNot.matchAll(/\.([a-zA-Z0-9_-]+)/g)].map((m) => m[1]!));
+								if (classes.has("settings-modal")) {
+									rules.push({ sel, classes, negated, props });
+								}
+							}
+						}
+					} else if (ch === ";" && buf.trim().startsWith("@")) {
+						buf = "";
+					} else {
+						buf += ch;
+					}
+				}
+			};
+			walk();
+			return rules;
+		};
+
+		const settingsRules = parseCompoundRules(readText(join(STYLES_DIR, "settings.css")));
+		const mobileRules = parseCompoundRules(
+			readText(join(WEB_SRC, "components", "settings-mobile", "settings-mobile.css")),
+		);
+		const races: string[] = [];
+		for (const sr of settingsRules) {
+			for (const mr of mobileRules) {
+				// 显式 :not(...) 互斥不冲突
+				const mutuallyExclusive =
+					[...sr.negated].some((c) => mr.classes.has(c)) || [...mr.negated].some((c) => sr.classes.has(c));
+				if (mutuallyExclusive) continue;
+				// 若 settings.css 规则特指度 >= settings-mobile.css（不含 :not 提权），且共享属性，则存在并行懒加载顺序竞态
+				if (sr.classes.size >= mr.classes.size) {
+					const shared = [...sr.props].filter((p) => mr.props.has(p));
+					if (shared.length > 0) {
+						races.push(
+							`settings.css("${sr.sel}") 与 settings-mobile.css("${mr.sel}") 同/高特指度碰撞 [${shared.join(", ")}]`,
+						);
+					}
+				}
+			}
+		}
+		expect(
+			races,
+			"settings.css 与 settings-mobile.css 会并行懒加载，禁止出现无 :not(...) 互斥且特指度打平的属性冲突",
+		).toEqual([]);
+	});
 });

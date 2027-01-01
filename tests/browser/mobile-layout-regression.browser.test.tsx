@@ -4,6 +4,9 @@ import { page } from "vitest/browser";
 import "../../web/src/styles.css";
 import "../../web/src/styles/drawer.css";
 import "../../web/src/components/settings-mobile/settings-mobile.css";
+// 刻意在首屏 styles.css 与 settings-mobile.css 之后导入懒加载域样式，模拟运行时动态插入的最坏顺序
+import "../../web/src/styles/settings.css";
+import "../../web/src/styles/file-preview-panel.css";
 import { isRenderableGlyphIcon, PluginIcon } from "../../web/src/plugin-icon";
 
 /** 等待两帧，确保 React 提交与浏览器真实排版完成 */
@@ -188,5 +191,76 @@ describe("移动端 390px 布局与交互真浏览器回归", () => {
 
 		const box = document.querySelector<HTMLElement>("[data-testid='icon-box']");
 		expect(box!.textContent).toBe("🚀");
+	});
+
+	it("移动端全屏设置弹窗在正常 390×844 视口铺满整屏，不被晚插入的 settings.css 裁成 92dvh", async () => {
+		await page.viewport(390, 844);
+
+		mount(
+			<div className="modal-backdrop settings-mobile-backdrop">
+				<div className="modal settings-modal is-mobile" data-testid="mobile-settings-full">
+					<div className="modal-head settings-cmd-head">设置</div>
+					<div className="set-body" style={{ flex: 1, overflowY: "auto" }}>
+						内容
+					</div>
+				</div>
+			</div>,
+		);
+		await flushLayout();
+
+		const modal = document.querySelector<HTMLElement>("[data-testid='mobile-settings-full']");
+		expect(modal).not.toBeNull();
+		const rect = modal!.getBoundingClientRect();
+		// 必须铺满整屏高度（844px），底部不露缝
+		expect(rect.height).toBeGreaterThanOrEqual(840);
+	});
+
+	it("390px 下 .topbar.no-labels 按钮文字彻底隐藏，不被 responsive.css 反压泄露", async () => {
+		await page.viewport(390, 844);
+
+		mount(
+			<div className="topbar no-labels">
+				<div className="topbar-flow">
+					<button type="button" className="chip" data-testid="topbar-new-chat">
+						<svg width="14" height="14" />
+						<span data-testid="topbar-new-chat-label">新建对话</span>
+					</button>
+				</div>
+			</div>,
+		);
+		await flushLayout();
+
+		const label = document.querySelector<HTMLElement>("[data-testid='topbar-new-chat-label']");
+		expect(label).not.toBeNull();
+		expect(getComputedStyle(label!).display).toBe("none");
+	});
+
+	it("390px 下懒加载 file-preview-panel.css 后文件预览弹窗仍铺满移动端视口宽度与高度", async () => {
+		await page.viewport(390, 844);
+
+		mount(
+			<div className="fp-overlay" data-testid="fp-overlay">
+				<div className="fp" data-testid="fp-dialog">
+					<div className="fp-head">
+						<div className="fp-title-group">
+							<span className="fp-name">demo.ts</span>
+							<span className="fp-path">src/demo.ts</span>
+						</div>
+						<button type="button" className="fp-close">
+							×
+						</button>
+					</div>
+					<div className="fp-body">preview content</div>
+				</div>
+			</div>,
+		);
+		await flushLayout();
+
+		const dialog = document.querySelector<HTMLElement>("[data-testid='fp-dialog']");
+		expect(dialog).not.toBeNull();
+		const rect = dialog!.getBoundingClientRect();
+		// 390px 视口减去 6px*2 内边距应接近 378px（不会退化为桌面 82vw/319px），高度约 92dvh（>= 740px）
+		expect(rect.width).toBeGreaterThanOrEqual(370);
+		expect(rect.height).toBeGreaterThanOrEqual(740);
 	});
 });
