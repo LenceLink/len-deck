@@ -24,6 +24,10 @@ export function retainBuildAssets(outDir: string): Plugin {
 		},
 		writeBundle() {
 			const keep = new Set([...previous, ...current]);
+			for (const name of [...keep]) {
+				// 保留对应资产的 brotli 预压缩产物，供 precompress-assets 增量复用；过期资产的 .br 随之清理
+				keep.add(`${name}.br`);
+			}
 			for (const entry of readdirSync(assetsDir, { withFileTypes: true })) {
 				if (entry.isFile() && !keep.has(entry.name)) unlinkSync(join(assetsDir, entry.name));
 			}

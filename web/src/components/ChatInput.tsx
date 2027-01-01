@@ -257,14 +257,6 @@ export const ChatInput = memo(function ChatInput({
 	const imeGuard = useImeCompositionGuard();
 
 	// 草稿落盘规则：群聊中、或开启跨会话保留草稿时不向服务端发 draft_update（仅存本地）
-	const writeLocalDraftNow = (localKey: string, value: string, ts: number) => {
-		const capped = value.slice(0, DRAFT_TEXT_CAP);
-		try {
-			if (capped.trim()) localStorage.setItem(localKey, JSON.stringify({ text: capped, ts }));
-			else localStorage.removeItem(localKey);
-		} catch {}
-	};
-
 	const persistComposerDraft = (sid: string, localKey: string, text: string, ts: number) =>
 		persistLocalDraft(sid, localKey, text, ts, !groupDevices && !preserveAcrossRef.current, appSend);
 
@@ -273,27 +265,9 @@ export const ChatInput = memo(function ChatInput({
 			clearTimeout(draftTimerRef.current);
 			draftTimerRef.current = null;
 		}
-		if (!touchedRef.current) return;
-		if (draftLocalKey) writeLocalDraftNow(draftLocalKey, textMirrorRef.current, lastEditTsRef.current);
-		if (!draftSessionKey || !draftLocalKey || !sessionId || !connected) return;
+		if (!touchedRef.current || !draftSessionKey || !draftLocalKey || !sessionId || !connected) return;
 		persistComposerDraft(sessionId, draftLocalKey, textMirrorRef.current, lastEditTsRef.current);
 	};
-	const flushComposerDraftRef = useRef(flushComposerDraft);
-	flushComposerDraftRef.current = flushComposerDraft;
-
-	useEffect(() => {
-		const onHide = () => {
-			if (document.visibilityState === "hidden") flushComposerDraftRef.current();
-		};
-		const onPageHide = () => flushComposerDraftRef.current();
-		document.addEventListener("visibilitychange", onHide);
-		window.addEventListener("pagehide", onPageHide);
-		return () => {
-			document.removeEventListener("visibilitychange", onHide);
-			window.removeEventListener("pagehide", onPageHide);
-			flushComposerDraftRef.current();
-		};
-	}, [draftLocalKey, draftSessionKey]);
 
 	const selectedGroupDevices = useRef(new Set<string>());
 	const groupReferences = useRef<GroupMemberReference[]>([]);
@@ -308,18 +282,24 @@ export const ChatInput = memo(function ChatInput({
 		textMirrorRef.current = value;
 		touchedRef.current = true;
 		lastEditTsRef.current = Date.now();
-		if (draftTimerRef.current) clearTimeout(draftTimerRef.current);
-		if (draftLocalKey || (draftSessionKey && sessionId && connected)) {
+		if (draftLocalKey) {
+			const capped = value.slice(0, DRAFT_TEXT_CAP);
+			try {
+				if (capped.trim())
+					localStorage.setItem(draftLocalKey, JSON.stringify({ text: capped, ts: lastEditTsRef.current }));
+				else localStorage.removeItem(draftLocalKey);
+			} catch {}
+		}
+		if (draftSessionKey && sessionId && connected) {
+			if (draftTimerRef.current) clearTimeout(draftTimerRef.current);
 			const sid = sessionId;
 			const localKey = draftLocalKey;
 			const ts = lastEditTsRef.current;
 			const scope = draftSessionKey;
-			const canSyncServer = Boolean(scope && sid && localKey && connected);
 			draftTimerRef.current = setTimeout(() => {
 				draftTimerRef.current = null;
-				if (scope && scope !== draftScopeRef.current) return;
-				if (localKey) writeLocalDraftNow(localKey, textMirrorRef.current, ts);
-				if (canSyncServer && sid && localKey) persistComposerDraft(sid, localKey, textMirrorRef.current, ts);
+				if (scope !== draftScopeRef.current || !localKey) return;
+				persistComposerDraft(sid, localKey, textMirrorRef.current, ts);
 			}, DRAFT_SAVE_DEBOUNCE_MS);
 		}
 	};
