@@ -18,6 +18,7 @@ import { copyTextToClipboard } from "../use-copy-feedback";
 import { useFloatingPanel } from "../use-floating-panel";
 import { generateQrCodeDataUrl } from "../qrcode";
 import {
+	canRevokeRemoteAccessLink,
 	createRemoteAccessLink,
 	disableRemoteAccess,
 	enableRemoteAccess,
@@ -623,25 +624,36 @@ export function RemoteAccessPopover({ anchor, onClose }: RemoteAccessPopoverProp
 								{renderLinkPasscode(link)}
 								{renderLinkMeta(link)}
 								{link.statusReason ? <div className="ra-muted">{link.statusReason}</div> : null}
-								<div className="ra-actions">
-									{link.url && link.status === "active" ? (
-										<button type="button" className="ra-btn" onClick={() => void copyLink(link.id, link.url as string)}>
-											{copiedId === link.id ? <FiCheck /> : <FiCopy />}
-											<span>{copiedId === link.id ? t("remoteAccessCopied") : t("remoteAccessCopyLink")}</span>
-										</button>
-									) : null}
-									{link.status !== "revoked" ? (
-										<button
-											type="button"
-											className="ra-btn ra-btn-danger-ghost"
-											disabled={busy === `revoke:${link.id}`}
-											onClick={() => void handleRevoke(link.id)}
-										>
-											<FiTrash2 />
-											<span>{t("remoteAccessRevoke")}</span>
-										</button>
-									) : null}
-								</div>
+								{(() => {
+									const canCopy = Boolean(link.url && link.status === "active");
+									const canRevoke = canRevokeRemoteAccessLink(link);
+									if (!canCopy && !canRevoke) return null;
+									return (
+										<div className="ra-actions">
+											{canCopy ? (
+												<button
+													type="button"
+													className="ra-btn"
+													onClick={() => void copyLink(link.id, link.url as string)}
+												>
+													{copiedId === link.id ? <FiCheck /> : <FiCopy />}
+													<span>{copiedId === link.id ? t("remoteAccessCopied") : t("remoteAccessCopyLink")}</span>
+												</button>
+											) : null}
+											{canRevoke ? (
+												<button
+													type="button"
+													className="ra-btn ra-btn-danger-ghost"
+													disabled={busy === `revoke:${link.id}`}
+													onClick={() => void handleRevoke(link.id)}
+												>
+													<FiTrash2 />
+													<span>{t("remoteAccessRevoke")}</span>
+												</button>
+											) : null}
+										</div>
+									);
+								})()}
 							</li>
 						))}
 					</ul>

@@ -302,6 +302,13 @@ export function isRemoteAccessLinkPausedExpired(
 	return link?.status === "paused_expired";
 }
 
+/** 仅未撤销的临时链接允许手动撤销；固定链接应通过「重新生成链接」轮换或关闭远程访问。 */
+export function canRevokeRemoteAccessLink(
+	link: Pick<RemoteAccessTunnelLinkView, "mode" | "status"> | null | undefined,
+): boolean {
+	return Boolean(link && link.mode !== "fixed" && link.status !== "revoked");
+}
+
 /** 权益是否已过期或受限。 */
 export function isRemoteAccessEntitlementRestricted(
 	status: Pick<RemoteAccessStatus, "entitlement"> | null | undefined,

@@ -299,4 +299,31 @@ describe("tunnel-entitlement & TunnelLinkManager", () => {
 		expect(swept).toEqual([{ deviceId: devId, ownerScope: scope, reason: "license_expired" }]);
 		mgr.close();
 	});
+
+	it("固定链接禁止撤销，临时链接允许正常撤销并级联断开 capability", async () => {
+		const mgr = new TunnelLinkManager({ dbPath: ":memory:" });
+		const clientKey = "client-key-revoke-guard-123456";
+		const deviceId = deriveManagedDeviceId(clientKey);
+		const ownerScope = managedOwnerScope(clientKey);
+
+		const fixed = await mgr.createLink({ ownerScope, deviceId, ttlMode: "follow_entitlement" });
+		if (!fixed.ok) throw new Error("unexpected");
+		mgr.registerCapability(fixed.link.id, "cap-fixed");
+
+		const fixedRevoke = mgr.revokeLink(ownerScope, deviceId, fixed.link.id);
+		expect(fixedRevoke.ok).toBe(false);
+		expect(fixedRevoke.error).toBe("fixed_link_cannot_revoke");
+		expect(fixedRevoke.revokedCapabilities).toEqual([]);
+		expect(mgr.isCapabilityActiveSync("cap-fixed")).toBe(true);
+
+		const temp = await mgr.createLink({ ownerScope, deviceId, ttlMode: "fixed_duration", ttlMs: 60_000 });
+		if (!temp.ok) throw new Error("unexpected");
+		mgr.registerCapability(temp.link.id, "cap-temp");
+
+		const tempRevoke = mgr.revokeLink(ownerScope, deviceId, temp.link.id);
+		expect(tempRevoke.ok).toBe(true);
+		expect(tempRevoke.revokedCapabilities).toEqual(["cap-temp"]);
+		expect(mgr.isCapabilityActiveSync("cap-temp")).toBe(false);
+		mgr.close();
+	});
 });

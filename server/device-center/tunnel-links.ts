@@ -774,11 +774,28 @@ export class TunnelLinkManager {
 		};
 	}
 
-	/** 永久撤销单条链接并级联关闭其全部活跃 capability。 */
-	revokeLink(ownerScope: string, deviceId: string, linkId: string): { ok: boolean; revokedCapabilities: string[] } {
+	/** 永久撤销单条临时链接并级联关闭其全部活跃 capability（固定专属链接不可撤销，仅支持轮换或暂停）。 */
+	revokeLink(
+		ownerScope: string,
+		deviceId: string,
+		linkId: string,
+	): {
+		ok: boolean;
+		error?: "not_found" | "fixed_link_cannot_revoke";
+		message?: string;
+		revokedCapabilities: string[];
+	} {
 		const record = this.byId.get(linkId);
 		if (!record || record.ownerScope !== ownerScope || record.deviceId !== deviceId) {
-			return { ok: false, revokedCapabilities: [] };
+			return { ok: false, error: "not_found", message: "指定的链接不存在", revokedCapabilities: [] };
+		}
+		if (record.ttlMode === "follow_entitlement") {
+			return {
+				ok: false,
+				error: "fixed_link_cannot_revoke",
+				message: "固定链接不可撤销，请使用重新生成或关闭远程访问",
+				revokedCapabilities: [],
+			};
 		}
 		if (record.status !== "revoked") {
 			record.status = "revoked";

@@ -290,7 +290,7 @@ function mapRpcError(error: unknown): RemoteTunnelError {
 	if (normalized === "already_revoked") {
 		return new RemoteTunnelError(409, code, message);
 	}
-	if (normalized === "invalid_input") {
+	if (normalized === "invalid_input" || normalized === "fixed_link_cannot_revoke") {
 		return new RemoteTunnelError(400, code, message);
 	}
 	if (normalized === "not_found" || /not found/i.test(message)) {
@@ -977,6 +977,14 @@ export function createRemoteTunnelManager(options: RemoteTunnelManagerOptions) {
 		let cfg = await doc.assertWritableAsync();
 		if (!cfg.enabled || !connector) {
 			throw new RemoteTunnelError(409, "tunnel_disabled", "Remote access is not enabled");
+		}
+		const cachedLink = remoteLinksCache.find((item) => item.id === id);
+		if (cfg.fixedLink?.id === id || cachedLink?.ttlMode === "follow_entitlement") {
+			throw new RemoteTunnelError(
+				400,
+				"fixed_link_cannot_revoke",
+				"Fixed link cannot be revoked; use rotate or disable remote access instead",
+			);
 		}
 		await waitUntilConnected(connector);
 

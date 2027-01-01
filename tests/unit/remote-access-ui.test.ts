@@ -13,6 +13,7 @@ vi.mock("../../web/src/api-client.js", async (importOriginal) => {
 
 import { ApiError } from "../../web/src/api-client.js";
 import {
+	canRevokeRemoteAccessLink,
 	createRemoteAccessLink,
 	disableRemoteAccess,
 	enableRemoteAccess,
@@ -232,6 +233,13 @@ describe("远程访问状态派生 helper", () => {
 		expect(isRemoteAccessLinkPausedExpired(makeLink({ status: "paused_expired" }))).toBe(true);
 		expect(isRemoteAccessLinkPausedExpired(makeLink({ status: "active" }))).toBe(false);
 		expect(isRemoteAccessLinkPausedExpired(undefined)).toBe(false);
+
+		expect(canRevokeRemoteAccessLink(makeLink({ mode: "fixed", status: "active" }))).toBe(false);
+		expect(canRevokeRemoteAccessLink(makeLink({ mode: "fixed", status: "paused_expired" }))).toBe(false);
+		expect(canRevokeRemoteAccessLink(makeLink({ mode: "temporary", status: "active" }))).toBe(true);
+		expect(canRevokeRemoteAccessLink(makeLink({ mode: "temporary", status: "expired" }))).toBe(true);
+		expect(canRevokeRemoteAccessLink(makeLink({ mode: "temporary", status: "revoked" }))).toBe(false);
+		expect(canRevokeRemoteAccessLink(undefined)).toBe(false);
 
 		expect(
 			totalRemoteAccessSessions({

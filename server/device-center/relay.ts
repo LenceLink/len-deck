@@ -2227,7 +2227,12 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 											id: reqId,
 											ok: result.ok,
 											data: { linkId, revoked: result.ok },
-											...(result.ok ? {} : { error: "not_found", message: "指定的链接不存在" }),
+											...(result.ok
+												? {}
+												: {
+														error: result.error ?? "not_found",
+														message: result.message ?? "指定的链接不存在",
+													}),
 										});
 										return;
 									}

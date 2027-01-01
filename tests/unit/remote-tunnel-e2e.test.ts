@@ -282,4 +282,40 @@ describe("remote-tunnel 本机端到端与鉴权/存储完整性", () => {
 		const body = (await res.json()) as { error: string };
 		expect(body.error).toBe("relay_url_locked_by_env");
 	});
+
+	it("固定链接 DELETE /api/remote-access/links/:id 返回 400 fixed_link_cannot_revoke，临时链接可正常撤销", async () => {
+		const { publicUrl } = await startManagedRelay();
+		const local = await startLocalLenApp({ relayUrl: publicUrl });
+
+		const enableRes = await fetch(`${local.localOrigin}/api/remote-access/enable`, {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ mode: "fixed", passcodeMode: "none" }),
+		});
+		expect(enableRes.status).toBe(200);
+		const enabled = (await enableRes.json()) as { link?: { id: string } };
+		const fixedId = enabled.link!.id;
+
+		// 固定链接禁止撤销
+		const revokeFixedRes = await fetch(`${local.localOrigin}/api/remote-access/links/${fixedId}`, {
+			method: "DELETE",
+		});
+		expect(revokeFixedRes.status).toBe(400);
+		expect(((await revokeFixedRes.json()) as { error: string }).error).toBe("fixed_link_cannot_revoke");
+
+		// 新建临时链接并撤销应成功
+		const createTempRes = await fetch(`${local.localOrigin}/api/remote-access/links`, {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ mode: "temporary", ttlMs: 3600_000, passcodeMode: "none" }),
+		});
+		expect(createTempRes.status).toBe(201);
+		const temp = (await createTempRes.json()) as { link: { id: string } };
+
+		const revokeTempRes = await fetch(`${local.localOrigin}/api/remote-access/links/${temp.link.id}`, {
+			method: "DELETE",
+		});
+		expect(revokeTempRes.status).toBe(200);
+		expect(((await revokeTempRes.json()) as { revoked: boolean }).revoked).toBe(true);
+	});
 });
