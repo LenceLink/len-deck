@@ -1709,8 +1709,6 @@ export function ScmPanel({
 			<ScmDiffDrawer
 				open={diffDrawerOpen}
 				escapeDisabled={paletteOpen}
-				panelLeft={compactLayout.left}
-				viewportWidth={compactLayout.viewportWidth}
 				viewMode={viewMode}
 				selected={selected}
 				selectedCommit={selectedCommit}

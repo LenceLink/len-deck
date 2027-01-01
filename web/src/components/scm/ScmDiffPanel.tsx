@@ -1,4 +1,5 @@
-import { FiChevronLeft, FiX } from "react-icons/fi";
+import type { PointerEvent as ReactPointerEvent } from "react";
+import { FiChevronLeft, FiMaximize, FiMinimize, FiX } from "react-icons/fi";
 import { useT } from "../../i18n";
 import {
 	buildSideRows,
@@ -45,8 +46,14 @@ export interface ScmDiffPanelProps {
 	blameLines: ScmBlameLine[] | null;
 	blameError: string | null;
 	onBack: () => void;
-	/** 宽抽屉模式下渲染头部关闭按钮 */
+	/** 浮窗模式下渲染头部关闭按钮（并隐藏左侧返回箭头） */
 	onClose?: () => void;
+	/** 浮窗模式下标题栏拖拽移动处理 */
+	onHeaderPointerDown?: (e: ReactPointerEvent<HTMLElement>) => void;
+	/** 浮窗模式下双击标题栏切换全屏 */
+	onHeaderDoubleClick?: () => void;
+	fullscreen?: boolean;
+	onToggleFullscreen?: () => void;
 }
 
 /**
@@ -82,6 +89,10 @@ export function ScmDiffPanel(props: ScmDiffPanelProps) {
 		blameError,
 		onBack,
 		onClose,
+		onHeaderPointerDown,
+		onHeaderDoubleClick,
+		fullscreen = false,
+		onToggleFullscreen,
 	} = props;
 
 	const commitStats = commitDetail ? estimateDiffStats(commitDetail) : null;
@@ -183,10 +194,21 @@ export function ScmDiffPanel(props: ScmDiffPanelProps) {
 
 	return (
 		<div className="scm-diff">
-			<div className="scm-diff-header">
-				<button type="button" className="scm-back" title={t("scmBackToList")} onClick={onBack}>
-					<FiChevronLeft />
-				</button>
+			<div
+				className="scm-diff-header"
+				onPointerDown={onHeaderPointerDown}
+				onDoubleClick={(e) => {
+					if (!onHeaderDoubleClick) return;
+					const target = e.target as HTMLElement | null;
+					if (target && target.closest("button, a, input, label, select")) return;
+					onHeaderDoubleClick();
+				}}
+			>
+				{!onClose && (
+					<button type="button" className="scm-back" title={t("scmBackToList")} onClick={onBack}>
+						<FiChevronLeft />
+					</button>
+				)}
 				<span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" }}>
 					{viewMode === "history"
 						? selectedCommit
@@ -312,10 +334,21 @@ export function ScmDiffPanel(props: ScmDiffPanelProps) {
 							{showBlame ? t("scmBlameHide") : t("scmBlame")}
 						</button>
 					)}
+					{onToggleFullscreen && (
+						<button
+							type="button"
+							className="scm-act scm-diff-win-btn"
+							title={fullscreen ? t("exitFullscreen") : t("fullscreen")}
+							aria-label={fullscreen ? t("exitFullscreen") : t("fullscreen")}
+							onClick={onToggleFullscreen}
+						>
+							{fullscreen ? <FiMinimize /> : <FiMaximize />}
+						</button>
+					)}
 					{onClose && (
 						<button
 							type="button"
-							className="scm-act scm-diff-close"
+							className="scm-act scm-diff-win-btn"
 							title={t("close")}
 							aria-label={t("close")}
 							onClick={onClose}

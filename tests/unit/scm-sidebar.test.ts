@@ -1,11 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
 	clampScmSidebarWidth,
-	computeScmDrawerGeometry,
 	parseScmSidebarWidth,
 	SCM_DIFF_MIN,
-	SCM_DRAWER_MAX_WIDTH,
-	SCM_DRAWER_SIDE_MIN_SPACE,
 	SCM_SIDEBAR_DEFAULT,
 	SCM_SIDEBAR_MAX,
 	SCM_SIDEBAR_MIN,
@@ -77,30 +74,7 @@ describe("shouldUseScmDiffDrawer", () => {
 		expect(shouldUseScmDiffDrawer(0, false)).toBe(false);
 	});
 
-	it("手机视口沿用既有栏内二级下钻，不弹宽抽屉", () => {
+	it("手机视口沿用既有栏内二级下钻，不弹浮窗", () => {
 		expect(shouldUseScmDiffDrawer(380, true)).toBe(false);
-	});
-});
-
-describe("computeScmDrawerGeometry", () => {
-	it("面板左侧空间充足时紧贴右栏左侧停靠，不遮挡右侧文件列表", () => {
-		const geo = computeScmDrawerGeometry(1060, 1440);
-		expect(geo.dockedBesidePanel).toBe(true);
-		expect(geo.right).toBe(380);
-		expect(geo.width).toBe(SCM_DRAWER_MAX_WIDTH);
-	});
-
-	it("面板左侧空间介于最小宽度与最大宽度之间时自适应填满并留边距", () => {
-		const geo = computeScmDrawerGeometry(640, 1020);
-		expect(geo.dockedBesidePanel).toBe(true);
-		expect(geo.right).toBe(380);
-		expect(geo.width).toBe(624);
-	});
-
-	it("面板左侧空间不足最小阈值时回退为贴右覆盖展示", () => {
-		const geo = computeScmDrawerGeometry(SCM_DRAWER_SIDE_MIN_SPACE - 20, 880);
-		expect(geo.dockedBesidePanel).toBe(false);
-		expect(geo.right).toBe(0);
-		expect(geo.width).toBe(760);
 	});
 });
