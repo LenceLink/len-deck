@@ -140,33 +140,67 @@ export function useI18nDomain(domain: Exclude<I18nDomain, "core">, enabled = tru
 export function LanguageProvider({ children }: { children: ReactNode }) {
 	const [locale, setLocaleState] = useState<Locale>(loadLocale);
 	const [packsTick, setPacksTick] = useState(0);
+	const [installedMeta, setInstalledMeta] = useState<{ code: string; nativeName: string }[]>([]);
 	const revision = useSyncExternalStore(subscribeI18nRevision, getI18nRevision, getI18nRevision);
 	const localeRef = useRef(locale);
 	const bootGenerationRef = useRef(0);
 	const switchSeqRef = useRef(0);
+	const packInFlightRef = useRef(new Map<string, Promise<boolean>>());
 	localeRef.current = locale;
 
-	const setLocale = useCallback((l: Locale) => {
-		const seq = ++switchSeqRef.current;
-		const apply = () => {
-			if (seq !== switchSeqRef.current) return;
-			localeRef.current = l;
-			setLocaleState(l);
+	/** 按需下载并注册单个外部语言包，并发同 code 复用在途请求 */
+	const loadLocalePack = useCallback(async (code: string, nativeNameHint?: string): Promise<boolean> => {
+		if (!code || code === "zh" || code === "en") return true;
+		if (hasRegisteredLocale(code)) return true;
+		const existing = packInFlightRef.current.get(code);
+		if (existing) return existing;
+		const task = (async () => {
 			try {
-				localStorage.setItem(STORAGE_KEY, l);
-			} catch {}
-			// 同步写 cookie：退出/口令失效后重新打开时，服务端渲染的口令页也是这个语言
-			writeLocaleCookie(l);
-			announceUiLocale(l);
-		};
-		const builtin = isZhLocale(l) ? "zh" : "en";
-		if (isI18nLocaleLoaded(builtin)) {
-			apply();
-			void loadI18nForLocale(l);
-			return;
-		}
-		void loadI18nForLocale(l).then(apply);
+				const pack = await fetchPackJson<LocalePack>(`/api/locales/${encodeURIComponent(code)}`);
+				registerLocale({
+					code: pack.code || code,
+					nativeName: pack.nativeName || nativeNameHint || code,
+					strings: pack.strings,
+				});
+				setPacksTick((n) => n + 1);
+				return true;
+			} catch {
+				return false;
+			} finally {
+				packInFlightRef.current.delete(code);
+			}
+		})();
+		packInFlightRef.current.set(code, task);
+		return task;
 	}, []);
+
+	const setLocale = useCallback(
+		(l: Locale) => {
+			const seq = ++switchSeqRef.current;
+			const apply = () => {
+				if (seq !== switchSeqRef.current) return;
+				localeRef.current = l;
+				setLocaleState(l);
+				try {
+					localStorage.setItem(STORAGE_KEY, l);
+				} catch {}
+				// 同步写 cookie：退出/口令失效后重新打开时，服务端渲染的口令页也是这个语言
+				writeLocaleCookie(l);
+				announceUiLocale(l);
+			};
+			const builtin = isZhLocale(l) ? "zh" : "en";
+			const needsExternalPack = l !== "zh" && l !== "en" && !hasRegisteredLocale(l);
+			if (!needsExternalPack && isI18nLocaleLoaded(builtin)) {
+				apply();
+				void loadI18nForLocale(l);
+				return;
+			}
+			void Promise.all([loadI18nForLocale(l), needsExternalPack ? loadLocalePack(l) : Promise.resolve(true)]).then(
+				apply,
+			);
+		},
+		[loadLocalePack],
+	);
 
 	const reloadPacks = useCallback(async (): Promise<string | null> => {
 		let list: LocalePackStatus[];
@@ -178,26 +212,19 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
 		} catch {
 			return null;
 		}
-		await Promise.all(
-			list
-				.filter((p) => p.installed)
-				.map(async (p) => {
-					try {
-						const pack = await fetchPackJson<LocalePack>(`/api/locales/${p.code}`);
-						registerLocale({
-							code: pack.code || p.code,
-							nativeName: pack.nativeName || p.nativeName,
-							strings: pack.strings,
-						});
-						return true;
-					} catch {
-						return false;
-					}
-				}),
-		);
+		const installed = list
+			.filter((p) => p.installed)
+			.map((p) => ({ code: p.code, nativeName: p.nativeName || p.code }));
+		setInstalledMeta(installed);
+		// 仅按需下载当前活跃的外部语言包（避免启动时拉取全部 N 份语言包）
+		const activeCode = localeRef.current;
+		const activePack = installed.find((p) => p.code === activeCode);
+		if (activePack && !hasRegisteredLocale(activeCode)) {
+			await loadLocalePack(activePack.code, activePack.nativeName);
+		}
 		setPacksTick((n) => n + 1);
 		return serverDefault;
-	}, []);
+	}, [loadLocalePack]);
 
 	useEffect(() => {
 		const generation = ++bootGenerationRef.current;
@@ -207,7 +234,7 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
 			if (!savedLocale()?.trim()) {
 				const chosen = pickLocale(null, typeof navigator !== "undefined" ? navigator.languages : [], serverDefault);
 				if (chosen !== localeRef.current) {
-					await loadI18nForLocale(chosen);
+					await Promise.all([loadI18nForLocale(chosen), loadLocalePack(chosen)]);
 					if (!active || generation !== bootGenerationRef.current) return;
 					localeRef.current = chosen;
 					setLocaleState(chosen);
@@ -216,21 +243,27 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
 			}
 			const cur = localeRef.current;
 			if (cur !== "zh" && cur !== "en" && !hasRegisteredLocale(cur)) {
-				const fallback = pickLocale(null, typeof navigator !== "undefined" ? navigator.languages : [], serverDefault, [
-					"zh",
-					"en",
-				]);
-				await loadI18nForLocale(fallback);
+				const loaded = await loadLocalePack(cur);
 				if (!active || generation !== bootGenerationRef.current) return;
-				localeRef.current = fallback;
-				setLocaleState(fallback);
-				announceUiLocale(fallback);
+				if (!loaded) {
+					const fallback = pickLocale(
+						null,
+						typeof navigator !== "undefined" ? navigator.languages : [],
+						serverDefault,
+						["zh", "en"],
+					);
+					await loadI18nForLocale(fallback);
+					if (!active || generation !== bootGenerationRef.current) return;
+					localeRef.current = fallback;
+					setLocaleState(fallback);
+					announceUiLocale(fallback);
+				}
 			}
 		});
 		return () => {
 			active = false;
 		};
-	}, [reloadPacks]);
+	}, [reloadPacks, loadLocalePack]);
 
 	// 初始挂载、语言切换与语言包回退后，补齐当前语言的核心词典和已请求过的非核心域
 	useEffect(() => {
@@ -239,8 +272,15 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
 
 	const packs = useMemo(() => {
 		void packsTick;
-		return [...CORE_LOCALES, ...listRegisteredLocalePacks()];
-	}, [packsTick]);
+		const seen = new Set<string>(CORE_LOCALES.map((c) => c.code));
+		const merged = [...CORE_LOCALES];
+		for (const item of [...listRegisteredLocalePacks(), ...installedMeta]) {
+			if (seen.has(item.code)) continue;
+			seen.add(item.code);
+			merged.push(item);
+		}
+		return merged;
+	}, [packsTick, installedMeta]);
 
 	const t = useCallback<Translate>(
 		(key, vars) => {
