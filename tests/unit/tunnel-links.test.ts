@@ -320,6 +320,10 @@ describe("tunnel-entitlement & TunnelLinkManager", () => {
 		if (!temp.ok) throw new Error("unexpected");
 		mgr.registerCapability(temp.link.id, "cap-temp");
 
+		// 新生成的临时链接不应排在固定链接前面
+		const listed = mgr.listDeviceLinks(ownerScope, deviceId);
+		expect(listed.map((item) => item.id)).toEqual([fixed.link.id, temp.link.id]);
+
 		const tempRevoke = mgr.revokeLink(ownerScope, deviceId, temp.link.id);
 		expect(tempRevoke.ok).toBe(true);
 		expect(tempRevoke.revokedCapabilities).toEqual(["cap-temp"]);

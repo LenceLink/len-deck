@@ -33,6 +33,7 @@ import {
 	remoteAccessRouteTone,
 	revokeRemoteAccessLink,
 	rotateRemoteAccessLink,
+	sortRemoteAccessLinks,
 	totalRemoteAccessSessions,
 	updateRemoteAccessConfig,
 	type RemoteAccessStatus,
@@ -240,6 +241,15 @@ describe("远程访问状态派生 helper", () => {
 		expect(canRevokeRemoteAccessLink(makeLink({ mode: "temporary", status: "expired" }))).toBe(true);
 		expect(canRevokeRemoteAccessLink(makeLink({ mode: "temporary", status: "revoked" }))).toBe(false);
 		expect(canRevokeRemoteAccessLink(undefined)).toBe(false);
+
+		const olderFixed = makeLink({ id: "fixed-old", mode: "fixed", createdAt: 1000 });
+		const tempOld = makeLink({ id: "temp-old", mode: "temporary", createdAt: 2000 });
+		const tempNew = makeLink({ id: "temp-new", mode: "temporary", createdAt: 3000 });
+		expect(sortRemoteAccessLinks([tempOld, tempNew, olderFixed]).map((l) => l.id)).toEqual([
+			"fixed-old",
+			"temp-new",
+			"temp-old",
+		]);
 
 		expect(
 			totalRemoteAccessSessions({

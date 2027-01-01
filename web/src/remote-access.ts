@@ -309,6 +309,18 @@ export function canRevokeRemoteAccessLink(
 	return Boolean(link && link.mode !== "fixed" && link.status !== "revoked");
 }
 
+/** 访问链接列表排序：固定链接始终置前，同类按创建时间降序（新生成的排前面）。 */
+export function sortRemoteAccessLinks<T extends Pick<RemoteAccessTunnelLinkView, "mode" | "createdAt">>(
+	links: readonly T[],
+): T[] {
+	return [...links].sort((a, b) => {
+		const aFixed = a.mode === "fixed" ? 0 : 1;
+		const bFixed = b.mode === "fixed" ? 0 : 1;
+		if (aFixed !== bFixed) return aFixed - bFixed;
+		return b.createdAt - a.createdAt;
+	});
+}
+
 /** 权益是否已过期或受限。 */
 export function isRemoteAccessEntitlementRestricted(
 	status: Pick<RemoteAccessStatus, "entitlement"> | null | undefined,

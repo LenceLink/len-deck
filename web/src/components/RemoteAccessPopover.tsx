@@ -38,6 +38,7 @@ import {
 	remoteAccessRouteTone,
 	revokeRemoteAccessLink,
 	rotateRemoteAccessLink,
+	sortRemoteAccessLinks,
 	totalRemoteAccessSessions,
 	updateRemoteAccessConfig,
 	type RemoteAccessStatus,
@@ -66,8 +67,8 @@ export interface RemoteAccessPopoverProps {
 function mergeLinkIntoStatus(status: RemoteAccessStatus, link?: RemoteAccessTunnelLinkView): RemoteAccessStatus {
 	if (!link) return status;
 	const exists = status.links.some((item) => item.id === link.id);
-	if (exists) return { ...status, links: status.links.map((item) => (item.id === link.id ? link : item)) };
-	return { ...status, links: [...status.links, link] };
+	const merged = exists ? status.links.map((item) => (item.id === link.id ? link : item)) : [...status.links, link];
+	return { ...status, links: sortRemoteAccessLinks(merged) };
 }
 
 /**
@@ -608,7 +609,7 @@ export function RemoteAccessPopover({ anchor, onClose }: RemoteAccessPopoverProp
 					<div className="ra-muted">{t("remoteAccessNoLinks")}</div>
 				) : (
 					<ul className="ra-link-list">
-						{status.links.map((link) => (
+						{sortRemoteAccessLinks(status.links).map((link) => (
 							<li key={link.id} className="ra-link-item">
 								<div className="ra-link-head">
 									<span className="ra-badge ra-tone-muted">

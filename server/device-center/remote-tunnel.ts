@@ -584,6 +584,13 @@ export function createRemoteTunnelManager(options: RemoteTunnelManagerOptions) {
 		for (const id of [...ephemeralUrls.keys()]) {
 			if (!activeIds.has(id)) ephemeralUrls.delete(id);
 		}
+		// 固定链接始终置前，同类按创建时间降序
+		views.sort((a, b) => {
+			const aFixed = a.mode === "fixed" ? 0 : 1;
+			const bFixed = b.mode === "fixed" ? 0 : 1;
+			if (aFixed !== bFixed) return aFixed - bFixed;
+			return b.createdAt - a.createdAt;
+		});
 		return views;
 	}
 

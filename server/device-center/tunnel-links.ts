@@ -857,7 +857,13 @@ export class TunnelLinkManager {
 			if (eff === "revoked" && record.ttlMode === "fixed_duration") continue;
 			result.push(this.toPublicView(record, now));
 		}
-		result.sort((a, b) => b.createdAt - a.createdAt);
+		// 固定链接始终排在临时链接前面，同类按创建时间降序
+		result.sort((a, b) => {
+			const aFixed = a.ttlMode === "follow_entitlement" ? 0 : 1;
+			const bFixed = b.ttlMode === "follow_entitlement" ? 0 : 1;
+			if (aFixed !== bFixed) return aFixed - bFixed;
+			return b.createdAt - a.createdAt;
+		});
 		return result;
 	}
 
