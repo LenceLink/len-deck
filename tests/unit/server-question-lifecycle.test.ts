@@ -163,7 +163,7 @@ describe("server question ownership and lifetime", () => {
 			remote: expect.objectContaining({ id: internal.id }),
 			waiting: true,
 		});
-		cs.resolveQuestion(internal.id, []);
+		cs.interaction.resolveQuestion?.(internal.id, []);
 		expect(presentation()).toEqual({
 			badge: expect.not.objectContaining({ hasQuestion: true }),
 			external: expect.objectContaining({ hasQuestion: false }),
@@ -310,14 +310,14 @@ describe("server question ownership and lifetime", () => {
 		const request = new PendingQuestion(questions, "child", "parent", 0);
 		cs.registerQuestion(request);
 		expect(cs.answerConsult("stranger", "child", request.id, []).ok).toBe(false);
-		expect(cs.resolveQuestion(request.id, [])).toBe(false);
+		expect(cs.interaction.resolveQuestion?.(request.id, [])).toBe(false);
 		expect(cs.getPendingConsults("parent")).toEqual([
 			{ runId: conversationIdentity(cs.convs.get("child")), requestId: request.id, questions },
 		]);
 		expect(cs.answerConsult("parent", "child", request.id).ok).toBe(true);
 		expect(request.audience).toBe("user");
 		expect(cs.answerConsult("parent", "child", request.id, []).ok).toBe(false);
-		expect(cs.resolveQuestion(request.id, [])).toBe(true);
+		expect(cs.interaction.resolveQuestion?.(request.id, [])).toBe(true);
 		expect(await request.promise).toEqual([]);
 		expect(cs.emit.mock.calls.filter((call: any[]) => call[0].type === "question_retracted")).toHaveLength(1);
 	});
@@ -363,7 +363,7 @@ describe("server question ownership and lifetime", () => {
 			type: "question_queue",
 			questions: [expect.objectContaining({ id: request.id, owner: "child-owner", audience: "user" })],
 		});
-		expect(childOwner.resolveQuestion(request.id, [])).toBe(true);
+		expect(childOwner.interaction.resolveQuestion?.(request.id, [])).toBe(true);
 		expect(await request.promise).toEqual([]);
 	});
 

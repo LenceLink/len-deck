@@ -8,7 +8,10 @@ describe("management settings wire", () => {
 		const refreshSettings = vi.fn();
 		const pushSettings = vi.fn();
 		expect(
-			handleSettingsMessage({ type: "get_settings" }, { refreshSettings, pushSettings } as unknown as DispatchSession),
+			handleSettingsMessage({ type: "get_settings" }, {
+				settings: { refreshSettings },
+				pushSettings,
+			} as unknown as DispatchSession),
 		).toBe(true);
 		expect(refreshSettings).toHaveBeenCalledTimes(1);
 		expect(pushSettings).not.toHaveBeenCalled();
@@ -24,7 +27,7 @@ describe("management settings wire", () => {
 			codemodeInlineBudget: 800,
 		};
 		const msg: ClientMessage = { type: "set_settings", ...patch };
-		expect(handleSettingsMessage(msg, { setSettings } as unknown as DispatchSession)).toBe(true);
+		expect(handleSettingsMessage(msg, { settings: { setSettings } } as unknown as DispatchSession)).toBe(true);
 		expect(setSettings).toHaveBeenCalledWith(expect.objectContaining(patch));
 	});
 });

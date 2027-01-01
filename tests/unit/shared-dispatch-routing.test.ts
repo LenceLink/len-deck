@@ -117,7 +117,8 @@ describe("shared dispatch actual routes", () => {
 			},
 			configurable: true,
 		});
-		for (const method of ["applyPreset", "persistConversation", "dismissConversation"])
+		owner.settings.applyPreset = vi.fn().mockResolvedValue(undefined);
+		for (const method of ["persistConversation", "dismissConversation"])
 			owner[method] = vi.fn().mockResolvedValue(undefined);
 		dispatch({ type: "set_goal", goal: "goal", maxRounds: 3, locked: false });
 		dispatch({ type: "clear_goal" });
@@ -131,7 +132,7 @@ describe("shared dispatch actual routes", () => {
 		expect(owner.goals.clearGoal).toHaveBeenCalledWith(conv.id);
 		expect(owner.goals.startGoalWizard.mock.calls[0][1]?.conversationId).toBe(conv.id);
 		expect(owner.goals.setGoalPrefs.mock.calls[0][0]?.conversationId).toBe(conv.id);
-		expect(owner.applyPreset).toHaveBeenCalledWith("preset", conv);
+		expect(owner.settings.applyPreset).toHaveBeenCalledWith("preset", conv);
 		expect(owner.persistConversation).toHaveBeenCalledWith(conv.id);
 		expect(owner.dismissConversation).not.toHaveBeenCalled();
 		expect(owner.activeId).toBe("other");

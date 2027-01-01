@@ -54,7 +54,7 @@ export interface DshGoalHost {
 	readonly clientId: string;
 	activeId: string;
 	conv: DshGoalConversation;
-	settings: { goalModeEnabled: boolean };
+	dshSettings: { goalModeEnabled: boolean };
 	goalPrefs: { reviewModel: string | null; maxRounds: number; locked: boolean };
 	stateStore: {
 		saveGoalPrefs(
@@ -164,7 +164,7 @@ export async function setGoalHost(host: DshGoalHost, goal: string, opts?: DshGoa
 		return;
 	}
 	if (host.quiesceBlocked()) return;
-	if (host.settings.goalModeEnabled === false) {
+	if (host.dshSettings.goalModeEnabled === false) {
 		host.emit({
 			type: "notice",
 			level: "warning",
@@ -250,7 +250,7 @@ export async function clearGoalHost(host: DshGoalHost): Promise<void> {
 /** 启动目标澄清向导：先调研，再从模型输出提取 GOAL 行并设定目标 */
 export async function startGoalWizardHost(host: DshGoalHost, text: string, opts?: DshGoalWizardOptions): Promise<void> {
 	if (host.quiesceBlocked()) return;
-	if (host.settings.goalModeEnabled === false) {
+	if (host.dshSettings.goalModeEnabled === false) {
 		host.emit({
 			type: "notice",
 			level: "warning",

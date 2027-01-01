@@ -84,7 +84,7 @@ function makeInteractionHost(
 		sinkCount: () => 1,
 		send: (msg) => messages.push(msg),
 		emitNotice: vi.fn(),
-		pushClaudePermission: vi.fn(),
+		settings: { pushClaudePermission: vi.fn() },
 		isConvStreaming: vi.fn(() => false),
 		emitConvEvent: (_cwd, _convId, msg) => convEvents.push(msg),
 		convCwdFor: () => "/ws",

@@ -80,7 +80,7 @@ function makeHarness(opts: HarnessOptions = {}) {
 		runtimeRestarting: false,
 		runtimeRestart: { count: 0, windowStart: 0 },
 		runtimeGen: 0,
-		settings: { parallelReminderEnabled: false },
+		dshSettings: { parallelReminderEnabled: false },
 		skillsCache: [],
 		sandboxes: { assertAvailable: vi.fn(), getExecutionIdentity: () => null },
 		markerSvc: { clearActions: vi.fn() },
@@ -97,8 +97,8 @@ function makeHarness(opts: HarnessOptions = {}) {
 		syncPluginTools: vi.fn().mockResolvedValue(undefined),
 		pushDisabledSkillsToRuntime: vi.fn().mockResolvedValue(undefined),
 		refreshSkillsFromRuntime: vi.fn().mockResolvedValue(undefined),
-		refreshAgentPresets: vi.fn().mockResolvedValue(undefined),
-		refreshPermissionOptions: vi.fn().mockResolvedValue(undefined),
+		refreshAgentPresetsImpl: vi.fn().mockResolvedValue(undefined),
+		refreshPermissionOptionsImpl: vi.fn().mockResolvedValue(undefined),
 		refreshPromptInfo: vi.fn().mockResolvedValue(undefined),
 		getLang: () => "zh",
 		isQuiesced: () => false,
@@ -160,7 +160,7 @@ describe("DSH 统一投递门（阶段三）", () => {
 		expect(conv.delivery.size).toBe(1);
 		expect(emitted.some((m) => m.type === "prompt_queued" && m.text === "等回话时发送")).toBe(true);
 
-		await session.answerQuestion("q1", [], true);
+		await session.interaction.answerQuestion?.("q1", [], true);
 		expect(runtime.answerQuestion).toHaveBeenCalledWith("q1", [], true);
 		expect(session.pendingQuestion).toBeNull();
 		expect(runtime.prompt).toHaveBeenCalledTimes(1);

@@ -293,7 +293,7 @@ describe("ClientSession communication runtime", () => {
 		const request = [...a.pendingQuestions.values()][0];
 		expect(request.audience).toBe("user");
 		b.scheduleSubagentCompletionNotice.mockClear();
-		a.resolveQuestion(request.id, answers);
+		a.interaction.resolveQuestion?.(request.id, answers);
 		await pending;
 		expect(b.scheduleSubagentCompletionNotice).toHaveBeenCalledWith(target);
 	});
@@ -703,7 +703,7 @@ describe("ClientSession communication runtime", () => {
 		expect(b.convs.has(target.id)).toBe(false);
 		const request = [...a.pendingQuestions.values()][0];
 		expect(request.audience).toBe("user");
-		expect(a.resolveQuestion(request.id, answers)).toBe(true);
+		expect(a.interaction.resolveQuestion?.(request.id, answers)).toBe(true);
 		expect((await pending).result).toEqual(answers);
 		await expect(a.communicate(from.id, "send", { to: target.id, message: "closed" })).rejects.toThrow(
 			"target not found",

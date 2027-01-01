@@ -46,7 +46,7 @@ import {
 	type TurnDiffCaptureState,
 } from "./domains/turn-diff.js";
 import { loadTurnDiffs, saveTurnDiffs, upsertTurnDiff } from "./domains/turn-diff-store.js";
-import type { McpEngineId, UiTurnDiff } from "./protocol.js";
+import type { UiTurnDiff } from "./protocol.js";
 import { assertProviderEnabled, filterEnabledModels, isProviderDisabled, readModelsJson } from "./model-resolver.js";
 import { wrapModelRuntimeWithProviderGuard } from "./model-provider-guard.js";
 
@@ -518,14 +518,11 @@ import type {
 	UiApprovalCategory,
 	UiApprovalHit,
 	UiApprovalPolicyState,
-	UiApprovalRule,
 	UiMessage,
 	PromptAttachment,
 	UiQuestion,
 	UiState,
-	UiSubagentTemplate,
 	AgentEngineCapabilities,
-	McpScope,
 	UiMcpServer,
 } from "./protocol.js";
 import {
@@ -853,7 +850,14 @@ import {
 import { resolveCwdTarget } from "./process-utils.js";
 export { processTreeKillPlan, resolveCwdTarget } from "./process-utils.js";
 
-import type { DispatchSession, ModelProviderPort, TerminalPort, WorkspaceFilesPort } from "./engine-service.js";
+import type {
+	DispatchSession,
+	InteractionPort,
+	ModelProviderPort,
+	SettingsPluginPort,
+	TerminalPort,
+	WorkspaceFilesPort,
+} from "./engine-service.js";
 /** 把空格分隔的宿主字段名安装成缓存 deps 对象上的实时 getter（避免持有旧引用）。 */
 function cachedPiDeps<T extends object>(
 	owner: object,
@@ -897,6 +901,8 @@ const REFS_BACKGROUND_BRIDGE = "convs disposed activeId subagentLedger";
 const piTerminalPortCache = new WeakMap<ClientSession, TerminalPort>();
 const filesPortCache = new WeakMap<ClientSession, WorkspaceFilesPort>();
 const modelsPortCache = new WeakMap<ClientSession, ModelProviderPort>();
+const settingsPortCache = new WeakMap<ClientSession, SettingsPluginPort>();
+const interactionPortCache = new WeakMap<ClientSession, InteractionPort>();
 
 export class ClientSession implements DispatchSession {
 	static get mcpProjects(): McpProjectRuntimeRegistry | null {
@@ -1273,6 +1279,77 @@ export class ClientSession implements DispatchSession {
 				},
 			});
 			modelsPortCache.set(this, port);
+		}
+		return port;
+	}
+
+	/** 设置与插件域端口（DF-A8，惰性缓存，兼容 `fakeClientSession` 原型继承与单测 spy）。 */
+	get settings(): SettingsPluginPort {
+		let port = settingsPortCache.get(this);
+		if (!port) {
+			port = {
+				refreshSettings: () => this.refreshSettingsImpl(),
+				setSettings: (partial) => this.setSettingsImpl(partial),
+				reloadExtensions: () => this.reloadExtensionsImpl(),
+				refreshAgentPresets: () => this.refreshAgentPresetsImpl(),
+				refreshPermission: () => this.refreshPermissionImpl(),
+				selectAgentPreset: (preset) => this.selectAgentPresetImpl(preset),
+				setDefaultAgentPreset: (preset) => this.setDefaultAgentPresetImpl(preset),
+				setPermissionPreset: (preset) => this.setPermissionPresetImpl(preset),
+				setDefaultPermissionPreset: (preset) => this.setDefaultPermissionPresetImpl(preset),
+				savePreset: (name, groups) => this.settingsSvc.savePreset(name, groups),
+				applyPreset: (name: string, conv?: Conversation) => this.applyPresetImpl(name, conv),
+				deletePreset: (name) => this.settingsSvc.deletePreset(name),
+				saveMcpServer: (server, prevName, prevScope) => this.piMcp.saveMcpServer(server, prevName, prevScope),
+				deleteMcpServer: (name, scope, engine) => this.piMcp.deleteMcpServer(name, scope, engine),
+				toggleMcpServer: (name, scope, enabled, engine) => this.piMcp.toggleMcpServer(name, scope, enabled, engine),
+				reloadMcp: (engine) => this.piMcp.reloadMcp(engine),
+				handleMcpOAuth: (msg) => this.piMcp.handleMcpOAuth(msg),
+				installSkill: (name, scope, content, engine) => this.installSkillImpl(name, scope, content, engine),
+				uninstallSkill: (name, scope, engine) => this.uninstallSkillImpl(name, scope, engine),
+				fetchMcpMarket: (source, query, page, refresh) => this.fetchMcpMarketImpl(source, query, page, refresh),
+				fetchSkillMarket: (repo, refresh) => this.fetchSkillMarketImpl(repo, refresh),
+				fetchSkillContent: (repo, skillId, engine) => this.fetchSkillContentImpl(repo, skillId, engine),
+				listEngineRules: () => this.listEngineRulesImpl(),
+				readEngineRule: (scope, name) => this.readEngineRuleImpl(scope, name),
+				saveEngineRule: (scope, content, name, prevName) => this.saveEngineRuleImpl(scope, content, name, prevName),
+				deleteEngineRule: (scope, name) => this.deleteEngineRuleImpl(scope, name),
+				exportPreset: (msg) => this.settingsSvc.exportPreset(msg),
+				importPreset: (msg) => this.settingsSvc.importPreset(msg),
+				importPresetFromUrl: (msg) => this.settingsSvc.importPresetFromUrl(msg),
+				pushPresetCatalog: (msg) => this.settingsSvc.pushPresetCatalog(msg),
+				sharePreset: (msg) => this.settingsSvc.sharePreset(msg),
+				saveSubagentTemplate: (template) => this.settingsSvc.saveTemplate(template),
+				saveApprovalRule: (rule) => this.settingsSvc.saveApprovalRule(rule),
+				saveApprovalRules: (rules) => this.settingsSvc.saveApprovalRules(rules),
+				deleteApprovalRule: (id) => this.settingsSvc.deleteApprovalRule(id),
+				resetBuiltinApprovalRule: (id) => this.settingsSvc.resetBuiltinApprovalRule(id),
+				deleteSubagentTemplate: (name) => this.settingsSvc.deleteTemplate(name),
+			};
+			settingsPortCache.set(this, port);
+		}
+		return port;
+	}
+
+	/** UI 交互应答端口（DF-A8，惰性缓存，兼容 `fakeClientSession` 原型继承与单测 spy）。 */
+	get interaction(): InteractionPort {
+		let port = interactionPortCache.get(this);
+		if (!port) {
+			port = {
+				resolveDialog: (id, value) => this.resolveDialogImpl(id, value),
+				handleTuiOverlayInput: (id, data) => this.handleTuiOverlayInputImpl(id, data),
+				handleTuiOverlayResize: (id, cols, rows) => this.handleTuiOverlayResizeImpl(id, cols, rows),
+				handleTuiOverlayCancel: (id) => this.handleTuiOverlayCancelImpl(id),
+				answerQuestion: (id, answers, cancelled, cancelReason) =>
+					this.answerQuestionImpl(id, answers, cancelled, cancelReason),
+				resolveQuestion: (id, answers, cancelled, cancelReason) =>
+					this.resolveQuestionImpl(id, answers, cancelled, cancelReason),
+				resolvePageCall: (id: string, ok: boolean, result?: unknown, error?: string, conversationId?: string) =>
+					this.resolvePageCallImpl(id, ok, result, error, conversationId),
+				resolvePhoneCall: (id: string, ok: boolean, result?: unknown, error?: string, conversationId?: string) =>
+					this.resolvePhoneCallImpl(id, ok, result, error, conversationId),
+			};
+			interactionPortCache.set(this, port);
 		}
 		return port;
 	}
@@ -4406,8 +4483,8 @@ export class ClientSession implements DispatchSession {
 		// Reconnect: push the global default model (the picker's ★ marker +
 		// "set as global default" button state).
 		this.pushDefaultModel();
-		this.refreshAgentPresets();
-		this.refreshPermission();
+		this.refreshAgentPresetsImpl();
+		this.refreshPermissionImpl();
 		this.pushTerminals();
 	}
 
@@ -5290,19 +5367,19 @@ export class ClientSession implements DispatchSession {
 		);
 	}
 
-	resolveDialog(id: number, value: string | boolean | null): void {
+	private resolveDialogImpl(id: number, value: string | boolean | null): void {
 		this.webUi.resolveDialog(id, value);
 	}
 
-	handleTuiOverlayInput(id: number, data: string): void {
+	private handleTuiOverlayInputImpl(id: number, data: string): void {
 		this.webUi.handleTuiOverlayInput(id, data);
 	}
 
-	handleTuiOverlayResize(id: number, cols: number, rows: number): void {
+	private handleTuiOverlayResizeImpl(id: number, cols: number, rows: number): void {
 		this.webUi.handleTuiOverlayResize(id, cols, rows);
 	}
 
-	handleTuiOverlayCancel(id: number): void {
+	private handleTuiOverlayCancelImpl(id: number): void {
 		this.webUi.handleTuiOverlayCancel(id);
 	}
 
@@ -5626,7 +5703,12 @@ export class ClientSession implements DispatchSession {
 		this.flushSnapshot();
 	}
 
-	resolveQuestion(id: string, answers: QuestionAnswer[], cancelled?: boolean, cancelReason?: string): boolean {
+	private resolveQuestionImpl(
+		id: string,
+		answers: QuestionAnswer[],
+		cancelled?: boolean,
+		cancelReason?: string,
+	): boolean {
 		return runPiResolveQuestion(this.buildPiInteractionBridgeDeps(), id, answers, cancelled, cancelReason);
 	}
 
@@ -5645,8 +5727,13 @@ export class ClientSession implements DispatchSession {
 		return false;
 	}
 
-	answerQuestion(id: string, answers: QuestionAnswer[], cancelled?: boolean, cancelReason?: string): Promise<void> {
-		this.resolveQuestion(id, answers, cancelled, cancelReason);
+	private answerQuestionImpl(
+		id: string,
+		answers: QuestionAnswer[],
+		cancelled?: boolean,
+		cancelReason?: string,
+	): Promise<void> {
+		this.resolveQuestionImpl(id, answers, cancelled, cancelReason);
 		return Promise.resolve();
 	}
 
@@ -5806,11 +5893,23 @@ export class ClientSession implements DispatchSession {
 		return runPiPhoneCall(this.buildPiInteractionBridgeDeps(), req, sig, conversationId);
 	}
 
-	resolvePhoneCall(id: string, ok: boolean, result?: unknown, error?: string, conversationId?: string): void {
+	private resolvePhoneCallImpl(
+		id: string,
+		ok: boolean,
+		result?: unknown,
+		error?: string,
+		conversationId?: string,
+	): void {
 		runPiResolvePhoneCall(this.buildPiInteractionBridgeDeps(), id, ok, result, error, conversationId);
 	}
 
-	resolvePageCall(id: string, ok: boolean, result?: unknown, error?: string, conversationId?: string): void {
+	private resolvePageCallImpl(
+		id: string,
+		ok: boolean,
+		result?: unknown,
+		error?: string,
+		conversationId?: string,
+	): void {
 		runPiResolvePageCall(this.buildPiInteractionBridgeDeps(), id, ok, result, error, conversationId);
 	}
 
@@ -6157,7 +6256,7 @@ export class ClientSession implements DispatchSession {
 		this.settingsSvc.push();
 	}
 
-	refreshSettings(): void {
+	private refreshSettingsImpl(): void {
 		this.settingsSvc.refreshResources();
 	}
 
@@ -6263,11 +6362,11 @@ export class ClientSession implements DispatchSession {
 		return this.piModelSettings.activeSoftCap(contextWindow, session);
 	}
 
-	async reloadExtensions(): Promise<void> {
+	private async reloadExtensionsImpl(): Promise<void> {
 		return this.settingsSvc.applyRuntime();
 	}
 
-	async setSettings(partial: {
+	private async setSettingsImpl(partial: {
 		promptMode?: PromptMode;
 		customSystemPrompt?: string;
 		promptTemplate?: string;
@@ -6354,10 +6453,6 @@ export class ClientSession implements DispatchSession {
 		return this.piModelSettings.enableInstalledPlugin(pluginId);
 	}
 
-	async savePreset(name: string, groups?: readonly string[]): Promise<void> {
-		return this.settingsSvc.savePreset(name, groups);
-	}
-
 	private readonly conversationSettingsTargets = new WeakMap<
 		Conversation,
 		{ isStreaming: () => boolean; reloadSession: () => Promise<void> }
@@ -6382,56 +6477,8 @@ export class ClientSession implements DispatchSession {
 		return target;
 	}
 
-	async applyPreset(name: string, conv?: Conversation): Promise<void> {
+	private async applyPresetImpl(name: string, conv?: Conversation): Promise<void> {
 		return this.settingsSvc.applyPreset(name, conv ? this.conversationSettingsTarget(conv) : undefined);
-	}
-
-	async deletePreset(name: string): Promise<void> {
-		return this.settingsSvc.deletePreset(name);
-	}
-
-	async exportPreset(msg: Parameters<SettingsService["exportPreset"]>[0]): Promise<void> {
-		return this.settingsSvc.exportPreset(msg);
-	}
-
-	async importPreset(msg: Parameters<SettingsService["importPreset"]>[0]): Promise<void> {
-		return this.settingsSvc.importPreset(msg);
-	}
-
-	async importPresetFromUrl(msg: Parameters<SettingsService["importPresetFromUrl"]>[0]): Promise<void> {
-		return this.settingsSvc.importPresetFromUrl(msg);
-	}
-
-	async pushPresetCatalog(msg: Parameters<SettingsService["pushPresetCatalog"]>[0]): Promise<void> {
-		return this.settingsSvc.pushPresetCatalog(msg);
-	}
-
-	async sharePreset(msg: Parameters<SettingsService["sharePreset"]>[0]): Promise<void> {
-		return this.settingsSvc.sharePreset(msg);
-	}
-
-	async saveSubagentTemplate(template: UiSubagentTemplate): Promise<void> {
-		return this.settingsSvc.saveTemplate(template);
-	}
-
-	async saveApprovalRule(rule: UiApprovalRule): Promise<void> {
-		return this.settingsSvc.saveApprovalRule(rule);
-	}
-
-	async saveApprovalRules(rules: UiApprovalRule[]): Promise<void> {
-		return this.settingsSvc.saveApprovalRules(rules);
-	}
-
-	async deleteApprovalRule(id: string): Promise<void> {
-		return this.settingsSvc.deleteApprovalRule(id);
-	}
-
-	async resetBuiltinApprovalRule(id: string): Promise<void> {
-		return this.settingsSvc.resetBuiltinApprovalRule(id);
-	}
-
-	async deleteSubagentTemplate(name: string): Promise<void> {
-		return this.settingsSvc.deleteTemplate(name);
 	}
 
 	listMcpServers(cwd = this.cwd): {
@@ -6441,31 +6488,6 @@ export class ClientSession implements DispatchSession {
 		agyConfigPath: string;
 	} {
 		return this.piMcp.listMcpServers(cwd);
-	}
-
-	async handleMcpOAuth(
-		msg: Extract<
-			ClientMessage,
-			{ type: "mcp_oauth_start" | "mcp_oauth_finish" | "mcp_oauth_status" | "mcp_oauth_cancel" }
-		>,
-	): Promise<void> {
-		return this.piMcp.handleMcpOAuth(msg);
-	}
-
-	async saveMcpServer(server: UiMcpServer, prevName?: string, prevScope?: McpScope): Promise<void> {
-		return this.piMcp.saveMcpServer(server, prevName, prevScope);
-	}
-
-	async deleteMcpServer(name: string, scope: McpScope, engine?: McpEngineId): Promise<void> {
-		return this.piMcp.deleteMcpServer(name, scope, engine);
-	}
-
-	async toggleMcpServer(name: string, scope: McpScope, enabled: boolean, engine?: McpEngineId): Promise<void> {
-		return this.piMcp.toggleMcpServer(name, scope, enabled, engine);
-	}
-
-	async reloadMcp(engine?: McpEngineId): Promise<void> {
-		return this.piMcp.reloadMcp(engine);
 	}
 
 	broadcastMcpServers(): void {
@@ -6484,7 +6506,7 @@ export class ClientSession implements DispatchSession {
 		return this.piMcp.mcpManageToolHost(cwd);
 	}
 
-	async installSkill(
+	private async installSkillImpl(
 		name: string,
 		scope: "global" | "project",
 		content: string,
@@ -6520,7 +6542,7 @@ export class ClientSession implements DispatchSession {
 		});
 	}
 
-	async uninstallSkill(
+	private async uninstallSkillImpl(
 		name: string,
 		scope: "global" | "project",
 		engine?: import("./protocol.js").SkillEngineId,
@@ -6554,7 +6576,7 @@ export class ClientSession implements DispatchSession {
 		});
 	}
 
-	async fetchMcpMarket(source?: string, query?: string, page?: number, refresh?: boolean): Promise<void> {
+	private async fetchMcpMarketImpl(source?: string, query?: string, page?: number, refresh?: boolean): Promise<void> {
 		const res = await fetchRemoteMcpMarket({
 			source,
 			query,
@@ -6572,7 +6594,7 @@ export class ClientSession implements DispatchSession {
 		});
 	}
 
-	async fetchSkillMarket(repo?: string, refresh?: boolean): Promise<void> {
+	private async fetchSkillMarketImpl(repo?: string, refresh?: boolean): Promise<void> {
 		const res = await fetchRemoteSkillMarket({
 			repo,
 			refresh,
@@ -6587,7 +6609,7 @@ export class ClientSession implements DispatchSession {
 		});
 	}
 
-	async fetchSkillContent(
+	private async fetchSkillContentImpl(
 		repo: string,
 		skillId: string,
 		engine?: import("./protocol.js").SkillEngineId,
@@ -6623,19 +6645,19 @@ export class ClientSession implements DispatchSession {
 		});
 	}
 
-	async listEngineRules() {
+	private async listEngineRulesImpl() {
 		this.emit({
 			type: "engine_rules_result",
 			state: listEngineRules({ engine: "pi", cwd: this.cwd, agentDir: this.agentDir }),
 		});
 	}
-	async readEngineRule(scope: import("./protocol.js").EngineRuleScope, name?: string) {
+	private async readEngineRuleImpl(scope: import("./protocol.js").EngineRuleScope, name?: string) {
 		this.emit({
 			type: "engine_rule_content_result",
 			...readEngineRule({ engine: "pi", cwd: this.cwd, agentDir: this.agentDir, scope, name }),
 		});
 	}
-	async saveEngineRule(
+	private async saveEngineRuleImpl(
 		scope: import("./protocol.js").EngineRuleScope,
 		content: string,
 		name?: string,
@@ -6653,7 +6675,7 @@ export class ClientSession implements DispatchSession {
 			send: (m) => this.emit(m),
 		});
 	}
-	async deleteEngineRule(scope: "global" | "project", name: string) {
+	private async deleteEngineRuleImpl(scope: "global" | "project", name: string) {
 		executeEngineRulesMutation({
 			action: "delete",
 			engine: "pi",
@@ -6735,23 +6757,23 @@ export class ClientSession implements DispatchSession {
 		}
 	}
 
-	async refreshAgentPresets(): Promise<void> {
+	private async refreshAgentPresetsImpl(): Promise<void> {
 		return this.piTools.refreshAgentPresets();
 	}
 
-	async selectAgentPreset(preset: string): Promise<void> {
+	private async selectAgentPresetImpl(preset: string): Promise<void> {
 		return this.piTools.selectAgentPreset(preset);
 	}
 
-	async setDefaultAgentPreset(preset: string): Promise<void> {
+	private async setDefaultAgentPresetImpl(preset: string): Promise<void> {
 		return this.piTools.setDefaultAgentPreset(preset);
 	}
 
-	async refreshPermission(): Promise<void> {
+	private async refreshPermissionImpl(): Promise<void> {
 		return this.piTools.refreshPermission();
 	}
 
-	async setPermissionPreset(preset: string): Promise<void> {
+	private async setPermissionPresetImpl(preset: string): Promise<void> {
 		return this.piTools.setPermissionPreset(preset);
 	}
 
@@ -7050,7 +7072,7 @@ export class ClientSession implements DispatchSession {
 		return runPiReloadPromptForPlanMode(this.buildPiGoalPlanDeps(), conv);
 	}
 
-	async setDefaultPermissionPreset(preset: string): Promise<void> {
+	private async setDefaultPermissionPresetImpl(preset: string): Promise<void> {
 		const hit = PI_PERMISSION_OPTIONS.find((p) => p.value === preset);
 		if (!hit) {
 			this.emit({
@@ -7062,7 +7084,7 @@ export class ClientSession implements DispatchSession {
 			return;
 		}
 		this.stateStore.saveSettings(this.clientId, { defaultPermissionPreset: hit.value });
-		this.refreshPermission();
+		this.refreshPermissionImpl();
 		this.flushSnapshot();
 	}
 
@@ -7744,7 +7766,7 @@ export class ClientSession implements DispatchSession {
 			maxOpenConversationsNotice: (limit) => this.maxOpenConversationsNotice(limit),
 			reserveConversationSlot: (cwd) => this.reserveConversationSlot(cwd),
 			applyToolGating: (session, preset) => this.applyToolGating(session, preset),
-			selectAgentPreset: (preset) => this.selectAgentPreset(preset),
+			selectAgentPreset: (preset) => this.selectAgentPresetImpl(preset),
 			setConversationIndependent: (id, independent) => this.setConversationIndependent(id, independent),
 			restoreKeyForModel: (modelId, cwd) => this.restoreKeyForModel(modelId, cwd),
 			restoreProjectModelForCwd: (cwd) => this.restoreProjectModelForCwd(cwd),

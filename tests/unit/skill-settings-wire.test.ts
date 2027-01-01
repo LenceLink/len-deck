@@ -9,7 +9,7 @@ describe("Skill 技能市场消息分发与清单体检", () => {
 	it("分发 install_skill 消息", () => {
 		const installSkill = vi.fn();
 		const mockSession = {
-			installSkill,
+			settings: { installSkill },
 		} as unknown as DispatchSession;
 
 		const msg: ClientMessage = {
@@ -28,7 +28,7 @@ describe("Skill 技能市场消息分发与清单体检", () => {
 	it("分发 uninstall_skill 消息", () => {
 		const uninstallSkill = vi.fn();
 		const mockSession = {
-			uninstallSkill,
+			settings: { uninstallSkill },
 		} as unknown as DispatchSession;
 
 		const msg: ClientMessage = {

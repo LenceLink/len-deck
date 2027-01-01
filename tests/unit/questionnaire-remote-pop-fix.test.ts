@@ -20,7 +20,7 @@ describe("远程项目/重连场景下的问卷防无限弹出回归测试", () 
 			const answerElsewhereMock = vi.fn().mockResolvedValue(undefined);
 			const cs = {
 				cwd: "/remote/ws",
-				resolveQuestion: resolveQuestionMock,
+				interaction: { resolveQuestion: resolveQuestionMock },
 			} as any;
 			const service = {
 				answerElsewhereQuestion: answerElsewhereMock,
@@ -55,7 +55,7 @@ describe("远程项目/重连场景下的问卷防无限弹出回归测试", () 
 			const answerElsewhereMock = vi.fn().mockResolvedValue(undefined);
 			const cs = {
 				cwd: "/remote/ws",
-				resolveQuestion: resolveQuestionMock,
+				interaction: { resolveQuestion: resolveQuestionMock },
 			} as any;
 			const service = {
 				answerElsewhereQuestion: answerElsewhereMock,
@@ -92,7 +92,7 @@ describe("远程项目/重连场景下的问卷防无限弹出回归测试", () 
 			const answerElsewhereMock = vi.fn();
 			const cs = {
 				cwd: "/remote/ws",
-				resolveQuestion: vi.fn().mockReturnValue(false),
+				interaction: { resolveQuestion: vi.fn().mockReturnValue(false) },
 			} as any;
 			const service = {
 				resolveGlobalQuestion: resolveGlobalQuestionMock,

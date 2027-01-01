@@ -28,7 +28,7 @@ describe("global shared interaction authority", () => {
 		const service = fakeAgentService() as any;
 		const owner = {
 			...pendingOwner("browser-owner"),
-			resolveQuestion: vi.fn(() => true),
+			interaction: { resolveQuestion: vi.fn(() => true) },
 			goals: { resolveToolApproval: vi.fn() },
 		};
 		service.clients = new Map<string, unknown>([
@@ -37,7 +37,7 @@ describe("global shared interaction authority", () => {
 		]);
 		service.sharedConversationTarget = () => ({ owner, conversationId: "c1" });
 		expect(service.resolveSharedQuestion("viewer", "browser-owner-question", [])).toBe(true);
-		expect(owner.resolveQuestion).toHaveBeenCalledWith("browser-owner-question", [], undefined, undefined);
+		expect(owner.interaction.resolveQuestion).toHaveBeenCalledWith("browser-owner-question", [], undefined, undefined);
 		expect(service.resolveSharedToolApproval("viewer", "browser-owner-approval", "approve")).toBe(true);
 		expect(owner.goals.resolveToolApproval).toHaveBeenCalledWith("browser-owner-approval", "approve");
 	});

@@ -159,12 +159,8 @@ export interface SandboxSession {
 	readonly sandbox?: SandboxPort;
 }
 
-/** 设置与插件能力：设置、插件/扩展、MCP、技能、预设与审批规则。 */
-export interface SettingsPluginSession {
-	checkUpdate(): Promise<void>;
-	/** 安装成功即启用：把插件从 disabledPlugins 摘掉（返回是否真的改了设置）。 */
-	enableInstalledPlugin?(pluginId: string): Promise<boolean>;
-	pushSettings(): void;
+/** 设置与插件域端口（DF-A8）：设置、预设、子代理模板、审批规则、MCP、技能、引擎规则与 DSH 补丁。 */
+export interface SettingsPluginPort {
 	refreshSettings(): void;
 	setSettings(partial: {
 		promptMode?: "append" | "replace";
@@ -284,9 +280,40 @@ export interface SettingsPluginSession {
 	saveApprovalRules?(rules: UiApprovalRule[]): Promise<void>;
 	deleteApprovalRule?(id: string): Promise<void>;
 	resetBuiltinApprovalRule?(id: string): Promise<void>;
+	deleteSubagentTemplate(name: string): Promise<void>;
+}
+
+/** 设置与插件能力：经 `settings` 端口暴露（DF-A8），顶层仅保留跨引擎通用入口。 */
+export interface SettingsPluginSession {
+	checkUpdate(): Promise<void>;
+	/** 安装成功即启用：把插件从 disabledPlugins 摘掉（返回是否真的改了设置）。 */
+	enableInstalledPlugin?(pluginId: string): Promise<boolean>;
+	pushSettings(): void;
 	getLang(): string;
 	setLocale(locale: string): Promise<void>;
-	deleteSubagentTemplate(name: string): Promise<void>;
+	readonly settings: SettingsPluginPort;
+}
+
+/** UI 交互应答端口（DF-A8）：对话框、TUI 浮层、问答、页面与电话调用回调。 */
+export interface InteractionPort {
+	resolveDialog(id: number, value: string | boolean | null): void;
+	handleTuiOverlayInput?(id: number, data: string): void;
+	handleTuiOverlayResize?(id: number, cols: number, rows: number): void;
+	handleTuiOverlayCancel?(id: number): void;
+	answerQuestion?(
+		id: string,
+		answers: { id: string; selected: string[]; custom?: string }[],
+		cancelled?: boolean,
+		cancelReason?: string,
+	): Promise<void>;
+	resolveQuestion?(
+		id: string,
+		answers: { id: string; selected: string[]; custom?: string }[],
+		cancelled?: boolean,
+		cancelReason?: string,
+	): boolean;
+	resolvePageCall?(id: string, ok: boolean, result?: unknown, error?: string, conversationId?: string): void;
+	resolvePhoneCall?(id: string, ok: boolean, result?: unknown, error?: string, conversationId?: string): void;
 }
 
 /** 目标、计划与审批域端口（DF-A4）：支持引擎按自身能力挂载，不支持子项标 `?` 可选。 */
@@ -379,25 +406,7 @@ export interface CollaborationSession {
 		opts?: { isEmptyDraft?: boolean },
 	): Promise<void>;
 	searchSessions(query: string, reqId: number): Promise<void>;
-	resolveDialog(id: number, value: string | boolean | null): void;
-	handleTuiOverlayInput?(id: number, data: string): void;
-	handleTuiOverlayResize?(id: number, cols: number, rows: number): void;
-	handleTuiOverlayCancel?(id: number): void;
-	answerQuestion?(
-		id: string,
-		answers: { id: string; selected: string[]; custom?: string }[],
-		cancelled?: boolean,
-		cancelReason?: string,
-	): Promise<void>;
-	resolveQuestion?(
-		id: string,
-		answers: { id: string; selected: string[]; custom?: string }[],
-		cancelled?: boolean,
-		cancelReason?: string,
-	): boolean;
-	resolvePageCall?(id: string, ok: boolean, result?: unknown, error?: string): void;
-	resolvePhoneCall?(id: string, ok: boolean, result?: unknown, error?: string): void;
-	forkSession?(messageId: string, position?: "before" | "at", conversationId?: string): Promise<void>;
+	readonly interaction: InteractionPort;
 	rollbackSession?(messageId: string, conversationId?: string, restoreWorkspace?: boolean): Promise<void>;
 	revertTurnFiles?(turnId: string, paths?: string[], conversationId?: string): Promise<void>;
 }

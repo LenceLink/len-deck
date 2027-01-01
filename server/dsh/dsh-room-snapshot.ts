@@ -35,7 +35,7 @@ export interface DshSnapshotHost {
 	modelDisplayName: string;
 	modelVision: boolean;
 	thinkingLevel: string;
-	settings: DshSettings;
+	dshSettings: DshSettings;
 	agentPresets: DshAgentPreset[];
 	agentPresetDefault: string;
 	agentPresetsAvailable: boolean;
@@ -62,7 +62,7 @@ export function buildDshRoomSnapshot(
 ): ServerMessage | null {
 	const conv = convId ? host.convs.get(convId) : host.conv;
 	if (!conv) return null;
-	const { settings, agentPresetsAvailable, agentPresets, agentPresetDefault, permissionOptions } = host;
+	const { dshSettings, agentPresetsAvailable, agentPresets, agentPresetDefault, permissionOptions } = host;
 	const pending = host.pendingQuestionForSnapshot();
 	const light = host.buildLightState(host.snapRev, conv);
 	const state: UiState = {
@@ -87,7 +87,7 @@ export function buildDshRoomSnapshot(
 		type: "snapshot",
 		state,
 		engineChrome: buildDshEngineChrome({
-			settings,
+			settings: dshSettings,
 			agentPresetsAvailable,
 			agentPresets,
 			agentPresetDefault,

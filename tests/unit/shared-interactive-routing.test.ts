@@ -10,7 +10,7 @@ describe("shared conversation interactive responses", () => {
 		expect(
 			handleInteractiveResponseMessage(
 				{ type: "question_answer", id: "question-shared", answers },
-				{ answerQuestion: localAnswer } as unknown as DispatchSession,
+				{ interaction: { answerQuestion: localAnswer } } as unknown as DispatchSession,
 				{ resolveSharedQuestion },
 				"browser",
 				vi.fn(),
@@ -53,7 +53,7 @@ describe("shared conversation interactive responses", () => {
 		const answers = [{ id: "scope", selected: [] }];
 		handleInteractiveResponseMessage(
 			{ type: "question_answer", id: "local-question", answers, cancelled: true },
-			{ answerQuestion: localAnswer } as unknown as DispatchSession,
+			{ interaction: { answerQuestion: localAnswer } } as unknown as DispatchSession,
 			{ resolveSharedQuestion: () => false },
 			"browser",
 			vi.fn(),

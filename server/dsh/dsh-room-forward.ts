@@ -2,9 +2,9 @@
  * DSH 共享会话消息转发纯 helper：将 viewer 发往共享 Room 的读写操作转发给 ownerSession。
  * 零反向依赖，便于 DshRoomCoordinator 控制单文件体量。
  */
-import type { ClientMessage, PromptAttachment, QuestionAnswer, ServerMessage, UiState } from "../protocol.js";
+import type { ClientMessage, PromptAttachment, ServerMessage, UiState } from "../protocol.js";
 import { classifyRoomAccess, isEngineLevelCommand } from "../domains/command-routing.js";
-import type { GoalPlanPort } from "../contracts/session-slices.js";
+import type { GoalPlanPort, InteractionPort, SettingsPluginPort } from "../contracts/session-slices.js";
 
 /** 转发所需的 ownerSession 最小能力面。 */
 export interface DshRoomForwardSession {
@@ -28,10 +28,9 @@ export interface DshRoomForwardSession {
 	revertTurnFiles(turnId: string, paths?: string[], conversationId?: string): Promise<void>;
 	setModel(modelId: string): Promise<void>;
 	setThinking(level: string): void;
-	setPermissionPreset(preset: string): Promise<void>;
-	selectAgentPreset?(preset: string): Promise<void>;
+	readonly settings: SettingsPluginPort;
+	readonly interaction: InteractionPort;
 	readonly goals?: GoalPlanPort;
-	answerQuestion?(id: string, answers: QuestionAnswer[], cancelled?: boolean, cancelReason?: string): Promise<void>;
 }
 
 /** 转发所需的回执通道。 */
@@ -130,9 +129,9 @@ export function forwardDshRoomMessage<S extends DshRoomForwardSession>(
 		case "set_thinking":
 			return run((o) => o.setThinking(message.level));
 		case "dsh_permission_set":
-			return run((o) => o.setPermissionPreset(message.preset));
+			return run((o) => o.settings.setPermissionPreset?.(message.preset));
 		case "dsh_preset_select":
-			return run((o) => o.selectAgentPreset?.(message.preset));
+			return run((o) => o.settings.selectAgentPreset?.(message.preset));
 		case "set_goal":
 			return run((o) =>
 				o.goals?.setGoal?.(message.goal, {

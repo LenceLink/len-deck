@@ -44,7 +44,7 @@ function createFakeEngine(initialCwd: string, initialConvs: ConversationSummary[
 		pushSettings: ReturnType<typeof vi.fn>;
 		models: { listModels: ReturnType<typeof vi.fn> };
 		pushProjects: ReturnType<typeof vi.fn>;
-		pushClaudePermission: ReturnType<typeof vi.fn>;
+		settings: { pushClaudePermission: ReturnType<typeof vi.fn> };
 	} = {
 		cwd: initialCwd,
 		setCwd: vi.fn(async (next: string) => {
@@ -59,7 +59,7 @@ function createFakeEngine(initialCwd: string, initialConvs: ConversationSummary[
 		terminals: { listBgServers: vi.fn(async () => {}) } as any,
 		pushProjects: vi.fn(async () => {}),
 		refreshSessions: vi.fn(async () => {}),
-		pushClaudePermission: vi.fn(() => {}),
+		settings: { pushClaudePermission: vi.fn(() => {}) } as any,
 		emitNotice: vi.fn(() => {}),
 	};
 
@@ -275,7 +275,7 @@ describe("MultiEngineBroker 切换引擎行为", () => {
 			models: { listModels: vi.fn(async () => {}) } as any,
 			terminals: { listBgServers: vi.fn(async () => {}) } as any,
 			pushProjects: vi.fn(async () => {}),
-			pushClaudePermission: vi.fn(),
+			settings: { pushClaudePermission: vi.fn() },
 		};
 		const agyService: EngineService = {
 			attach: vi.fn(async (_clientId, nextSink) => {

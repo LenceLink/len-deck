@@ -32,7 +32,7 @@ function createFakeEngine(initialConvs: ConversationSummary[], initialActiveId: 
 		pushSettings: vi.fn(),
 		models: { listModels: vi.fn(async () => {}) },
 		pushProjects: vi.fn(async () => {}),
-		pushClaudePermission: vi.fn(),
+		settings: { pushClaudePermission: vi.fn() },
 		refreshSessions: vi.fn(async () => {}),
 	} as unknown as DispatchSession;
 	const service = {

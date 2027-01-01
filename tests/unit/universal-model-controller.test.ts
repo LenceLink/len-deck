@@ -92,7 +92,7 @@ function makeHost(overrides: Partial<UniversalModelControllerHost> = {}): Univer
 		emitNotice: vi.fn(),
 		flushSnapshot: vi.fn(),
 		pushSettings: vi.fn(),
-		pushClaudePermission: vi.fn(),
+		settings: { pushClaudePermission: vi.fn() },
 		...overrides,
 	};
 }

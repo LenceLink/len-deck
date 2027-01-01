@@ -310,8 +310,8 @@ describe("引擎接口一致性门禁 (DispatchSession Interface Conformance)", 
 
 	it("Universal 引擎完整实现高级扩展能力契约（命令、预设、技能与 SCM）", () => {
 		const uniProto = UniversalSession.prototype as unknown as Record<string, unknown>;
-		const UNIVERSAL_EXTENDED_METHODS = [
-			"pushSlashCommands",
+		const UNIVERSAL_FLAT_METHODS = ["pushSlashCommands"];
+		const UNIVERSAL_SETTINGS_METHODS = [
 			"installSkill",
 			"uninstallSkill",
 			"fetchSkillMarket",
@@ -331,8 +331,18 @@ describe("引擎接口一致性门禁 (DispatchSession Interface Conformance)", 
 			"deleteSubagentTemplate",
 		];
 
-		for (const m of UNIVERSAL_EXTENDED_METHODS) {
-			expect(typeof uniProto[m], `UniversalSession 必须实现高级方法 ${m}`).toBe("function");
+		for (const m of UNIVERSAL_FLAT_METHODS) {
+			expect(typeof uniProto[m], `UniversalSession 必须实现顶层方法 ${m}`).toBe("function");
+		}
+
+		// 设置/预设/技能能力收口到 settings 端口（DF-A8），不再是会话原型顶层方法。
+		const uniSettings = (Object.create(UniversalSession.prototype) as { settings: Record<string, unknown> }).settings;
+		for (const m of UNIVERSAL_SETTINGS_METHODS) {
+			expect(typeof uniSettings[m], `UniversalSession.settings 必须实现方法 ${m}`).toBe("function");
+			expect(
+				Object.getOwnPropertyDescriptor(uniProto, m),
+				`UniversalSession 原型不应残留扁平方法 ${m}`,
+			).toBeUndefined();
 		}
 
 		// SCM 提交信息生成改由 files 端口暴露（DF-A6），不再是会话原型顶层方法。
@@ -396,6 +406,10 @@ describe("引擎接口能力切片分组 (Engine Interface Slices)", () => {
 			[...DISPATCH_SESSION_SLICES].sort(),
 		);
 		expect(exported.has("ModelProviderPort"), "ModelProviderPort 必须由 server/engine-service.ts re-export").toBe(true);
+		expect(exported.has("SettingsPluginPort"), "SettingsPluginPort 必须由 server/engine-service.ts re-export").toBe(
+			true,
+		);
+		expect(exported.has("InteractionPort"), "InteractionPort 必须由 server/engine-service.ts re-export").toBe(true);
 	});
 
 	it("EngineService 由全部引擎能力切片继承，切片均从 engine-service.ts 导出", () => {

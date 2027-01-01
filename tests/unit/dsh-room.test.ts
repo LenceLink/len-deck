@@ -208,19 +208,23 @@ class FakeDshSession {
 		this.setThinkingCalls.push({ level, convId: this.activeId });
 	}
 
-	async setPermissionPreset(preset: string): Promise<void> {
-		this.permissionCalls.push({ preset, convId: this.activeId });
-	}
+	readonly settings = {
+		setPermissionPreset: async (preset: string): Promise<void> => {
+			this.permissionCalls.push({ preset, convId: this.activeId });
+		},
+	};
 
 	removeQueued(kind: "steer" | "followUp", text: string): boolean {
 		this.removeQueuedCalls.push({ kind, text, convId: this.activeId });
 		return true;
 	}
 
-	async answerQuestion(id: string, answers: unknown[], cancelled?: boolean): Promise<void> {
-		this.answerCalls.push({ id, answers, cancelled, convId: this.activeId });
-		if (this.pendingQuestion?.id === id) this.pendingQuestion = null;
-	}
+	readonly interaction = {
+		answerQuestion: async (id: string, answers: unknown[], cancelled?: boolean): Promise<void> => {
+			this.answerCalls.push({ id, answers, cancelled, convId: this.activeId });
+			if (this.pendingQuestion?.id === id) this.pendingQuestion = null;
+		},
+	};
 
 	streamingSummariesForRestart(): Array<{ title: string; cwd: string; sessionId: string; sessionFile?: string }> {
 		return [];
@@ -590,7 +594,7 @@ describe("DSH 引擎 Room 多端同屏同步", () => {
 		});
 		await DshClientSession.prototype.prompt.call(session, "写操作");
 		await DshClientSession.prototype.abort.call(session);
-		await DshClientSession.prototype.setPermissionPreset.call(session, "danger-full-access");
+		await session.settings.setPermissionPreset?.("danger-full-access");
 		const errors = emitted.filter((m) => m.type === "notice" && m.level === "error");
 		expect(errors).toHaveLength(3);
 		expect(errors.map((m) => (m as { text?: string }).text).join("\n")).toContain("只读模式");
@@ -843,7 +847,7 @@ describe("DSH Room 快照与问答防卡死回归", () => {
 			modelDisplayName: "DS",
 			modelVision: false,
 			thinkingLevel: "high",
-			settings: { goalModeEnabled: true, defaultPermissionPreset: "workspace-write-never" },
+			dshSettings: { goalModeEnabled: true, defaultPermissionPreset: "workspace-write-never" },
 			agentPresets: [],
 			agentPresetDefault: "default",
 			agentPresetsAvailable: false,
@@ -933,7 +937,7 @@ describe("DSH Room 快照与问答防卡死回归", () => {
 			emit: (msg: ServerMessage) => emitted.push(msg),
 			runtime: { answerQuestion: runtimeAnswer },
 		});
-		await DshClientSession.prototype.answerQuestion.call(session, "q1", [], false);
+		await session.interaction.answerQuestion?.("q1", [], false);
 		expect(session.pendingQuestion).toBeNull();
 		expect(drainDelivery).toHaveBeenCalledWith(conv);
 		expect(runtimeAnswer).not.toHaveBeenCalled();

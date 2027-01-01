@@ -36,15 +36,17 @@ describe("迟到回包不误抛共享会话归属错误", () => {
 		cs.pendingPhoneCalls = new Map();
 		cs.pendingPageCalls = new Map();
 		const session = cs as unknown as ClientSession;
-		expect(() => session.resolvePhoneCall("ph-missing", true, {}, undefined, "conv-1")).not.toThrow();
-		expect(() => session.resolvePageCall("p-missing", true, {}, undefined, "conv-1")).not.toThrow();
+		expect(() => session.interaction.resolvePhoneCall?.("ph-missing", true, {}, undefined, "conv-1")).not.toThrow();
+		expect(() => session.interaction.resolvePageCall?.("p-missing", true, {}, undefined, "conv-1")).not.toThrow();
 		// 仍在挂起但归属不匹配时仍要拒绝
 		(cs.pendingPageCalls as Map<string, unknown>).set("p-live", {
 			conversationId: "conv-1",
 			resolve: () => {},
 			timer: setTimeout(() => {}, 60_000),
 		});
-		expect(() => session.resolvePageCall("p-live", true, {}, undefined, "conv-2")).toThrow("shared conversation");
+		expect(() => session.interaction.resolvePageCall?.("p-live", true, {}, undefined, "conv-2")).toThrow(
+			"shared conversation",
+		);
 		for (const entry of (cs.pendingPageCalls as Map<string, { timer: ReturnType<typeof setTimeout> }>).values())
 			clearTimeout(entry.timer);
 	});

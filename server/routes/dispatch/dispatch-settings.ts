@@ -25,82 +25,82 @@ export function handlePresetAndDshCommand(msg: ClientMessage, ctx: PresetAndDshC
 	const cs = ctx.session;
 	switch (msg.type) {
 		case "dsh_patches_list":
-			void cs.listDshPatches?.();
+			void cs.settings.listDshPatches?.();
 			return true;
 		case "dsh_preset_list":
-			void cs.refreshAgentPresets?.();
+			void cs.settings.refreshAgentPresets?.();
 			return true;
 		case "dsh_preset_select":
-			void cs.selectAgentPreset?.(msg.preset);
+			void cs.settings.selectAgentPreset?.(msg.preset);
 			return true;
 		case "dsh_preset_default":
-			void cs.setDefaultAgentPreset?.(msg.preset);
+			void cs.settings.setDefaultAgentPreset?.(msg.preset);
 			return true;
 		case "dsh_permission_set":
-			void cs.setPermissionPreset?.(msg.preset);
+			void cs.settings.setPermissionPreset?.(msg.preset);
 			return true;
 		case "dsh_permission_default":
-			void cs.setDefaultPermissionPreset?.(msg.preset);
+			void cs.settings.setDefaultPermissionPreset?.(msg.preset);
 			return true;
 		case "claude_permission_mode":
-			void cs.setClaudePermissionMode?.(msg.mode);
+			void cs.settings.setClaudePermissionMode?.(msg.mode);
 			return true;
 		case "dsh_patches_rescan":
-			void cs.rescanDshPatches?.();
+			void cs.settings.rescanDshPatches?.();
 			return true;
 		case "dsh_patch_install":
-			void cs.installDshPatch?.(msg.spec, msg.id);
+			void cs.settings.installDshPatch?.(msg.spec, msg.id);
 			return true;
 		case "dsh_patch_toggle":
-			void cs.toggleDshPatch?.(msg.name, msg.enabled);
+			void cs.settings.toggleDshPatch?.(msg.name, msg.enabled);
 			return true;
 		case "dsh_patch_delete":
-			void cs.deleteDshPatch?.(msg.name);
+			void cs.settings.deleteDshPatch?.(msg.name);
 			return true;
 		case "dsh_market_fetch":
-			void cs.fetchDshMarket?.(msg.force);
+			void cs.settings.fetchDshMarket?.(msg.force);
 			return true;
 		case "save_preset":
-			void cs.savePreset(msg.name, msg.groups);
+			void cs.settings.savePreset(msg.name, msg.groups);
 			return true;
 		case "preset_export":
-			void cs.exportPreset(msg);
+			void cs.settings.exportPreset(msg);
 			return true;
 		case "preset_import":
-			void cs.importPreset(msg);
+			void cs.settings.importPreset(msg);
 			return true;
 		case "preset_import_url":
-			void cs.importPresetFromUrl(msg);
+			void cs.settings.importPresetFromUrl(msg);
 			return true;
 		case "preset_catalog":
-			void cs.pushPresetCatalog(msg);
+			void cs.settings.pushPresetCatalog(msg);
 			return true;
 		case "preset_share":
-			void cs.sharePreset(msg);
+			void cs.settings.sharePreset(msg);
 			return true;
 		case "save_subagent_template":
-			void cs.saveSubagentTemplate(msg.template);
+			void cs.settings.saveSubagentTemplate(msg.template);
 			return true;
 		case "delete_subagent_template":
-			void cs.deleteSubagentTemplate(msg.name);
+			void cs.settings.deleteSubagentTemplate(msg.name);
 			return true;
 		case "save_approval_rule":
-			void cs.saveApprovalRule?.(msg.rule);
+			void cs.settings.saveApprovalRule?.(msg.rule);
 			return true;
 		case "save_approval_rules":
-			void cs.saveApprovalRules?.(msg.rules);
+			void cs.settings.saveApprovalRules?.(msg.rules);
 			return true;
 		case "delete_approval_rule":
-			void cs.deleteApprovalRule?.(msg.id);
+			void cs.settings.deleteApprovalRule?.(msg.id);
 			return true;
 		case "reset_builtin_approval_rule":
-			void cs.resetBuiltinApprovalRule?.(msg.id);
+			void cs.settings.resetBuiltinApprovalRule?.(msg.id);
 			return true;
 		case "apply_preset":
-			void cs.applyPreset(msg.name);
+			void cs.settings.applyPreset(msg.name);
 			return true;
 		case "delete_preset":
-			void cs.deletePreset(msg.name);
+			void cs.settings.deletePreset(msg.name);
 			return true;
 		default:
 			return false;
@@ -129,7 +129,7 @@ export function handleSettingsCommand(msg: ClientMessage, ctx: SettingsCommandCo
 			if (send) void handleSaveCommands(cs.cwd, msg.commands, send);
 			return true;
 		case "get_settings":
-			cs.refreshSettings();
+			cs.settings.refreshSettings();
 			return true;
 		case "set_settings": {
 			const notifySaveError = (error: unknown) => {
@@ -145,7 +145,9 @@ export function handleSettingsCommand(msg: ClientMessage, ctx: SettingsCommandCo
 			// 同步抛错与 Promise 拒绝都要回告前端；实现可能是同步 mock（返回 undefined）
 			let saving: Promise<void> | void;
 			try {
-				saving = (cs as unknown as { setSettings: (p: Record<string, unknown>) => Promise<void> | void }).setSettings({
+				saving = (
+					cs.settings as unknown as { setSettings: (p: Record<string, unknown>) => Promise<void> | void }
+				).setSettings({
 					promptMode: msg.promptMode,
 					customSystemPrompt: msg.customSystemPrompt,
 					promptTemplate: (msg as { promptTemplate?: string }).promptTemplate,
@@ -262,13 +264,13 @@ export function handleSettingsCommand(msg: ClientMessage, ctx: SettingsCommandCo
 			return true;
 		}
 		case "extensions_reload":
-			void cs.reloadExtensions();
+			void cs.settings.reloadExtensions();
 			return true;
 		case "mcp_oauth_start":
 		case "mcp_oauth_finish":
 		case "mcp_oauth_status":
 		case "mcp_oauth_cancel":
-			if (cs.handleMcpOAuth) void cs.handleMcpOAuth(msg);
+			if (cs.settings.handleMcpOAuth) void cs.settings.handleMcpOAuth(msg);
 			else
 				send?.({
 					type: "mcp_oauth_result",
@@ -278,43 +280,43 @@ export function handleSettingsCommand(msg: ClientMessage, ctx: SettingsCommandCo
 				});
 			return true;
 		case "save_mcp_server":
-			void cs.saveMcpServer?.(msg.server, msg.prevName, msg.prevScope);
+			void cs.settings.saveMcpServer?.(msg.server, msg.prevName, msg.prevScope);
 			return true;
 		case "delete_mcp_server":
-			void cs.deleteMcpServer?.(msg.name, msg.scope, msg.engine);
+			void cs.settings.deleteMcpServer?.(msg.name, msg.scope, msg.engine);
 			return true;
 		case "toggle_mcp_server":
-			void cs.toggleMcpServer?.(msg.name, msg.scope, msg.enabled, msg.engine);
+			void cs.settings.toggleMcpServer?.(msg.name, msg.scope, msg.enabled, msg.engine);
 			return true;
 		case "reload_mcp":
-			void cs.reloadMcp?.(msg.engine);
+			void cs.settings.reloadMcp?.(msg.engine);
 			return true;
 		case "install_skill":
-			void cs.installSkill?.(msg.name, msg.scope, msg.content, msg.engine);
+			void cs.settings.installSkill?.(msg.name, msg.scope, msg.content, msg.engine);
 			return true;
 		case "uninstall_skill":
-			void cs.uninstallSkill?.(msg.name, msg.scope, msg.engine);
+			void cs.settings.uninstallSkill?.(msg.name, msg.scope, msg.engine);
 			return true;
 		case "fetch_mcp_market":
-			void cs.fetchMcpMarket?.(msg.source, msg.query, msg.page, msg.refresh);
+			void cs.settings.fetchMcpMarket?.(msg.source, msg.query, msg.page, msg.refresh);
 			return true;
 		case "fetch_skill_market":
-			void cs.fetchSkillMarket?.(msg.repo, msg.refresh);
+			void cs.settings.fetchSkillMarket?.(msg.repo, msg.refresh);
 			return true;
 		case "fetch_skill_content":
-			void cs.fetchSkillContent?.(msg.repo, msg.skillId, msg.engine);
+			void cs.settings.fetchSkillContent?.(msg.repo, msg.skillId, msg.engine);
 			return true;
 		case "engine_rules_list":
-			void cs.listEngineRules?.();
+			void cs.settings.listEngineRules?.();
 			return true;
 		case "engine_rule_read":
-			void cs.readEngineRule?.(msg.scope, msg.name);
+			void cs.settings.readEngineRule?.(msg.scope, msg.name);
 			return true;
 		case "engine_rule_save":
-			void cs.saveEngineRule?.(msg.scope, msg.content, msg.name, msg.prevName);
+			void cs.settings.saveEngineRule?.(msg.scope, msg.content, msg.name, msg.prevName);
 			return true;
 		case "engine_rule_delete":
-			void cs.deleteEngineRule?.(msg.scope, msg.name);
+			void cs.settings.deleteEngineRule?.(msg.scope, msg.name);
 			return true;
 		default:
 			return false;

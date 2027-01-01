@@ -4,6 +4,7 @@
  * 负责权限模式切换、工具审批与交互式问卷（待决表仍归属 UniversalSession）；
  * 审批统一复用 ApprovalCoordinator，权限模式统一复用 permission-mode-state 纯函数。
  */
+import type { SettingsPluginPort } from "../contracts/session-slices.js";
 import type { ClientStateStore } from "../client-state.js";
 import type { ApprovalCoordinator } from "../domains/approval-coordinator.js";
 import { createLogger } from "../logger.js";
@@ -74,7 +75,7 @@ export interface UniversalInteractionHost {
 	sinkCount(): number;
 	send(msg: ServerMessage): void;
 	emitNotice(level: "info" | "warning" | "error", text: string, textEn?: string): void;
-	pushClaudePermission(): void;
+	readonly settings: Pick<SettingsPluginPort, "pushClaudePermission">;
 	isConvStreaming(convId: string): boolean;
 	emitConvEvent(cwd: string, convId: string, msg: ServerMessage, opts?: { local?: boolean }): void;
 	convCwdFor(convId: string): string;
@@ -123,7 +124,7 @@ export async function setEnginePlanMode(host: UniversalInteractionHost, enabled:
 			"Plan mode toggle failed; permission mode unchanged",
 		);
 	if (res.persistConv && conv) host.store.queueWrite(host.cwd, conv);
-	host.pushClaudePermission();
+	host.settings.pushClaudePermission?.();
 	if (res.mode === ENGINE_PLAN_MODE) {
 		host.emitNotice(
 			"info",
@@ -151,7 +152,7 @@ export async function setClaudePermissionMode(host: UniversalInteractionHost, mo
 			`Unknown permission mode "${mode}"; setting unchanged`,
 		);
 	if (res.persistConv && conv) host.store.queueWrite(host.cwd, conv);
-	host.pushClaudePermission();
+	host.settings.pushClaudePermission?.();
 }
 
 /** 推送当前驱动的权限模式清单与当前值 */

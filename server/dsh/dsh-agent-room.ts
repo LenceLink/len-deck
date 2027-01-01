@@ -483,8 +483,9 @@ export class DshRoomCoordinator<S extends DshRoomSessionHost = DshRoomSessionHos
 		}
 		const pending = target.owner.pendingQuestion;
 		if (!pending || pending.id !== id || pending.conversationId !== target.conversationId) return false;
-		if (typeof target.owner.answerQuestion !== "function") return false;
-		void target.owner.answerQuestion(id, answers, cancelled, cancelReason).catch((err: unknown) => {
+		const interaction = target.owner.interaction;
+		if (!interaction || typeof interaction.answerQuestion !== "function") return false;
+		void interaction.answerQuestion(id, answers, cancelled, cancelReason).catch((err: unknown) => {
 			const text = err instanceof Error ? err.message : String(err);
 			this.notifyViewer(viewerId, "error", `回答失败：${text}`, `Answer failed: ${text}`, roomId);
 		});

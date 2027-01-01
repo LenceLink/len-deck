@@ -117,7 +117,7 @@ describe("会话过户回滚：挂起交互与 home 映射恢复", () => {
 		expect(vi.getTimerCount()).toBe(1);
 
 		// 重建的 timer 仍能让页面调用正常兑现
-		source.resolvePageCall(pageId, true, { ok: 1 });
+		source.interaction.resolvePageCall?.(pageId, true, { ok: 1 });
 		const pageResult = await pagePromise;
 		expect(pageResult).toEqual({ ok: true, result: { ok: 1 } });
 		expect(vi.getTimerCount()).toBe(0);
@@ -173,7 +173,7 @@ describe("会话过户回滚：挂起交互与 home 映射恢复", () => {
 		expect(source.pendingPageCalls.size).toBe(1);
 		expect(conversationHomeOf(conv)).toBe(source);
 		expect(vi.getTimerCount()).toBe(1);
-		source.resolvePageCall([...source.pendingPageCalls.keys()][0], true, { ok: true });
+		source.interaction.resolvePageCall?.([...source.pendingPageCalls.keys()][0], true, { ok: true });
 		const pageResult = await pagePromise;
 		expect(pageResult).toEqual({ ok: true, result: { ok: true } });
 	});

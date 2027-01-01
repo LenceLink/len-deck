@@ -344,7 +344,7 @@ describe("Universal 跨端会话状态单源化", () => {
 			sinkA.onApprovalRequest?.("req-a", "bash", { command: "ls" });
 			sinkA.onQuestionRequest?.("req-q", [{ id: "q1", question: "是否继续?" }]);
 			expect(sessionB.goals.resolveToolApproval?.("ua-req-a", "approve")).toBe(false);
-			expect(sessionB.resolveQuestion("uq-req-q", [{ id: "q1", selected: ["继续"] }])).toBe(false);
+			expect(sessionB.interaction.resolveQuestion?.("uq-req-q", [{ id: "q1", selected: ["继续"] }])).toBe(false);
 			expect(driverA.approvals.length).toBe(0);
 			expect(driverA.questions.length).toBe(0);
 
@@ -354,7 +354,7 @@ describe("Universal 跨端会话状态单源化", () => {
 			expect(sessionB.goals.resolveToolApproval?.("ua-req-a", "approve")).toBe(true);
 			expect(driverA.approvals.some((a) => a.requestId === "req-a" && a.decision === "approve")).toBe(true);
 
-			expect(sessionB.resolveQuestion("uq-req-q", [{ id: "q1", selected: ["继续"] }])).toBe(true);
+			expect(sessionB.interaction.resolveQuestion?.("uq-req-q", [{ id: "q1", selected: ["继续"] }])).toBe(true);
 			expect(driverA.questions.some((q) => q.requestId === "req-q" && JSON.stringify(q.answers).includes("继续"))).toBe(
 				true,
 			);
@@ -424,7 +424,7 @@ describe("Universal 跨端会话状态单源化", () => {
 			expect(driverC.approvals.some((a) => a.requestId === "dup-1" && a.decision === "approve")).toBe(true);
 			expect(driverA.approvals.length).toBe(0);
 
-			expect(sessionB.resolveQuestion("uq-q-dup-1", [{ id: "q1", selected: ["yes-C"] }])).toBe(true);
+			expect(sessionB.interaction.resolveQuestion?.("uq-q-dup-1", [{ id: "q1", selected: ["yes-C"] }])).toBe(true);
 			expect(driverC.questions.some((q) => q.requestId === "q-dup-1")).toBe(true);
 			expect(driverA.questions.length).toBe(0);
 

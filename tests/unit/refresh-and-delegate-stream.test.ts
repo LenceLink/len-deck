@@ -128,7 +128,7 @@ describe("刷新失效与 pi-delegate 实时流观测修复", () => {
 			pushSettings: vi.fn(),
 			models: { listModels: vi.fn(async () => {}) },
 			pushProjects: vi.fn(),
-			pushClaudePermission: vi.fn(),
+			settings: { pushClaudePermission: vi.fn() },
 		} as unknown as DispatchSession;
 
 		const service = {

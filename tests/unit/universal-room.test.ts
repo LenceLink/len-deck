@@ -32,7 +32,7 @@ function makeFakePiService(): { service: EngineService; cs: DispatchSession } {
 		models: { listModels: async () => {} },
 		terminals: { listBgServers: async () => {} },
 		pushProjects: async () => {},
-		pushClaudePermission: () => {},
+		settings: { pushClaudePermission: () => {} },
 		refreshSessions: async () => {},
 		pushSessionsForCwd: async () => {},
 	} as unknown as DispatchSession;

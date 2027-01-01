@@ -23,7 +23,7 @@ function pageBridge(opts: { sinks?: number; disposed?: boolean } = {}) {
 		pageCall: (req: PageCallRequest, sig: { aborted?: boolean }, conversationId?: string) =>
 			(cs as unknown as ClientSession).pageCall(req, sig, conversationId),
 		resolvePageCall: (id: string, ok: boolean, result?: unknown, error?: string) =>
-			(cs as unknown as ClientSession).resolvePageCall(id, ok, result, error),
+			(cs as unknown as ClientSession).interaction.resolvePageCall?.(id, ok, result, error),
 		cancelPendingPageCalls: () => (cs as unknown as ClientSession).cancelPendingPageCalls(),
 		pending: () => cs.pendingPageCalls as Map<string, { conversationId?: string }>,
 	};

@@ -512,15 +512,15 @@ describe("通用底座与多引擎 / 和 @ 命令体系测试", () => {
 				driver,
 			});
 
-			await session.savePreset("代码精简模式");
+			await session.settings.savePreset("代码精简模式");
 			expect(savedPresets.length).toBe(1);
 			expect(savedPresets[0].name).toBe("代码精简模式");
 
 			savedSettings.customSystemPrompt = "被修改后的提示词";
-			await session.applyPreset("代码精简模式");
+			await session.settings.applyPreset("代码精简模式");
 			expect(savedSettings.customSystemPrompt).toBe("全局提示");
 
-			await session.deletePreset("代码精简模式");
+			await session.settings.deletePreset("代码精简模式");
 			expect(savedPresets.length).toBe(0);
 
 			session.dispose();
@@ -570,7 +570,7 @@ describe("通用底座与多引擎 / 和 @ 命令体系测试", () => {
 			});
 
 			const skillBody = `---\nname: auto-doc\ndescription: 自动代码注释生成\n---\n为函数编写标准注释。`;
-			await session.installSkill("auto-doc", "project", skillBody);
+			await session.settings.installSkill?.("auto-doc", "project", skillBody);
 
 			expect(existsSync(join(workspaceDir, ".pi", "skills", "auto-doc", "SKILL.md"))).toBe(true);
 
@@ -581,7 +581,7 @@ describe("通用底座与多引擎 / 和 @ 命令体系测试", () => {
 			);
 			expect(slashMsg?.commands.some((c) => c.name === "skill:auto-doc")).toBe(true);
 
-			await session.uninstallSkill("auto-doc", "project");
+			await session.settings.uninstallSkill?.("auto-doc", "project");
 			expect(existsSync(join(workspaceDir, ".pi", "skills", "auto-doc"))).toBe(false);
 
 			messages.length = 0;
@@ -608,11 +608,11 @@ describe("通用底座与多引擎 / 和 @ 命令体系测试", () => {
 				driver,
 			});
 
-			await session.saveSubagentTemplate({
+			await session.settings.saveSubagentTemplate({
 				name: "code-reviewer",
 				description: "代码审查专家子代理",
 				systemPrompt: "仔细审查代码安全性",
-			});
+			} as any);
 
 			messages.length = 0;
 			session.pushSettings();
@@ -621,7 +621,7 @@ describe("通用底座与多引擎 / 和 @ 命令体系测试", () => {
 			);
 			expect(settingsMsg?.settings.subagentTemplates.some((t) => t.name === "code-reviewer")).toBe(true);
 
-			await session.deleteSubagentTemplate("code-reviewer");
+			await session.settings.deleteSubagentTemplate("code-reviewer");
 
 			messages.length = 0;
 			session.pushSettings();
@@ -675,7 +675,7 @@ describe("通用底座与多引擎 / 和 @ 命令体系测试", () => {
 				driver,
 			});
 
-			await session.exportPreset({
+			await session.settings.exportPreset({
 				type: "preset_export",
 				source: "preset",
 				name: "审查增强",
@@ -687,7 +687,7 @@ describe("通用底座与多引擎 / 和 @ 命令体系测试", () => {
 			expect(exportResult?.ok).toBe(true);
 			expect(exportResult?.json).toContain("专注于严谨的代码审查");
 
-			await session.importPreset({
+			await session.settings.importPreset({
 				type: "preset_import",
 				json: exportResult!.json ?? "",
 				dryRun: false,

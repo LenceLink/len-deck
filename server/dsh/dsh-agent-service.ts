@@ -83,7 +83,9 @@ import type { ProjectRunnerInfo, SessionOwnerInfo } from "../contracts/agent-con
 import type {
 	DispatchSession,
 	EngineService,
+	InteractionPort,
 	ModelProviderPort,
+	SettingsPluginPort,
 	TerminalPort,
 	WorkspaceFilesPort,
 } from "../engine-service.js";
@@ -243,6 +245,8 @@ const DEFAULT_CONV_TITLE_EN = "New chat";
 const dshTerminalPortCache = new WeakMap<DshClientSession, TerminalPort>();
 const dshFilesPortCache = new WeakMap<DshClientSession, WorkspaceFilesPort>();
 const dshModelsPortCache = new WeakMap<DshClientSession, ModelProviderPort>();
+const dshSettingsPortCache = new WeakMap<DshClientSession, SettingsPluginPort>();
+const dshInteractionPortCache = new WeakMap<DshClientSession, InteractionPort>();
 
 export class DshClientSession implements DispatchSession {
 	readonly clientId: string;
@@ -320,7 +324,7 @@ export class DshClientSession implements DispatchSession {
 	private retentionTimer: ReturnType<typeof setInterval> | null = null;
 	private retentionOnce: ReturnType<typeof setTimeout> | null = null;
 
-	settings: DshSettings = { ...DEFAULT_DSH_SETTINGS };
+	dshSettings: DshSettings = { ...DEFAULT_DSH_SETTINGS };
 	skillsCache: UiSkillInfo[] = [];
 	runtimeGen = 0;
 	agentPresets: DshAgentPreset[] = [];
@@ -413,7 +417,7 @@ export class DshClientSession implements DispatchSession {
 			isDisposed: () => this.disposed,
 			pluginTasks: () => this.pluginBgTasksProvider?.() ?? [],
 			stopPluginTask: (taskId) => this.pluginStopBgTask?.(taskId) ?? false,
-			cleanupMinutes: () => Number(this.settings.bgAutoCleanupMin ?? 0),
+			cleanupMinutes: () => Number(this.dshSettings.bgAutoCleanupMin ?? 0),
 			workspaceCwd: () => this.cwd,
 		});
 		this.markerSvc = new MarkerService({
@@ -462,7 +466,7 @@ export class DshClientSession implements DispatchSession {
 		}
 		const savedSettings = stateStore.getSettings(clientId);
 		if (savedSettings) {
-			cs.settings = {
+			cs.dshSettings = {
 				promptMode: savedSettings.promptMode,
 				customSystemPrompt: savedSettings.customSystemPrompt,
 				disabledSkills: savedSettings.disabledSkills ?? [],
@@ -533,7 +537,7 @@ export class DshClientSession implements DispatchSession {
 				);
 				if (hasRealMessages) {
 					const sid = basename(dirname(file));
-					const conv = cs.addConversation(sid, cwd, true, cs.settings.defaultAgentPreset, file);
+					const conv = cs.addConversation(sid, cwd, true, cs.dshSettings.defaultAgentPreset, file);
 					conv.fromDisk = true;
 					conv.sessionFile = file;
 					resumedConv = conv;
@@ -546,7 +550,12 @@ export class DshClientSession implements DispatchSession {
 		if (resumedConv) {
 			cs.activeId = resumedConv.id;
 		} else {
-			const first = cs.addConversation(`web-${randomUUID().slice(0, 12)}`, cwd, false, cs.settings.defaultAgentPreset);
+			const first = cs.addConversation(
+				`web-${randomUUID().slice(0, 12)}`,
+				cwd,
+				false,
+				cs.dshSettings.defaultAgentPreset,
+			);
 			cs.activeId = first.id;
 		}
 		cs.wireRuntime();
@@ -775,8 +784,8 @@ export class DshClientSession implements DispatchSession {
 			void this.syncPluginTools();
 			void this.pushDisabledSkillsToRuntime();
 			void this.refreshSkillsFromRuntime();
-			void this.refreshAgentPresets();
-			void this.refreshPermissionOptions().catch(() => {});
+			void this.refreshAgentPresetsImpl();
+			void this.refreshPermissionOptionsImpl().catch(() => {});
 			void this.refreshActivePermission().catch(() => {});
 			void this.refreshPromptInfo().catch(() => {});
 			for (const conv of this.convs.values()) void this.drainDelivery(conv);
@@ -805,8 +814,8 @@ export class DshClientSession implements DispatchSession {
 					this.handleSessionStatus(params as { sessionId: string; status: string });
 				} else if (method === "question.pending") {
 					const params0 = params as { id: string; questions?: unknown[]; deadline?: unknown };
-					if (this.settings.questionnaireEnabled === false) {
-						void this.answerQuestion(params0.id, [], true);
+					if (this.dshSettings.questionnaireEnabled === false) {
+						void this.answerQuestionImpl(params0.id, [], true);
 						return;
 					}
 					const mapped = (params0.questions ?? []).map((q) => ({
@@ -872,7 +881,7 @@ export class DshClientSession implements DispatchSession {
 		return dshPendingQuestionForSnapshot(this);
 	}
 
-	async answerQuestion(
+	private async answerQuestionImpl(
 		id: string,
 		answers: { id: string; selected: string[]; custom?: string }[],
 		cancelled?: boolean,
@@ -967,7 +976,7 @@ export class DshClientSession implements DispatchSession {
 		if (!this.runtime.alive) return;
 		try {
 			const res = await this.runtime.listSkills();
-			const disabled = new Set(this.settings.disabledSkills);
+			const disabled = new Set(this.dshSettings.disabledSkills);
 			this.skillsCache = (res.skills ?? []).map((s) => ({
 				name: s.name,
 				description: s.description ?? "",
@@ -989,7 +998,7 @@ export class DshClientSession implements DispatchSession {
 	async pushDisabledSkillsToRuntime(): Promise<void> {
 		if (!this.runtime.alive) return;
 		try {
-			await this.runtime.setDisabledSkills(this.settings.disabledSkills);
+			await this.runtime.setDisabledSkills(this.dshSettings.disabledSkills);
 		} catch (err) {
 			console.error(`[dsh] setDisabledSkills 失败 (client=${this.clientId}):`, err);
 			log.error("dsh.set_disabled_skills_failed", {
@@ -1548,7 +1557,7 @@ export class DshClientSession implements DispatchSession {
 				buildLightState: () => this.buildLightState(rev),
 				buildEngineChrome: () =>
 					buildDshEngineChrome({
-						settings: this.settings,
+						settings: this.dshSettings,
 						agentPresetsAvailable: this.agentPresetsAvailable,
 						agentPresets: this.agentPresets,
 						agentPresetDefault: this.agentPresetDefault,
@@ -1721,7 +1730,7 @@ export class DshClientSession implements DispatchSession {
 		this.pushDefaultModel();
 		this.pushAgentPresets();
 		this.pushPermission();
-		void this.refreshPermissionOptions().catch(() => {});
+		void this.refreshPermissionOptionsImpl().catch(() => {});
 		void this.refreshActivePermission().catch(() => {});
 		this.bg.push();
 		this.pushTerminals();
@@ -1822,6 +1831,55 @@ export class DshClientSession implements DispatchSession {
 				},
 			});
 			dshModelsPortCache.set(this, port);
+		}
+		return port;
+	}
+
+	/** 设置与插件域端口（DF-A8，惰性缓存，兼容 `Object.create(原型)` 测试假体）。 */
+	get settings(): SettingsPluginPort {
+		let port = dshSettingsPortCache.get(this);
+		if (!port) {
+			port = {
+				refreshSettings: () => this.refreshSettingsImpl(),
+				setSettings: (partial) => this.setSettingsImpl(partial),
+				reloadExtensions: () => this.reloadExtensionsImpl(),
+				listDshPatches: () => this.listDshPatchesImpl(),
+				rescanDshPatches: () => this.rescanDshPatchesImpl(),
+				installDshPatch: (spec, id) => this.installDshPatchImpl(spec, id),
+				toggleDshPatch: (name, enabled) => this.toggleDshPatchImpl(name, enabled),
+				deleteDshPatch: (name) => this.deleteDshPatchImpl(name),
+				fetchDshMarket: (force) => this.fetchDshMarketImpl(force),
+				refreshAgentPresets: () => this.refreshAgentPresetsImpl(),
+				refreshPermissionOptions: () => this.refreshPermissionOptionsImpl(),
+				selectAgentPreset: (preset) => this.selectAgentPresetImpl(preset),
+				setDefaultAgentPreset: (preset) => this.setDefaultAgentPresetImpl(preset),
+				setPermissionPreset: (preset) => this.setPermissionPresetImpl(preset),
+				setDefaultPermissionPreset: (preset) => this.setDefaultPermissionPresetImpl(preset),
+				savePreset: (name, groups) => this.savePresetImpl(name, groups),
+				applyPreset: (name) => this.applyPresetImpl(name),
+				deletePreset: (name) => this.deletePresetImpl(name),
+				exportPreset: (msg) => this.exportPresetImpl(msg),
+				importPreset: (msg) => this.importPresetImpl(msg),
+				importPresetFromUrl: (msg) => this.importPresetFromUrlImpl(msg),
+				pushPresetCatalog: (msg) => this.pushPresetCatalogImpl(msg),
+				sharePreset: (msg) => this.sharePresetImpl(msg),
+				saveSubagentTemplate: () => this.saveSubagentTemplateImpl(),
+				deleteSubagentTemplate: () => this.deleteSubagentTemplateImpl(),
+			};
+			dshSettingsPortCache.set(this, port);
+		}
+		return port;
+	}
+
+	/** UI 交互应答端口（DF-A8，惰性缓存，兼容 `Object.create(原型)` 测试假体）。 */
+	get interaction(): InteractionPort {
+		let port = dshInteractionPortCache.get(this);
+		if (!port) {
+			port = {
+				resolveDialog: (id, value) => this.resolveDialogImpl(id, value),
+				answerQuestion: (id, answers, cancelled) => this.answerQuestionImpl(id, answers, cancelled),
+			};
+			dshInteractionPortCache.set(this, port);
 		}
 		return port;
 	}
@@ -1970,7 +2028,7 @@ export class DshClientSession implements DispatchSession {
 		if (conv.isStreaming) return true;
 		if (conv.terminals.countBlockingLive() > 0) return true;
 		if (conv.promptedSinceActive) return true;
-		if (this.settings?.retainFinishedConversations && (conv.messages.length > 0 || conv.listed)) return true;
+		if (this.dshSettings?.retainFinishedConversations && (conv.messages.length > 0 || conv.listed)) return true;
 		return false;
 	}
 
@@ -1979,7 +2037,7 @@ export class DshClientSession implements DispatchSession {
 		if (this.quiesceBlocked()) return false;
 		const active = this.conv;
 		if (active.messages.length === 0 && active.terminals.list().length === 0) {
-			if (preset) await this.selectAgentPreset(preset);
+			if (preset) await this.selectAgentPresetImpl(preset);
 			else {
 				this.pushSettings();
 				this.flushSnapshot();
@@ -1992,7 +2050,7 @@ export class DshClientSession implements DispatchSession {
 			if (conv.id === this.activeId) continue;
 			if (conv.messages.length === 0) {
 				await this.switchConversation(conv.id);
-				if (preset) await this.selectAgentPreset(preset);
+				if (preset) await this.selectAgentPresetImpl(preset);
 				else this.flushSnapshot();
 				onReady?.(conv.id);
 				void this.drainDelivery(conv);
@@ -2140,7 +2198,7 @@ export class DshClientSession implements DispatchSession {
 			return;
 		}
 		let sysPrefix = "";
-		if (!conv.isStreaming && this.settings.parallelReminderEnabled !== false) {
+		if (!conv.isStreaming && this.dshSettings.parallelReminderEnabled !== false) {
 			const localTitles = [...this.convs.values()]
 				.filter((c) => c.id !== conv.id && c.cwd === conv.cwd && c.isStreaming)
 				.map((c) => `本窗口「${c.title}」`);
@@ -3058,7 +3116,7 @@ export class DshClientSession implements DispatchSession {
 		return join(this.dataDir, "dsh-patches");
 	}
 
-	async listDshPatches(): Promise<void> {
+	private async listDshPatchesImpl(): Promise<void> {
 		const dir = this.userPatchDir();
 		const files: DshPatchFileInfo[] = [];
 		try {
@@ -3085,7 +3143,7 @@ export class DshClientSession implements DispatchSession {
 		this.emit({ type: "dsh_patches", patchDir: dir, files });
 	}
 
-	async rescanDshPatches(): Promise<void> {
+	private async rescanDshPatchesImpl(): Promise<void> {
 		try {
 			if (this.runtime.alive) {
 				await this.runtime.restart(this.model);
@@ -3105,10 +3163,10 @@ export class DshClientSession implements DispatchSession {
 				textEn: `Failed to rescan user patches: ${(err as Error).message}`,
 			});
 		}
-		await this.listDshPatches();
+		await this.listDshPatchesImpl();
 	}
 
-	async installDshPatch(rawSpec: string, rawId?: string): Promise<void> {
+	private async installDshPatchImpl(rawSpec: string, rawId?: string): Promise<void> {
 		const spec = rawSpec.trim().replace(/^['"]|['"]$/g, "");
 		if (!spec) {
 			this.emit({
@@ -3157,10 +3215,10 @@ export class DshClientSession implements DispatchSession {
 			return;
 		}
 
-		await this.rescanDshPatches();
+		await this.rescanDshPatchesImpl();
 	}
 
-	async toggleDshPatch(name: string, enabled: boolean): Promise<void> {
+	private async toggleDshPatchImpl(name: string, enabled: boolean): Promise<void> {
 		const safeName = basename(name);
 		if (!safeName || safeName !== name) {
 			return;
@@ -3169,7 +3227,7 @@ export class DshClientSession implements DispatchSession {
 		const dir = this.userPatchDir();
 		const currentPath = join(dir, safeName);
 		if (!(await pathExists(currentPath))) {
-			await this.listDshPatches();
+			await this.listDshPatchesImpl();
 			return;
 		}
 
@@ -3195,10 +3253,10 @@ export class DshClientSession implements DispatchSession {
 			return;
 		}
 
-		await this.rescanDshPatches();
+		await this.rescanDshPatchesImpl();
 	}
 
-	async deleteDshPatch(name: string): Promise<void> {
+	private async deleteDshPatchImpl(name: string): Promise<void> {
 		const safeName = basename(name);
 		if (!safeName || safeName !== name) {
 			return;
@@ -3207,7 +3265,7 @@ export class DshClientSession implements DispatchSession {
 		const dir = this.userPatchDir();
 		const filePath = join(dir, safeName);
 		if (!(await pathExists(filePath))) {
-			await this.listDshPatches();
+			await this.listDshPatchesImpl();
 			return;
 		}
 
@@ -3234,10 +3292,10 @@ export class DshClientSession implements DispatchSession {
 			return;
 		}
 
-		await this.rescanDshPatches();
+		await this.rescanDshPatchesImpl();
 	}
 
-	async fetchDshMarket(force = false): Promise<void> {
+	private async fetchDshMarketImpl(force = false): Promise<void> {
 		try {
 			const data = await loadDshMarketData(this.dataDir, force);
 			this.emit({
@@ -3449,7 +3507,7 @@ export class DshClientSession implements DispatchSession {
 		return buildPersonaEnvHost(this);
 	}
 
-	refreshSettings(): void {
+	private refreshSettingsImpl(): void {
 		refreshSettingsHost(this);
 	}
 
@@ -3457,7 +3515,7 @@ export class DshClientSession implements DispatchSession {
 		pushSettingsHost(this);
 	}
 
-	setSettings(partial: DshSettingsPatch): Promise<void> {
+	private setSettingsImpl(partial: DshSettingsPatch): Promise<void> {
 		return setSettingsHost(this, partial);
 	}
 
@@ -3468,7 +3526,7 @@ export class DshClientSession implements DispatchSession {
 	refreshPromptInfo(): Promise<void> {
 		return refreshPromptInfoHost(this);
 	}
-	async reloadExtensions(): Promise<void> {
+	private async reloadExtensionsImpl(): Promise<void> {
 		this.emit({
 			type: "notice",
 			level: "info",
@@ -3477,7 +3535,7 @@ export class DshClientSession implements DispatchSession {
 		});
 	}
 
-	async refreshAgentPresets(): Promise<void> {
+	private async refreshAgentPresetsImpl(): Promise<void> {
 		try {
 			const res = await this.runtime.listPresets();
 			if (res.unavailable || !Array.isArray(res.presets) || res.presets.length === 0) {
@@ -3504,7 +3562,7 @@ export class DshClientSession implements DispatchSession {
 			if (hit) return hit.id;
 			if (this.presetCloneIds.includes(requested)) return requested;
 		}
-		const def = this.settings.defaultAgentPreset;
+		const def = this.dshSettings.defaultAgentPreset;
 		if (def) {
 			const hit = this.agentPresets.find((p) => p.id === def && !p.broken);
 			if (hit) return hit.id;
@@ -3521,7 +3579,7 @@ export class DshClientSession implements DispatchSession {
 		});
 	}
 
-	async setDefaultAgentPreset(preset: string): Promise<void> {
+	private async setDefaultAgentPresetImpl(preset: string): Promise<void> {
 		const hit = this.agentPresets.find((p) => p.id === preset && !p.broken);
 		const valid = hit ? hit.id : this.presetCloneIds.includes(preset) ? preset : null;
 		if (!valid) {
@@ -3533,14 +3591,14 @@ export class DshClientSession implements DispatchSession {
 			});
 			return;
 		}
-		this.settings.defaultAgentPreset = valid;
+		this.dshSettings.defaultAgentPreset = valid;
 		this.stateStore.saveSettings(this.clientId, { defaultAgentPreset: valid });
 		this.pushSettings();
 		this.pushAgentPresets();
 		this.flushSnapshot();
 	}
 
-	async selectAgentPreset(preset: string): Promise<void> {
+	private async selectAgentPresetImpl(preset: string): Promise<void> {
 		const conv = this.conv;
 		if (conv.presetLocked || conv.messages.length > 0) {
 			conv.presetLocked = true;
@@ -3593,17 +3651,17 @@ export class DshClientSession implements DispatchSession {
 
 	resolvePermissionPreset(requested?: string): string {
 		if (requested && PERMISSION_OFFERED.includes(requested)) return requested;
-		const def = this.settings.defaultPermissionPreset;
+		const def = this.dshSettings.defaultPermissionPreset;
 		if (def && PERMISSION_OFFERED.includes(def)) return def;
 		return PERMISSION_DEFAULT_PRESET;
 	}
 
 	pushPermission(): void {
 		const options = this.permissionOptions.map((o) => ({ ...o }));
-		this.emit({ type: "dsh_permission", options, defaultPreset: this.settings.defaultPermissionPreset });
+		this.emit({ type: "dsh_permission", options, defaultPreset: this.dshSettings.defaultPermissionPreset });
 	}
 
-	async refreshPermissionOptions(): Promise<void> {
+	private async refreshPermissionOptionsImpl(): Promise<void> {
 		try {
 			const res = await this.runtime.getPermission(this.conv.sessionId);
 			this.permissionOptions = Array.isArray(res.options) ? res.options : [];
@@ -3628,7 +3686,7 @@ export class DshClientSession implements DispatchSession {
 		this.flushSnapshot();
 	}
 
-	async setDefaultPermissionPreset(preset: string): Promise<void> {
+	private async setDefaultPermissionPresetImpl(preset: string): Promise<void> {
 		if (!PERMISSION_OFFERED.includes(preset)) {
 			this.emit({
 				type: "notice",
@@ -3638,7 +3696,7 @@ export class DshClientSession implements DispatchSession {
 			});
 			return;
 		}
-		this.settings.defaultPermissionPreset = preset;
+		this.dshSettings.defaultPermissionPreset = preset;
 		this.stateStore.saveSettings(this.clientId, { defaultPermissionPreset: preset });
 		this.pushPermission();
 		this.flushSnapshot();
@@ -3658,7 +3716,7 @@ export class DshClientSession implements DispatchSession {
 		} catch {}
 	}
 
-	async setPermissionPreset(preset: string): Promise<void> {
+	private async setPermissionPresetImpl(preset: string): Promise<void> {
 		const conv = this.conv;
 		if (this.rejectIfRoomReadOnly("set_permission", conv?.id)) return;
 		const target = this.resolvePermissionPreset(preset);
@@ -3684,7 +3742,7 @@ export class DshClientSession implements DispatchSession {
 			}
 			conv.permissionPreset = res.currentValue || target;
 			if (conv.messages.length === 0 && !conv.isStreaming) {
-				this.settings.defaultPermissionPreset = conv.permissionPreset;
+				this.dshSettings.defaultPermissionPreset = conv.permissionPreset;
 				this.stateStore.saveSettings(this.clientId, { defaultPermissionPreset: conv.permissionPreset });
 			}
 			if (Array.isArray(res.options) && res.options.length > 0) this.permissionOptions = res.options;
@@ -3722,14 +3780,14 @@ export class DshClientSession implements DispatchSession {
 	 */
 	private get presetHost(): SettingsPresetHost {
 		return (this.presetHostCache ??= new SettingsPresetHost({
-			getSettings: () => ({ ...this.stateStore.getSettings(this.clientId), ...this.settings }),
+			getSettings: () => ({ ...this.stateStore.getSettings(this.clientId), ...this.dshSettings }),
 			saveSettings: (patch) => this.stateStore.saveSettings(this.clientId, patch),
 			getPresets: () => this.stateStore.getPresets(this.clientId),
 			savePresets: (presets) => this.stateStore.savePresets(this.clientId, presets),
 			pushSettings: () => this.pushSettings(),
 			emitNotice: (level, text, textEn) => this.emitNotice(level, text, textEn),
 			onApplied: async (patch) => {
-				Object.assign(this.settings, patch);
+				Object.assign(this.dshSettings, patch);
 				await this.applyPersona();
 			},
 			afterPush: () => this.flushSnapshot(),
@@ -3737,15 +3795,15 @@ export class DshClientSession implements DispatchSession {
 		}));
 	}
 
-	async savePreset(name: string, groups?: readonly string[]): Promise<void> {
+	private async savePresetImpl(name: string, groups?: readonly string[]): Promise<void> {
 		await this.presetHost.savePreset(name, groups);
 	}
 
-	async applyPreset(name: string): Promise<void> {
+	private async applyPresetImpl(name: string): Promise<void> {
 		await this.presetHost.applyPreset(name);
 	}
 
-	async deletePreset(name: string): Promise<void> {
+	private async deletePresetImpl(name: string): Promise<void> {
 		await this.presetHost.deletePreset(name);
 	}
 
@@ -3755,7 +3813,7 @@ export class DshClientSession implements DispatchSession {
 			appVersion: () => packageVersion(),
 			presets: () => this.stateStore.getPresets(this.clientId),
 			currentSettings: () => {
-				const s = this.settings;
+				const s = this.dshSettings;
 				return {
 					promptMode: s.promptMode,
 					customSystemPrompt: s.customSystemPrompt,
@@ -3785,33 +3843,33 @@ export class DshClientSession implements DispatchSession {
 						: [...presets, preset],
 				);
 			},
-			applyPreset: (name) => this.applyPreset(name),
+			applyPreset: (name) => this.applyPresetImpl(name),
 			pushSettings: () => this.pushSettings(),
 			emit: (msg) => this.emit(msg),
 		};
 	}
 
-	async exportPreset(msg: Extract<ClientMessage, { type: "preset_export" }>): Promise<void> {
+	private async exportPresetImpl(msg: Extract<ClientMessage, { type: "preset_export" }>): Promise<void> {
 		exportPresetVia(this.sharePort(), msg);
 	}
 
-	async importPreset(msg: Extract<ClientMessage, { type: "preset_import" }>): Promise<void> {
+	private async importPresetImpl(msg: Extract<ClientMessage, { type: "preset_import" }>): Promise<void> {
 		await importPresetVia(this.sharePort(), msg);
 	}
 
-	async importPresetFromUrl(msg: Extract<ClientMessage, { type: "preset_import_url" }>): Promise<void> {
+	private async importPresetFromUrlImpl(msg: Extract<ClientMessage, { type: "preset_import_url" }>): Promise<void> {
 		await importPresetFromUrlVia(this.sharePort(), msg);
 	}
 
-	async pushPresetCatalog(msg: Extract<ClientMessage, { type: "preset_catalog" }>): Promise<void> {
+	private async pushPresetCatalogImpl(msg: Extract<ClientMessage, { type: "preset_catalog" }>): Promise<void> {
 		await pushPresetCatalogVia(this.sharePort(), msg);
 	}
 
-	async sharePreset(msg: Extract<ClientMessage, { type: "preset_share" }>): Promise<void> {
+	private async sharePresetImpl(msg: Extract<ClientMessage, { type: "preset_share" }>): Promise<void> {
 		await sharePresetVia(this.sharePort(), msg);
 	}
 
-	async saveSubagentTemplate(): Promise<void> {
+	private async saveSubagentTemplateImpl(): Promise<void> {
 		this.emit({
 			type: "notice",
 			level: "info",
@@ -3820,7 +3878,7 @@ export class DshClientSession implements DispatchSession {
 		});
 	}
 
-	async deleteSubagentTemplate(): Promise<void> {
+	private async deleteSubagentTemplateImpl(): Promise<void> {
 		this.emit({
 			type: "notice",
 			level: "info",
@@ -4087,7 +4145,7 @@ export class DshClientSession implements DispatchSession {
 		return pid === "deepseek-official" ? "deepseek" : pid;
 	}
 
-	resolveDialog(_id: number, _value: string | boolean | null): void {}
+	private resolveDialogImpl(_id: number, _value: string | boolean | null): void {}
 
 	async editMessage(
 		messageId: string,
@@ -4372,7 +4430,7 @@ export class DshClientSession implements DispatchSession {
 			this.stateStore.remember(this.clientId, abs, { promote: false });
 			const prev = this.conv;
 			prev.listed = this.shouldRetainDshConversation(prev) || prev.messages.length > 0;
-			const openRecent = forNewChat ? false : (this.settings.openRecentSessionOnProjectSwitch ?? true);
+			const openRecent = forNewChat ? false : (this.dshSettings.openRecentSessionOnProjectSwitch ?? true);
 			const recentFiles = openRecent
 				? findSessionFilesForCwd(this.sessionRoot, abs).filter((f) => !basename(dirname(f)).startsWith("review-"))
 				: [];

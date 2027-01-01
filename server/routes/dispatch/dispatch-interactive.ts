@@ -1,7 +1,7 @@
 /** 交互应答（问答 / 工具审批 / 页面与电话调用）域消息处理。 */
 import type { ClientMessage, ServerMessage } from "../../protocol.js";
 import type { DispatchSession, GoalPlanPort } from "../../engine-service.js";
-import { invokePortCapability, invokeSessionCapability } from "../../domains/session-capability.js";
+import { invokePortCapability } from "../../domains/session-capability.js";
 
 export function handleInteractiveResponseMessage(
 	msg: ClientMessage,
@@ -38,21 +38,21 @@ export function handleInteractiveResponseMessage(
 ): boolean {
 	switch (msg.type) {
 		case "dialog_response":
-			cs.resolveDialog(msg.id, msg.value);
+			cs.interaction.resolveDialog(msg.id, msg.value);
 			return true;
 		case "tui_overlay_input":
-			cs.handleTuiOverlayInput?.(msg.id, msg.data);
+			cs.interaction.handleTuiOverlayInput?.(msg.id, msg.data);
 			return true;
 		case "tui_overlay_resize":
-			cs.handleTuiOverlayResize?.(msg.id, msg.cols, msg.rows);
+			cs.interaction.handleTuiOverlayResize?.(msg.id, msg.cols, msg.rows);
 			return true;
 		case "tui_overlay_cancel":
-			cs.handleTuiOverlayCancel?.(msg.id);
+			cs.interaction.handleTuiOverlayCancel?.(msg.id);
 			return true;
 		case "question_answer":
 			if (clientId && service.resolveSharedQuestion?.(clientId, msg.id, msg.answers, msg.cancelled, msg.cancelReason))
 				return true;
-			if (cs.resolveQuestion?.(msg.id, msg.answers, msg.cancelled, msg.cancelReason)) return true;
+			if (cs.interaction.resolveQuestion?.(msg.id, msg.answers, msg.cancelled, msg.cancelReason)) return true;
 			if (service.resolveGlobalQuestion?.(msg.id, msg.answers, msg.cancelled, msg.cancelReason)) return true;
 			if (msg.owner) {
 				if (typeof service.answerElsewhereQuestion === "function" && clientId) {
@@ -72,15 +72,15 @@ export function handleInteractiveResponseMessage(
 						textEn: "Cross-page answering is not supported by the current engine; use the pi engine.",
 					});
 				}
-			} else if (typeof cs.answerQuestion === "function") {
-				void cs.answerQuestion(msg.id, msg.answers, msg.cancelled, msg.cancelReason);
-			} else if (typeof cs.resolveQuestion !== "function") {
-				invokeSessionCapability(
-					cs,
+			} else if (typeof cs.interaction.answerQuestion === "function") {
+				void cs.interaction.answerQuestion(msg.id, msg.answers, msg.cancelled, msg.cancelReason);
+			} else if (typeof cs.interaction.resolveQuestion !== "function") {
+				invokePortCapability(
+					cs.interaction,
 					"answerQuestion",
 					{ code: "question_answer", labelZh: "交互式问答应答", labelEn: "interactive question answering" },
 					send,
-					(fn) => fn.call(cs, msg.id, msg.answers, msg.cancelled, msg.cancelReason),
+					(fn) => fn.call(cs.interaction, msg.id, msg.answers, msg.cancelled, msg.cancelReason),
 				);
 			}
 			return true;
@@ -113,10 +113,10 @@ export function handleInteractiveResponseMessage(
 			);
 			return true;
 		case "page_response":
-			cs.resolvePageCall?.(msg.id, msg.ok, msg.result, msg.error);
+			cs.interaction.resolvePageCall?.(msg.id, msg.ok, msg.result, msg.error);
 			return true;
 		case "phone_response":
-			cs.resolvePhoneCall?.(msg.id, msg.ok, msg.result, msg.error);
+			cs.interaction.resolvePhoneCall?.(msg.id, msg.ok, msg.result, msg.error);
 			return true;
 		default:
 			return false;

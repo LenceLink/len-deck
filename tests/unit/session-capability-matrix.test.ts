@@ -28,12 +28,11 @@ const REQUIRED_CORE_METHODS = [
 	"listModels",
 	"setModel",
 	"setThinking",
-	"savePreset",
 	"dispose",
 ] as const;
 
-/** 三套引擎会话共同必须通过 getter 暴露的最小域端口集合（DF-A5 / DF-A7）。 */
-const REQUIRED_CORE_PORTS = ["terminals", "models"] as const;
+/** 三套引擎会话共同必须通过 getter 暴露的最小域端口集合（DF-A5 / DF-A7 / DF-A8）。 */
+const REQUIRED_CORE_PORTS = ["terminals", "models", "settings", "interaction"] as const;
 
 describe("ARCH-01 · 三套引擎会话 DispatchSession 契约与能力矩阵守卫", () => {
 	it("ClientSession / UniversalSession / DshClientSession 均显式声明 implements DispatchSession", () => {

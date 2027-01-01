@@ -72,7 +72,7 @@ describe("通用底座（Universal Base）TUI 终端交互桥接体系单测", (
 		expect(selectMsg).toBeDefined();
 		expect(selectMsg.title).toBe("请选择模式");
 
-		session.resolveDialog(selectMsg.id, "模式 A");
+		session.interaction.resolveDialog(selectMsg.id, "模式 A");
 		const selected = await selectPromise;
 		expect(selected).toBe("模式 A");
 
@@ -81,7 +81,7 @@ describe("通用底座（Universal Base）TUI 终端交互桥接体系单测", (
 		const confirmMsg = outbox.find((m) => m.type === "dialog" && m.kind === "confirm") as any;
 		expect(confirmMsg).toBeDefined();
 
-		session.resolveDialog(confirmMsg.id, true);
+		session.interaction.resolveDialog(confirmMsg.id, true);
 		const confirmed = await confirmPromise;
 		expect(confirmed).toBe(true);
 
@@ -90,7 +90,7 @@ describe("通用底座（Universal Base）TUI 终端交互桥接体系单测", (
 		const inputMsg = outbox.find((m) => m.type === "dialog" && m.kind === "input") as any;
 		expect(inputMsg).toBeDefined();
 
-		session.resolveDialog(inputMsg.id, "my-feature-branch");
+		session.interaction.resolveDialog(inputMsg.id, "my-feature-branch");
 		const inputVal = await inputPromise;
 		expect(inputVal).toBe("my-feature-branch");
 	});
@@ -147,7 +147,7 @@ describe("通用底座（Universal Base）TUI 终端交互桥接体系单测", (
 		const overlayId = openMsg.id;
 
 		outbox.length = 0;
-		session.handleTuiOverlayInput(overlayId, "hello-key");
+		session.interaction.handleTuiOverlayInput?.(overlayId, "hello-key");
 		expect(receivedInput).toBe("hello-key");
 
 		await new Promise((r) => setTimeout(r, 20));
@@ -174,9 +174,9 @@ describe("通用底座（Universal Base）TUI 终端交互桥接体系单测", (
 		const openMsg = outbox.find((m) => m.type === "tui_overlay_open") as any;
 		const overlayId = openMsg.id;
 
-		session.handleTuiOverlayResize(overlayId, 120, 40);
+		session.interaction.handleTuiOverlayResize?.(overlayId, 120, 40);
 
-		session.handleTuiOverlayCancel(overlayId);
+		session.interaction.handleTuiOverlayCancel?.(overlayId);
 
 		const result = await customPromise;
 		expect(result).toBeUndefined();
@@ -196,7 +196,7 @@ describe("通用底座（Universal Base）TUI 终端交互桥接体系单测", (
 		expect(confirmMsg).toBeDefined();
 		expect(confirmMsg.title).toBe("插件确认");
 
-		session.resolveDialog(confirmMsg.id, true);
+		session.interaction.resolveDialog(confirmMsg.id, true);
 		await cmdPromise;
 
 		expect(outbox.some((m) => m.type === "dialog_closed" && (m as any).id === confirmMsg.id)).toBe(true);

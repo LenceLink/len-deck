@@ -22,7 +22,7 @@ for (const Session of [UniversalSession, DshClientSession]) {
 			const saveSettings = vi.fn((_id: string, patch: object) => Object.assign(persisted, patch));
 			const session = Object.assign(Object.create(Session.prototype), {
 				clientId: "preset-test",
-				settings: structuredClone(current),
+				dshSettings: structuredClone(current),
 				stateStore: { getPresets: () => [preset], saveSettings },
 				applyPersona: vi.fn().mockResolvedValue(undefined),
 				pushSettings: vi.fn(),
@@ -38,12 +38,12 @@ for (const Session of [UniversalSession, DshClientSession]) {
 				name: "prompt",
 				customSystemPrompt: "new prompt",
 			});
-			await session.applyPreset("prompt");
+			await session.settings.applyPreset("prompt");
 			expect(saveSettings).toHaveBeenCalledExactlyOnceWith("preset-test", {
 				customSystemPrompt: "new prompt",
 			});
 			expect(persisted).toEqual({ ...current, customSystemPrompt: "new prompt" });
-			if (Session === DshClientSession) expect(session.settings).toEqual(persisted);
+			if (Session === DshClientSession) expect(session.dshSettings).toEqual(persisted);
 		});
 
 		it("saves compose fields and explicit clears without persisting metadata or unknown fields", async () => {
@@ -61,12 +61,12 @@ for (const Session of [UniversalSession, DshClientSession]) {
 				plugins: [{ id: "example", version: "1.0.0" }],
 				engine: "other",
 			});
-			await session.applyPreset("compose");
+			await session.settings.applyPreset("compose");
 			expect(saveSettings).toHaveBeenCalledExactlyOnceWith("preset-test", compose);
 			if (Session === DshClientSession) {
-				expect(session.settings).toMatchObject(compose);
+				expect(session.dshSettings).toMatchObject(compose);
 				expect(session.applyPersona).toHaveBeenCalledOnce();
-				expect(session.settings).not.toHaveProperty("plugins");
+				expect(session.dshSettings).not.toHaveProperty("plugins");
 			}
 		});
 
@@ -77,7 +77,7 @@ for (const Session of [UniversalSession, DshClientSession]) {
 				softCapTokens: "bad",
 				toolApprovalEnabled: null,
 			});
-			await session.applyPreset("invalid");
+			await session.settings.applyPreset("invalid");
 			expect(saveSettings).toHaveBeenCalledExactlyOnceWith("preset-test", {});
 			expect(persisted).toEqual(current);
 		});

@@ -115,7 +115,7 @@ describe("DF-09: multi-engine capability single source & truth guard", () => {
 
 		// 4. 已实现 resolveQuestion（如 UniversalSession）但未命中迟到应答时，不得误报 unsupported
 		sent.length = 0;
-		const universalLikeCs = { resolveQuestion: () => false } as any;
+		const universalLikeCs = { interaction: { resolveQuestion: () => false } } as any;
 		expect(
 			handleInteractiveResponseMessage(
 				{ type: "question_answer", id: "q-stale", answers: [] } as any,

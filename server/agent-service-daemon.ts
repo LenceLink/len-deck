@@ -954,7 +954,7 @@ export class AgentService implements EngineService {
 
 	resolveGlobalQuestion(id: string, answers: QuestionAnswer[], cancelled?: boolean, cancelReason?: string): boolean {
 		for (const client of this.clients.values()) {
-			if (client.resolveQuestion(id, answers, cancelled, cancelReason)) {
+			if (client.interaction.resolveQuestion?.(id, answers, cancelled, cancelReason)) {
 				return true;
 			}
 		}
@@ -1532,10 +1532,10 @@ export class AgentService implements EngineService {
 		const target = this.clients.get(targetId);
 		if (!target) return;
 		let source = ownerId ? this.clients.get(ownerId) : undefined;
-		let ok = source ? source.resolveQuestion(id, answers, cancelled, cancelReason) : false;
+		let ok = source ? (source.interaction.resolveQuestion?.(id, answers, cancelled, cancelReason) ?? false) : false;
 		if (!ok) {
 			for (const candidate of this.clients.values()) {
-				if (candidate !== source && candidate.resolveQuestion(id, answers, cancelled, cancelReason)) {
+				if (candidate !== source && candidate.interaction.resolveQuestion?.(id, answers, cancelled, cancelReason)) {
 					ok = true;
 					break;
 				}

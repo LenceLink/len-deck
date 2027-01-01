@@ -7,7 +7,7 @@ describe("MCP 设置消息分发 (handleSettingsMessage)", () => {
 	it("分发 save_mcp_server 消息", () => {
 		const saveMcpServer = vi.fn();
 		const mockSession = {
-			saveMcpServer,
+			settings: { saveMcpServer },
 		} as unknown as DispatchSession;
 
 		const msg: ClientMessage = {
@@ -31,7 +31,7 @@ describe("MCP 设置消息分发 (handleSettingsMessage)", () => {
 	it("分发 delete_mcp_server 消息", () => {
 		const deleteMcpServer = vi.fn();
 		const mockSession = {
-			deleteMcpServer,
+			settings: { deleteMcpServer },
 		} as unknown as DispatchSession;
 
 		const msg: ClientMessage = {
@@ -49,7 +49,7 @@ describe("MCP 设置消息分发 (handleSettingsMessage)", () => {
 	it("分发 toggle_mcp_server 消息", () => {
 		const toggleMcpServer = vi.fn();
 		const mockSession = {
-			toggleMcpServer,
+			settings: { toggleMcpServer },
 		} as unknown as DispatchSession;
 
 		const msg: ClientMessage = {
@@ -67,7 +67,7 @@ describe("MCP 设置消息分发 (handleSettingsMessage)", () => {
 	it("分发 reload_mcp 消息", () => {
 		const reloadMcp = vi.fn();
 		const mockSession = {
-			reloadMcp,
+			settings: { reloadMcp },
 		} as unknown as DispatchSession;
 
 		const msg: ClientMessage = {

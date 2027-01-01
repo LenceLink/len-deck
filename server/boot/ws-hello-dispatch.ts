@@ -487,10 +487,10 @@ export function createWsHelloDispatch(
 						void nextCs.models.listModels();
 						void nextCs.pushProjects();
 						void handleListCommands(nextCs.cwd, ctx.send);
-						void nextCs.refreshAgentPresets?.();
-						void nextCs.refreshPermission?.();
-						void nextCs.refreshPermissionOptions?.();
-						nextCs.pushClaudePermission?.();
+						void nextCs.settings.refreshAgentPresets?.();
+						void nextCs.settings.refreshPermission?.();
+						void nextCs.settings.refreshPermissionOptions?.();
+						nextCs.settings.pushClaudePermission?.();
 						void nextCs.terminals.listBgServers();
 					},
 				});

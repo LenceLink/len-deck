@@ -316,7 +316,7 @@ export function dispatchSharedConversationMessage(
 		case "set_goal_prefs":
 			return run(() => owner.goals?.setGoalPrefs?.({ ...message, conversationId: conv.id }));
 		case "apply_preset":
-			return run(() => owner.applyPreset(message.name, conv));
+			return run(() => owner.settings.applyPreset(message.name, conv));
 		case "persist_conversation":
 			return message.id === conv.id ? run(() => owner.persistConversation(conv.id)) : reject();
 		case "dismiss_conversation":
@@ -324,9 +324,13 @@ export function dispatchSharedConversationMessage(
 				? run(() => owner.dismissConversation(conv.id, message.withFinishedSubagents, message.force))
 				: reject();
 		case "page_response":
-			return run(() => owner.resolvePageCall(message.id, message.ok, message.result, message.error, conv.id));
+			return run(() =>
+				owner.interaction.resolvePageCall?.(message.id, message.ok, message.result, message.error, conv.id),
+			);
 		case "phone_response":
-			return run(() => owner.resolvePhoneCall(message.id, message.ok, message.result, message.error, conv.id));
+			return run(() =>
+				owner.interaction.resolvePhoneCall?.(message.id, message.ok, message.result, message.error, conv.id),
+			);
 		case "dialog_response":
 		case "tui_overlay_input":
 		case "tui_overlay_resize":

@@ -704,7 +704,7 @@ export class MultiEngineBroker {
 			this.options.onAfterActiveAttach?.(targetEngine, cs);
 		} else {
 			cs.pushSettings?.();
-			cs.pushClaudePermission?.();
+			cs.settings.pushClaudePermission?.();
 			void cs.models.listModels();
 			void cs.terminals.listBgServers();
 		}

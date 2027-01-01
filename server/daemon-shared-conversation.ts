@@ -7,7 +7,7 @@
  */
 import { isDeviceTaskClientId, isPseudoClientId } from "./client-id-utils.js";
 import type { Conversation } from "./contracts/agent-contracts.js";
-import type { GoalPlanPort } from "./contracts/session-slices.js";
+import type { GoalPlanPort, InteractionPort } from "./contracts/session-slices.js";
 import type { RoomAttachModeSource } from "./conversation-registry.js";
 import {
 	findStreamingSessionOwner as findStreamingSessionOwnerImpl,
@@ -33,7 +33,7 @@ export interface SharedClient {
 	subscribeConversation(conv: Conversation, send: (message: ServerMessage) => void): () => void;
 	detachSink(send: (msg: ServerMessage) => void): void;
 	sharedPendingMessages(): ServerMessage[];
-	resolveQuestion(id: string, answers: QuestionAnswer[], cancelled?: boolean, cancelReason?: string): boolean;
+	readonly interaction: InteractionPort;
 	readonly goals?: Pick<GoalPlanPort, "resolveToolApproval">;
 	emitSharedInteraction(msg: ServerMessage): void;
 }
@@ -371,10 +371,11 @@ export function resolveSharedQuestion<C extends SharedClient>(
 					pending.type === "question_pending" && pending.id === id && pending.conversationId === shared.conversationId,
 			)
 	) {
-		return shared.owner.resolveQuestion(id, answers, cancelled, cancelReason);
+		return shared.owner.interaction.resolveQuestion?.(id, answers, cancelled, cancelReason) ?? false;
 	}
 	for (const [ownerId, owner] of host.clients) {
-		if (isSharedExecutionClientId(ownerId) && owner.resolveQuestion(id, answers, cancelled, cancelReason)) return true;
+		if (isSharedExecutionClientId(ownerId) && owner.interaction.resolveQuestion?.(id, answers, cancelled, cancelReason))
+			return true;
 	}
 	return false;
 }

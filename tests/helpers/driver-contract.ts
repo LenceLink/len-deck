@@ -343,7 +343,7 @@ async function runQuestion(harness: DriverContractHarness, hooks: DriverContract
 		));
 	expect(questionId).toBeTruthy();
 	const answers = buildDefaultAnswers(findPendingQuestion(harness, questionId));
-	expect(harness.session.resolveQuestion(questionId, answers)).toBe(true);
+	expect(harness.session.interaction.resolveQuestion?.(questionId, answers)).toBe(true);
 	await harness.waitForIdle();
 	expect(await withTimeout(promptSettled, CONTRACT_WAIT_TIMEOUT_MS, "提问应答后回合收敛")).toBeUndefined();
 	expect(harness.getLatestState()?.pendingQuestion ?? null).toBeNull();

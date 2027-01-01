@@ -37,6 +37,7 @@ import {
 	sharePresetVia,
 	type PresetSharePort,
 } from "../preset-share.js";
+import type { SettingsPluginPort } from "../contracts/session-slices.js";
 import type { ClientMessage, EngineRuleScope, ServerMessage, SkillEngineId, UiSettingsState } from "../protocol.js";
 import { resolveEngineRuleEngineId } from "./agy-session-adapter.js";
 import type { DiscoveredSkill } from "../skill-discovery.js";
@@ -64,7 +65,7 @@ export interface UniversalSettingsOpsHost {
 	emitNotice(level: "info" | "warning" | "error", text: string, textEn?: string): void;
 	collectUniversalSkills(): Promise<DiscoveredSkill[]>;
 	reloadSessionResources(): Promise<void>;
-	applyPreset(name: string): Promise<void>;
+	readonly settings: Pick<SettingsPluginPort, "applyPreset">;
 	pushSettings(): void;
 }
 
@@ -237,7 +238,7 @@ function sharePort(host: UniversalSettingsOpsHost): PresetSharePort {
 			filtered.push(preset);
 			host.stateStore?.savePresets(host.clientId, filtered);
 		},
-		applyPreset: async (name) => host.applyPreset(name),
+		applyPreset: async (name) => host.settings.applyPreset(name),
 		pushSettings: () => host.pushSettings(),
 		emit: (msg) => host.send(msg),
 	};

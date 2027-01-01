@@ -20,7 +20,14 @@ import { resolveDataDir } from "../data-dir.js";
 import { createLogger } from "../logger.js";
 
 const sessionLog = createLogger("universal-session");
-import type { DispatchSession, ModelProviderPort, TerminalPort, WorkspaceFilesPort } from "../engine-service.js";
+import type {
+	DispatchSession,
+	InteractionPort,
+	ModelProviderPort,
+	SettingsPluginPort,
+	TerminalPort,
+	WorkspaceFilesPort,
+} from "../engine-service.js";
 import type {
 	BgServer,
 	ClientMessage,
@@ -274,6 +281,8 @@ const UNIVERSAL_SNAPSHOT_INTERVAL_MS = 350;
 const universalTerminalPortCache = new WeakMap<UniversalSession, TerminalPort>();
 const universalFilesPortCache = new WeakMap<UniversalSession, WorkspaceFilesPort>();
 const universalModelsPortCache = new WeakMap<UniversalSession, ModelProviderPort>();
+const universalSettingsPortCache = new WeakMap<UniversalSession, SettingsPluginPort>();
+const universalInteractionPortCache = new WeakMap<UniversalSession, InteractionPort>();
 
 export class UniversalSession implements DispatchSession, UniversalPromptRunnerHost {
 	public cwd: string;
@@ -1234,7 +1243,7 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 		this.sinks.add(send);
 		// 新 sink（含重连）接入时重置列表去重/节流状态，确保首帧完整下发
 		resetSessionListDedupe(this);
-		this.pushClaudePermission();
+		this.pushClaudePermissionState();
 		this.pushSettings();
 		void this.pushSlashCommands();
 		void handleListCommands(this.cwd, (m) => this.send(m));
@@ -2482,11 +2491,11 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 		return setEnginePlanModeImpl(this, enabled);
 	}
 
-	setClaudePermissionMode(mode: string): Promise<void> {
+	private setClaudePermissionModeState(mode: string): Promise<void> {
 		return setClaudePermissionModeImpl(this, mode);
 	}
 
-	pushClaudePermission(): void {
+	private pushClaudePermissionState(): void {
 		pushClaudePermissionImpl(this);
 	}
 
@@ -2570,7 +2579,12 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 	}
 
 	/** Resolve a pending interactive question initiated by this session or one of its subagents. */
-	resolveQuestion(id: string, answers: QuestionAnswer[], cancelled?: boolean, cancelReason?: string): boolean {
+	private resolveQuestionState(
+		id: string,
+		answers: QuestionAnswer[],
+		cancelled?: boolean,
+		cancelReason?: string,
+	): boolean {
 		return resolveQuestionImpl(this, id, answers, cancelled, cancelReason);
 	}
 
@@ -3065,7 +3079,7 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 			this.pendingModelRestoreConvId = newConv.id;
 		} else {
 			this.pendingModelRestoreConvId = null;
-			if (restoreConversationPermissionMode(this.permModeCtx(), newConv)) this.pushClaudePermission();
+			if (restoreConversationPermissionMode(this.permModeCtx(), newConv)) this.pushClaudePermissionState();
 			const defaultModel = this.resolveNewChatModel();
 			if (defaultModel && defaultModel !== this.currentModel) {
 				void this.applyCurrentModel(defaultModel);
@@ -3607,6 +3621,63 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 				installPiAgent: () => Promise.resolve(),
 			});
 			universalModelsPortCache.set(this, port);
+		}
+		return port;
+	}
+
+	/** 设置与插件域端口（DF-A8，惰性缓存，兼容 `Object.create(原型)` 测试假体）。 */
+	get settings(): SettingsPluginPort {
+		let port = universalSettingsPortCache.get(this);
+		if (!port) {
+			port = {
+				refreshSettings: () => this.pushSettings(),
+				setSettings: (partial) => this.setSettingsImpl(partial),
+				reloadExtensions: async () => {},
+				pushClaudePermission: () => this.pushClaudePermissionState(),
+				setClaudePermissionMode: (mode) => this.setClaudePermissionModeState(mode),
+				savePreset: (name, groups) => this.savePresetImpl(name, groups),
+				applyPreset: (name) => this.applyPresetImpl(name),
+				deletePreset: (name) => this.deletePresetImpl(name),
+				saveMcpServer: (server, prevName, prevScope) => this.saveMcpServerImpl(server, prevName, prevScope),
+				deleteMcpServer: (name, scope, engine) => this.deleteMcpServerImpl(name, scope, engine),
+				toggleMcpServer: (name, scope, enabled, engine) => this.toggleMcpServerImpl(name, scope, enabled, engine),
+				reloadMcp: (engine) => this.reloadMcpImpl(engine),
+				installSkill: (name, scope, content, engine) => installSkillImpl(this, name, scope, content, engine),
+				uninstallSkill: (name, scope, engine) => uninstallSkillImpl(this, name, scope, engine),
+				fetchMcpMarket: (source, query, page, refresh) => fetchMcpMarketImpl(this, source, query, page, refresh),
+				fetchSkillMarket: (repo, refresh) => fetchSkillMarketImpl(this, repo, refresh),
+				fetchSkillContent: (repo, skillId, engine) => fetchSkillContentImpl(this, repo, skillId, engine),
+				listEngineRules: () => listEngineRulesForHostImpl(this),
+				readEngineRule: (scope, name) => readEngineRuleForHostImpl(this, scope, name),
+				saveEngineRule: (scope, content, name, prevName) =>
+					saveEngineRuleForHostImpl(this, scope, content, name, prevName),
+				deleteEngineRule: (scope, name) => deleteEngineRuleForHostImpl(this, scope, name),
+				exportPreset: (msg) => exportPresetImpl(this, msg),
+				importPreset: (msg) => importPresetImpl(this, msg),
+				importPresetFromUrl: (msg) => importPresetFromUrlImpl(this, msg),
+				pushPresetCatalog: (msg) => pushPresetCatalogImpl(this, msg),
+				sharePreset: (msg) => sharePresetImpl(this, msg),
+				saveSubagentTemplate: (template) => saveSubagentTemplateImpl(this, template),
+				deleteSubagentTemplate: (name) => deleteSubagentTemplateImpl(this, name),
+			};
+			universalSettingsPortCache.set(this, port);
+		}
+		return port;
+	}
+
+	/** UI 交互应答端口（DF-A8，惰性缓存，兼容 `Object.create(原型)` 测试假体）。 */
+	get interaction(): InteractionPort {
+		let port = universalInteractionPortCache.get(this);
+		if (!port) {
+			port = {
+				resolveDialog: (id, value) => this.resolveDialogImpl(id, value),
+				handleTuiOverlayInput: (id, data) => this.handleTuiOverlayInputImpl(id, data),
+				handleTuiOverlayResize: (id, cols, rows) => this.handleTuiOverlayResizeImpl(id, cols, rows),
+				handleTuiOverlayCancel: (id) => this.handleTuiOverlayCancelImpl(id),
+				resolveQuestion: (id, answers, cancelled, cancelReason) =>
+					this.resolveQuestionState(id, answers, cancelled, cancelReason),
+			};
+			universalInteractionPortCache.set(this, port);
 		}
 		return port;
 	}
@@ -4333,10 +4404,6 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 		await this.pushSlashCommands();
 	}
 
-	refreshSettings(): void {
-		this.pushSettings();
-	}
-
 	pushSettings(): void {
 		pushSettingsImpl(this);
 	}
@@ -4351,26 +4418,31 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 		};
 	}
 
-	async saveMcpServer(server: UiMcpServer, prevName?: string, prevScope?: McpScope): Promise<void> {
+	private async saveMcpServerImpl(server: UiMcpServer, prevName?: string, prevScope?: McpScope): Promise<void> {
 		await executeSessionMcpMutation({ ...this.mcpOpts(), action: { type: "save", server, prevName, prevScope } });
 	}
 
-	async deleteMcpServer(name: string, scope: McpScope, engine?: McpEngineId): Promise<void> {
+	private async deleteMcpServerImpl(name: string, scope: McpScope, engine?: McpEngineId): Promise<void> {
 		await executeSessionMcpMutation({ ...this.mcpOpts(), action: { type: "delete", name, scope, engine } });
 	}
 
-	async toggleMcpServer(name: string, scope: McpScope, enabled: boolean, engine?: McpEngineId): Promise<void> {
+	private async toggleMcpServerImpl(
+		name: string,
+		scope: McpScope,
+		enabled: boolean,
+		engine?: McpEngineId,
+	): Promise<void> {
 		await executeSessionMcpMutation({
 			...this.mcpOpts(),
 			action: { type: "toggle", name, scope, enabled, engine },
 		});
 	}
 
-	async reloadMcp(engine?: McpEngineId): Promise<void> {
+	private async reloadMcpImpl(engine?: McpEngineId): Promise<void> {
 		await executeSessionMcpMutation({ ...this.mcpOpts(), action: { type: "reload", engine } });
 	}
 
-	async setSettings(partial: Record<string, unknown>): Promise<void> {
+	private async setSettingsImpl(partial: Record<string, unknown>): Promise<void> {
 		if (this.stateStore) {
 			this.stateStore.saveSettings(this.clientId, partial as Partial<ClientSettings>);
 		}
@@ -4380,23 +4452,21 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 		this.pushSettings();
 	}
 
-	async reloadExtensions(): Promise<void> {}
-
 	async checkUpdate(): Promise<void> {}
 
-	resolveDialog(id: number, value: string | boolean | null): void {
+	private resolveDialogImpl(id: number, value: string | boolean | null): void {
 		this.webUi.resolveDialog(id, value);
 	}
 
-	handleTuiOverlayInput(id: number, data: string): void {
+	private handleTuiOverlayInputImpl(id: number, data: string): void {
 		this.webUi.handleTuiOverlayInput(id, data);
 	}
 
-	handleTuiOverlayResize(id: number, cols: number, rows: number): void {
+	private handleTuiOverlayResizeImpl(id: number, cols: number, rows: number): void {
 		this.webUi.handleTuiOverlayResize(id, cols, rows);
 	}
 
-	handleTuiOverlayCancel(id: number): void {
+	private handleTuiOverlayCancelImpl(id: number): void {
 		this.webUi.handleTuiOverlayCancel(id);
 	}
 
@@ -4416,92 +4486,19 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 		}));
 	}
 
-	async savePreset(name: string, groups?: readonly string[]): Promise<void> {
+	private async savePresetImpl(name: string, groups?: readonly string[]): Promise<void> {
 		if (!this.stateStore) return;
 		await this.presetHost.savePreset(name, groups);
 	}
 
-	async applyPreset(name: string): Promise<void> {
+	private async applyPresetImpl(name: string): Promise<void> {
 		if (!this.stateStore) return;
 		await this.presetHost.applyPreset(name);
 	}
 
-	async deletePreset(name: string): Promise<void> {
+	private async deletePresetImpl(name: string): Promise<void> {
 		if (!this.stateStore) return;
 		await this.presetHost.deletePreset(name);
-	}
-
-	exportPreset(msg: Extract<ClientMessage, { type: "preset_export" }>): Promise<void> {
-		return exportPresetImpl(this, msg);
-	}
-
-	importPreset(msg: Extract<ClientMessage, { type: "preset_import" }>): Promise<void> {
-		return importPresetImpl(this, msg);
-	}
-
-	importPresetFromUrl(msg: Extract<ClientMessage, { type: "preset_import_url" }>): Promise<void> {
-		return importPresetFromUrlImpl(this, msg);
-	}
-
-	pushPresetCatalog(msg: Extract<ClientMessage, { type: "preset_catalog" }>): Promise<void> {
-		return pushPresetCatalogImpl(this, msg);
-	}
-
-	sharePreset(msg: Extract<ClientMessage, { type: "preset_share" }>): Promise<void> {
-		return sharePresetImpl(this, msg);
-	}
-
-	saveSubagentTemplate(template: Parameters<SubagentTemplatesStore["upsert"]>[0]): Promise<void> {
-		return saveSubagentTemplateImpl(this, template);
-	}
-
-	deleteSubagentTemplate(name: string): Promise<void> {
-		return deleteSubagentTemplateImpl(this, name);
-	}
-
-	installSkill(
-		name: string,
-		scope: "global" | "project",
-		content: string,
-		engine?: import("../protocol.js").SkillEngineId,
-	): Promise<void> {
-		return installSkillImpl(this, name, scope, content, engine);
-	}
-
-	uninstallSkill(
-		name: string,
-		scope: "global" | "project",
-		engine?: import("../protocol.js").SkillEngineId,
-	): Promise<void> {
-		return uninstallSkillImpl(this, name, scope, engine);
-	}
-
-	fetchMcpMarket(source?: string, query?: string, page?: number, refresh?: boolean): Promise<void> {
-		return fetchMcpMarketImpl(this, source, query, page, refresh);
-	}
-
-	fetchSkillMarket(repo?: string, refresh?: boolean): Promise<void> {
-		return fetchSkillMarketImpl(this, repo, refresh);
-	}
-
-	fetchSkillContent(repo: string, skillId: string, engine?: import("../protocol.js").SkillEngineId): Promise<void> {
-		return fetchSkillContentImpl(this, repo, skillId, engine);
-	}
-
-	listEngineRules() {
-		return listEngineRulesForHostImpl(this);
-	}
-
-	readEngineRule(scope: import("../protocol.js").EngineRuleScope, name?: string) {
-		return readEngineRuleForHostImpl(this, scope, name);
-	}
-
-	saveEngineRule(scope: import("../protocol.js").EngineRuleScope, content: string, name?: string, prevName?: string) {
-		return saveEngineRuleForHostImpl(this, scope, content, name, prevName);
-	}
-
-	deleteEngineRule(scope: "global" | "project", name: string) {
-		return deleteEngineRuleForHostImpl(this, scope, name);
 	}
 
 	spawnSubagent(

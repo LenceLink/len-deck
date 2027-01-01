@@ -427,7 +427,7 @@ describe("终端 / 原生 CLI 域宿主命令迁移", () => {
 describe("设置 / 预设 / DSH 域宿主命令迁移", () => {
 	it("设置域认领设置命令，不认领其他域命令", () => {
 		const refreshSettings = vi.fn();
-		const session = { emitNotice: vi.fn(), refreshSettings };
+		const session = { emitNotice: vi.fn(), settings: { refreshSettings } };
 		const { ctx } = makeCtx(session);
 		expect(handleSettingsCommand({ type: "get_settings" }, ctx)).toBe(true);
 		expect(refreshSettings).toHaveBeenCalledTimes(1);
@@ -444,7 +444,7 @@ describe("设置 / 预设 / DSH 域宿主命令迁移", () => {
 		const send = vi.fn();
 		const failing = {
 			emitNotice: vi.fn(),
-			setSettings: vi.fn(() => Promise.reject(new Error("boom"))),
+			settings: { setSettings: vi.fn(() => Promise.reject(new Error("boom"))) },
 		} as unknown as DispatchSession;
 		expect(handleSettingsMessage({ type: "set_settings" } as ClientMessage, failing, send)).toBe(true);
 		await vi.waitFor(() =>
@@ -459,7 +459,7 @@ describe("设置 / 预设 / DSH 域宿主命令迁移", () => {
 		const okSend = vi.fn();
 		const ok = {
 			emitNotice: vi.fn(),
-			setSettings: vi.fn(() => undefined),
+			settings: { setSettings: vi.fn(() => undefined) },
 		} as unknown as DispatchSession;
 		expect(handleSettingsMessage({ type: "set_settings" } as ClientMessage, ok, okSend)).toBe(true);
 		await Promise.resolve();
@@ -468,7 +468,7 @@ describe("设置 / 预设 / DSH 域宿主命令迁移", () => {
 
 	it("MCP OAuth 缺能力时回错误结果包", () => {
 		const send = vi.fn();
-		const cs = { emitNotice: vi.fn() } as unknown as DispatchSession;
+		const cs = { emitNotice: vi.fn(), settings: {} } as unknown as DispatchSession;
 		expect(
 			handleSettingsMessage(
 				{ type: "mcp_oauth_start", reqId: "3", name: "srv", scope: "global" } as ClientMessage,
@@ -486,7 +486,7 @@ describe("设置 / 预设 / DSH 域宿主命令迁移", () => {
 
 	it("预设 / 审批 / DSH 域认领自身命令，不认领设置命令", () => {
 		const applyPreset = vi.fn(async () => {});
-		const session = { emitNotice: vi.fn(), applyPreset };
+		const session = { emitNotice: vi.fn(), settings: { applyPreset } };
 		const { ctx } = makeCtx(session);
 		expect(handlePresetAndDshCommand({ type: "apply_preset", name: "p1" }, ctx)).toBe(true);
 		expect(applyPreset).toHaveBeenCalledWith("p1");
@@ -500,7 +500,7 @@ describe("设置 / 预设 / DSH 域宿主命令迁移", () => {
 			);
 		}
 
-		const wrapperCs = { emitNotice: vi.fn(), applyPreset } as unknown as DispatchSession;
+		const wrapperCs = { emitNotice: vi.fn(), settings: { applyPreset } } as unknown as DispatchSession;
 		expect(handlePresetAndDshMessage({ type: "apply_preset", name: "p2" }, wrapperCs)).toBe(true);
 		expect(applyPreset).toHaveBeenCalledWith("p2");
 		expect(handlePresetAndDshMessage({ type: "list_files", path: "/work" }, wrapperCs)).toBe(false);
@@ -545,9 +545,11 @@ describe("宿主命令总线上下文选项透传", () => {
 		const sent: unknown[] = [];
 		const session = {
 			emitNotice: vi.fn(),
-			setSettings: vi.fn((patch: Record<string, unknown>) => {
-				received.push(patch);
-			}),
+			settings: {
+				setSettings: vi.fn((patch: Record<string, unknown>) => {
+					received.push(patch);
+				}),
+			},
 		};
 		const { ctx } = makeCtx(session, { send: (m) => sent.push(m) });
 		expect(
@@ -582,7 +584,7 @@ describe("宿主命令总线上下文选项透传", () => {
 		});
 
 		// 同步抛错也必须被本地 catch 回告前端而非直接抛出
-		session.setSettings = vi.fn(() => {
+		session.settings.setSettings = vi.fn(() => {
 			throw new Error("sync disk full");
 		});
 		expect(handleSettingsCommand({ type: "set_settings", chatUploadMaxMb: 5 } as ClientMessage, ctx)).toBe(true);

@@ -198,7 +198,7 @@ export interface DshSettingsPatch {
 export interface DshSettingsHost {
 	readonly clientId: string;
 	cwd: string;
-	settings: DshSettings;
+	dshSettings: DshSettings;
 	readonly markerSvc: MarkerService;
 	runtime: {
 		env: Record<string, string | undefined>;
@@ -234,8 +234,8 @@ export interface DshSettingsHost {
 function fallbackPromptInput(host: DshSettingsHost): DshFallbackPromptInput {
 	return {
 		cwd: host.cwd,
-		promptMode: host.settings.promptMode,
-		customSystemPrompt: host.settings.customSystemPrompt,
+		promptMode: host.dshSettings.promptMode,
+		customSystemPrompt: host.dshSettings.customSystemPrompt,
 		markerGuidance: host.markerSvc.buildGuidance(),
 	};
 }
@@ -275,24 +275,24 @@ export function pushSettingsHost(host: DshSettingsHost): void {
 		...normalizeQuickAskSettings(host.stateStore.getSettingsSnapshot(host.clientId)),
 		steeringMode: "all",
 		followUpMode: "all",
-		promptMode: host.settings.promptMode,
-		customSystemPrompt: host.settings.customSystemPrompt,
-		disabledSkills: host.settings.disabledSkills,
-		disabledExtensions: host.settings.disabledExtensions,
+		promptMode: host.dshSettings.promptMode,
+		customSystemPrompt: host.dshSettings.customSystemPrompt,
+		disabledSkills: host.dshSettings.disabledSkills,
+		disabledExtensions: host.dshSettings.disabledExtensions,
 		disabledAgentTools: [],
 		toolOnDemandTools: [],
 		disabledPluginTools: [],
-		terminalToolsEnabled: host.settings.terminalToolsEnabled,
-		terminalBash: host.settings.terminalBash,
-		terminalBashIdleMs: host.settings.terminalBashIdleMs,
-		terminalBashMaxForegroundMs: host.settings.terminalBashMaxForegroundMs,
-		toolWatchdogTimeoutMs: host.settings.toolWatchdogTimeoutMs,
+		terminalToolsEnabled: host.dshSettings.terminalToolsEnabled,
+		terminalBash: host.dshSettings.terminalBash,
+		terminalBashIdleMs: host.dshSettings.terminalBashIdleMs,
+		terminalBashMaxForegroundMs: host.dshSettings.terminalBashMaxForegroundMs,
+		toolWatchdogTimeoutMs: host.dshSettings.toolWatchdogTimeoutMs,
 		readDirEnabled: true,
-		bgAutoCleanupMin: Number(host.settings.bgAutoCleanupMin ?? 0),
-		engineIdleTimeoutMin: Number(host.settings.engineIdleTimeoutMin ?? 120),
-		engineKeepCount: Number(host.settings.engineKeepCount ?? 0),
-		agyMagpieDualRoute: host.settings.agyMagpieDualRoute === true,
-		agyMagpieGatewayUrl: host.settings.agyMagpieGatewayUrl ?? "http://127.0.0.1:3425",
+		bgAutoCleanupMin: Number(host.dshSettings.bgAutoCleanupMin ?? 0),
+		engineIdleTimeoutMin: Number(host.dshSettings.engineIdleTimeoutMin ?? 120),
+		engineKeepCount: Number(host.dshSettings.engineKeepCount ?? 0),
+		agyMagpieDualRoute: host.dshSettings.agyMagpieDualRoute === true,
+		agyMagpieGatewayUrl: host.dshSettings.agyMagpieGatewayUrl ?? "http://127.0.0.1:3425",
 		toolLazyLoading: false,
 		codemodeMode: "on",
 		codemodeInlineBudget: 3000,
@@ -300,31 +300,31 @@ export function pushSettingsHost(host: DshSettingsHost): void {
 		softCapTokens: 0,
 		softCapByModel: {},
 		autoCompactionInstructions: "",
-		questionnaireEnabled: host.settings.questionnaireEnabled,
-		toolApprovalEnabled: host.settings.toolApprovalEnabled !== false,
+		questionnaireEnabled: host.dshSettings.questionnaireEnabled,
+		toolApprovalEnabled: host.dshSettings.toolApprovalEnabled !== false,
 		approvalPolicy: { allowAll: false, categories: [] },
 		approvalRules: [],
-		goalModeEnabled: host.settings.goalModeEnabled,
-		parallelReminderEnabled: host.settings.parallelReminderEnabled,
+		goalModeEnabled: host.dshSettings.goalModeEnabled,
+		parallelReminderEnabled: host.dshSettings.parallelReminderEnabled,
 		autoResumeOnRestart: host.stateStore.getSettingsSnapshot(host.clientId).autoResumeOnRestart ?? true,
-		thinkingWrap: host.settings.thinkingWrap,
-		toolAutoCollapse: host.settings.toolAutoCollapse ?? true,
-		toolsWrap: host.settings.toolsWrap,
-		mergeWorkCluster: host.settings.mergeWorkCluster ?? true,
-		billionContextEnabled: Boolean(host.settings.billionContextEnabled),
-		agyNativeRollback: Boolean(host.settings.agyNativeRollback),
-		agySteerOnSend: Boolean(host.settings.agySteerOnSend),
-		agySteerDelaySec: normalizeAgySteerDelaySec(host.settings.agySteerDelaySec),
-		toolImagesEnabled: host.settings.toolImagesEnabled,
-		keepRecentMessages: normalizeKeepRecentMessages(host.settings.keepRecentMessages),
-		showForkedParentSessions: host.settings.showForkedParentSessions ?? true,
-		retainFinishedConversations: host.settings.retainFinishedConversations ?? false,
-		archivedSessions: Array.isArray(host.settings.archivedSessions) ? [...host.settings.archivedSessions] : [],
-		hiddenEngines: Array.isArray(host.settings.hiddenEngines)
-			? [...host.settings.hiddenEngines]
+		thinkingWrap: host.dshSettings.thinkingWrap,
+		toolAutoCollapse: host.dshSettings.toolAutoCollapse ?? true,
+		toolsWrap: host.dshSettings.toolsWrap,
+		mergeWorkCluster: host.dshSettings.mergeWorkCluster ?? true,
+		billionContextEnabled: Boolean(host.dshSettings.billionContextEnabled),
+		agyNativeRollback: Boolean(host.dshSettings.agyNativeRollback),
+		agySteerOnSend: Boolean(host.dshSettings.agySteerOnSend),
+		agySteerDelaySec: normalizeAgySteerDelaySec(host.dshSettings.agySteerDelaySec),
+		toolImagesEnabled: host.dshSettings.toolImagesEnabled,
+		keepRecentMessages: normalizeKeepRecentMessages(host.dshSettings.keepRecentMessages),
+		showForkedParentSessions: host.dshSettings.showForkedParentSessions ?? true,
+		retainFinishedConversations: host.dshSettings.retainFinishedConversations ?? false,
+		archivedSessions: Array.isArray(host.dshSettings.archivedSessions) ? [...host.dshSettings.archivedSessions] : [],
+		hiddenEngines: Array.isArray(host.dshSettings.hiddenEngines)
+			? [...host.dshSettings.hiddenEngines]
 			: defaultHiddenEngines(),
-		defaultEngine: host.settings.defaultEngine,
-		openRecentSessionOnProjectSwitch: host.settings.openRecentSessionOnProjectSwitch ?? true,
+		defaultEngine: host.dshSettings.defaultEngine,
+		openRecentSessionOnProjectSwitch: host.dshSettings.openRecentSessionOnProjectSwitch ?? true,
 		skillsFullText: [],
 		skillsCatalogMaxDesc: 250,
 		skillsCatalogShowLocation: false,
@@ -343,13 +343,13 @@ export function pushSettingsHost(host: DshSettingsHost): void {
 		planModePromptMode: "append",
 		planModePrompt: "",
 		planModeDefaultPrompt: PLAN_MODE_SYSTEM_PROMPT,
-		reviewPrompt: host.settings.reviewPrompt,
+		reviewPrompt: host.dshSettings.reviewPrompt,
 		reviewDisabledSkills: [],
-		disabledPlugins: host.settings.disabledPlugins,
-		uiLayout: normalizeUiLayout(host.settings.uiLayout),
-		promptTemplate: host.settings.promptTemplate ?? "",
-		promptOverrides: host.settings.promptOverrides ?? {},
-		promptDisabled: [...(host.settings.promptDisabled ?? [])],
+		disabledPlugins: host.dshSettings.disabledPlugins,
+		uiLayout: normalizeUiLayout(host.dshSettings.uiLayout),
+		promptTemplate: host.dshSettings.promptTemplate ?? "",
+		promptOverrides: host.dshSettings.promptOverrides ?? {},
+		promptDisabled: [...(host.dshSettings.promptDisabled ?? [])],
 		toolPromptOverrides: {},
 		effectiveSystemPrompt,
 		promptSourceDefaults,
@@ -368,10 +368,10 @@ export function pushSettingsHost(host: DshSettingsHost): void {
 		subagentDefaultTemplates: [],
 		subagentDefaultModel: null,
 		subagentModels: [],
-		quickPhrases: [...host.settings.quickPhrases],
-		quickPhrasesEnabled: host.settings.quickPhrasesEnabled,
-		minimalNewChat: host.settings.minimalNewChat,
-		preserveDraftAcrossConversations: host.settings.preserveDraftAcrossConversations ?? true,
+		quickPhrases: [...host.dshSettings.quickPhrases],
+		quickPhrasesEnabled: host.dshSettings.quickPhrasesEnabled,
+		minimalNewChat: host.dshSettings.minimalNewChat,
+		preserveDraftAcrossConversations: host.dshSettings.preserveDraftAcrossConversations ?? true,
 		quickPhrasesSeeded: host.stateStore.getQuickPhrasesSeeded(),
 	};
 	host.emit({ type: "settings_state", settings });
@@ -380,79 +380,81 @@ export function pushSettingsHost(host: DshSettingsHost): void {
 /** 合并设置补丁、落盘并在需要时重建 persona 与提示词缓存 */
 export async function setSettingsHost(host: DshSettingsHost, partial: DshSettingsPatch): Promise<void> {
 	if (partial.quickPhrasesSeeded) host.stateStore.markQuickPhrasesSeeded();
-	if (partial.promptMode !== undefined) host.settings.promptMode = partial.promptMode;
-	if (partial.customSystemPrompt !== undefined) host.settings.customSystemPrompt = partial.customSystemPrompt;
-	if (partial.promptTemplate !== undefined) host.settings.promptTemplate = partial.promptTemplate;
-	if (partial.promptOverrides !== undefined) host.settings.promptOverrides = partial.promptOverrides;
-	if (partial.promptDisabled !== undefined) host.settings.promptDisabled = [...partial.promptDisabled];
-	if (partial.disabledSkills !== undefined) host.settings.disabledSkills = partial.disabledSkills;
-	if (partial.disabledExtensions !== undefined) host.settings.disabledExtensions = partial.disabledExtensions;
-	if (partial.terminalToolsEnabled !== undefined) host.settings.terminalToolsEnabled = partial.terminalToolsEnabled;
-	if (partial.terminalBash !== undefined) host.settings.terminalBash = partial.terminalBash;
-	if (partial.terminalBashIdleMs !== undefined) host.settings.terminalBashIdleMs = partial.terminalBashIdleMs;
+	if (partial.promptMode !== undefined) host.dshSettings.promptMode = partial.promptMode;
+	if (partial.customSystemPrompt !== undefined) host.dshSettings.customSystemPrompt = partial.customSystemPrompt;
+	if (partial.promptTemplate !== undefined) host.dshSettings.promptTemplate = partial.promptTemplate;
+	if (partial.promptOverrides !== undefined) host.dshSettings.promptOverrides = partial.promptOverrides;
+	if (partial.promptDisabled !== undefined) host.dshSettings.promptDisabled = [...partial.promptDisabled];
+	if (partial.disabledSkills !== undefined) host.dshSettings.disabledSkills = partial.disabledSkills;
+	if (partial.disabledExtensions !== undefined) host.dshSettings.disabledExtensions = partial.disabledExtensions;
+	if (partial.terminalToolsEnabled !== undefined) host.dshSettings.terminalToolsEnabled = partial.terminalToolsEnabled;
+	if (partial.terminalBash !== undefined) host.dshSettings.terminalBash = partial.terminalBash;
+	if (partial.terminalBashIdleMs !== undefined) host.dshSettings.terminalBashIdleMs = partial.terminalBashIdleMs;
 	if (partial.terminalBashMaxForegroundMs !== undefined)
-		host.settings.terminalBashMaxForegroundMs = partial.terminalBashMaxForegroundMs;
+		host.dshSettings.terminalBashMaxForegroundMs = partial.terminalBashMaxForegroundMs;
 	if (partial.toolWatchdogTimeoutMs !== undefined)
-		host.settings.toolWatchdogTimeoutMs = normalizeToolWatchdogTimeoutMs(partial.toolWatchdogTimeoutMs);
+		host.dshSettings.toolWatchdogTimeoutMs = normalizeToolWatchdogTimeoutMs(partial.toolWatchdogTimeoutMs);
 	if (partial.bgAutoCleanupMin !== undefined)
-		host.settings.bgAutoCleanupMin = normalizeBgCleanupMinutes(partial.bgAutoCleanupMin);
+		host.dshSettings.bgAutoCleanupMin = normalizeBgCleanupMinutes(partial.bgAutoCleanupMin);
 	if (partial.engineIdleTimeoutMin !== undefined)
-		host.settings.engineIdleTimeoutMin = Number(partial.engineIdleTimeoutMin);
-	if (partial.engineKeepCount !== undefined) host.settings.engineKeepCount = Number(partial.engineKeepCount);
-	if (partial.agyMagpieGatewayUrl !== undefined) host.settings.agyMagpieGatewayUrl = partial.agyMagpieGatewayUrl;
-	if (partial.agyMagpieDualRoute !== undefined) host.settings.agyMagpieDualRoute = partial.agyMagpieDualRoute;
-	if (partial.questionnaireEnabled !== undefined) host.settings.questionnaireEnabled = partial.questionnaireEnabled;
-	if (partial.toolApprovalEnabled !== undefined) host.settings.toolApprovalEnabled = partial.toolApprovalEnabled;
-	if (partial.goalModeEnabled !== undefined) host.settings.goalModeEnabled = partial.goalModeEnabled;
+		host.dshSettings.engineIdleTimeoutMin = Number(partial.engineIdleTimeoutMin);
+	if (partial.engineKeepCount !== undefined) host.dshSettings.engineKeepCount = Number(partial.engineKeepCount);
+	if (partial.agyMagpieGatewayUrl !== undefined) host.dshSettings.agyMagpieGatewayUrl = partial.agyMagpieGatewayUrl;
+	if (partial.agyMagpieDualRoute !== undefined) host.dshSettings.agyMagpieDualRoute = partial.agyMagpieDualRoute;
+	if (partial.questionnaireEnabled !== undefined) host.dshSettings.questionnaireEnabled = partial.questionnaireEnabled;
+	if (partial.toolApprovalEnabled !== undefined) host.dshSettings.toolApprovalEnabled = partial.toolApprovalEnabled;
+	if (partial.goalModeEnabled !== undefined) host.dshSettings.goalModeEnabled = partial.goalModeEnabled;
 	if (partial.parallelReminderEnabled !== undefined)
-		host.settings.parallelReminderEnabled = partial.parallelReminderEnabled;
-	if (partial.thinkingWrap !== undefined) host.settings.thinkingWrap = partial.thinkingWrap;
-	if (partial.toolAutoCollapse !== undefined) host.settings.toolAutoCollapse = Boolean(partial.toolAutoCollapse);
-	if (partial.toolsWrap !== undefined) host.settings.toolsWrap = partial.toolsWrap;
-	if (partial.mergeWorkCluster !== undefined) host.settings.mergeWorkCluster = Boolean(partial.mergeWorkCluster);
+		host.dshSettings.parallelReminderEnabled = partial.parallelReminderEnabled;
+	if (partial.thinkingWrap !== undefined) host.dshSettings.thinkingWrap = partial.thinkingWrap;
+	if (partial.toolAutoCollapse !== undefined) host.dshSettings.toolAutoCollapse = Boolean(partial.toolAutoCollapse);
+	if (partial.toolsWrap !== undefined) host.dshSettings.toolsWrap = partial.toolsWrap;
+	if (partial.mergeWorkCluster !== undefined) host.dshSettings.mergeWorkCluster = Boolean(partial.mergeWorkCluster);
 	if (partial.billionContextEnabled !== undefined)
-		host.settings.billionContextEnabled = Boolean(partial.billionContextEnabled);
-	if (partial.agyNativeRollback !== undefined) host.settings.agyNativeRollback = Boolean(partial.agyNativeRollback);
-	if (partial.agySteerOnSend !== undefined) host.settings.agySteerOnSend = Boolean(partial.agySteerOnSend);
+		host.dshSettings.billionContextEnabled = Boolean(partial.billionContextEnabled);
+	if (partial.agyNativeRollback !== undefined) host.dshSettings.agyNativeRollback = Boolean(partial.agyNativeRollback);
+	if (partial.agySteerOnSend !== undefined) host.dshSettings.agySteerOnSend = Boolean(partial.agySteerOnSend);
 	if (partial.agySteerDelaySec !== undefined)
-		host.settings.agySteerDelaySec = normalizeAgySteerDelaySec(partial.agySteerDelaySec);
-	if (partial.toolImagesEnabled !== undefined) host.settings.toolImagesEnabled = partial.toolImagesEnabled;
+		host.dshSettings.agySteerDelaySec = normalizeAgySteerDelaySec(partial.agySteerDelaySec);
+	if (partial.toolImagesEnabled !== undefined) host.dshSettings.toolImagesEnabled = partial.toolImagesEnabled;
 	if (partial.keepRecentMessages !== undefined)
-		host.settings.keepRecentMessages = normalizeKeepRecentMessages(partial.keepRecentMessages);
+		host.dshSettings.keepRecentMessages = normalizeKeepRecentMessages(partial.keepRecentMessages);
 	if (partial.showForkedParentSessions !== undefined)
-		host.settings.showForkedParentSessions = Boolean(partial.showForkedParentSessions);
+		host.dshSettings.showForkedParentSessions = Boolean(partial.showForkedParentSessions);
 	if (partial.retainFinishedConversations !== undefined)
-		host.settings.retainFinishedConversations = Boolean(partial.retainFinishedConversations);
+		host.dshSettings.retainFinishedConversations = Boolean(partial.retainFinishedConversations);
 	if (Array.isArray(partial.archivedSessions))
-		host.settings.archivedSessions = [
+		host.dshSettings.archivedSessions = [
 			...new Set(partial.archivedSessions.filter((x) => typeof x === "string" && x.trim())),
 		];
 	if (Array.isArray(partial.hiddenEngines))
-		host.settings.hiddenEngines = [...new Set(partial.hiddenEngines.filter((x) => typeof x === "string" && x.trim()))];
+		host.dshSettings.hiddenEngines = [
+			...new Set(partial.hiddenEngines.filter((x) => typeof x === "string" && x.trim())),
+		];
 	if ("defaultEngine" in partial) {
 		if (partial.defaultEngine === null || partial.defaultEngine === "") {
-			host.settings.defaultEngine = undefined;
+			host.dshSettings.defaultEngine = undefined;
 		} else {
 			const parsed = normalizeStoredEngineId(partial.defaultEngine);
-			if (parsed) host.settings.defaultEngine = parsed;
+			if (parsed) host.dshSettings.defaultEngine = parsed;
 		}
 	}
 	if (partial.openRecentSessionOnProjectSwitch !== undefined)
-		host.settings.openRecentSessionOnProjectSwitch = Boolean(partial.openRecentSessionOnProjectSwitch);
-	if (partial.disabledPlugins !== undefined) host.settings.disabledPlugins = partial.disabledPlugins;
-	if (partial.uiLayout !== undefined) host.settings.uiLayout = normalizeUiLayout(partial.uiLayout);
-	if (partial.reviewPrompt !== undefined) host.settings.reviewPrompt = partial.reviewPrompt;
+		host.dshSettings.openRecentSessionOnProjectSwitch = Boolean(partial.openRecentSessionOnProjectSwitch);
+	if (partial.disabledPlugins !== undefined) host.dshSettings.disabledPlugins = partial.disabledPlugins;
+	if (partial.uiLayout !== undefined) host.dshSettings.uiLayout = normalizeUiLayout(partial.uiLayout);
+	if (partial.reviewPrompt !== undefined) host.dshSettings.reviewPrompt = partial.reviewPrompt;
 	if (partial.quickPhrases !== undefined) {
 		const seen = new Set<string>();
-		host.settings.quickPhrases = (Array.isArray(partial.quickPhrases) ? partial.quickPhrases : [])
+		host.dshSettings.quickPhrases = (Array.isArray(partial.quickPhrases) ? partial.quickPhrases : [])
 			.map((p) => String(p).trim().slice(0, 200))
 			.filter((p) => p && !seen.has(p) && (seen.add(p), true))
 			.slice(0, 30);
 	}
-	if (partial.quickPhrasesEnabled !== undefined) host.settings.quickPhrasesEnabled = partial.quickPhrasesEnabled;
-	if (partial.minimalNewChat !== undefined) host.settings.minimalNewChat = partial.minimalNewChat;
+	if (partial.quickPhrasesEnabled !== undefined) host.dshSettings.quickPhrasesEnabled = partial.quickPhrasesEnabled;
+	if (partial.minimalNewChat !== undefined) host.dshSettings.minimalNewChat = partial.minimalNewChat;
 	if (partial.preserveDraftAcrossConversations !== undefined)
-		host.settings.preserveDraftAcrossConversations = partial.preserveDraftAcrossConversations;
+		host.dshSettings.preserveDraftAcrossConversations = partial.preserveDraftAcrossConversations;
 	const prevMarkerGuidance = host.markerSvc.buildGuidance();
 	if (partial.disabledMarkers !== undefined) host.markerSvc.setDisabledMarkers(partial.disabledMarkers);
 	const markerGuidanceChanged = host.markerSvc.buildGuidance() !== prevMarkerGuidance;
@@ -462,58 +464,58 @@ export async function setSettingsHost(host: DshSettingsHost, partial: DshSetting
 		chatUploadMaxMb: partial.chatUploadMaxMb,
 		workspaceUploadMaxMb: partial.workspaceUploadMaxMb,
 		folderUploadMaxMb: partial.folderUploadMaxMb,
-		promptMode: host.settings.promptMode,
-		customSystemPrompt: host.settings.customSystemPrompt,
-		disabledSkills: host.settings.disabledSkills,
-		disabledExtensions: host.settings.disabledExtensions,
-		terminalToolsEnabled: host.settings.terminalToolsEnabled,
-		terminalBash: host.settings.terminalBash,
-		terminalBashIdleMs: host.settings.terminalBashIdleMs,
-		terminalBashMaxForegroundMs: host.settings.terminalBashMaxForegroundMs,
-		toolWatchdogTimeoutMs: host.settings.toolWatchdogTimeoutMs,
-		bgAutoCleanupMin: host.settings.bgAutoCleanupMin,
-		engineIdleTimeoutMin: host.settings.engineIdleTimeoutMin,
-		engineKeepCount: host.settings.engineKeepCount,
-		agyMagpieDualRoute: host.settings.agyMagpieDualRoute,
-		agyMagpieGatewayUrl: host.settings.agyMagpieGatewayUrl,
+		promptMode: host.dshSettings.promptMode,
+		customSystemPrompt: host.dshSettings.customSystemPrompt,
+		disabledSkills: host.dshSettings.disabledSkills,
+		disabledExtensions: host.dshSettings.disabledExtensions,
+		terminalToolsEnabled: host.dshSettings.terminalToolsEnabled,
+		terminalBash: host.dshSettings.terminalBash,
+		terminalBashIdleMs: host.dshSettings.terminalBashIdleMs,
+		terminalBashMaxForegroundMs: host.dshSettings.terminalBashMaxForegroundMs,
+		toolWatchdogTimeoutMs: host.dshSettings.toolWatchdogTimeoutMs,
+		bgAutoCleanupMin: host.dshSettings.bgAutoCleanupMin,
+		engineIdleTimeoutMin: host.dshSettings.engineIdleTimeoutMin,
+		engineKeepCount: host.dshSettings.engineKeepCount,
+		agyMagpieDualRoute: host.dshSettings.agyMagpieDualRoute,
+		agyMagpieGatewayUrl: host.dshSettings.agyMagpieGatewayUrl,
 		retryMaxAttempts: DEFAULT_RETRY_MAX_ATTEMPTS,
 		softCapTokens: 0,
 		softCapByModel: {},
 		autoCompactionInstructions: "",
-		questionnaireEnabled: host.settings.questionnaireEnabled,
-		toolApprovalEnabled: host.settings.toolApprovalEnabled !== false,
-		goalModeEnabled: host.settings.goalModeEnabled,
-		parallelReminderEnabled: host.settings.parallelReminderEnabled,
+		questionnaireEnabled: host.dshSettings.questionnaireEnabled,
+		toolApprovalEnabled: host.dshSettings.toolApprovalEnabled !== false,
+		goalModeEnabled: host.dshSettings.goalModeEnabled,
+		parallelReminderEnabled: host.dshSettings.parallelReminderEnabled,
 		...(partial.autoResumeOnRestart !== undefined ? { autoResumeOnRestart: partial.autoResumeOnRestart } : {}),
-		thinkingWrap: host.settings.thinkingWrap,
-		toolAutoCollapse: host.settings.toolAutoCollapse ?? true,
-		toolsWrap: host.settings.toolsWrap,
-		mergeWorkCluster: host.settings.mergeWorkCluster ?? true,
-		billionContextEnabled: Boolean(host.settings.billionContextEnabled),
-		agyNativeRollback: Boolean(host.settings.agyNativeRollback),
-		agySteerOnSend: Boolean(host.settings.agySteerOnSend),
-		agySteerDelaySec: normalizeAgySteerDelaySec(host.settings.agySteerDelaySec),
-		toolImagesEnabled: host.settings.toolImagesEnabled,
-		keepRecentMessages: normalizeKeepRecentMessages(host.settings.keepRecentMessages),
-		showForkedParentSessions: host.settings.showForkedParentSessions ?? true,
-		retainFinishedConversations: host.settings.retainFinishedConversations ?? false,
-		archivedSessions: Array.isArray(host.settings.archivedSessions) ? [...host.settings.archivedSessions] : [],
-		hiddenEngines: Array.isArray(host.settings.hiddenEngines)
-			? [...host.settings.hiddenEngines]
+		thinkingWrap: host.dshSettings.thinkingWrap,
+		toolAutoCollapse: host.dshSettings.toolAutoCollapse ?? true,
+		toolsWrap: host.dshSettings.toolsWrap,
+		mergeWorkCluster: host.dshSettings.mergeWorkCluster ?? true,
+		billionContextEnabled: Boolean(host.dshSettings.billionContextEnabled),
+		agyNativeRollback: Boolean(host.dshSettings.agyNativeRollback),
+		agySteerOnSend: Boolean(host.dshSettings.agySteerOnSend),
+		agySteerDelaySec: normalizeAgySteerDelaySec(host.dshSettings.agySteerDelaySec),
+		toolImagesEnabled: host.dshSettings.toolImagesEnabled,
+		keepRecentMessages: normalizeKeepRecentMessages(host.dshSettings.keepRecentMessages),
+		showForkedParentSessions: host.dshSettings.showForkedParentSessions ?? true,
+		retainFinishedConversations: host.dshSettings.retainFinishedConversations ?? false,
+		archivedSessions: Array.isArray(host.dshSettings.archivedSessions) ? [...host.dshSettings.archivedSessions] : [],
+		hiddenEngines: Array.isArray(host.dshSettings.hiddenEngines)
+			? [...host.dshSettings.hiddenEngines]
 			: defaultHiddenEngines(),
-		defaultEngine: host.settings.defaultEngine,
-		openRecentSessionOnProjectSwitch: host.settings.openRecentSessionOnProjectSwitch ?? true,
-		disabledPlugins: host.settings.disabledPlugins,
-		uiLayout: normalizeUiLayout(host.settings.uiLayout),
-		reviewPrompt: host.settings.reviewPrompt,
-		quickPhrases: host.settings.quickPhrases,
-		quickPhrasesEnabled: host.settings.quickPhrasesEnabled,
-		minimalNewChat: host.settings.minimalNewChat,
-		preserveDraftAcrossConversations: host.settings.preserveDraftAcrossConversations,
-		defaultAgentPreset: host.settings.defaultAgentPreset,
-		promptTemplate: host.settings.promptTemplate ?? "",
-		promptOverrides: host.settings.promptOverrides ?? {},
-		promptDisabled: [...(host.settings.promptDisabled ?? [])],
+		defaultEngine: host.dshSettings.defaultEngine,
+		openRecentSessionOnProjectSwitch: host.dshSettings.openRecentSessionOnProjectSwitch ?? true,
+		disabledPlugins: host.dshSettings.disabledPlugins,
+		uiLayout: normalizeUiLayout(host.dshSettings.uiLayout),
+		reviewPrompt: host.dshSettings.reviewPrompt,
+		quickPhrases: host.dshSettings.quickPhrases,
+		quickPhrasesEnabled: host.dshSettings.quickPhrasesEnabled,
+		minimalNewChat: host.dshSettings.minimalNewChat,
+		preserveDraftAcrossConversations: host.dshSettings.preserveDraftAcrossConversations,
+		defaultAgentPreset: host.dshSettings.defaultAgentPreset,
+		promptTemplate: host.dshSettings.promptTemplate ?? "",
+		promptOverrides: host.dshSettings.promptOverrides ?? {},
+		promptDisabled: [...(host.dshSettings.promptDisabled ?? [])],
 	});
 	const personaChanged =
 		partial.promptMode !== undefined || partial.customSystemPrompt !== undefined || markerGuidanceChanged;
@@ -534,11 +536,11 @@ export function buildPersonaEnvHost(host: DshSettingsHost): {
 	DSH_PERSONA: string;
 	PI_WEB_DSH_CUSTOM_PROMPT: string;
 } {
-	const custom = host.settings.customSystemPrompt.trim();
+	const custom = host.dshSettings.customSystemPrompt.trim();
 	const markerGuidance = host.markerSvc.buildGuidance().trim();
 	const effectiveCustom = [custom, markerGuidance].filter(Boolean).join("\n\n");
 	const persona =
-		host.settings.promptMode === "replace" && custom
+		host.dshSettings.promptMode === "replace" && custom
 			? effectiveCustom
 			: effectiveCustom
 				? `\n\n${effectiveCustom}`

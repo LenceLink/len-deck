@@ -12,6 +12,7 @@ import {
 	getModelThinkingLevelFromSettings,
 	saveModelThinkingLevelToSettings,
 } from "../model-resolver.js";
+import type { SettingsPluginPort } from "../contracts/session-slices.js";
 import type { ClientStateStore } from "../client-state.js";
 import type { ModelInfo, ServerMessage } from "../protocol.js";
 import { createLogger } from "../logger.js";
@@ -59,7 +60,7 @@ export interface UniversalModelControllerHost {
 	emitNotice(level: "info" | "warning" | "error", text: string, textEn?: string): void;
 	flushSnapshot(forceFull?: boolean): void;
 	pushSettings(): void;
-	pushClaudePermission(): void;
+	readonly settings: Pick<SettingsPluginPort, "pushClaudePermission">;
 }
 
 /** 构造权限模式上下文（仅读取宿主实时字段） */
@@ -202,7 +203,7 @@ export async function restoreConversationModel(
 	opts?: { silent?: boolean; flushAfter?: boolean },
 ): Promise<void> {
 	if (!conv) return;
-	if (restoreConversationPermissionMode(permModeCtx(host), conv)) host.pushClaudePermission();
+	if (restoreConversationPermissionMode(permModeCtx(host), conv)) host.settings.pushClaudePermission?.();
 	const restoreThinkingForConv = (stateChangedSoFar: boolean): void => {
 		// 思考强度跟会话走：优先该会话上一次实际使用的档位（用户手动改过就以改后的为准），
 		// 老会话没记录时回落全局记忆（按模型 → 全局默认），最后统一 clamp 到当前模型支持的档位。
