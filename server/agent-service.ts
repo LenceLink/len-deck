@@ -507,7 +507,6 @@ import type {
 	ThinkingLevel,
 	ConversationSummary,
 	NativeCliConfig,
-	NativeCliConversation,
 	NativeCliStatus,
 	ElsewhereRunning,
 	GoalStatus,

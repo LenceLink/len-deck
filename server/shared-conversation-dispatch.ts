@@ -230,7 +230,8 @@ export function dispatchSharedConversationMessage(
 				return reject();
 			return run(async () => {
 				try {
-					await owner.terminals.controlNativeCli?.(conv.id, message.terminalId, message.action);
+					if (!owner.terminals.controlNativeCli) throw new Error("CLI control unsupported");
+					await owner.terminals.controlNativeCli(conv.id, message.terminalId, message.action);
 					send({
 						type: "terminal_cli_control_result",
 						requestId: message.requestId,
@@ -266,8 +267,10 @@ export function dispatchSharedConversationMessage(
 			return run(() => {
 				switch (message.type) {
 					case "terminal_create":
-						if (conv.nativeCli?.terminalId === message.terminalId)
-							return owner.terminals.controlNativeCli?.(conv.id, message.terminalId, "reconnect");
+						if (conv.nativeCli?.terminalId === message.terminalId) {
+							if (!owner.terminals.controlNativeCli) throw new Error("CLI control unsupported");
+							return owner.terminals.controlNativeCli(conv.id, message.terminalId, "reconnect");
+						}
 						return tm.create(message.terminalId, message.cwd, message.cols, message.rows, conv.cwd, message.title, {
 							locale: message.locale,
 							agentBash: message.agentBash,
