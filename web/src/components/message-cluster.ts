@@ -349,3 +349,105 @@ export function splitTurnWork(msgs: readonly UiMessage[]): {
 	const work = msgs.filter(hasSubstantiveContent);
 	return { work, fin: null, steps: work.length };
 }
+
+export interface TurnDiffAnchor {
+	userMessageId?: string;
+	anchorUserMessageId?: string;
+}
+
+/**
+ * 为已聚类的列表项建立「用户消息 ID → 该轮最后一项索引」映射。
+ * 当列表是末尾流式孤岛（`tailClusteredItems`）时，其开头的附件与回复属于留在前缀末尾的
+ * `initialActiveUserId`（即 `anchorUserId`），需传入以便该轮内容正确归属到 `anchorUserId`。
+ */
+export type TurnDiffItem =
+	{ type: "single"; message: Pick<UiMessage, "id" | "role"> } | { type: Exclude<string, "single"> };
+
+export function buildLastItemIndexByUser(
+	items: readonly TurnDiffItem[],
+	initialActiveUserId?: string | null,
+): Map<string, number> {
+	const lastIdxByUserMsgId = new Map<string, number>();
+	let activeUserId: string | null = initialActiveUserId ?? null;
+	for (let i = 0; i < items.length; i++) {
+		const it = items[i];
+		if (it.type === "single" && "message" in it && it.message.role === "user") {
+			activeUserId = it.message.id;
+			lastIdxByUserMsgId.set(activeUserId, i);
+		} else if (activeUserId) {
+			lastIdxByUserMsgId.set(activeUserId, i);
+		}
+	}
+	return lastIdxByUserMsgId;
+}
+
+/**
+ * 将 `turnDiffs` 分配给前缀列表（`turnDiffAfterItemIndex`）或末尾流式孤岛（`tailTurnDiffs`）。
+ * 关键边界：`splitTailTurnMessages` 会把 `anchorUserId` 留在前缀末尾、把该轮附件与 AI 回复切入孤岛；
+ * 只要孤岛有内容（`hasTailContent`），归属 `anchorUserId` 的 diff 必须归入 `tailTurnDiffs`，
+ * 否则会被误插在用户文本气泡之后、同轮附件卡片与 AI 回复之前。
+ */
+export function partitionTurnDiffs<T extends TurnDiffAnchor>(
+	diffs: readonly T[],
+	prefixItems: readonly TurnDiffItem[],
+	tailCommittedMessages: readonly Pick<UiMessage, "id" | "role">[],
+	anchorUserId: string | null | undefined,
+	isStreaming = false,
+): { turnDiffAfterItemIndex: Map<number, T>; tailTurnDiffs: T[] } {
+	const turnDiffAfterItemIndex = new Map<number, T>();
+	const tailTurnDiffs: T[] = [];
+	if (diffs.length === 0 || (prefixItems.length === 0 && tailCommittedMessages.length === 0)) {
+		return { turnDiffAfterItemIndex, tailTurnDiffs };
+	}
+	const lastIdxByUserMsgId = buildLastItemIndexByUser(prefixItems);
+	const tailUserIds = new Set<string>();
+	for (const m of tailCommittedMessages) {
+		if (m.role === "user") tailUserIds.add(m.id);
+	}
+	const hasTailContent = tailCommittedMessages.length > 0 || isStreaming;
+	const belongsToTail = (id?: string) =>
+		Boolean(id && (tailUserIds.has(id) || (hasTailContent && id === anchorUserId)));
+
+	for (const d of diffs) {
+		// 插话会让 anchorUserMessageId 指向后来的用户消息（可能落在孤岛内）；编辑重发/回滚删掉该锚点后，再回退到本轮原始 userMessageId
+		if (belongsToTail(d.anchorUserMessageId)) {
+			tailTurnDiffs.push(d);
+			continue;
+		}
+		if (d.anchorUserMessageId && lastIdxByUserMsgId.has(d.anchorUserMessageId)) {
+			turnDiffAfterItemIndex.set(lastIdxByUserMsgId.get(d.anchorUserMessageId)!, d);
+			continue;
+		}
+		if (belongsToTail(d.userMessageId)) {
+			tailTurnDiffs.push(d);
+			continue;
+		}
+		if (d.userMessageId && lastIdxByUserMsgId.has(d.userMessageId)) {
+			turnDiffAfterItemIndex.set(lastIdxByUserMsgId.get(d.userMessageId)!, d);
+		} else {
+			tailTurnDiffs.push(d);
+		}
+	}
+	return { turnDiffAfterItemIndex, tailTurnDiffs };
+}
+
+/**
+ * 为孤岛内 `tailTurnDiffs` 计算各自应挂载在 `tailClusteredItems` 中的目标索引。
+ */
+export function indexTurnDiffsAfterItems<T extends TurnDiffAnchor>(
+	diffs: readonly T[],
+	items: readonly TurnDiffItem[],
+	initialActiveUserId?: string | null,
+): Map<number, T> {
+	const map = new Map<number, T>();
+	if (diffs.length === 0 || items.length === 0) return map;
+	const lastIdxByUserMsgId = buildLastItemIndexByUser(items, initialActiveUserId);
+	for (const d of diffs) {
+		const anchorId =
+			d.anchorUserMessageId && lastIdxByUserMsgId.has(d.anchorUserMessageId) ? d.anchorUserMessageId : d.userMessageId;
+		if (anchorId && lastIdxByUserMsgId.has(anchorId)) {
+			map.set(lastIdxByUserMsgId.get(anchorId)!, d);
+		}
+	}
+	return map;
+}

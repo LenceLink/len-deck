@@ -36,6 +36,7 @@ import { findFinalReplyMessageId } from "./chat-scroll-helpers";
 import {
 	appendClusterMessage,
 	clusterMessages,
+	indexTurnDiffsAfterItems,
 	isPureToolMessage,
 	syncStreamRenderKeys,
 	type ClusterOptions,
@@ -46,6 +47,7 @@ export interface StreamingTurnIslandProps {
 	convKey: string;
 	liveMessages: UiMessage[];
 	tailCommittedMessages: UiMessage[];
+	anchorUserId: string | null;
 	prevUserTsMap: ReadonlyMap<string, number>;
 	tailTurnDiffs: NonNullable<UiState["turnDiffs"]>;
 	qnIndex: ReadonlyMap<string, number>;
@@ -129,6 +131,7 @@ export const StreamingTurnIsland = memo(function StreamingTurnIsland({
 	convKey,
 	liveMessages,
 	tailCommittedMessages,
+	anchorUserId,
 	prevUserTsMap,
 	tailTurnDiffs,
 	qnIndex,
@@ -335,31 +338,10 @@ export const StreamingTurnIsland = memo(function StreamingTurnIsland({
 		hiddenMessageIds: editingHiddenAttachmentIds,
 	});
 
-	const tailTurnDiffAfterItemIndex = useMemo(() => {
-		const map = new Map<number, NonNullable<UiState["turnDiffs"]>[number]>();
-		if (tailTurnDiffs.length === 0 || tailClusteredItems.length === 0) return map;
-		const lastIdxByUserMsgId = new Map<string, number>();
-		let activeUserId: string | null = null;
-		for (let i = 0; i < tailClusteredItems.length; i++) {
-			const it = tailClusteredItems[i];
-			if (it.type === "single" && it.message.role === "user") {
-				activeUserId = it.message.id;
-				lastIdxByUserMsgId.set(activeUserId, i);
-			} else if (activeUserId) {
-				lastIdxByUserMsgId.set(activeUserId, i);
-			}
-		}
-		for (const d of tailTurnDiffs) {
-			const anchorId =
-				d.anchorUserMessageId && lastIdxByUserMsgId.has(d.anchorUserMessageId)
-					? d.anchorUserMessageId
-					: d.userMessageId;
-			if (anchorId && lastIdxByUserMsgId.has(anchorId)) {
-				map.set(lastIdxByUserMsgId.get(anchorId)!, d);
-			}
-		}
-		return map;
-	}, [tailTurnDiffs, tailClusteredItems]);
+	const tailTurnDiffAfterItemIndex = useMemo(
+		() => indexTurnDiffsAfterItems(tailTurnDiffs, tailClusteredItems, anchorUserId),
+		[tailTurnDiffs, tailClusteredItems, anchorUserId],
+	);
 
 	if (tailClusteredItems.length === 0) return null;
 

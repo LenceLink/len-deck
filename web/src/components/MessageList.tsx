@@ -79,6 +79,7 @@ export type { ClusterOptions, MessageClusterItem, StreamKeyTracker } from "./mes
 import {
 	clusterMessages,
 	isPureToolMessage,
+	partitionTurnDiffs,
 	splitTailTurnMessages,
 	syncStreamRenderKeys,
 	type ClusterOptions,
@@ -950,51 +951,17 @@ export function MessageList({
 		pinnedMessageIds: virtualPinnedIds,
 	});
 
-	const { turnDiffAfterItemIndex, tailTurnDiffs } = useMemo(() => {
-		const diffs = state.turnDiffs ?? [];
-		const map = new Map<number, (typeof diffs)[number]>();
-		const tailDiffs: (typeof diffs)[number][] = [];
-		if (diffs.length === 0 || (clusteredItems.length === 0 && tailCommittedMessages.length === 0)) {
-			return { turnDiffAfterItemIndex: map, tailTurnDiffs: tailDiffs };
-		}
-		const lastIdxByUserMsgId = new Map<string, number>();
-		let activeUserId: string | null = null;
-		for (let i = 0; i < clusteredItems.length; i++) {
-			const it = clusteredItems[i];
-			if (it.type === "single" && it.message.role === "user") {
-				activeUserId = it.message.id;
-				lastIdxByUserMsgId.set(activeUserId, i);
-			} else if (activeUserId) {
-				lastIdxByUserMsgId.set(activeUserId, i);
-			}
-		}
-		const tailUserIds = new Set<string>();
-		for (const m of tailCommittedMessages) {
-			if (m.role === "user") tailUserIds.add(m.id);
-		}
-		for (const d of diffs) {
-			// 插话会让 anchorUserMessageId 指向后来的用户消息（可能落在孤岛内）；编辑重发/回滚删掉该锚点后，再回退到本轮原始 userMessageId
-			if (d.anchorUserMessageId && tailUserIds.has(d.anchorUserMessageId)) {
-				tailDiffs.push(d);
-				continue;
-			}
-			const anchorId =
-				d.anchorUserMessageId && lastIdxByUserMsgId.has(d.anchorUserMessageId)
-					? d.anchorUserMessageId
-					: d.userMessageId;
-			if (anchorId && lastIdxByUserMsgId.has(anchorId)) {
-				map.set(lastIdxByUserMsgId.get(anchorId)!, d);
-			} else {
-				tailDiffs.push(d);
-			}
-		}
-		return { turnDiffAfterItemIndex: map, tailTurnDiffs: tailDiffs };
-	}, [state.turnDiffs, clusteredItems, tailCommittedMessages]);
+	const { turnDiffAfterItemIndex, tailTurnDiffs } = useMemo(
+		() =>
+			partitionTurnDiffs(state.turnDiffs ?? [], clusteredItems, tailCommittedMessages, anchorUserId, state.isStreaming),
+		[state.turnDiffs, clusteredItems, tailCommittedMessages, anchorUserId, state.isStreaming],
+	);
 
 	const islandShared = {
 		convKey,
 		liveMessages,
 		tailCommittedMessages,
+		anchorUserId,
 		prevUserTsMap,
 		tailTurnDiffs,
 		qnIndex,
