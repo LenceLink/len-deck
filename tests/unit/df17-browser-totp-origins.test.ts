@@ -74,4 +74,30 @@ describe("DF-17 BrowserStorage.listTotpOrigins 零解密优化", () => {
 		expect(entries).toHaveLength(4);
 		expect(decryptString).toHaveBeenCalledTimes(4);
 	});
+
+	it("加密不可用（锁库）时拒绝返回 origin，避免圆点误亮", () => {
+		const dir = mkdtempSync(join(tmpdir(), "pi-browser-df17-lock-"));
+		dirs.push(dir);
+		let unlocked = true;
+		const storage = new BrowserStorage(dir, {
+			isEncryptionAvailable: () => unlocked,
+			encryptString: (text: string) => Buffer.from(`cipher:${text}`, "utf8"),
+			decryptString: (buf: Buffer) => buf.toString("utf8").replace(/^cipher:/, ""),
+		});
+		storage.saveTotp([
+			{
+				id: "t1",
+				issuer: "GitHub",
+				label: "alice",
+				secret: "JBSWY3DPEHPK3PXP",
+				origin: "HTTPS://GITHUB.COM/login",
+				digits: 6,
+				period: 30,
+				algorithm: "SHA1",
+			},
+		]);
+		expect(storage.listTotpOrigins()).toEqual(["https://github.com"]);
+		unlocked = false;
+		expect(() => storage.listTotpOrigins()).toThrow();
+	});
 });

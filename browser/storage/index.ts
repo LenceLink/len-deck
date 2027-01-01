@@ -3,7 +3,7 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import type { BrowserMode } from "../contracts.js";
 import { readPageScripts, type PageScript } from "../runtime/scripts.js";
-import { normalizeTotpEntries, sortTotpEntries, type TotpEntry } from "../runtime/totp.js";
+import { normalizeOrigin, normalizeTotpEntries, sortTotpEntries, type TotpEntry } from "../runtime/totp.js";
 import { normalizePasskeys, type StoredPasskey } from "../runtime/passkeys.js";
 import {
 	DEFAULT_TRANSLATE_ENGINE,
@@ -421,14 +421,16 @@ export class BrowserStorage {
 			}),
 		);
 	}
-	/** 仅提取已保存 TOTP 条目的 origin 集合，不触发 safeStorage 解密（用于工具栏圆点高频匹配） */
+	/** 仅提取已保存 TOTP 条目的 origin 集合，校验加密可用性但不触发 safeStorage 解密（用于工具栏圆点高频匹配） */
 	listTotpOrigins(): string[] {
 		const value = this.read("totp");
-		if (!Array.isArray(value)) return [];
+		if (value === undefined) return [];
+		if (!Array.isArray(value)) throw new Error("Invalid TOTP data");
+		this.requireEncryption();
 		const origins = new Set<string>();
 		for (const item of value) {
-			if (!object(item) || typeof item.origin !== "string") continue;
-			const origin = item.origin.trim();
+			if (!object(item) || typeof item.secret !== "string") continue;
+			const origin = normalizeOrigin(item.origin);
 			if (origin) origins.add(origin);
 		}
 		return [...origins];

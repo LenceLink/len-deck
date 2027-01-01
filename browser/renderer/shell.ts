@@ -193,6 +193,7 @@ async function refreshTotpMatch(force = false): Promise<void> {
 			return;
 		}
 		const now = Date.now();
+		if (force) totpOriginsCache = null;
 		if (!force && totpOriginsCache && now - totpOriginsCache.fetchedAt < TOTP_ORIGINS_TTL_MS) {
 			totpDot.hidden = !totpOriginsCache.origins.has(origin);
 			return;
@@ -747,12 +748,12 @@ window.addEventListener("pb-settings-changed", () => {
 	void loadSettings().catch(reportError);
 });
 window.addEventListener("pb-extensions-changed", () => void refreshExtensionsCount());
-window.addEventListener("pb-vault-changed", () => void refreshTotpMatch());
+window.addEventListener("pb-vault-changed", () => void refreshTotpMatch(true));
 // 面板开在自己的视图里，那里的改动只能由宿主转发过来
 listenPanelEvents((name) => {
 	if (name === "pb-settings-changed") void loadSettings().catch(reportError);
 	if (name === "pb-extensions-changed") void refreshExtensionsCount();
-	if (name === "pb-vault-changed") void refreshTotpMatch();
+	if (name === "pb-vault-changed") void refreshTotpMatch(true);
 });
 window.addEventListener("focus", () => {
 	void loadSettings().catch(reportError);
