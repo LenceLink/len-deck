@@ -413,7 +413,6 @@ export function ScmDiffDrawer(props: ScmDiffDrawerProps) {
 			? `${selectedCommit.shortHash} ${selectedCommit.subject}`
 			: t("toolDiffReview");
 	const isLoading = viewMode === "history" ? commitLoading : diffLoading;
-	const multiCard = cards.length > 1;
 
 	return createPortal(
 		<div className="turn-review-backdrop" style={{ zIndex: drawerZIndex }} onClick={onClose}>
@@ -600,9 +599,7 @@ export function ScmDiffDrawer(props: ScmDiffDrawerProps) {
 							<div key={card.key} className="turn-review-file-card">
 								<div
 									className="turn-review-file-head"
-									style={{ cursor: multiCard ? "pointer" : "default" }}
 									onClick={() => {
-										if (!multiCard) return;
 										setCollapsedCards((prev) => ({ ...prev, [card.key]: !prev[card.key] }));
 									}}
 								>
