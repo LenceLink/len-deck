@@ -647,7 +647,7 @@ export function createPostRoomMessageHandler(deps: RoomMessageRouteDeps) {
 				dispatchGroupWebhook(store, req.params.id as string, "message", result.message);
 			}
 		}
-		const state = store.snapshot();
+		const state = store.readView();
 		res.json({
 			...(conversationApi
 				? {

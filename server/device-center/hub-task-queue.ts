@@ -81,7 +81,7 @@ export function createBotQueueDispatcher(options: BotQueueDispatcherOptions): Bo
 		try {
 			do {
 				drainAgain = false;
-				const state = store.snapshot();
+				const state = store.readView();
 				const botIds = new Set(state.tasks.filter((task) => task.status === "queued").map((task) => task.botId));
 				for (const botId of botIds) {
 					if (activeTaskForBot(state.tasks, botId, deliveredTasks)) continue;
@@ -91,7 +91,8 @@ export function createBotQueueDispatcher(options: BotQueueDispatcherOptions): Bo
 					if (failedKeys.has(key)) continue;
 					const room = state.rooms.find((entry) => entry.id === next.roomId);
 					try {
-						await options.deliverTask(next, room ? options.taskContext(room, state) : undefined);
+						const context = room ? options.taskContext(room, state) : undefined;
+						await options.deliverTask(structuredClone(next), context ? structuredClone(context) : undefined);
 					} catch (error) {
 						// 单个 bot 派发失败不阻断其余 bot，留给后续 drain 重试。
 						failedKeys.add(key);

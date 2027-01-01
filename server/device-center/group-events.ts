@@ -15,7 +15,7 @@ export function createGroupEvents(store: DeviceHubStore, journalManager?: Return
 		if (!res.destroyed && !res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)) res.destroy();
 	}
 	const unsubscribe = store.subscribe(() => {
-		const state = store.snapshot();
+		const state = store.readView();
 		for (const [id, p] of progress)
 			if (!state.tasks.some((t) => t.id === id && t.status === "running" && t.attemptId === p.attemptId))
 				progress.delete(id);
@@ -30,13 +30,13 @@ export function createGroupEvents(store: DeviceHubStore, journalManager?: Return
 	});
 	return {
 		invalidate(roomId: string) {
-			const room = store.snapshot().rooms.find((item) => item.id === roomId);
+			const room = store.readView().rooms.find((item) => item.id === roomId);
 			if (!room) return;
 			for (const client of clients)
 				if (client.roomId === roomId && client.accountId === room.accountId) send(client.res, "invalidate", {});
 		},
 		connect(accountId: string, roomId: string, res: Response, deviceId?: string) {
-			if (!store.snapshot().rooms.some((r) => r.id === roomId && r.accountId === accountId)) {
+			if (!store.readView().rooms.some((r) => r.id === roomId && r.accountId === accountId)) {
 				res.sendStatus(404);
 				return;
 			}
@@ -49,7 +49,7 @@ export function createGroupEvents(store: DeviceHubStore, journalManager?: Return
 			const client = { accountId, roomId, res, deviceId };
 			clients.add(client);
 			send(res, "invalidate", {});
-			const state = store.snapshot();
+			const state = store.readView();
 			for (const p of progress.values())
 				if (state.tasks.some((t) => t.id === p.taskId && t.roomId === roomId)) send(res, "progress", p);
 			const timer = setInterval(() => send(res, "ping", {}), 15000);
@@ -61,7 +61,7 @@ export function createGroupEvents(store: DeviceHubStore, journalManager?: Return
 		},
 		accept(deviceId: string, event: DeviceTaskProgress) {
 			if (closed || !validTaskProgress(event)) return;
-			const state = store.snapshot();
+			const state = store.readView();
 			const device = state.devices.find((d) => d.id === deviceId);
 			const task = state.tasks.find(
 				(t) =>

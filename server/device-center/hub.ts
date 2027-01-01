@@ -264,7 +264,7 @@ export async function createDeviceHub(options: DeviceHubOptions) {
 	const store = await DeviceHubStore.open(options.dataDir, { retainUnleasedQueued: true });
 	// 旧版「私聊 = 单人群房间」的实现已废弃：载入时把历史 direct 房间连同其消息一并清掉。
 	{
-		const legacy = pruneLegacyDirectRooms(store.snapshot().rooms);
+		const legacy = pruneLegacyDirectRooms(store.readView().rooms);
 		if (legacy.removedRoomIds.length) {
 			const gone = new Set(legacy.removedRoomIds);
 			await store.transact((draft) => {
@@ -290,7 +290,7 @@ export async function createDeviceHub(options: DeviceHubOptions) {
 		if (typeof deviceId !== "string" || !authorization?.startsWith("Bearer ")) return undefined;
 		if (!(await store.authenticateDevice(deviceId, authorization.slice(7)))) return undefined;
 		const device = store.getDevice(deviceId);
-		const owner = device && store.snapshot().accounts.find((a) => a.id === device.accountId);
+		const owner = device && store.readView().accounts.find((a) => a.id === device.accountId);
 		return device && owner ? { device, account: { id: owner.id, username: owner.username } } : undefined;
 	}
 	const agents = new WeakMap<IncomingMessage, NonNullable<Awaited<ReturnType<typeof authenticateAgent>>>>();
@@ -323,8 +323,9 @@ export async function createDeviceHub(options: DeviceHubOptions) {
 	app.use((req, _res, next) => {
 		if (!req.path.startsWith("/api/device-user/")) return next();
 		const deviceId = req.headers["x-device-id"];
-		const device = typeof deviceId === "string" ? store.snapshot().devices.find((d) => d.id === deviceId) : undefined;
-		const owner = device && store.snapshot().accounts.find((a) => a.id === device.accountId);
+		const state = store.readView();
+		const device = typeof deviceId === "string" ? state.devices.find((d) => d.id === deviceId) : undefined;
+		const owner = device && state.accounts.find((a) => a.id === device.accountId);
 		const bearer = req.headers.authorization;
 		if (
 			!device?.uiCredentialHash ||
@@ -495,7 +496,7 @@ export async function createDeviceHub(options: DeviceHubOptions) {
 		defaultTtlMs: currentSettings().resourceLockDefaultTtlMs,
 		persistPath: options.dataDir ? join(options.dataDir, "hub-locks.json") : undefined,
 		isAlive: (taskId) => {
-			const task = store.snapshot().tasks.find((t) => t.id === taskId);
+			const task = store.readView().tasks.find((t) => t.id === taskId);
 			if (!task || task.status !== "running") return false;
 			const now = Date.now();
 			if (task.recoveryUntil !== undefined && now <= task.recoveryUntil) return true;
@@ -520,7 +521,7 @@ export async function createDeviceHub(options: DeviceHubOptions) {
 	});
 	const publicAccount = (current: { id: string; username: string }) => ({
 		...current,
-		canUpgradeHub: store.snapshot().accounts[0]?.id === current.id,
+		canUpgradeHub: store.readView().accounts[0]?.id === current.id,
 	});
 	for (const route of ["/api/me", "/api/auth/me"])
 		app.get(route, (req, res) => res.json({ account: publicAccount(account(req)) }));
@@ -549,7 +550,7 @@ export async function createDeviceHub(options: DeviceHubOptions) {
 		if (!loginLimit.allow(ip(req))) fail(429, "Too many attempts");
 		const username = text(req.body?.username, 64).trim().toLowerCase();
 		const password = text(req.body?.["pass" + "word"], 1024);
-		const entry = store.snapshot().accounts.find((item) => item.username === username);
+		const entry = store.readView().accounts.find((item) => item.username === username);
 		if (
 			!(await verifyPassword(password, entry?.passwordHash ?? `scrypt:${"0".repeat(32)}:${"0".repeat(128)}`)) ||
 			!entry
@@ -574,7 +575,7 @@ export async function createDeviceHub(options: DeviceHubOptions) {
 	});
 	const upgradeOwner = (req: IncomingMessage) => {
 		const current = account(req);
-		if (store.snapshot().accounts[0]?.id !== current.id) fail(403, "Only the Hub owner can upgrade the service");
+		if (store.readView().accounts[0]?.id !== current.id) fail(403, "Only the Hub owner can upgrade the service");
 		return current;
 	};
 	app.post("/api/system/upgrade", async (req, res) => {
@@ -677,7 +678,7 @@ export async function createDeviceHub(options: DeviceHubOptions) {
 	app.get("/api/devices", (req, res) =>
 		res.json({
 			devices: store
-				.snapshot()
+				.readView()
 				.devices.filter((d) => d.accountId === account(req).id)
 				.map(visibleDevice),
 		}),
@@ -747,7 +748,7 @@ export async function createDeviceHub(options: DeviceHubOptions) {
 		);
 	app.get("/api/bots", (req, res) => {
 		const owner = account(req);
-		const state = store.snapshot();
+		const state = store.readView();
 		res.json({
 			bots: state.bots
 				.filter((b) => b.accountId === owner.id)
@@ -860,7 +861,7 @@ export async function createDeviceHub(options: DeviceHubOptions) {
 	});
 	app.get("/api/rooms", (req, res) => {
 		const owner = account(req);
-		const state = store.snapshot();
+		const state = store.readView();
 		res.json({
 			rooms: groupRoomsOf(state.rooms, owner.id).filter(
 				(r) =>
@@ -902,7 +903,7 @@ export async function createDeviceHub(options: DeviceHubOptions) {
 	});
 	const humanInteractions = new Map<string, DeviceTaskInteraction[]>();
 	function liveInteractions(roomId: string, accountId: string) {
-		const state = store.snapshot();
+		const state = store.readView();
 		for (const [key, items] of humanInteractions) {
 			const task = state.tasks.find((t) => t.id === key);
 			if (
@@ -924,7 +925,7 @@ export async function createDeviceHub(options: DeviceHubOptions) {
 			);
 	}
 	function acceptInteractions(deviceId: string, event: any) {
-		const state = store.snapshot();
+		const state = store.readView();
 		const task = state.tasks.find(
 			(t) =>
 				t.id === event.taskId && t.deviceId === deviceId && t.attemptId === event.attemptId && t.botId === event.botId,
@@ -956,7 +957,7 @@ export async function createDeviceHub(options: DeviceHubOptions) {
 	app.get("/api/rooms/:id/interactions", (req, res) => {
 		const owner = account(req);
 		if (agents.has(req)) fail(403, "Human interaction requires a user session");
-		if (!store.snapshot().rooms.some((r) => r.id === req.params.id && r.accountId === owner.id))
+		if (!store.readView().rooms.some((r) => r.id === req.params.id && r.accountId === owner.id))
 			fail(404, "Room missing");
 		res.setHeader("Cache-Control", "no-store");
 		res.json({ interactions: liveInteractions(req.params.id as string, owner.id) });
@@ -1027,7 +1028,7 @@ export async function createDeviceHub(options: DeviceHubOptions) {
 		res.json({ room });
 	});
 	app.get("/api/rooms/:id", (req, res) => {
-		const state = store.snapshot(),
+		const state = store.readView(),
 			room = state.rooms.find((r) => r.id === req.params.id && r.accountId === account(req).id);
 		if (
 			!room ||
@@ -1058,7 +1059,7 @@ export async function createDeviceHub(options: DeviceHubOptions) {
 		groupEvents.connect(account(req).id, String(req.params.id), res, users.get(req)?.device.id);
 	});
 	app.get("/api/rooms/:id/locks", async (req, res) => {
-		const state = store.snapshot();
+		const state = store.readView();
 		const room = state.rooms.find((r) => r.id === req.params.id && r.accountId === account(req).id);
 		if (
 			!room ||
@@ -1077,7 +1078,7 @@ export async function createDeviceHub(options: DeviceHubOptions) {
 
 	app.get("/api/rooms/:id/blackboard", (req, res) => {
 		const owner = account(req);
-		const state = store.snapshot();
+		const state = store.readView();
 		const room = state.rooms.find((r) => r.id === req.params.id && r.accountId === owner.id);
 		if (!room) fail(404, "Room missing");
 		if (agents.has(req)) {
@@ -1112,7 +1113,7 @@ export async function createDeviceHub(options: DeviceHubOptions) {
 	app.get("/api/rooms/:id/webhooks", (req, res) => {
 		const owner = account(req);
 		if (agents.has(req)) fail(403, "Webhook management requires a user session");
-		const state = store.snapshot();
+		const state = store.readView();
 		const room = state.rooms.find((r) => r.id === req.params.id && r.accountId === owner.id);
 		if (!room) fail(404, "Room missing");
 		res.setHeader("Cache-Control", "no-store");
@@ -1247,7 +1248,7 @@ export async function createDeviceHub(options: DeviceHubOptions) {
 	app.post("/api/rooms/:id/webhooks/:webhookId/test", async (req, res) => {
 		const owner = account(req);
 		if (agents.has(req)) fail(403, "Webhook management requires a user session");
-		const state = store.snapshot();
+		const state = store.readView();
 		const room = state.rooms.find((r) => r.id === req.params.id && r.accountId === owner.id);
 		if (!room) fail(404, "Room missing");
 		const hook = room.webhooks?.find((w) => w.id === req.params.webhookId);
@@ -1263,8 +1264,8 @@ export async function createDeviceHub(options: DeviceHubOptions) {
 	app.post("/api/rooms/:id/webhooks/incoming/:webhookId", async (req, res) => {
 		const roomId = String(req.params.id);
 		const webhookId = String(req.params.webhookId);
-		const snapshot = store.snapshot();
-		const room = snapshot.rooms.find((r) => r.id === roomId);
+		const state = store.readView();
+		const room = state.rooms.find((r) => r.id === roomId);
 		if (!room) return res.status(404).json({ error: "Room missing" });
 		const webhook = room.webhooks?.find((w) => w.id === webhookId && w.type === "incoming");
 		if (!webhook || webhook.enabled === false) return res.status(404).json({ error: "Webhook not found or disabled" });
@@ -1469,7 +1470,7 @@ export async function createDeviceHub(options: DeviceHubOptions) {
 
 	app.get("/api/rooms/:id/tasks/:taskId", (req, res) => {
 		const acc = account(req);
-		const state = store.snapshot();
+		const state = store.readView();
 		const room = state.rooms.find((r) => r.id === req.params.id && r.accountId === acc.id);
 		if (!room) fail(404, "Room missing");
 		const task = state.tasks.find((t) => t.id === req.params.taskId && t.roomId === room.id && t.accountId === acc.id);
@@ -1643,10 +1644,10 @@ export async function createDeviceHub(options: DeviceHubOptions) {
 		const taskId = String(req.params.taskId);
 		const instruction = text(req.body?.text);
 		if (!instruction) fail(400, "Steering instruction required");
-		const snapshot = store.snapshot();
-		const room = snapshot.rooms.find((r) => r.id === roomId && r.accountId === acc.id);
+		const state = store.readView();
+		const room = state.rooms.find((r) => r.id === roomId && r.accountId === acc.id);
 		if (!room) fail(404, "Room missing");
-		const task = snapshot.tasks.find((t) => t.id === taskId && t.roomId === roomId && t.accountId === acc.id);
+		const task = state.tasks.find((t) => t.id === taskId && t.roomId === roomId && t.accountId === acc.id);
 		if (!task) fail(404, "Task missing");
 		if (task.status !== "running") fail(409, "Steering is only allowed on running tasks");
 
@@ -1690,7 +1691,7 @@ export async function createDeviceHub(options: DeviceHubOptions) {
 
 	app.get("/api/rooms/:id/tasks/:taskId/journal", async (req, res) => {
 		const acc = account(req);
-		const state = store.snapshot();
+		const state = store.readView();
 		const room = state.rooms.find((r) => r.id === req.params.id && r.accountId === acc.id);
 		if (!room) fail(404, "Room missing");
 		const task = state.tasks.find((t) => t.id === req.params.taskId && t.roomId === room.id && t.accountId === acc.id);
@@ -1716,7 +1717,7 @@ export async function createDeviceHub(options: DeviceHubOptions) {
 
 	app.get("/api/rooms/:id/tasks/:taskId/report", (req, res) => {
 		const acc = account(req);
-		const state = store.snapshot();
+		const state = store.readView();
 		const room = state.rooms.find((r) => r.id === req.params.id && r.accountId === acc.id);
 		if (!room) fail(404, "Room missing");
 		const task = state.tasks.find((t) => t.id === req.params.taskId && t.roomId === room.id && t.accountId === acc.id);
@@ -1740,7 +1741,7 @@ export async function createDeviceHub(options: DeviceHubOptions) {
 	app.post("/api/rooms/:id/tasks/:taskId/report", async (req, res) => {
 		const agent = agents.get(req);
 		if (!agent) fail(403, "Agent authentication required for report upload");
-		const state = store.snapshot();
+		const state = store.readView();
 		const room = state.rooms.find((r) => r.id === req.params.id && r.accountId === agent.account.id);
 		if (!room) fail(404, "Room missing");
 		const task = state.tasks.find(
@@ -1811,7 +1812,7 @@ export async function createDeviceHub(options: DeviceHubOptions) {
 	app.get("/api/rooms/:id/history", (req, res) => {
 		const agent = agents.get(req);
 		if (!agent) fail(403, "Agent authentication required");
-		const state = store.snapshot();
+		const state = store.readView();
 		const room = state.rooms.find((entry) => entry.id === req.params.id && entry.accountId === agent.account.id);
 		const source = state.bots.find(
 			(bot) =>
@@ -1920,19 +1921,19 @@ export async function createDeviceHub(options: DeviceHubOptions) {
 	}
 	app.get("/api/rooms/:id/conversations/:conversationId/integrations", (req, res) => {
 		const owner = account(req);
-		const snapshot = store.snapshot();
-		const conversation = snapshot.conversations.find(
+		const state = store.readView();
+		const conversation = state.conversations.find(
 			(c) => c.id === req.params.conversationId && c.roomId === req.params.id && c.accountId === owner.id,
 		);
 		if (!conversation) fail(404, "Conversation missing");
 		res.json({
-			integrations: listIntegrations(snapshot, req.params.conversationId as string),
+			integrations: listIntegrations(state, req.params.conversationId as string),
 			canResumePublication: !agents.has(req) && conversation.accountId === owner.id,
 		});
 	});
 	app.post("/api/rooms/:id/conversations/:conversationId/integrations", async (req, res) => {
 		const owner = account(req);
-		const actor = { accountId: owner.id, bot: ownBot(req, store.snapshot()) };
+		const actor = { accountId: owner.id, bot: ownBot(req, store.readView()) };
 		if (!options.relay?.callDevice) fail(503, "Device relay unavailable");
 		const driver = {
 			callDeviceCommand: (id: string, a: string, p: unknown, opts?: { signal?: AbortSignal }) =>
@@ -1950,7 +1951,7 @@ export async function createDeviceHub(options: DeviceHubOptions) {
 	});
 	app.post("/api/rooms/:id/conversations/:conversationId/integrations/:integrationId/verify", async (req, res) => {
 		const owner = account(req);
-		const actor = { accountId: owner.id, bot: ownBot(req, store.snapshot()) };
+		const actor = { accountId: owner.id, bot: ownBot(req, store.readView()) };
 		if (!options.relay?.callDevice) fail(503, "Device relay unavailable");
 		const driver = {
 			callDeviceCommand: (id: string, a: string, p: unknown, opts?: { signal?: AbortSignal }) =>
@@ -1969,7 +1970,7 @@ export async function createDeviceHub(options: DeviceHubOptions) {
 	});
 	app.post("/api/rooms/:id/conversations/:conversationId/integrations/:integrationId/apply", async (req, res) => {
 		const owner = account(req);
-		const actor = { accountId: owner.id, bot: ownBot(req, store.snapshot()) };
+		const actor = { accountId: owner.id, bot: ownBot(req, store.readView()) };
 		if (!options.relay?.callDevice) fail(503, "Device relay unavailable");
 		const driver = {
 			callDeviceCommand: (id: string, a: string, p: unknown, opts?: { signal?: AbortSignal }) =>
@@ -2035,7 +2036,7 @@ export async function createDeviceHub(options: DeviceHubOptions) {
 	});
 	app.post("/api/rooms/:id/conversations/:conversationId/integrations/:integrationId/cancel", async (req, res) => {
 		const owner = account(req);
-		const actor = { accountId: owner.id, bot: ownBot(req, store.snapshot()) };
+		const actor = { accountId: owner.id, bot: ownBot(req, store.readView()) };
 		if (!options.relay?.callDevice) fail(503, "Device relay unavailable");
 		const driver = {
 			callDeviceCommand: (id: string, a: string, p: unknown, opts?: { signal?: AbortSignal }) =>
@@ -2119,7 +2120,7 @@ export async function createDeviceHub(options: DeviceHubOptions) {
 			await releaseLocksAndWake(String(req.params.id), task.id);
 		}
 		const remaining = store
-			.snapshot()
+			.readView()
 			.tasks.filter((t) => t.conversationId === req.params.conversationId && taskPending(t));
 		res.json({ stopped: remaining.length === 0, pending: remaining.length });
 	});
@@ -2192,7 +2193,7 @@ export async function createDeviceHub(options: DeviceHubOptions) {
 		res.json({ attention: result });
 	});
 	app.get("/api/rooms/:id/conversations/:conversationId/task-state", (req, res) => {
-		const state = store.snapshot();
+		const state = store.readView();
 		const owner = account(req);
 		const room = state.rooms.find((entry) => entry.id === req.params.id && entry.accountId === owner.id);
 		const agent = agents.get(req);
@@ -2235,7 +2236,7 @@ export async function createDeviceHub(options: DeviceHubOptions) {
 		res.json({ taskState: conversation.taskState, events, ...(summary ? { summary } : {}) });
 	});
 	app.get("/api/rooms/:id/conversations/:conversationId/evidence", (req, res) => {
-		const state = store.snapshot();
+		const state = store.readView();
 		const owner = account(req);
 		const room = state.rooms.find((entry) => entry.id === req.params.id && entry.accountId === owner.id);
 		const agent = agents.get(req);
@@ -2616,7 +2617,7 @@ export async function createDeviceHub(options: DeviceHubOptions) {
 			return { deviceId, models: Array.isArray(result) ? result : ((result as any)?.models ?? []) };
 		},
 		async sendMessage(job, action, key) {
-			const state = store.snapshot(),
+			const state = store.readView(),
 				owner = state.accounts.find((a) => a.id === job.accountId),
 				device = state.devices.find((d) => d.id === job.deviceId && d.accountId === job.accountId);
 			if (!owner || !device) fail(403, "Router device revoked");
@@ -2761,7 +2762,7 @@ export async function createDeviceHub(options: DeviceHubOptions) {
 
 	async function handlePromotedTasks(roomId: string, promotedTaskIds: string[]) {
 		for (const taskId of promotedTaskIds) {
-			const state = store.snapshot();
+			const state = store.readView();
 			const task = state.tasks.find((t) => t.id === taskId);
 			if (!task) {
 				await lockManager.releaseLocks(roomId, taskId);
@@ -2787,23 +2788,23 @@ export async function createDeviceHub(options: DeviceHubOptions) {
 			const context = room
 				? groupTaskContext(room, state.bots, state.messages, currentSettings().groupContextBytes)
 				: undefined;
-			const updatedTask = store.snapshot().tasks.find((t) => t.id === taskId);
+			const updatedTask = store.readView().tasks.find((t) => t.id === taskId);
 			if (updatedTask) {
-				await deliverTask(updatedTask, context);
+				await deliverTask(structuredClone(updatedTask), context ? structuredClone(context) : undefined);
 			}
 		}
 	}
 
 	async function drainConversation(conversationId?: string) {
 		if (!conversationId) return;
-		const state = store.snapshot();
+		const state = store.readView();
 		const next = nextReadyConversationTask(state, conversationId);
 		if (!next || deliveredTasks.has(next.id)) return;
 		const room = state.rooms.find((entry) => entry.id === next.roomId);
-		await deliverTask(
-			next,
-			room ? groupTaskContext(room, state.bots, state.messages, currentSettings().groupContextBytes) : undefined,
-		);
+		const context = room
+			? groupTaskContext(room, state.bots, state.messages, currentSettings().groupContextBytes)
+			: undefined;
+		await deliverTask(structuredClone(next), context ? structuredClone(context) : undefined);
 	}
 
 	function isSupersededContractTask(state: HubState, task: HubTask): boolean {
@@ -2846,7 +2847,7 @@ export async function createDeviceHub(options: DeviceHubOptions) {
 
 	async function publishSettlementEffects(result: TaskSettlementEffects, dispatch = true) {
 		for (const item of result.settledWakes) {
-			const state = store.snapshot();
+			const state = store.readView();
 			const task = state.tasks.find((entry) => entry.id === item.taskId);
 			if (!task) continue;
 			deliveredTasks.delete(task.id);
@@ -2885,14 +2886,15 @@ export async function createDeviceHub(options: DeviceHubOptions) {
 		}
 		if (!dispatch) return;
 		for (const taskId of result.readyTaskIds) {
-			const state = store.snapshot();
+			const state = store.readView();
 			const task = state.tasks.find((entry) => entry.id === taskId);
 			const room = state.rooms.find((entry) => entry.id === task?.roomId);
-			if (task)
-				await deliverTask(
-					task,
-					room ? groupTaskContext(room, state.bots, state.messages, currentSettings().groupContextBytes) : undefined,
-				);
+			if (task) {
+				const context = room
+					? groupTaskContext(room, state.bots, state.messages, currentSettings().groupContextBytes)
+					: undefined;
+				await deliverTask(structuredClone(task), context ? structuredClone(context) : undefined);
+			}
 		}
 	}
 	/**
@@ -2908,7 +2910,7 @@ export async function createDeviceHub(options: DeviceHubOptions) {
 			groupTaskContext(room, state.bots, state.messages, currentSettings().groupContextBytes),
 	});
 	async function deliverTask(task: HubTask, context?: GroupTaskContext) {
-		const state = store.snapshot();
+		const state = store.readView();
 		const current = state.tasks.find((entry) => entry.id === task.id && entry.attemptId === task.attemptId);
 		if (
 			!current ||
@@ -2920,7 +2922,8 @@ export async function createDeviceHub(options: DeviceHubOptions) {
 			deliveredTasks.has(task.id)
 		)
 			return;
-		task = current;
+		// 后续事务回调需要写入 leaseToken/contextManifest，克隆单条任务避免原地污染 readView 活对象。
+		task = structuredClone(current);
 		if (task.dependsOnTaskId) {
 			const pred = state.tasks.find(
 				(entry) =>
@@ -2977,7 +2980,7 @@ export async function createDeviceHub(options: DeviceHubOptions) {
 
 		const deliver = localFor(task.deviceId)?.onTask ?? options.onTask ?? options.relay?.onTask;
 		try {
-			const latest = store.snapshot();
+			const latest = store.readView();
 			if (
 				latest.tasks.find((t) => t.id === task.id)?.cancelRequested ||
 				latest.conversations.find((c) => c.id === task.conversationId)?.closed ||
@@ -3019,13 +3022,15 @@ export async function createDeviceHub(options: DeviceHubOptions) {
 					conversation.updatedAt = Date.now();
 				}
 			});
-			const committed = store.snapshot();
+			const committed = store.readView();
 			if (
 				committed.tasks.find((entry) => entry.id === task.id)?.cancelRequested ||
 				committed.conversations.find((entry) => entry.id === task.conversationId)?.closed
 			)
 				throw new Error("Conversation stopped before delivery");
-			const taskState = committed.conversations.find((entry) => entry.id === task.conversationId)?.taskState;
+			const committedConversation = committed.conversations.find((entry) => entry.id === task.conversationId);
+			const taskState =
+				committedConversation?.taskState === undefined ? undefined : structuredClone(committedConversation.taskState);
 			const wire: DeliveryTask = {
 				...task,
 				...(task.contextManifest ? {} : { context, taskState }),
@@ -3062,7 +3067,7 @@ export async function createDeviceHub(options: DeviceHubOptions) {
 			});
 			if (failure) await publishSettlementEffects(failure);
 		} finally {
-			if (isTerminal(store.snapshot().tasks.find((entry) => entry.id === task.id)?.status ?? "interrupted")) {
+			if (isTerminal(store.readView().tasks.find((entry) => entry.id === task.id)?.status ?? "interrupted")) {
 				deliveredTasks.delete(task.id);
 				deletePrefixedEntries(toolLifecycleSeqs, `${task.id}:`);
 				await releaseLocksAndWake(task.roomId, task.id);
@@ -3194,7 +3199,7 @@ export async function createDeviceHub(options: DeviceHubOptions) {
 	await publishSettlementEffects(recovery, false);
 
 	async function resumeQueuedTasks(deviceId?: string) {
-		for (const task of store.snapshot().tasks) {
+		for (const task of store.readView().tasks) {
 			if (
 				(deviceId && task.deviceId !== deviceId) ||
 				task.status !== "queued" ||
@@ -3202,12 +3207,12 @@ export async function createDeviceHub(options: DeviceHubOptions) {
 				task.recoveryUntil !== undefined
 			)
 				continue;
-			const state = store.snapshot();
+			const state = store.readView();
 			const room = state.rooms.find((entry) => entry.id === task.roomId);
-			await deliverTask(
-				task,
-				room ? groupTaskContext(room, state.bots, state.messages, currentSettings().groupContextBytes) : undefined,
-			);
+			const context = room
+				? groupTaskContext(room, state.bots, state.messages, currentSettings().groupContextBytes)
+				: undefined;
+			await deliverTask(structuredClone(task), context ? structuredClone(context) : undefined);
 		}
 	}
 	async function reconcilePendingPublications(deviceId?: string) {
@@ -3235,7 +3240,7 @@ export async function createDeviceHub(options: DeviceHubOptions) {
 		const now = Date.now();
 		if (
 			!store
-				.snapshot()
+				.readView()
 				.tasks.some(
 					(task) =>
 						(task.recoveryUntil !== undefined && now > task.recoveryUntil) ||
@@ -3250,7 +3255,7 @@ export async function createDeviceHub(options: DeviceHubOptions) {
 				const settled = await store.transact((draft) => sweepExpiredRecoveryLeases(draft, now, settlementContext()));
 				await publishSettlementEffects(settled);
 				for (const taskId of await lockManager.cleanupExpiredLocks()) {
-					const task = store.snapshot().tasks.find((entry) => entry.id === taskId);
+					const task = store.readView().tasks.find((entry) => entry.id === taskId);
 					if (task) await handlePromotedTasks(task.roomId, [taskId]);
 				}
 			} catch (cause) {

@@ -249,7 +249,7 @@ export function createHubTaskLifecycleHandlers(deps: HubTaskLifecycleDeps) {
 	}
 
 	async function acceptTaskToolLifecycle(deviceId: string, frame: DeviceTaskToolLifecycleFrame): Promise<void> {
-		const state = store.snapshot();
+		const state = store.readView();
 		const device = state.devices.find((d) => d.id === deviceId);
 		const task = state.tasks.find(
 			(t) =>

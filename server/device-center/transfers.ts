@@ -349,14 +349,14 @@ export async function installDeviceTransfers(options: Options) {
 					!field(body.targetBotId)
 				)
 					fail(400, "Invalid transfer request");
-				const initial = store.snapshot();
+				const initial = store.readView();
 				const sourceHash = initial.devices.find((d) => d.id === auth.device.id)?.credentialHash;
 				const sourceBot = initial.bots.find((b) => b.id === body.sourceBotId);
 				const targetBot = initial.bots.find((b) => b.id === body.targetBotId);
 				const targetDeviceId = targetBot?.deviceId;
 				const roomMembers = membership(initial.rooms.find((r) => r.id === body.roomId)?.botIds ?? []);
 				const authorize = () => {
-					const state = store.snapshot();
+					const state = store.readView();
 					const source = state.devices.find((d) => d.id === auth.device.id);
 					const target = state.devices.find((d) => d.id === targetDeviceId);
 					const currentSource = state.bots.find((b) => b.id === body.sourceBotId);
@@ -697,7 +697,7 @@ export async function installDeviceTransfers(options: Options) {
 		running.delete(id);
 	}
 	function authorize(row: Receipt) {
-		const state = store!.snapshot();
+		const state = store!.readView();
 		const room = state.rooms.find((r) => r.id === row.roomId && r.accountId === row.accountId);
 		const source = state.bots.find((b) => b.id === row.sourceBotId && b.accountId === row.accountId);
 		const target = state.bots.find((b) => b.id === row.targetBotId && b.accountId === row.accountId);
@@ -1002,7 +1002,7 @@ export async function installDeviceTransfers(options: Options) {
 		try {
 			const owner = getOwner(req);
 			if (!owner) fail(401, "Authentication required");
-			if (!store.snapshot().rooms.some((r) => r.id === req.params.id && r.accountId === owner.id))
+			if (!store.readView().rooms.some((r) => r.id === req.params.id && r.accountId === owner.id))
 				fail(404, "Room missing");
 			const rows = receipts.filter(
 				(r) =>
@@ -1070,7 +1070,7 @@ export async function installDeviceTransfers(options: Options) {
 			)
 				fail(400, "Idempotency key, Bots and bounded paths required");
 			await queue;
-			const state = store.snapshot();
+			const state = store.readView();
 			const room = state.rooms.find((r) => r.id === req.params.id && r.accountId === owner.id);
 			const source = state.bots.find((b) => b.id === body.sourceBotId);
 			const target = state.bots.find((b) => b.id === body.targetBotId);

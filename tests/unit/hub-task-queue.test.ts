@@ -36,6 +36,7 @@ function fixture(tasks: HubTask[]) {
 	} as unknown as HubState;
 	const store = {
 		snapshot: () => structuredClone(state),
+		readView: () => state,
 		transact: async (update: (draft: HubState) => unknown) => {
 			const draft = structuredClone(state);
 			const result = update(draft);

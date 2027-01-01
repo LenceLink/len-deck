@@ -84,7 +84,7 @@ export interface HubIntegrationDriver {
 		options?: { signal?: AbortSignal },
 	) => Promise<unknown>;
 }
-export type HubStoreLike = Pick<DeviceHubStore, "transact" | "snapshot">;
+export type HubStoreLike = Pick<DeviceHubStore, "transact" | "readView">;
 
 function actorTask(state: HubState, roomId: string, actor: IntegrationActor): string | undefined {
 	const room = state.rooms.find((r) => r.id === roomId && r.accountId === actor.accountId);
@@ -568,10 +568,10 @@ export async function hubCancelIntegration(
 	actor: IntegrationActor,
 	driver?: HubIntegrationDriver,
 ): Promise<DeviceIntegration> {
-	const existing = recordFor(store.snapshot(), roomId, conversationId, integrationId, actor);
+	const existing = structuredClone(recordFor(store.readView(), roomId, conversationId, integrationId, actor));
 	if (existing.publishIntent) {
 		if (actor.originalBot) fail(403, "Historical actor is read-only");
-		if (actor.bot) actorTask(store.snapshot(), roomId, actor);
+		if (actor.bot) actorTask(store.readView(), roomId, actor);
 		if (existing.publishReceipt && !hasOpenPublication(existing)) return existing;
 		const rpc = driverRequired(driver);
 		const before = await store.transact((draft) => {
@@ -767,7 +767,7 @@ export async function hubReconcileIntegration(
 	id: string,
 	driver?: HubIntegrationDriver,
 ): Promise<DeviceIntegration> {
-	const before = recordFor(store.snapshot(), roomId, conversationId, id, actor);
+	const before = structuredClone(recordFor(store.readView(), roomId, conversationId, id, actor));
 	historicalActor(before, actor);
 	if (!before.publishIntent) return structuredClone(before);
 	try {
@@ -866,7 +866,7 @@ async function runPendingRecovery(
 ): Promise<DeviceIntegration[]> {
 	const limit = Number.isFinite(options.limit) ? Math.max(1, Math.min(64, Math.floor(options.limit!))) : 16;
 	const all = store
-		.snapshot()
+		.readView()
 		.integrations.filter(
 			(i) => hasOpenPublication(i) && (!options.deviceId || i.publishIntent!.targetDeviceId === options.deviceId),
 		);
