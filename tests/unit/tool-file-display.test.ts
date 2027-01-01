@@ -1,7 +1,12 @@
 import { describe, it, expect } from "vitest";
 import { toolArgHints, resolveToolHeadline } from "../../web/src/tool-args";
 import { isFileMutationTool, isFileReadTool, parseFileMutationArgs } from "../../web/src/file-diff";
-import { buildReviewHunks, findHunkStartLines, findSnippetStartLine } from "../../web/src/components/ToolDiffDrawer";
+import {
+	buildReviewHunks,
+	computeTrailingGap,
+	findHunkStartLines,
+	findSnippetStartLine,
+} from "../../web/src/components/ToolDiffDrawer";
 
 describe("跨引擎文件读取与编辑工具卡片解析", () => {
 	it("read_file 正确提取 Path 与 StartLine/EndLine 并生成带行号范围的标题", () => {
@@ -196,5 +201,48 @@ describe("agy run_command 命令预览", () => {
 		});
 		expect(h?.text).toBe("sed -n 1,40p /a/b +1");
 		expect(h?.prefix).toBe("$ ");
+	});
+});
+
+describe("ToolDiffDrawer 尾部省略行计算", () => {
+	it("已加载 fileLines 且末尾仍有未改动代码时返回精确剩余行数（忽略尾换行空串）", () => {
+		const lastHunk = {
+			lines: [
+				{ type: "ctx" as const, oldNum: 41, newNum: 43, text: "manager.setSessionFile(path);" },
+				{ type: "ctx" as const, oldNum: 42, newNum: 44, text: "}" },
+			],
+		};
+		const fileLines = [...Array.from({ length: 247 }, (_, i) => `line ${i + 1}`), ""];
+		expect(computeTrailingGap(lastHunk, fileLines)).toEqual({
+			oldStart: 43,
+			newStart: 45,
+			count: 203,
+		});
+	});
+
+	it("最后一个 hunk 已到文件末尾时返回 null", () => {
+		const lastHunk = {
+			lines: [{ type: "add" as const, oldNum: 9, newNum: 10, text: "end" }],
+		};
+		const fileLines = [...Array.from({ length: 10 }, (_, i) => `line ${i + 1}`), ""];
+		expect(computeTrailingGap(lastHunk, fileLines)).toBeNull();
+	});
+
+	it("尚未加载 fileLines 时返回 count=null 以便点击按需展开", () => {
+		const lastHunk = {
+			lines: [{ type: "ctx" as const, oldNum: 42, newNum: 44, text: "}" }],
+		};
+		expect(computeTrailingGap(lastHunk, undefined)).toEqual({
+			oldStart: 43,
+			newStart: 45,
+			count: null,
+		});
+	});
+
+	it("无真实新文件行号时返回 null", () => {
+		const lastHunk = {
+			lines: [{ type: "add" as const, text: "no line numbers" }],
+		};
+		expect(computeTrailingGap(lastHunk, undefined)).toBeNull();
 	});
 });

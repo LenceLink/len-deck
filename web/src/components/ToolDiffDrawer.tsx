@@ -8,7 +8,12 @@ import { isFilePreviewOpen, openFilePreview } from "../file-preview-bridge";
 import { useI18n } from "../i18n";
 import { useOverlayZIndex } from "../overlay-stack";
 import { getClientId } from "../chat/chat-storage";
-import { highlightDiffHunkLines, renderHighlightedDiffLine, useCodeHighlighter } from "../code-highlight";
+import {
+	highlightDiffHunkLines,
+	highlightTextToLines,
+	renderHighlightedDiffLine,
+	useCodeHighlighter,
+} from "../code-highlight";
 import {
 	CLOSE_TOOL_DIFF_EVENT,
 	dispatchCloseToolDiff,
@@ -261,6 +266,42 @@ export function findHunkStartLines(fileContent: string, data: FileDiffData): Arr
 	return results;
 }
 
+export interface TrailingGapInfo {
+	oldStart?: number;
+	newStart: number;
+	/** 已知文件总行数时给出精确剩余行数；尚未加载文件时为 null（展开至文件末尾） */
+	count: number | null;
+}
+
+/**
+ * 计算最后一个 hunk 之后的尾部省略行信息。
+ * - 无真实新文件行号时返回 null；
+ * - 已加载 fileLines 且已到文件末尾（剩余 <= 0）时返回 null；
+ * - 已加载 fileLines 且有剩余行时返回精确 count；
+ * - 尚未加载 fileLines 时返回 count: null（点击后按需拉取并展开至末尾）。
+ */
+export function computeTrailingGap(
+	lastHunk: Pick<ReviewHunk, "lines"> | undefined,
+	fileLines: string[] | null | undefined,
+): TrailingGapInfo | null {
+	if (!lastHunk) return null;
+	let tailOldStart: number | undefined;
+	let tailNewStart: number | undefined;
+	for (const ln of lastHunk.lines) {
+		if (typeof ln.oldNum === "number") tailOldStart = ln.oldNum + 1;
+		if (typeof ln.newNum === "number") tailNewStart = ln.newNum + 1;
+	}
+	if (tailNewStart === undefined) return null;
+	if (Array.isArray(fileLines)) {
+		const totalLines =
+			fileLines.length > 0 && fileLines[fileLines.length - 1] === "" ? fileLines.length - 1 : fileLines.length;
+		const remaining = totalLines - tailNewStart + 1;
+		if (remaining <= 0) return null;
+		return { oldStart: tailOldStart, newStart: tailNewStart, count: remaining };
+	}
+	return { oldStart: tailOldStart, newStart: tailNewStart, count: null };
+}
+
 /**
  * 尝试在当前磁盘文件中定位首个修改片段所在行号（1-based），用于将局部 edit_file diff 映射到真实文件行号
  */
@@ -394,23 +435,38 @@ export function ToolDiffDrawer() {
 		gapKey: string,
 		oldStart: number | undefined,
 		newStart: number | undefined,
-		count: number,
+		count: number | null,
 	) => {
 		const canExpand = Boolean(filePath && newStart !== undefined);
 		if (!canExpand) {
+			if (count === null) return null;
 			return <div className="turn-review-gap">{t("turnReviewExpandUnchanged", { n: count })}</div>;
 		}
 		const isGapExpanded = !!expandedGaps[gapKey];
 		const isGapLoading = !!loadingGaps[gapKey];
-		const slice =
-			isGapExpanded && Array.isArray(fileLines)
-				? fileLines.slice(Math.max(0, newStart! - 1), Math.max(0, newStart! - 1 + count))
-				: null;
+		let slice: string[] | null = null;
+		if (isGapExpanded && Array.isArray(fileLines)) {
+			if (count !== null) {
+				slice = fileLines.slice(Math.max(0, newStart! - 1), Math.max(0, newStart! - 1 + count));
+			} else {
+				const end =
+					fileLines.length > 0 && fileLines[fileLines.length - 1] === "" ? fileLines.length - 1 : fileLines.length;
+				slice = end >= newStart! ? fileLines.slice(Math.max(0, newStart! - 1), end) : [];
+			}
+		}
 		const label = isGapLoading
 			? t("turnReviewLoadingOmitted")
 			: isGapExpanded
-				? t("turnReviewCollapseUnchanged", { n: slice ? slice.length : count })
-				: t("turnReviewExpandUnchanged", { n: count });
+				? count === null && slice && slice.length === 0
+					? t("turnReviewEndOfFile")
+					: t("turnReviewCollapseUnchanged", { n: slice ? slice.length : (count ?? "") })
+				: count !== null
+					? t("turnReviewExpandUnchanged", { n: count })
+					: t("turnReviewExpandFollowing");
+		const gapHighlighted =
+			isGapExpanded && slice && slice.length > 0 && hljs
+				? highlightTextToLines(hljs, slice.join("\n"), filePath, slice.length)
+				: null;
 		return (
 			<>
 				<button
@@ -428,7 +484,9 @@ export function ToolDiffDrawer() {
 								<span className="turn-review-ln">{oldStart !== undefined ? oldStart + idx : ""}</span>
 								<span className="turn-review-ln">{newStart! + idx}</span>
 								<span className="turn-review-sign"> </span>
-								<code className="turn-review-code">{text}</code>
+								<code className={gapHighlighted ? "turn-review-code hljs" : "turn-review-code"}>
+									{gapHighlighted ? gapHighlighted[idx] : text}
+								</code>
 							</div>
 						))
 					) : (
@@ -550,6 +608,17 @@ export function ToolDiffDrawer() {
 											</div>
 										);
 									})}
+									{!data.isWrite &&
+										filePath &&
+										(() => {
+											const tailGap = computeTrailingGap(hunks[hunks.length - 1], fileLines);
+											if (!tailGap) return null;
+											return (
+												<div className="turn-review-hunk">
+													{renderOmittedGap("hunk-tail", tailGap.oldStart, tailGap.newStart, tailGap.count)}
+												</div>
+											);
+										})()}
 								</div>
 							)}
 						</div>
