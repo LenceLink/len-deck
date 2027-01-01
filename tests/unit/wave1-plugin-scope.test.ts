@@ -66,7 +66,8 @@ describe("wave1 · 主题 1C 前端插件作用域与卸载回收（P1-15 / P3-0
 		expect(pageSrc).toMatch(/withPluginScopeSync\(plugin\.id,\s*\(\)\s*=>/);
 		const loaderSrc = readFileSync(resolve(ROOT, "web/src/plugin-loader.ts"), "utf8");
 		expect(loaderSrc).toMatch(/clearAllPluginRegistrations\(\)/);
-		expect(loaderSrc).toMatch(/clearPluginRegistrations\(id\)/);
-		expect(loaderSrc).toMatch(/clearPluginRegistrations\(p\.id\)/);
+		expect(loaderSrc).toMatch(/clearPluginRegistrations\(pluginId\)/);
+		expect(loaderSrc).toMatch(/cleanupPluginRuntime\(id\)/);
+		expect(loaderSrc).toMatch(/cleanupPluginRuntime\(p\.id\)/);
 	});
 });

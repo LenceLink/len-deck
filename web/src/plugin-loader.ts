@@ -298,16 +298,17 @@ export async function ensurePluginViewLoaded(p: UiPluginInfo, epoch: number): Pr
 export async function syncPluginViews(plugins: UiPluginInfo[], epoch: number): Promise<void> {
 	if (isMobileRuntime()) return;
 	const nextActive = new Set(plugins.filter((plugin) => !plugin.error).map((plugin) => plugin.id));
-	// 停用 / 移除 / 激活失败的插件：把它在底栏内置槽留的文本清掉（否则会留一条僵尸状态）
+	// 停用 / 移除 / 激活失败的插件：清理底栏、注册与 OCR 运行态（兼顾非 preload 的 view:false 插件）
 	if (activePluginIds) {
 		for (const id of activePluginIds) {
-			if (!nextActive.has(id)) clearFooterStatusesOf(id);
+			if (!nextActive.has(id)) cleanupPluginRuntime(id);
 		}
 	}
 	activePluginIds = nextActive;
 	syncImageOcrProviderOwners(activePluginIds);
 	if (epoch !== lastEpoch) {
 		lastEpoch = epoch;
+		for (const id of activePluginIds) clearFooterStatusesOf(id);
 		clearImageOcrProviders();
 		clearAllPluginRegistrations();
 		loaded.clear();

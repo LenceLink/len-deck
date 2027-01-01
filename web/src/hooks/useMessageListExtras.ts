@@ -83,10 +83,12 @@ export function useQuestionNavActive({ questions, scrollRef, elsRef, stickRef, e
 		for (let i = 0; i < qs.length; i++) {
 			const cached = elsRef.current.get(qs[i].id);
 			// 虚拟滚动卸载后的旧节点 isConnected === false，rect 全为 0 会污染问题导航高亮，须剔除并回退 DOM 查询
+			const escapedId =
+				typeof CSS !== "undefined" && typeof CSS.escape === "function"
+					? CSS.escape(qs[i].id)
+					: qs[i].id.replace(/["\\]/g, "\\$&");
 			const node =
-				cached && cached.isConnected
-					? cached
-					: el.querySelector<HTMLElement>(`[data-msg-id="${CSS.escape(qs[i].id)}"]`);
+				cached && cached.isConnected ? cached : el.querySelector<HTMLElement>(`[data-msg-id="${escapedId}"]`);
 			if (!node) continue;
 			if (getElementVisualRect(node).top <= containerTop + margin) best = i;
 			else break;
