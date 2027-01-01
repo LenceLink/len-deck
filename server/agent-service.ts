@@ -4905,12 +4905,15 @@ export class ClientSession implements DispatchSession {
 		this.emitQuestionQueue();
 		const cur = this.currentMessages();
 		const rev = ++this.snapRev;
+		const activeConv = this.convs.get(this.activeId);
+		const isStreaming = Boolean(activeConv?.session.isStreaming);
 		this.emit(
 			this.snapshotEmitter.buildFrame({
 				conversationId: this.activeId,
 				rev,
 				messages: cur,
 				forceFull,
+				streaming: isStreaming,
 				buildLightState: (incremental) => this.buildLightState(rev, !incremental),
 				buildEngineChrome: () => buildPiEngineChrome(this.settingsSvc.current, PI_AGENT_PRESETS, PI_PERMISSION_OPTIONS),
 			}),

@@ -5,7 +5,7 @@ import { DEFAULT_DSH_CAPABILITIES } from "../engine-capabilities.js";
 import { conversationRowKind } from "../conversation-rows.js";
 import type { AgentEngineCapabilities } from "../protocol.js";
 import { resolveQuickAskConversation } from "../domains/quick-ask.js";
-import { isDefaultTitle, SNAPSHOT_INTERVAL_MS } from "../domains/session-common.js";
+import { isDefaultTitle, resolveSnapshotIntervalMs, SNAPSHOT_INTERVAL_MS } from "../domains/session-common.js";
 import {
 	SettingsPresetHost,
 	SnapshotEmitter,
@@ -275,6 +275,7 @@ export class DshClientSession implements DispatchSession {
 	private pendingNotices: ServerMessage[] = [];
 	readonly sessionDrafts = new SessionDraftCache();
 	private snapshotSchedulerCache: SnapshotSchedulerHost | null = null;
+	private lastDeltaAt = 0;
 	/**
 	 * 快照节流调度器（ARCH-02 域 Host）：替代原先手写的 snapshotTimer 管理。
 	 * dsh 原本就在 flush 与定时器回调两处判 disposed，因此保持 `checkDisposedOnFlush: true`。
@@ -284,7 +285,7 @@ export class DshClientSession implements DispatchSession {
 		return (this.snapshotSchedulerCache ??= new SnapshotSchedulerHost({
 			emitNow: (forceFull) => this.emitSnapshotNow(forceFull),
 			isDisposed: () => this.disposed,
-			getIntervalMs: () => SNAPSHOT_INTERVAL_MS,
+			getIntervalMs: () => resolveSnapshotIntervalMs(this.lastDeltaAt, Date.now(), SNAPSHOT_INTERVAL_MS),
 			checkDisposedOnFlush: true,
 		}));
 	}
@@ -1472,6 +1473,7 @@ export class DshClientSession implements DispatchSession {
 			if (conv.id === this.conv.id) this.flushSnapshot();
 		}
 		if (conv.id === this.conv.id && (chunk.type === "text-delta" || chunk.type === "reasoning-delta")) {
+			this.lastDeltaAt = Date.now();
 			this.emit({
 				type: "message_delta",
 				conversationId: conv.id,
@@ -1554,6 +1556,7 @@ export class DshClientSession implements DispatchSession {
 				rev,
 				messages: cur,
 				forceFull,
+				streaming: Boolean(this.conv.streaming),
 				buildLightState: () => this.buildLightState(rev),
 				buildEngineChrome: () =>
 					buildDshEngineChrome({

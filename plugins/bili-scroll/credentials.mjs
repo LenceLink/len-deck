@@ -56,7 +56,8 @@ export class BiliCredentialManager {
 		for (const p of [this.filePath, this.legacyFilePath]) {
 			try {
 				const tmp = `${p}.tmp.${Date.now()}`;
-				writeFileSync(tmp, JSON.stringify(data, null, 2), "utf8");
+				// 凭据文件仅当前用户可读写（0600），避免同机其他用户读取 Cookie / refresh_token
+				writeFileSync(tmp, JSON.stringify(data, null, 2), { encoding: "utf8", mode: 0o600 });
 				renameSync(tmp, p);
 			} catch {}
 		}

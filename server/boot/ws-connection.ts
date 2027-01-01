@@ -102,6 +102,8 @@ export function createWsConnectionHandler(deps: WsHelloDeps): (ws: WebSocket) =>
 			sendShared: (msg) => sendShared(msg),
 			applyDomConsent: () => {},
 			abortOnDisconnectMs: null,
+			role: "ui",
+			subscribeSessions: true,
 		};
 		ctx.helloTimer = setTimeout(() => {
 			if (!ctx.clientId) {
@@ -125,8 +127,21 @@ export function createWsConnectionHandler(deps: WsHelloDeps): (ws: WebSocket) =>
 			} catch {}
 		});
 
+		// 仅拦截非 UI 委托端不需要的纯 UI 广播（保留 sessions 由 subscribeSessions 单独控制，不误杀显式 list_projects / check_engines 回包）
+		const DELEGATE_UI_ONLY_TYPES = new Set<string>([
+			"unread_state",
+			"plugins",
+			"plugin_catalog",
+			"plugin_panel_items",
+			"plugin_grants",
+			"plugin_permissions",
+			"scheduler_tasks",
+		]);
 		const sendRaw = (msg: ServerMessage): void => {
 			if (ctx.closed || ws.readyState !== WebSocket.OPEN) return;
+			// 轻量订阅模式：跳过非订阅的全局 sessions 广播及纯 UI 广播，避免非 UI 委托端被无关全量列表刷屏
+			if (!ctx.subscribeSessions && msg.type === "sessions") return;
+			if (ctx.role === "delegate" && DELEGATE_UI_ONLY_TYPES.has(msg.type)) return;
 			// 全局会话模型：快照/增量帧统一透传 viewSeq / origin / readOnly / subscriberCount
 			if (ctx.clientId && (msg.type === "snapshot" || msg.type === "snapshot_delta")) {
 				try {
@@ -205,8 +220,8 @@ export function createWsConnectionHandler(deps: WsHelloDeps): (ws: WebSocket) =>
 
 		const removePluginSender = deps.pluginMgr.addSender(
 			(msg) => {
-				// Task sockets receive only their executor/session events. Global plugin
-				if (!ctx.clientId || ctx.clientId.startsWith("device-task-")) return;
+				// Task sockets and delegate clients receive only their own session events.
+				if (!ctx.clientId || ctx.clientId.startsWith("device-task-") || ctx.role === "delegate") return;
 				send(msg);
 			},
 			() => ctx.clientId,

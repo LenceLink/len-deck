@@ -22,13 +22,11 @@ function clip(v, n = 300) {
 	return s.length > n ? `${s.slice(0, n)}…` : s;
 }
 
-
 /**
  * Injected recorder: same capture core as the bookmarklet, but runs as a
  * plain page script (tokens replaced per request). ALERT=0 under proxy so
  * picks don't popup inside the iframe.
  */
-
 
 /**
  * Injected recorder: same capture core as the bookmarklet, but runs as a
@@ -85,7 +83,14 @@ function pushStep(state, maxSteps, step) {
 	const label = clip(step.label, 200);
 	const sel = step.sel ? clip(step.sel, 300) : undefined;
 	const url = step.url ? clip(step.url, 500) : undefined;
-	if (last && last.kind === kind && last.label === label && (last.sel || "") === (sel || "") && (last.url || "") === (url || "")) return;
+	if (
+		last &&
+		last.kind === kind &&
+		last.label === label &&
+		(last.sel || "") === (sel || "") &&
+		(last.url || "") === (url || "")
+	)
+		return;
 	state.steps.push({
 		n: state.steps.length + 1,
 		kind,
@@ -142,12 +147,22 @@ function ingest(host, ctx, obj) {
 			at: new Date().toISOString(),
 		};
 		pushLog(state, "pick", `picked [${state.picked.tag}] ${state.picked.text} → ${state.picked.sel}`);
-		pushStep(state, maxSteps, { kind: "pick", label: `pick [${state.picked.tag}] ${state.picked.text}`, sel: state.picked.sel, url: state.picked.url });
+		pushStep(state, maxSteps, {
+			kind: "pick",
+			label: `pick [${state.picked.tag}] ${state.picked.text}`,
+			sel: state.picked.sel,
+			url: state.picked.url,
+		});
 	} else if (type === "event") {
 		const ev = String(obj.ev || "event");
 		const map = { click: "click", input: "input", submit: "click", change: "input", nav: "nav", select: "select" };
 		pushLog(state, ev, `${clip(obj.text, 160)} → ${clip(obj.sel, 220)} @ ${clip(obj.url, 200)}`);
-		pushStep(state, maxSteps, { kind: map[ev] || "note", label: `${clip(obj.text, 120) || ev}`, sel: clip(obj.sel, 220), url: clip(obj.url, 200) });
+		pushStep(state, maxSteps, {
+			kind: map[ev] || "note",
+			label: `${clip(obj.text, 120) || ev}`,
+			sel: clip(obj.sel, 220),
+			url: clip(obj.url, 200),
+		});
 	} else if (type === "step") {
 		pushStep(state, maxSteps, obj);
 		pushLog(state, "step", `${obj.kind}: ${clip(obj.label, 160)}`);
@@ -166,7 +181,12 @@ function ingest(host, ctx, obj) {
 function stepsMarkdown(steps, limit = 100) {
 	const rows = steps.slice(-limit);
 	if (!rows.length) return "(no steps recorded yet)";
-	return rows.map((s) => `${s.n}. [${s.kind}] ${s.label}${s.sel ? `\n   sel: ${s.sel}` : ""}${s.url && !s.label.includes(s.url) ? `\n   @ ${s.url}` : ""}`).join("\n");
+	return rows
+		.map(
+			(s) =>
+				`${s.n}. [${s.kind}] ${s.label}${s.sel ? `\n   sel: ${s.sel}` : ""}${s.url && !s.label.includes(s.url) ? `\n   @ ${s.url}` : ""}`,
+		)
+		.join("\n");
 }
 
 function toMarkdown(state, task) {
@@ -286,13 +306,10 @@ export default definePlugin({
 			res.json({ ok: true });
 		});
 
-
 		// Same-origin proxy: fetch target server-side, strip framing/CSP bans,
 		// inject <base> + recorder. Makes localhost (and mobile) fully
 		// recordable in-tab. Note: login cookies are NOT forwarded — logged-in
 		// pages must use the bookmarklet instead.
-
-
 
 		// Same-origin proxy: fetch the target server-side, strip framing/CSP bans,
 		// inject <base> + recorder. Makes localhost (and mobile) fully recordable
@@ -301,18 +318,39 @@ export default definePlugin({
 		const proxyFail = (res, code, title, hint, target) => {
 			res.setHeader("Content-Type", "text/html; charset=utf-8");
 			res.setHeader("Cache-Control", "no-store");
-			res.status(code).send(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Web Capture: ${title}</title><style>body{font:14px/1.7 system-ui,sans-serif;max-width:640px;margin:40px auto;padding:0 16px;color:#333}code{background:#f0f0f0;padding:1px 6px;border-radius:4px}.card{border:1px solid #ccc;border-radius:10px;padding:12px 16px;margin:12px 0}a{color:#1a73e8}</style></head><body><h3>⚠ ${title}</h3><div class="card">${hint}</div><p><a href="${target}" target="_blank" rel="noopener">Open the page in a real tab instead</a> (then use the bookmarklet for logged-in pages).</p></body></html>`);
+			res
+				.status(code)
+				.send(
+					`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Web Capture: ${title}</title><style>body{font:14px/1.7 system-ui,sans-serif;max-width:640px;margin:40px auto;padding:0 16px;color:#333}code{background:#f0f0f0;padding:1px 6px;border-radius:4px}.card{border:1px solid #ccc;border-radius:10px;padding:12px 16px;margin:12px 0}a{color:#1a73e8}</style></head><body><h3>⚠ ${title}</h3><div class="card">${hint}</div><p><a href="${target}" target="_blank" rel="noopener">Open the page in a real tab instead</a> (then use the bookmarklet for logged-in pages).</p></body></html>`,
+				);
 		};
 
 		const offProxy = host.route("GET", "/proxy", async (req, res) => {
 			let targetSafe = "#";
 			try {
 				const raw = String(req.query?.url ?? "");
-				try { targetSafe = new URL(raw).href; } catch {}
-				const ep = String(req.query?.ep ?? "").slice(0, 500);
-				const msk = String(req.query?.msk ?? "1") === "1";
+				try {
+					targetSafe = new URL(raw).href;
+				} catch {}
+				const rawEp = String(req.query?.ep ?? "")
+					.trim()
+					.slice(0, 500);
+				// 仅允许同源相对插件 API 路径，拒绝任意外域 URL 防止构造链接外泄录制数据
+				const ep =
+					/^\/[A-Za-z0-9/_-]*\/plugins-api\/web-capture\/?$/i.test(rawEp) ||
+					/^\/plugins-api\/web-capture\/?$/i.test(rawEp)
+						? rawEp.replace(/\/+$/, "")
+						: "/plugins-api/web-capture";
+				// 禁止通过外部查询参数关闭密码框遮罩，始终开启遮罩保护凭据
+				const msk = true;
 				if (!/^https?:\/\//i.test(raw) || raw.length > 2000) {
-					proxyFail(res, 400, "Bad URL", "The address must be an absolute <code>http(s)://</code> URL. Check what you typed in the address bar.", "#");
+					proxyFail(
+						res,
+						400,
+						"Bad URL",
+						"The address must be an absolute <code>http(s)://</code> URL. Check what you typed in the address bar.",
+						"#",
+					);
 					return;
 				}
 				const ctl = new AbortController();
@@ -327,32 +365,76 @@ export default definePlugin({
 				} finally {
 					clearTimeout(timer);
 				}
+				const escapeHtml = (s) =>
+					String(s)
+						.replace(/&/g, "&amp;")
+						.replace(/</g, "&lt;")
+						.replace(/>/g, "&gt;")
+						.replace(/"/g, "&quot;")
+						.replace(/'/g, "&#39;");
+				const safeScriptJson = (v) =>
+					JSON.stringify(v)
+						.replace(/</g, "\\u003c")
+						.replace(/\u2028/g, "\\u2028")
+						.replace(/\u2029/g, "\\u2029");
 				const ct = resp.headers.get("content-type") || "";
 				if (!/html/i.test(ct)) {
-					proxyFail(res, 415, "Not an HTML page", `This URL serves <code>${ct || "an unknown type"}</code>, not a web page. The proxy only renders HTML.`, targetSafe);
+					proxyFail(
+						res,
+						415,
+						"Not an HTML page",
+						`This URL serves <code>${escapeHtml(ct || "an unknown type")}</code>, not a web page. The proxy only renders HTML.`,
+						targetSafe,
+					);
 					return;
 				}
 				const buf = new Uint8Array(await resp.arrayBuffer());
 				if (buf.length > 2 * 1024 * 1024) {
-					proxyFail(res, 413, "Page too large", "This page is over 2MB — too heavy to proxy. Open it in a real tab and use the bookmarklet.", targetSafe);
+					proxyFail(
+						res,
+						413,
+						"Page too large",
+						"This page is over 2MB — too heavy to proxy. Open it in a real tab and use the bookmarklet.",
+						targetSafe,
+					);
 					return;
 				}
 				let html = new TextDecoder().decode(buf);
 				html = html.replace(/<meta[^>]+http-equiv\s*=\s*["']?content-security-policy["']?[^>]*>/gi, "");
 				const target = new URL(raw);
-				const dir = target.pathname.endsWith("/") ? target.pathname : `${target.pathname.slice(0, target.pathname.lastIndexOf("/") + 1)}`;
-				const base = `${target.origin}${dir}`;
-				const wiPath = `<script>window.__WI_PATH=${JSON.stringify(target.pathname + target.search)};</script>`;
-				const script = `<script>${RECORDER_SRC.replace("__EP_JSON__", JSON.stringify(ep)).replace("__MSK__", msk ? "1" : "0").replace("__ALERT__", "0").replace("__CANON__", JSON.stringify(raw))}</scr` + `ipt>`;
-				if (/<head[^>]*>/i.test(html)) html = html.replace(/<head[^>]*>/i, (m) => `${m}<base href="${base}">\n${wiPath}\n${script}`);
+				const dir = target.pathname.endsWith("/")
+					? target.pathname
+					: `${target.pathname.slice(0, target.pathname.lastIndexOf("/") + 1)}`;
+				const base = escapeHtml(`${target.origin}${dir}`);
+				const wiPath = `<script>window.__WI_PATH=${safeScriptJson(target.pathname + target.search)};</script>`;
+				const script =
+					`<script>${RECORDER_SRC.replace("__EP_JSON__", safeScriptJson(ep))
+						.replace("__MSK__", msk ? "1" : "0")
+						.replace("__ALERT__", "0")
+						.replace("__CANON__", safeScriptJson(raw))}</scr` + `ipt>`;
+				if (/<head[^>]*>/i.test(html))
+					html = html.replace(/<head[^>]*>/i, (m) => `${m}<base href="${base}">\n${wiPath}\n${script}`);
 				else html = `<base href="${base}">\n${wiPath}\n${script}\n${html}`;
 				res.setHeader("Content-Type", "text/html; charset=utf-8");
 				res.setHeader("Cache-Control", "no-store");
+				res.setHeader("X-Frame-Options", "SAMEORIGIN");
 				res.send(html);
 			} catch (err) {
 				const code = err?.name === "AbortError" ? 504 : 502;
 				const why = err?.name === "AbortError" ? "timed out after 15s" : "connection failed";
-				proxyFail(res, code, "Cannot reach the page", `The pi-web-ui <b>server</b> could not fetch this URL (${why}). Note: <code>localhost</code> here means <b>the server machine</b> — if your dev server runs on another device, open pi-web-ui on that same device or expose the dev server on the network. Technical detail: <code>${String(err?.message ?? err).slice(0, 160)}</code>`, targetSafe);
+				const detailSafe = String(err?.message ?? err)
+					.slice(0, 160)
+					.replace(/&/g, "&amp;")
+					.replace(/</g, "&lt;")
+					.replace(/>/g, "&gt;")
+					.replace(/"/g, "&quot;");
+				proxyFail(
+					res,
+					code,
+					"Cannot reach the page",
+					`The pi-web-ui <b>server</b> could not fetch this URL (${why}). Note: <code>localhost</code> here means <b>the server machine</b> — if your dev server runs on another device, open pi-web-ui on that same device or expose the dev server on the network. Technical detail: <code>${detailSafe}</code>`,
+					targetSafe,
+				);
 			}
 		});
 
@@ -483,7 +565,17 @@ export default definePlugin({
 
 		host.log("web-capture ready: browser+steps tab, beacon /collect, 6 agent tools");
 		return () => {
-			for (const off of [offSettings, offMsg, offBeacon, offPost, offState, offSettingsRoute, offReportRoute, offProxy, ...offTools]) {
+			for (const off of [
+				offSettings,
+				offMsg,
+				offBeacon,
+				offPost,
+				offState,
+				offSettingsRoute,
+				offReportRoute,
+				offProxy,
+				...offTools,
+			]) {
 				try {
 					off?.();
 				} catch {}

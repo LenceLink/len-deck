@@ -1593,6 +1593,7 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 			messages: curMessages,
 			forceFull,
 			allowIncremental: !peerLive,
+			streaming: localStreaming,
 			mutationSeq: this.convMutationSeq,
 			buildLightState: () => lightState,
 			buildEngineChrome: () => {

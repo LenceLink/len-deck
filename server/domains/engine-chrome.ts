@@ -45,7 +45,7 @@ export function buildDshEngineChrome(src: {
 	permissionOptions: DshPermissionOption[];
 }): EngineChromeSnapshot {
 	return buildEngineChromeSnapshot({
-		goalModeEnabled: src.settings.goalModeEnabled,
+		goalModeEnabled: src.settings?.goalModeEnabled,
 		dshPresets: src.agentPresetsAvailable ? { presets: src.agentPresets, defaultPreset: src.agentPresetDefault } : null,
 		dshPermission:
 			src.permissionOptions.length > 0

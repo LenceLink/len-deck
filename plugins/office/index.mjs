@@ -689,7 +689,7 @@ export default {
 		}
 
 		const remoteCanvas = registerRemoteCanvas(host, {
-			prepare: (path) => prepareUniverDoc(resolve(host.cwd, path)),
+			prepare: async (path) => prepareUniverDoc(await resolveOfficePath(path)),
 			viewerRoot: VIEWER_ROOT,
 			getOrigin: () => gatewayOrigin,
 			signal: lifecycle.signal,
@@ -731,7 +731,12 @@ export default {
 				return assertInWorkspaceLocal(absPath);
 			} catch (error) {
 				if (error?.statusCode !== 403 || typeof host.fs?.requestAccess !== "function") throw error;
-				const granted = await host.fs.requestAccess(dirname(absPath), "Office 文档在工作区外，需要读到并写回");
+				// 授权前对请求目录解析 realpath，避免工作区内软链目录伪装成词法路径绕过授权弹窗提示
+				let grantDir = dirname(absPath);
+				try {
+					grantDir = realpathSync(grantDir);
+				} catch {}
+				const granted = await host.fs.requestAccess(grantDir, "Office 文档在工作区外，需要读到并写回");
 				if (!granted) throw error;
 				return assertInWorkspaceLocal(absPath);
 			}

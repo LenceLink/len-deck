@@ -518,7 +518,7 @@ export class DesktopBrowserHost {
 		});
 		ipcMain.handle("pi-desktop:browser-get-state", (event) => {
 			this.assertTrusted(event, "window");
-			return this.getState();
+			return this.getPublicState();
 		});
 		// 启动模式：浏览器面板与应用设置页共用同一份设置（BrowserSettings.defaultMode）
 		ipcMain.handle("pi-desktop:browser-get-startup-mode", (event) => {
@@ -1059,6 +1059,40 @@ export class DesktopBrowserHost {
 		return true;
 	}
 
+	/** 剥离 URL 中的 token 查询/哈希参数（大小写不敏感），避免随公开状态或 settings 广播给非特权渲染页 */
+	private redactUrlToken(raw: string): string {
+		if (!raw) return raw;
+		try {
+			const u = new URL(raw);
+			let changed = false;
+			for (const key of [...u.searchParams.keys()]) {
+				if (key.toLowerCase() === "token") {
+					u.searchParams.delete(key);
+					changed = true;
+				}
+			}
+			if (u.hash && /(?:^|[#&?])token=/i.test(u.hash)) {
+				const hashParams = new URLSearchParams(u.hash.slice(1));
+				let hashChanged = false;
+				for (const key of [...hashParams.keys()]) {
+					if (key.toLowerCase() === "token") {
+						hashParams.delete(key);
+						hashChanged = true;
+					}
+				}
+				if (hashChanged) {
+					const nextHash = hashParams.toString();
+					u.hash = nextHash ? `#${nextHash}` : "";
+					changed = true;
+				}
+			}
+			return changed ? u.toString() : raw;
+		} catch {
+			return raw.replace(/([?&#]token=)[^&#]*/gi, "$1");
+		}
+	}
+
+	/** 供主进程内部读取的完整状态（保留原始 agentUrl/kernel.url 以便内部比对与重连） */
 	getState(): BrowserState {
 		return {
 			mode: this.mode,
@@ -1070,6 +1104,21 @@ export class DesktopBrowserHost {
 			...(this.agentError ? { agentError: this.agentError } : {}),
 			...(this.kernelState ? { kernel: this.kernelState } : {}),
 			...(this.kernelMissing ? { kernelMissing: this.kernelMissing } : {}),
+		};
+	}
+
+	/** 供渲染层/IPC 广播的脱敏状态，不泄露 agentUrl/kernel.url 中的访问口令 */
+	getPublicState(): BrowserState {
+		const safeKernel = this.kernelState
+			? {
+					...this.kernelState,
+					...(this.kernelState.url ? { url: this.redactUrlToken(this.kernelState.url) } : {}),
+				}
+			: undefined;
+		return {
+			...this.getState(),
+			agentUrl: this.redactUrlToken(this.agentUrl),
+			...(safeKernel ? { kernel: safeKernel } : {}),
 		};
 	}
 
@@ -1098,7 +1147,7 @@ export class DesktopBrowserHost {
 
 	private publish(): void {
 		if (this.disposed || !this.browser || this.window.isDestroyed()) return;
-		const state = this.getState();
+		const state = this.getPublicState();
 		const tabs = this.browser.getTabs();
 		const tabIdsKey = tabs.map((tab) => tab.id).join("\0");
 		if (tabIdsKey !== this.lastShortcutTabIds) {
@@ -1380,7 +1429,7 @@ export class DesktopBrowserHost {
 		}
 		switch (action) {
 			case "state":
-				return this.getState();
+				return this.getPublicState();
 			case "focus": {
 				// 内部页要键盘焦点（新标签页的搜索框）：只认「自己就是当前活动标签」的请求。
 				// Agent 模式或地址浮层开着时不给——那时用户正在别处打字，抢走就是丢字。
@@ -1527,8 +1576,13 @@ export class DesktopBrowserHost {
 				return this.resetDesign(parseDesignKind(args.kind));
 			case "history.list":
 				return this.browser.listHistory();
-			case "settings.get":
-				return this.browser.getSettings();
+			case "settings.get": {
+				const settings = this.browser.getSettings();
+				if (customNewTab && settings.agentUrl) {
+					return { ...settings, agentUrl: this.redactUrlToken(settings.agentUrl) };
+				}
+				return settings;
+			}
 			case "settings.save": {
 				const incoming = object(args.settings);
 				// 自定义新标签页仅允许改写纯 UI 偏好白名单，禁止触碰 agentUrl / allowEval / sitePermissions 等安全配置

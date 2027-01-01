@@ -68,7 +68,8 @@ export async function startHttpsGateway(config) {
 		res.on("close", () => target.destroy());
 		req.pipe(target);
 	});
-	server.requestTimeout = 0;
+	// 限制单次 HTTP 请求头/体接收总超时，防止 slowloris 无限占用连接（WebSocket 升级后不受此项约束）
+	server.requestTimeout = 60_000;
 	server.on("connection", (socket) => {
 		sockets.add(socket);
 		socket.on("close", () => sockets.delete(socket));

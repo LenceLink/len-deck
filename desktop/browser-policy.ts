@@ -123,11 +123,17 @@ export function isCustomNewTabSettingKeyAllowed(key: string): boolean {
 	return CUSTOM_NEWTAB_ALLOWED_SETTINGS_KEYS.has(key);
 }
 
-/** 自定义新标签页禁用的桌面宿主特权动作（除 kernel.* 前缀外）。 */
+/** 自定义新标签页禁用的桌面宿主特权动作（除前缀黑名单外）。 */
 const CUSTOM_PRIVILEGED_ACTIONS = new Set([
 	"agent.connect",
+	"data.import",
+	"design.save",
+	"design.reset",
 	"download.open",
+	"download.reveal",
 	"downloads.list",
+	"extensions.list",
+	"extensions.load",
 	"extensions.installCrx",
 	"extensions.toggle",
 	"extensions.remove",
@@ -140,11 +146,20 @@ const CUSTOM_PRIVILEGED_ACTIONS = new Set([
  * 自定义新标签页禁用的桌面宿主特权动作：
  * - `agent.connect` 可将带 `agentPreload` 桌面桥的视图指向任意远程站点；
  * - `kernel.*` 可触发内核安装/重启/环境改动；
- * - `download*` / `extensions.*` 可打开本地文件、安装/切换/操作扩展。
+ * - `download*` / `extensions.*` 可打开本地文件、安装/切换/操作扩展；
+ * - `files.*` / `scripts.*` / `vault.*` / `totp.*` / `passkey.*` 可读写本地文件、注入页面脚本或访问凭据保险库。
  */
 export function isCustomPrivilegedAction(action: unknown): boolean {
 	if (typeof action !== "string" || action.length === 0) return false;
-	return CUSTOM_PRIVILEGED_ACTIONS.has(action) || action.startsWith("kernel.");
+	return (
+		CUSTOM_PRIVILEGED_ACTIONS.has(action) ||
+		action.startsWith("kernel.") ||
+		action.startsWith("files.") ||
+		action.startsWith("scripts.") ||
+		action.startsWith("vault.") ||
+		action.startsWith("totp.") ||
+		action.startsWith("passkey.")
+	);
 }
 
 /**

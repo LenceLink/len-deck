@@ -94,6 +94,8 @@ export interface SnapshotFrameOptions {
 	allowIncremental?: boolean;
 	/** 消息原地变更序号；与上一帧不一致时强制全量（缺省不参与判定）。 */
 	mutationSeq?: number;
+	/** 是否处于流式生成中：流式进行中禁止退化为全量 snapshot（仅发 snapshot_delta，终态时自动全量对齐）。 */
+	streaming?: boolean;
 	/** 构造轻量状态（不含 messages；rev 由引擎闭包写入）；incremental 表示是否为增量帧。 */
 	buildLightState: (incremental: boolean) => Omit<UiState, "messages" | "rev"> & { rev: number };
 	/** 仅在全量帧时调用，构造随 snapshot 下发的引擎首屏元数据。 */
@@ -125,8 +127,16 @@ export class SnapshotEmitter {
 			this.emittedConvId === opts.conversationId
 				? computeMessagesDelta(prev, opts.messages)
 				: null;
+		const canStayDeltaInStream =
+			opts.streaming === true &&
+			opts.allowIncremental !== false &&
+			!opts.forceFull &&
+			prev !== null &&
+			baseRev > 0 &&
+			this.emittedConvId === opts.conversationId;
 		let frame: SnapshotFrame;
 		let nextTurnDiffs: UiTurnDiff[] | undefined;
+		let commitMessages = true;
 		if (delta !== null && prev !== null) {
 			const lightState = opts.buildLightState(true);
 			nextTurnDiffs = lightState.turnDiffs;
@@ -147,6 +157,26 @@ export class SnapshotEmitter {
 				appended: delta.appended,
 				state: deltaState,
 			};
+		} else if (canStayDeltaInStream) {
+			// 流式期间避免每轮节流退化为数 MB 全量 snapshot：仅下发轻量状态增量，保留上次已同步的 messages 基线待终态再对齐
+			commitMessages = false;
+			const lightState = opts.buildLightState(true);
+			nextTurnDiffs = lightState.turnDiffs;
+			let deltaState = lightState;
+			if (nextTurnDiffs !== undefined && isSameTurnDiffs(this.emittedTurnDiffs, nextTurnDiffs)) {
+				const { turnDiffs: _omit, ...rest } = lightState;
+				deltaState = rest;
+			} else if (nextTurnDiffs !== undefined) {
+				deltaState = { ...lightState, turnDiffs: stripTurnDiffPatches(nextTurnDiffs) };
+			}
+			frame = {
+				type: "snapshot_delta",
+				conversationId: opts.conversationId,
+				rev: opts.rev,
+				baseRev,
+				appended: [],
+				state: deltaState,
+			};
 		} else {
 			const lightState = opts.buildLightState(false);
 			nextTurnDiffs = lightState.turnDiffs;
@@ -160,11 +190,13 @@ export class SnapshotEmitter {
 				...(engineChrome ? { engineChrome } : {}),
 			};
 		}
-		this.emittedMessages = opts.messages;
+		if (commitMessages) {
+			this.emittedMessages = opts.messages;
+			if (opts.mutationSeq !== undefined) this.emittedMutationSeq = opts.mutationSeq;
+		}
 		this.emittedConvId = opts.conversationId;
 		this.emittedRev = opts.rev;
 		this.emittedTurnDiffs = nextTurnDiffs;
-		if (opts.mutationSeq !== undefined) this.emittedMutationSeq = opts.mutationSeq;
 		return frame;
 	}
 

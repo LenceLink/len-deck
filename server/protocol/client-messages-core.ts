@@ -12,6 +12,10 @@ export type ClientCoreMessage =
 			viewportWidth?: number;
 			/** 仅非交互委托客户端声明：WS 异常断连后超过该宽限（ms）仍未重连时自动 abort 服务端会话 */
 			abortOnDisconnectMs?: number;
+			/** 客户端角色：delegate 表示非 UI 自动化委托端，跳过插件/项目/定时任务等全局 UI 广播 */
+			role?: "ui" | "delegate";
+			/** 是否订阅全局 sessions 列表广播（默认 UI 为 true，delegate 为 false） */
+			subscribeSessions?: boolean;
 	  }
 	| { type: "canvas_list" }
 	| { type: "canvas_load"; id: string; requestId?: string }
