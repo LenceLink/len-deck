@@ -722,6 +722,7 @@ import {
 	runPiPersistConversation,
 	type PiSessionDismissDeps,
 } from "./pi/pi-session-dismiss.js";
+import { runPiNewChat, runPiPerformForceResetConversation, type PiSessionCreateDeps } from "./pi/pi-session-create.js";
 import {
 	runPiDeleteMessage,
 	runPiEditMessage,
@@ -907,6 +908,7 @@ const REFS_GOAL_PLAN = "convs planManager";
 const REFS_PROMPT = "settingsSvc convs markerSvc drafts slash";
 const REFS_TAKEOVER = "convs pluginModelKeys turnEndWaiters pendingQuestions pendingPageCalls";
 const REFS_SESSION_DISMISS = "agentDir convs stateStore drafts";
+const REFS_SESSION_CREATE = "agentDir convs stateStore planManager pendingBotChat settingsSvc goalSvc cwd activeId";
 const REFS_SESSION_LIFECYCLE = "agentDir convs stateStore schedulerStore";
 const REFS_WORKSPACE_CWD = "agentDir stateStore sandboxes modelAdmin convs";
 
@@ -8356,174 +8358,64 @@ export class ClientSession implements DispatchSession {
 		return flight;
 	}
 
+	private buildPiSessionCreateDeps(): PiSessionCreateDeps {
+		return cachedPiDeps<PiSessionCreateDeps>(this, "sessionCreate", REFS_SESSION_CREATE, () => ({
+			getActiveConv: () => this.conv,
+			getSession: () => this.session,
+			getRuntime: () => this.runtime,
+			isDisposed: () => this.disposed,
+			hasSharedModelRuntime: () => Boolean(this.sharedModelRuntime),
+			setActiveId: (id) => {
+				this.activeId = id;
+			},
+			quiesceBlocked: () => this.quiesceBlocked(),
+			emit: (msg) => this.emit(msg),
+			emitConversations: () => this.emitConversations(),
+			flushSnapshot: (forceFull) => this.flushSnapshot(forceFull),
+			pushSettings: () => this.pushSettings(),
+			pushTerminals: () => this.pushTerminals(),
+			pushSlashCommands: () => this.pushSlashCommands(),
+			notifyConversationChanged: () => this.notifyConversationChanged(),
+			invalidateSessionInfos: (filePath) => this.invalidateSessionInfos(filePath),
+			openManagerAndRuntime: (makeManager, makeRuntime, locateFile, onTranscriptLoaded) =>
+				this.openManagerAndRuntime(makeManager, makeRuntime, locateFile, onTranscriptLoaded),
+			makeRuntimeFactory: (terminals, apply, ownerId, initialModel, targetPreset, noSpawnTools) =>
+				this.makeRuntimeFactory(terminals, apply, ownerId, initialModel, targetPreset, noSpawnTools),
+			makeConversation: (runtime, id, terminals) => this.makeConversation(runtime, id, terminals),
+			nextConversationId: () => this.nextConversationId(),
+			makeTerminalManager: (conversationId, cwd) => this.makeTerminalManager(conversationId, cwd),
+			bindSession: (target) => this.bindSession(target),
+			removeConversation: (id, ...rest) => this.removeConversation(id, ...rest),
+			switchConversation: (id) => this.switchConversation(id),
+			newChat: (preset, ephemeral) => this.newChat(preset, ephemeral),
+			displaceActive: () => this.displaceActive(),
+			makeRoomForConversation: (cwd, needed) => this.makeRoomForConversation(cwd, needed),
+			countOpenConversations: (cwd) => this.countOpenConversations(cwd),
+			maxOpenConversationsNotice: (limit) => this.maxOpenConversationsNotice(limit),
+			reserveConversationSlot: (cwd) => this.reserveConversationSlot(cwd),
+			applyToolGating: (session, preset) => this.applyToolGating(session, preset),
+			selectAgentPreset: (preset) => this.selectAgentPreset(preset),
+			setConversationIndependent: (id, independent) => this.setConversationIndependent(id, independent),
+			restoreKeyForModel: (modelId, cwd) => this.restoreKeyForModel(modelId, cwd),
+			restoreProjectModelForCwd: (cwd) => this.restoreProjectModelForCwd(cwd),
+			applySessionModel: (session, model) => this.applySessionModel(session, model),
+			newChatThinkingLevel: (session) => this.newChatThinkingLevel(session),
+			botFallbackModel: (cwd) => this.botFallbackModel(cwd),
+			clearConversationToolStates: (conv) => this.clearConversationToolStates(conv),
+			releaseConversationClaims: (conv) => this.releaseConversationClaims(conv),
+			danglingCauseFor: (file) => this.danglingCauseFor(file),
+			transcriptRepairNotices: (repair) => this.transcriptRepairNotices(repair),
+			subagentAtDepthLimit: (parentId) => this.subagentAtDepthLimit(parentId),
+			parentExecutionKey: (child) => this.parentExecutionKey(child),
+		}));
+	}
+
 	private async performForceResetConversation(
 		conv: Conversation,
 		reason: string,
 		expectedRuntime: AgentSessionRuntime,
 	): Promise<void> {
-		const current = () => this.convs.get(conv.id) === conv && conv.runtime === expectedRuntime;
-		if (!current()) return;
-		agentLog.warn("conversation_force_reset", { convId: conv.id, reason });
-		finishTurnTiming(conv);
-		const ownFile = (() => {
-			try {
-				const f = conv.session.sessionFile;
-				return typeof f === "string" && f ? f : undefined;
-			} catch {
-				return undefined;
-			}
-		})();
-		let oldDisposed = false;
-		const sessionBaseDir = resolveWorkspaceSessionDir(this.stateStore?.dataDir, conv.cwd);
-		try {
-			conv.unsubscribe?.();
-			conv.unsubscribe = undefined;
-			this.clearConversationToolStates(conv);
-			conv.pluginRunId = undefined;
-			conv.pendingPluginRunId = undefined;
-			disposeEvalSession(conv.id);
-			await expectedRuntime.dispose();
-			oldDisposed = true;
-			if (!current()) return;
-			this.releaseConversationClaims(conv);
-			let healedCount = 0;
-			if (ownFile && existsSync(ownFile)) {
-				try {
-					const n = healDanglingToolCallFile(ownFile, this.danglingCauseFor(ownFile));
-					if (n > 0) healedCount = n;
-				} catch {}
-			}
-			const opened = await this.openManagerAndRuntime(
-				() => {
-					if (ownFile && existsSync(ownFile)) {
-						assertSupportedTranscriptVersion(ownFile);
-						return SessionManager.open(ownFile);
-					}
-					return conv.isEphemeral ? SessionManager.inMemory(sessionBaseDir) : SessionManager.create(sessionBaseDir);
-				},
-				(m) =>
-					createAgentSessionRuntime(
-						this.makeRuntimeFactory(
-							conv.terminals,
-							conv.subagentTemplate,
-							conv.id,
-							undefined,
-							undefined,
-							conv.isSubagent && this.subagentAtDepthLimit(this.parentExecutionKey(conv)),
-						),
-						{
-							cwd: sessionBaseDir,
-							agentDir: this.agentDir,
-							sessionManager: m,
-						},
-					),
-				async () => (ownFile && existsSync(ownFile) ? ownFile : undefined),
-			);
-			const runtime = opened.runtime;
-			if (!current()) {
-				try {
-					await runtime.dispose();
-				} catch {}
-				return;
-			}
-			if (opened.repair) {
-				for (const n of this.transcriptRepairNotices(opened.repair)) this.emit(n);
-			}
-			conv.runtime = runtime;
-			if (healedCount > 0) {
-				this.emit({
-					type: "notice",
-					level: "warning",
-					text: `上次运行被强制终止，${healedCount} 个无结果的工具调用已自动填入合成结果（转录链已修复）。建议检查任务状态，必要时重新执行该工具。`,
-					textEn: `The last run was force-terminated; ${healedCount} tool call(s) without results were filled with synthetic results (transcript healed). Verify task state and re-run the tool if needed.`,
-				});
-			}
-			try {
-				const msgs = conv.session.agent.state.messages as unknown[];
-				const still = Array.isArray(msgs) ? findDanglingToolCalls(msgs) : [];
-				if (still.length > 0) conv.transcriptBlocked = true;
-				else conv.transcriptBlocked = false;
-			} catch {}
-			this.emit({
-				type: "notice",
-				level: "warning",
-				text: reason,
-				textEn: `${reason} (forced reset: run did not terminate)`,
-			});
-			await this.bindSession(conv);
-			this.emitConversations();
-			void this.pushSlashCommands();
-		} catch (err) {
-			agentLog.error("conversation_force_reset_failed", { convId: conv.id, err });
-			let recovered = false;
-			// 旧 runtime 已退役但新 runtime 未就绪（或新 runtime bindSession 失败）时，绝不能留在已 dispose 或半绑定状态
-			const convStillOwned = () => !this.disposed && this.convs.get(conv.id) === conv;
-			if (oldDisposed && convStillOwned()) {
-				// 若主路径已替换成新 runtime 但 bindSession 失败，先释放该半绑定 runtime
-				if (conv.runtime !== expectedRuntime) {
-					await conv.runtime.dispose().catch(() => {});
-				}
-				let fallbackRuntime: AgentSessionRuntime | null = null;
-				try {
-					fallbackRuntime = await createAgentSessionRuntime(
-						this.makeRuntimeFactory(
-							conv.terminals,
-							conv.subagentTemplate,
-							conv.id,
-							undefined,
-							undefined,
-							conv.isSubagent && this.subagentAtDepthLimit(this.parentExecutionKey(conv)),
-						),
-						{
-							cwd: sessionBaseDir,
-							agentDir: this.agentDir,
-							sessionManager: SessionManager.inMemory(sessionBaseDir),
-						},
-					);
-					if (convStillOwned()) {
-						conv.runtime = fallbackRuntime;
-						conv.isEphemeral = true;
-						conv.transcriptBlocked = false;
-						await this.bindSession(conv);
-						recovered = true;
-					} else {
-						await fallbackRuntime.dispose().catch(() => {});
-					}
-				} catch (fallbackErr) {
-					agentLog.error("conversation_force_reset_fallback_failed", { convId: conv.id, err: fallbackErr });
-					if (fallbackRuntime) {
-						await fallbackRuntime.dispose().catch(() => {});
-					}
-					if (convStillOwned()) {
-						// 切换到其他存活非子代理会话（若存在），再走完整 removeConversation 清理所有资源/观察者/终端
-						const nextId =
-							[...this.convs.values()].find((c) => c.id !== conv.id && !c.isSubagent)?.id ??
-							[...this.convs.keys()].find((id) => id !== conv.id);
-						if (this.activeId === conv.id) {
-							this.activeId = nextId ?? "";
-						}
-						this.removeConversation(conv.id, true);
-						if (!this.activeId && !this.disposed) {
-							this.convs.delete(conv.id);
-							try {
-								await this.newChat(undefined, true);
-							} catch {}
-						}
-					}
-				}
-				this.emitConversations();
-			}
-			this.emit({
-				type: "notice",
-				level: "error",
-				text: recovered
-					? `强制中断后无法重开原会话，已切回临时安全会话：${(err as Error).message}`
-					: `强制中断失败：${(err as Error).message}`,
-				textEn: recovered
-					? `Force-stop could not reopen the original session; switched to a temporary safe session: ${(err as Error).message}`
-					: `Force-stop failed: ${(err as Error).message}`,
-			});
-		}
+		return runPiPerformForceResetConversation(this.buildPiSessionCreateDeps(), conv, reason, expectedRuntime);
 	}
 
 	getNativeCliConversation(conversationId?: string): NativeCliConversation | undefined {
@@ -8580,265 +8472,7 @@ export class ClientSession implements DispatchSession {
 		botId?: string,
 		allowedTools?: string[],
 	): Promise<boolean> {
-		if (this.quiesceBlocked()) return false;
-		const normalizedAllowedTools = normalizeSessionAllowedTools(allowedTools);
-		// 私聊 = 普通对话 + Bot 身份：先把常驻能力建好，建会话时按 Bot 的目录/模型/工具/prompt 走。
-		const botChat = botId ? await createBotChatCapability(botId) : undefined;
-		if (botId && !botChat) {
-			this.emit({
-				type: "notice",
-				level: "error",
-				text: "这个智能体已不可用（被删除或停用），请到设备中心确认后再试。",
-				textEn: "This agent is unavailable (deleted or disabled). Check the device center and retry.",
-			});
-			return false;
-		}
-		// Bot 没配模型时用本机默认模型（与无头设备任务一致：`captureModel` 只认第一次传入的兜底值）。
-		// 兜底再退到"当前会话正在用的模型"：没设默认模型的客户端否则会直接抛错，且没人接。
-		if (botChat) {
-			try {
-				botChat.capability.captureModel(this.botFallbackModel(botChat.bot.cwd));
-			} catch (error) {
-				this.emit({
-					type: "notice",
-					level: "error",
-					text: `无法创建私聊：${(error as Error).message}。请先选择一个模型，或到设备中心给这个智能体配置模型。`,
-					textEn: `Could not start the private chat: ${(error as Error).message}. Pick a model first, or set one for this agent in the device center.`,
-				});
-				return false;
-			}
-		}
-		const sameBotChat = (c: Conversation | undefined) => !!botChat && c?.botId === botChat.bot.id;
-		const isBlank = (c: Conversation): boolean => {
-			if (c.transferring || c.nativeCli) return false;
-			try {
-				const hasPlan = (this.planManager.getPlan(c.id)?.steps.length ?? 0) > 0;
-				return c.session.getSessionStats().totalMessages === 0 && c.terminals.list().length === 0 && !hasPlan;
-			} catch {
-				return false;
-			}
-		};
-		const active = this.convs.get(this.activeId);
-		const reuseActive = botChat ? sameBotChat(active) : !active?.botId;
-		if (!ephemeral && active && !active.transferring && isBlank(active) && reuseActive) {
-			// 复用空白会话时按本次请求重置会话级工具白名单，避免与上一次会话串权
-			active.sessionAllowedTools = normalizedAllowedTools;
-			if (_preset) await this.selectAgentPreset(_preset);
-			else {
-				this.applyToolGating(active.session, active.agentPreset);
-				this.pushSettings();
-				this.flushSnapshot();
-			}
-			this.setConversationIndependent(active.id, independent);
-			onReady?.(active.id);
-			return true;
-		}
-		if (!ephemeral) {
-			for (const conv of this.convs.values()) {
-				if (conv.id === this.activeId || conv.transferring) continue;
-				if (botChat ? conv.botId !== botChat.bot.id : !!conv.botId) continue;
-				if (isBlank(conv)) {
-					conv.sessionAllowedTools = normalizedAllowedTools;
-					await this.switchConversation(conv.id);
-					if (_preset) await this.selectAgentPreset(_preset);
-					else {
-						this.applyToolGating(conv.session, conv.agentPreset);
-						this.flushSnapshot();
-					}
-					this.setConversationIndependent(conv.id, independent);
-					onReady?.(conv.id);
-					return true;
-				}
-			}
-		}
-		if (!ephemeral) {
-			this.makeRoomForConversation(this.cwd, 1);
-			const openInProject = this.countOpenConversations(this.cwd);
-			const maxOpenConversations = getMaxOpenConversations();
-			if (openInProject >= maxOpenConversations) {
-				const notice = this.maxOpenConversationsNotice(maxOpenConversations);
-				this.emit({
-					type: "notice",
-					level: "warning",
-					text: notice.text,
-					textEn: notice.textEn,
-				});
-				return false;
-			}
-		}
-		const releaseSlot = ephemeral ? undefined : this.reserveConversationSlot(this.cwd);
-		const displaced = this.displaceActive();
-		const prevModel = this.conv.session.agent.state.model ?? null;
-		const rememberedNewChatId = !botChat ? this.stateStore?.getNewChatModel("pi") : undefined;
-		let preferredNewChatModel: typeof prevModel | undefined;
-		if (rememberedNewChatId) {
-			const slash = rememberedNewChatId.indexOf("/");
-			if (slash > 0 && slash < rememberedNewChatId.length - 1) {
-				preferredNewChatModel =
-					this.runtime.services.modelRuntime.getModel(
-						rememberedNewChatId.slice(0, slash),
-						rememberedNewChatId.slice(slash + 1),
-					) ?? undefined;
-			}
-		}
-		const baseModel = preferredNewChatModel ?? prevModel;
-		let ready = false;
-		try {
-			const conversationId = this.nextConversationId();
-			const terminals = this.makeTerminalManager(conversationId, this.cwd);
-			const sessionBaseDir = resolveWorkspaceSessionDir(this.stateStore?.dataDir, this.cwd);
-			this.emit({
-				type: "transition_progress",
-				kind: "new_chat",
-				target: this.cwd,
-				phase: "runtime",
-				progress: 45,
-				text: "正在初始化新对话环境…",
-				textEn: "Initializing new chat runtime…",
-			});
-			await new Promise<void>((r) => setImmediate(r));
-			let sessionManager: SessionManager;
-			if (ephemeral) {
-				sessionManager = SessionManager.inMemory(sessionBaseDir);
-				const ephemeralDir = join(this.agentDir, "ephemeral-sessions", conversationId);
-				try {
-					mkdirSync(ephemeralDir, { recursive: true });
-					(sessionManager as unknown as { sessionDir: string }).sessionDir = ephemeralDir;
-				} catch {}
-			} else if (botChat) {
-				// Bot 私聊的转录落在 bot 自己的目录里：与普通会话历史分开，下次点这个 Bot 就回到这一份。
-				sessionManager = SessionManager.create(sessionBaseDir, botChatSessionDir(this.agentDir, botChat.bot.id));
-			} else {
-				sessionManager = SessionManager.create(sessionBaseDir);
-			}
-			if (botChat) this.pendingBotChat.set(conversationId, botChat.capability);
-			const runtime = await createAgentSessionRuntime(
-				this.makeRuntimeFactory(
-					terminals,
-					undefined,
-					conversationId,
-					baseModel ?? undefined,
-					botChat ? undefined : _preset,
-				),
-				{
-					cwd: sessionBaseDir,
-					agentDir: this.agentDir,
-					sessionManager,
-				},
-			);
-			const conv = this.makeConversation(runtime, conversationId, terminals);
-			conv.cwd = this.cwd;
-			conv.independent = independent;
-			if (botChat) {
-				conv.bot = botChat.capability;
-				conv.botId = botChat.bot.id;
-				conv.botName = botChat.bot.name;
-				this.pendingBotChat.delete(conversationId);
-			}
-			conv.session.sessionManager.appendCustomEntry("webui/independent", { independent });
-			if (ephemeral) conv.isEphemeral = true;
-			if (_preset) {
-				const hit = PI_AGENT_PRESETS.find((p) => p.id === _preset);
-				if (hit) conv.agentPreset = hit.id;
-			}
-			conv.sessionAllowedTools = normalizedAllowedTools;
-			const prevActiveId = this.activeId;
-			this.convs.set(conv.id, conv);
-			this.activeId = conv.id;
-			// 必须在 conv 注册进 convs 后再门控：applyToolGating 通过 convOfSession 查 conv 读取白名单
-			this.applyToolGating(conv.session, conv.agentPreset);
-			try {
-				if (_preset && conv.agentPreset !== (this.settingsSvc.current.defaultAgentPreset ?? "standard")) {
-					try {
-						await conv.session.resourceLoader.reload();
-					} catch {}
-				}
-				await this.bindSession(conv);
-			} catch (bindErr) {
-				// bindSession 失败时回滚新会话与 activeId 并释放资源，避免留下半初始化僵尸会话
-				if (this.convs.get(conv.id) === conv) this.convs.delete(conv.id);
-				if (this.activeId === conv.id && prevActiveId && this.convs.has(prevActiveId)) {
-					this.activeId = prevActiveId;
-				}
-				conv.terminals.killAll();
-				await conv.runtime.dispose().catch(() => {});
-				throw bindErr;
-			}
-			if (displaced) this.removeConversation(displaced.id);
-			this.invalidateSessionInfos();
-			let modelRestored = !!this.session.model;
-			if (!modelRestored && baseModel && this.sharedModelRuntime) {
-				try {
-					const p = (baseModel as unknown as { provider: string }).provider;
-					const mid = `${p}/${(baseModel as unknown as { id: string }).id}`;
-					await this.restoreKeyForModel(mid, this.cwd);
-					await this.applySessionModel(this.session, baseModel);
-					modelRestored = true;
-				} catch (err) {
-					agentLog.warn("model_restore_failed", { cwd: this.cwd, err });
-				}
-			}
-			if (!modelRestored) {
-				try {
-					await this.restoreProjectModelForCwd(this.cwd);
-				} catch (err) {
-					agentLog.warn("model_restore_failed", { cwd: this.cwd, err });
-				}
-			}
-			// 新会话的思考强度走全局记忆（按模型 → 全局默认），不再继承上一条会话的档位：
-			// 继承会把「上次在哪个目录/哪条会话里选的档位」带进新会话，表现成思考强度随工作目录漂移。
-			const newChatThinking = this.newChatThinkingLevel(this.session);
-			if (newChatThinking) {
-				try {
-					this.session.setThinkingLevel(newChatThinking as Parameters<AgentSession["setThinkingLevel"]>[0]);
-				} catch {}
-			}
-			this.emitConversations();
-			this.goalSvc.emitGoalStatus();
-			this.pushTerminals();
-			void this.pushSlashCommands();
-			this.notifyConversationChanged();
-			this.pushSettings();
-			this.emit({
-				type: "transition_progress",
-				kind: "new_chat",
-				target: this.cwd,
-				phase: "done",
-				progress: 100,
-				text: "新对话已就绪",
-				textEn: "New chat ready",
-			});
-			if (this.activeId !== conv.id) return false;
-			agentLog.info("conversation_created", {
-				convId: conv.id,
-				cwd: this.cwd,
-				ephemeral: Boolean(ephemeral),
-				independent,
-			});
-			onReady?.(conv.id);
-			ready = true;
-		} catch (err) {
-			agentLog.error("conversation_create_failed", { cwd: this.cwd, err });
-			this.emit({
-				type: "transition_progress",
-				kind: "new_chat",
-				target: this.cwd,
-				phase: "error",
-				progress: 100,
-				text: `新建对话失败：${(err as Error).message}`,
-				textEn: `Failed to create chat: ${(err as Error).message}`,
-			});
-			this.emit({
-				type: "notice",
-				level: "error",
-				text: `新建对话失败：${(err as Error).message}`,
-				textEn: `Failed to create chat: ${(err as Error).message}`,
-			});
-		} finally {
-			releaseSlot?.();
-		}
-		this.flushSnapshot();
-		return ready;
+		return runPiNewChat(this.buildPiSessionCreateDeps(), _preset, ephemeral, onReady, independent, botId, allowedTools);
 	}
 
 	private compactionFile(conv: Conversation): string | undefined {
