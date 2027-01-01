@@ -1,4 +1,4 @@
-import { existsSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
@@ -98,6 +98,54 @@ const SYNC_TTL_MS = 5000;
 const agySyncLog = createLogger("agy-session-sync");
 const SYNC_SCHEMA_VERSION = 12;
 const lastSyncAt = new Map<string, number>();
+/** 按 history.jsonl 文件指纹缓存 conversationId -> workspace 映射，避免重复全量扫描 */
+const historyWorkspaceCache = new Map<string, { mtimeMs: number; size: number; map: Map<string, string> }>();
+
+function loadHistoryWorkspaceMap(cliDir: string): Map<string, string> {
+	const historyPath = join(cliDir, "history.jsonl");
+	let st: ReturnType<typeof statSync>;
+	try {
+		st = statSync(historyPath);
+	} catch {
+		historyWorkspaceCache.delete(historyPath);
+		return new Map();
+	}
+	const cached = historyWorkspaceCache.get(historyPath);
+	if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
+		return cached.map;
+	}
+	const map = new Map<string, string>();
+	try {
+		const raw = readFileSync(historyPath, "utf-8");
+		for (const line of raw.split(/\r?\n/)) {
+			if (!line || !line.includes("conversationId") || !line.includes("workspace")) continue;
+			try {
+				const item = JSON.parse(line) as { conversationId?: unknown; workspace?: unknown };
+				const id = typeof item.conversationId === "string" ? item.conversationId.trim() : "";
+				const ws = typeof item.workspace === "string" ? item.workspace.trim() : "";
+				if (id && ws) map.set(id, ws);
+			} catch {
+				// 忽略单行截断或非 JSON 行
+			}
+		}
+		historyWorkspaceCache.set(historyPath, { mtimeMs: st.mtimeMs, size: st.size, map });
+	} catch (error) {
+		agySyncLog.debug("agy_sync.history_workspace_read_failed", {
+			historyPath,
+			error: error instanceof Error ? error.message : String(error),
+		});
+	}
+	return map;
+}
+
+/** 当 conversation_summaries.workspace_uris 为空时，从 history.jsonl 兜底反查会话工作区 */
+function findHistoryWorkspace(convId: string, cliDirs: string[] = getAgyCliDataDirs()): string | null {
+	for (const cliDir of cliDirs) {
+		const ws = loadHistoryWorkspaceMap(cliDir).get(convId);
+		if (ws) return ws;
+	}
+	return null;
+}
 interface ConversationSummaryRow {
 	conversation_id?: string;
 	title?: string;
@@ -154,7 +202,9 @@ export function findAgyConversationWorkspaces(convId: string): string[] {
 				.prepare("SELECT workspace_uris FROM conversation_summaries WHERE conversation_id = ? LIMIT 1")
 				.get(convId) as { workspace_uris?: string } | undefined;
 			if (!row) continue;
-			const workspaces = parseWorkspacePath(row.workspace_uris);
+			const rawWorkspaces = parseWorkspacePath(row.workspace_uris);
+			const fallbackWs = rawWorkspaces.length === 0 ? findHistoryWorkspace(convId, [cliDir]) : null;
+			const workspaces = fallbackWs ? [fallbackWs] : rawWorkspaces;
 			// 仅当主工作区（首项）为 pi-quick-ask 时判定为随手问；预挂载场景下主会话的附加工作区需过滤掉
 			if (workspaces.length > 0 && isQuickAskWorkspace(workspaces[0])) return [];
 			return workspaces.filter((ws) => !isQuickAskWorkspace(ws));
@@ -295,7 +345,9 @@ export function syncAgyCliSessions(
 		if (!convId || existingDriverIds.has(convId)) continue;
 		const targetId = `agy-${convId}`;
 		if (deletedIds.has(targetId)) continue;
-		const workspaces = parseWorkspacePath(row.workspace_uris);
+		const parsedWorkspaces = parseWorkspacePath(row.workspace_uris);
+		const fallbackWs = parsedWorkspaces.length === 0 ? findHistoryWorkspace(convId) : null;
+		const workspaces = fallbackWs ? [fallbackWs] : parsedWorkspaces;
 		// 仅当主工作区（首项）为 pi-quick-ask 时判定为随手问并跳过；预挂载后普通会话会将其作为附加工作区
 		if (workspaces.length > 0 && isQuickAskWorkspace(workspaces[0])) continue;
 		if (typeof row.preview === "string" && row.preview.startsWith("[System Instructions]\n你是准确的技术翻译器"))
@@ -322,7 +374,7 @@ export function syncAgyCliSessions(
 			});
 		}
 		const updatedAt = Math.max(row.last_modified_time ? Date.parse(row.last_modified_time) || 0 : 0, logMtime) || now;
-		const existing = store.loadConversation(cwd, targetId);
+		const existing = store.loadConversation(cwd, targetId, { allowSiblingEngines: true });
 		if (
 			existing &&
 			existing.syncVersion === SYNC_SCHEMA_VERSION &&

@@ -1,11 +1,14 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { pathToFileURL } from "node:url";
 import { createHash } from "node:crypto";
 import { afterEach, describe, expect, it } from "vitest";
 import { normalizePathKey } from "../../server/client-state.js";
 import { UnifiedSessionIndex } from "../../server/unified-sessions.js";
 import { bootstrapUnifiedSessionIndex } from "../../server/unified-sessions-bootstrap.js";
+import { findAgyConversationWorkspaces } from "../../server/universal/agy/agy-session-sync.js";
 import { UniversalSessionStore } from "../../server/universal/session-store.js";
 
 const tempDirs: string[] = [];
@@ -174,6 +177,85 @@ describe("UniversalSessionStore agy 族引擎会话隔离", () => {
 		await bootstrapUnifiedSessionIndex(index, { dataDir });
 		const listed = index.listSessions(cwd).sessions.filter((s) => s.path === "agy-quick-cli-1");
 		expect(listed.map((s) => s.engine)).toEqual(["agy-q"]);
+	});
+
+	it("agy-q 列目录可主动同步 workspace_uris 为空但 history.jsonl 有记录的 quick-ask 会话", async () => {
+		const fakeHome = createTempDir();
+		const dataDir = createTempDir();
+		const cwd = createTempDir();
+		const origHome = process.env.HOME;
+		const origUserProfile = process.env.USERPROFILE;
+		process.env.HOME = fakeHome;
+		process.env.USERPROFILE = fakeHome;
+		try {
+			const agyDir = join(fakeHome, ".gemini", "antigravity-cli");
+			mkdirSync(agyDir, { recursive: true });
+			const db = new DatabaseSync(join(agyDir, "conversation_summaries.db"));
+			db.exec(`
+				CREATE TABLE conversation_summaries (
+					conversation_id TEXT PRIMARY KEY,
+					title TEXT,
+					preview TEXT,
+					last_modified_time TEXT,
+					workspace_uris TEXT,
+					parent_conversation_id TEXT,
+					nesting_depth INTEGER,
+					agent_name TEXT
+				);
+			`);
+			const insert = db.prepare(
+				"INSERT INTO conversation_summaries (conversation_id, title, preview, last_modified_time, workspace_uris, parent_conversation_id, nesting_depth, agent_name) VALUES (?, ?, ?, ?, ?, NULL, 0, ?)",
+			);
+			insert.run("quick-empty-ws-1", "Explain Groovy", "groovy", "2027-01-01 18:13:23+00:00", "", "quick-ask");
+			insert.run(
+				"coding-same-dir-1",
+				"Coding Task",
+				"code",
+				"2027-01-01 18:10:00+00:00",
+				JSON.stringify([pathToFileURL(cwd).href]),
+				"",
+			);
+			db.close();
+
+			writeFileSync(
+				join(agyDir, "history.jsonl"),
+				`${JSON.stringify({ display: "groovy是啥", timestamp: 1798827195205, workspace: cwd, conversationId: "quick-empty-ws-1" })}\n`,
+				"utf-8",
+			);
+
+			expect(findAgyConversationWorkspaces("quick-empty-ws-1")).toEqual([cwd]);
+
+			const storeAgy = new UniversalSessionStore(dataDir, "agy");
+			const storeAgyQ = new UniversalSessionStore(dataDir, "agy-q");
+			// 预先保存一条带手工标题的编码会话，验证 agy-q 同步时不会因跨引擎过滤读不到 existing 而覆盖
+			await storeAgy.saveConversation(cwd, {
+				id: "agy-coding-same-dir-1",
+				title: "手工标题",
+				titleManual: true,
+				engine: "agy",
+				driverSessionId: "coding-same-dir-1",
+				syncVersion: 12,
+				createdAt: Date.parse("2027-01-01T18:10:00Z"),
+				updatedAt: Date.parse("2027-01-01T18:15:00Z"),
+				messages: [],
+			} as any);
+
+			// 直接在 agy-q 下列目录即可触发同步并只返回 agy-q 归属会话
+			const quickConvs = await storeAgyQ.listConversationsAsync(cwd);
+			expect(quickConvs.map((c) => c.id)).toEqual(["agy-quick-empty-ws-1"]);
+			expect(quickConvs[0]?.engine).toBe("agy-q");
+
+			// 编码会话保持原手工标题，且 agy 引擎看不到 agy-q 会话
+			const codingConv = storeAgy.loadConversation(cwd, "agy-coding-same-dir-1");
+			expect(codingConv?.title).toBe("手工标题");
+			expect(codingConv?.titleManual).toBe(true);
+			expect((await storeAgy.listConversationsAsync(cwd)).map((c) => c.id)).toEqual(["agy-coding-same-dir-1"]);
+		} finally {
+			if (origHome === undefined) delete process.env.HOME;
+			else process.env.HOME = origHome;
+			if (origUserProfile === undefined) delete process.env.USERPROFILE;
+			else process.env.USERPROFILE = origUserProfile;
+		}
 	});
 });
 

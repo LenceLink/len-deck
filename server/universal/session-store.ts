@@ -372,6 +372,11 @@ export class UniversalSessionStore {
 		}
 	}
 
+	/** 判断当前引擎列目录时是否应同步原生 Antigravity CLI 历史（含 agy-q 极简模式，排除 agy-quick） */
+	private shouldSyncAgyCli(): boolean {
+		return this.engine === "agy" || this.engine === "agy-acp" || this.engine === "agy-q";
+	}
+
 	private matchesEngine(storedEngine: string | undefined, convId?: string): boolean {
 		// 原生 Antigravity CLI 历史（agy-*）：
 		// - 若明确标记为 agy-q（外部 --agent quick-ask 启动），仅归属 agy-q，避免与编码模式 agy/agy-acp 混用；
@@ -616,8 +621,8 @@ export class UniversalSessionStore {
 			return items;
 		};
 		let list = readAll();
-		// agy 与 agy-acp 共用原生 Antigravity CLI 历史（agy-*），底层以 storageEngine="agy" 节流同步与落盘，避免重复扫盘与跨引擎重复索引；agy-quick 不同步原生 CLI 历史
-		if (this.engine === "agy" || this.engine === "agy-acp") {
+		// agy / agy-acp / agy-q 共用原生 Antigravity CLI 历史（agy-*），底层以 storageEngine="agy" 节流同步与落盘，避免重复扫盘与跨引擎重复索引；agy-quick 不同步原生 CLI 历史
+		if (this.shouldSyncAgyCli()) {
 			const changed = syncAgyCliSessions(cwd, this, list, this.storageEngine);
 			if (changed) list = readAll();
 		}
@@ -647,9 +652,12 @@ export class UniversalSessionStore {
 			return items;
 		};
 		let list = await readAll();
-		if (this.engine === "agy" || this.engine === "agy-acp") {
+		if (this.shouldSyncAgyCli()) {
 			const changed = syncAgyCliSessions(cwd, this, list, this.storageEngine);
-			if (changed) list = await readAll();
+			if (changed) {
+				await this.flush();
+				list = await readAll();
+			}
 		}
 		list = this.mergeLegacyConversations(list, legacy);
 		return list.sort((a, b) => b.updatedAt - a.updatedAt);
@@ -689,8 +697,8 @@ export class UniversalSessionStore {
 			return items;
 		};
 		let list = readAll();
-		// 与 listConversations 一致：仅编码模式 agy / agy-acp 先从原生 CLI 历史同步一次（自带 5s 节流）
-		if (this.engine === "agy" || this.engine === "agy-acp") {
+		// 与 listConversations 一致：agy / agy-acp / agy-q 先从原生 CLI 历史同步一次（自带 5s 节流）
+		if (this.shouldSyncAgyCli()) {
 			const changed = syncAgyCliSessions(cwd, this, list, this.storageEngine);
 			if (changed) list = readAll();
 		}
@@ -726,9 +734,12 @@ export class UniversalSessionStore {
 			return items;
 		};
 		let list = await readAll();
-		if (this.engine === "agy" || this.engine === "agy-acp") {
+		if (this.shouldSyncAgyCli()) {
 			const changed = syncAgyCliSessions(cwd, this, list, this.storageEngine);
-			if (changed) list = await readAll();
+			if (changed) {
+				await this.flush();
+				list = await readAll();
+			}
 		}
 		if (legacy.length > 0) {
 			const seen = new Set(list.map((c) => c.id));

@@ -47,7 +47,7 @@ export interface AgySessionSyncStore {
 	getDeletedAgyIds?: (cwd: string) => Set<string>;
 	/* 返回全局所有工作区下非 agy-*（如 uconv-*）会话已绑定的 driverSessionId，防止跨工作区重复生成 agy-* 镜像 */
 	getGlobalDriverSessionIds?: () => Set<string>;
-	loadConversation(cwd: string, convId: string): AgySyncedConversation | null;
+	loadConversation(cwd: string, convId: string, opts?: { allowSiblingEngines?: boolean }): AgySyncedConversation | null;
 	/* 可选异步版会话读取：存在时在 scheduleAgyBiliEnrich 中优先使用，缺失时降级回同步方法兼容旧 mock */
 	loadConversationAsync?: (cwd: string, convId: string) => Promise<AgySyncedConversation | null>;
 	saveConversation(cwd: string, conv: UniversalConversation): void;
