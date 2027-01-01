@@ -1,4 +1,4 @@
-import { Client, type ClientChannel, type SFTPWrapper } from "ssh2";
+import type { Client, ClientChannel, SFTPWrapper } from "ssh2";
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync, promises as fs } from "node:fs";
 import os from "node:os";
@@ -29,6 +29,21 @@ const PROBE_TIMEOUT_MS = 25_000;
 export { shellQuotePosix } from "./shell-quote.js";
 
 const sshLog = createLogger("remote-ssh");
+
+let ssh2ClientPromise: Promise<typeof import("ssh2").Client> | null = null;
+
+/** 按需动态加载 ssh2 Client，避免未启用远程 SSH 时在启动阶段初始化 Poly1305 WASM（~16 MB 线性内存）。 */
+async function loadSsh2Client(): Promise<typeof import("ssh2").Client> {
+	if (!ssh2ClientPromise) {
+		ssh2ClientPromise = import("ssh2")
+			.then((mod) => mod.Client)
+			.catch((err) => {
+				ssh2ClientPromise = null;
+				throw err;
+			});
+	}
+	return ssh2ClientPromise;
+}
 
 export interface ParsedRemoteUri {
 	username: string;
@@ -721,7 +736,8 @@ export class RemoteSshService {
 			pathToFileURL(path.join(packageRoot, "plugin-sdk", "ssh-host-trust.mjs")).href
 		);
 		const trust = await createHostVerifier(params.host, params.port ?? 22);
-		const client = new Client();
+		const SshClient = await loadSsh2Client();
+		const client = new SshClient();
 		const connectConfig: Record<string, unknown> = {
 			hostVerifier: trust.hostVerifier,
 			host: params.host,
