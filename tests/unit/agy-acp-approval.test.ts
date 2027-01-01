@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentEventSink } from "../../server/universal/driver-base.js";
 import { pickAcpPermissionOption } from "../../server/universal/acp/protocol-helpers.js";
-import { handleAgyPermissionRequest } from "../../server/universal/drivers/agy-acp-protocol.js";
+import { agyEngineModeFor, handleAgyPermissionRequest } from "../../server/universal/drivers/agy-acp-protocol.js";
 import { attachFakePersistentConnection } from "../helpers/agy-acp-test-harness.js";
 import { AgyAcpDriver, buildAgyAcpSpawnArgs } from "../../server/universal/drivers/agy-acp.js";
 import {
@@ -61,10 +61,18 @@ describe("全引擎权限模式选择器与审批语义统一", () => {
 		setClaudePermissionMode(null);
 	});
 
-	it("AGY 暴露官方 3 项 + bypassPermissions + autoPick，并按 skipPermissions 组装启动参数", () => {
+	it("AGY 暴露官方 4 项（含 auto）+ bypassPermissions + autoPick，并按 skipPermissions 组装启动参数", () => {
 		const driver = new AgyAcpDriver("/tmp/agy-mode-test");
-		expect(driver.permissionModeOptions()).toEqual(["default", "acceptEdits", "plan", "bypassPermissions", "autoPick"]);
+		expect(driver.permissionModeOptions()).toEqual([
+			"default",
+			"acceptEdits",
+			"plan",
+			"auto",
+			"bypassPermissions",
+			"autoPick",
+		]);
 		expect(driver.currentPermissionMode()).toBe("bypassPermissions");
+		expect(agyEngineModeFor("auto")).toBe("auto");
 
 		const withSkip = buildAgyAcpSpawnArgs("/tmp/agy-mode-test", {
 			skipPermissions: true,

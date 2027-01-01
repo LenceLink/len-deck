@@ -45,6 +45,7 @@ import {
 	AGY_NATIVE_THINKING_LEVELS,
 } from "./agy-native-models.js";
 import { stripAgyEnginePrefix } from "./agy.js";
+import { AGY_DEFAULT_PERMISSION_MODE, AGY_PERMISSION_MODES } from "./agy-acp-protocol.js";
 import { MAX_INLINE_IMAGE_BYTES, preparePromptAndMedia as assemblePromptAndMedia } from "./agy-native-media.js";
 import {
 	AgyNativeModelRegistry,
@@ -107,9 +108,7 @@ export interface AgyNativeDriverOptions {
 	dataDir?: string;
 }
 
-/** 权限模式选项与默认值：与 agy-acp 完全一致（UI 复用同一套通道） */
-const AGY_PERMISSION_MODES = ["default", "acceptEdits", "plan", "bypassPermissions", "autoPick"] as const;
-const AGY_DEFAULT_PERMISSION_MODE = "bypassPermissions";
+/** 权限模式选项与默认值统一复用 agy-acp-protocol.ts 中的 AGY_PERMISSION_MODES / AGY_DEFAULT_PERMISSION_MODE */
 
 function messageOf(err: unknown): string {
 	return err instanceof Error ? err.message : String(err);
@@ -664,6 +663,11 @@ export class AgyNativeDriver extends BaseAgentDriver {
 				onTurnStatus: (level, text) => turn.sink.onTurnStatus?.(level, text),
 				onSubagentSpawned: (info) => this.externalSideEffectsListener?.onSubagentSpawned?.(cascadeId, info),
 				onApprovalRequest: (requestId, toolName, params) => {
+					if (this.permissionMode === "autoPick") {
+						// autoPick：驱动层自动单次放行，不向前端弹审批卡（与 agy-acp / claude-code 对齐）
+						void this.respondApproval(requestId, "approve");
+						return true;
+					}
 					if (turn.sink.supportsApproval !== true || typeof turn.sink.onApprovalRequest !== "function") return false;
 					turn.sink.onApprovalRequest(requestId, toolName, params);
 					return true;

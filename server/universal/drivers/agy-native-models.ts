@@ -31,8 +31,9 @@ export const AGY_THINKING_LEVEL_TO_INT: Record<string, number> = {
 export const AGY_PERMISSION_PRESET_BY_MODE: Record<string, number> = {
 	default: AgyPermissionPreset.DEFAULT,
 	plan: AgyPermissionPreset.REQUEST_REVIEW,
-	bypassPermissions: AgyPermissionPreset.TURBO,
 	acceptEdits: AgyPermissionPreset.VETTED,
+	auto: AgyPermissionPreset.AUTO,
+	bypassPermissions: AgyPermissionPreset.TURBO,
 	autoPick: AgyPermissionPreset.AUTO,
 };
 

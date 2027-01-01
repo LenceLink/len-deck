@@ -13,13 +13,21 @@ import { cleanAgyToolOutput } from "./agy.js";
 import { extractAcpToolOutputText } from "../acp/index.js";
 import type { AcpContentBlock, AcpPermissionOption } from "../acp/types.js";
 
-/** AGY ACP 权限模式：官方 3 项 + 全跳过 bypassPermissions + 驱动层虚拟 autoPick。 */
-export const AGY_PERMISSION_MODES = ["default", "acceptEdits", "plan", "bypassPermissions", "autoPick"] as const;
+/** AGY 权限模式：官方 4 项（含 auto）+ 全跳过 bypassPermissions + 驱动层虚拟 autoPick。 */
+export const AGY_PERMISSION_MODES = [
+	"default",
+	"acceptEdits",
+	"plan",
+	"auto",
+	"bypassPermissions",
+	"autoPick",
+] as const;
 export const AGY_DEFAULT_PERMISSION_MODE = "bypassPermissions";
 
 export function agyEngineModeFor(uiMode: string): string {
 	if (uiMode === "acceptEdits") return "accept-edits";
 	if (uiMode === "plan") return "plan";
+	if (uiMode === "auto") return "auto";
 	return "default";
 }
 

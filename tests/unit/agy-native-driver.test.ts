@@ -1378,16 +1378,24 @@ describe("AgyNativeDriver", () => {
 		expect(hookEvents).toHaveLength(1);
 	});
 
-	it("权限模式 5 档映射并通过单会话 effectivePermissionPreset 透传，不调用全局 UpdatePermissionSettings", async () => {
+	it("权限模式 6 档映射（含 auto）并通过单会话 effectivePermissionPreset 透传，不调用全局 UpdatePermissionSettings", async () => {
 		const mock = createMockClient();
 		const driver = new AgyNativeDriver("/tmp/agy-native-project", { client: mock.client });
-		expect(driver.permissionModeOptions()).toEqual(["default", "acceptEdits", "plan", "bypassPermissions", "autoPick"]);
+		expect(driver.permissionModeOptions()).toEqual([
+			"default",
+			"acceptEdits",
+			"plan",
+			"auto",
+			"bypassPermissions",
+			"autoPick",
+		]);
 		expect(driver.currentPermissionMode()).toBe("bypassPermissions");
 		await driver.createSession();
 		autoCompleteTurn(mock);
 		const { sink } = createRecordingSink();
 		const expected: Record<string, number> = {
 			bypassPermissions: 3,
+			auto: 6,
 			autoPick: 6,
 			acceptEdits: 4,
 			plan: 2,
@@ -1403,6 +1411,63 @@ describe("AgyNativeDriver", () => {
 		driver.setPermissionMode("not-a-mode");
 		expect(driver.currentPermissionMode()).toBe("default");
 		expect(mock.updatePermissionSettings).not.toHaveBeenCalled();
+	});
+
+	it("autoPick 下收到原生审批自动单次放行不弹窗，auto 下正常弹出审批卡", async () => {
+		const runCase = async (mode: "autoPick" | "auto") => {
+			const mock = createMockClient();
+			const driver = new AgyNativeDriver("/tmp/agy-native-project", { client: mock.client });
+			driver.setPermissionMode(mode);
+			await driver.createSession();
+
+			const approvalRequests: string[] = [];
+			const { sink } = createRecordingSink({
+				supportsApproval: true,
+				onApprovalRequest: (requestId) => approvalRequests.push(requestId),
+			});
+			const waitingSteps = [
+				{
+					type: "CORTEX_STEP_TYPE_TOOL_APPROVAL",
+					metadata: {
+						toolCall: {
+							id: `tc-${mode}`,
+							name: "run_command",
+							argumentsJson: JSON.stringify({ CommandLine: "echo hi" }),
+						},
+					},
+				},
+			];
+			mock.sendCascadeUserMessage.mockImplementation(async () => {
+				const stream = mock.streams[0];
+				stream.onUpdate(
+					envelope({ conversationId: "cascade-new", status: "CASCADE_RUN_STATUS_RUNNING", fullyIdle: false }),
+				);
+				stream.onUpdate(
+					envelope({
+						conversationId: "cascade-new",
+						status: "CASCADE_RUN_STATUS_RUNNING",
+						mainTrajectoryUpdate: { waitingSteps },
+					}),
+				);
+				return {};
+			});
+
+			const turnPromise = driver.sendPrompt("test", undefined, sink);
+			await new Promise((r) => setTimeout(r, 30));
+			mock.streams[0].onUpdate(
+				envelope({ conversationId: "cascade-new", status: "CASCADE_RUN_STATUS_IDLE", fullyIdle: true }),
+			);
+			await turnPromise;
+			return { approvalRequests, interactionCalls: mock.handleUserInteraction.mock.calls.length };
+		};
+
+		const autoPickRes = await runCase("autoPick");
+		expect(autoPickRes.approvalRequests).toHaveLength(0);
+		expect(autoPickRes.interactionCalls).toBe(1);
+
+		const autoRes = await runCase("auto");
+		expect(autoRes.approvalRequests).toHaveLength(1);
+		expect(autoRes.interactionCalls).toBe(0);
 	});
 
 	it("带档位后缀的模型锁定对应唯一思考档位且不篡改模型；无后缀模型开放全档位并透传 completionConfigOverride.thinkingLevel", async () => {

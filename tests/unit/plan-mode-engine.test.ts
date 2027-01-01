@@ -11,7 +11,7 @@ import type { BaseAgentDriver } from "../../server/universal/driver-base.js";
 import type { UniversalConversation } from "../../server/universal/universal-types.js";
 
 /** agy-acp 的真实权限模式清单（`AGY_PERMISSION_MODES`） */
-const AGY_MODES = ["default", "acceptEdits", "plan", "bypassPermissions", "autoPick"];
+const AGY_MODES = ["default", "acceptEdits", "plan", "auto", "bypassPermissions", "autoPick"];
 /** codex-acp 没有 plan（用来覆盖「不支持就明确报错，不静默空转」） */
 const CODEX_MODES = ["read-only", "workspace-write", "agent", "agent-full-access"];
 
