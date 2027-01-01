@@ -97,11 +97,11 @@ export function shouldWatchAgyTranscript(
 ): boolean {
 	return isAgyCodingEngineId(driverId) && Boolean(conv?.driverSessionId) && !conv?.isEphemeral && !disposed;
 }
-/** 填充 agy 默认模型种子列表 */
+/** 填充 agy 默认模型种子列表（AGY 路由下的模型默认支持识图，避免列表尚未动态刷新前前端误报不支持识图） */
 export function seedDefaultAgyModels(modelsMap: Map<string, AgyModelEntry>, driverId: string): void {
 	for (const d of AGY_DEFAULT_MODELS) {
 		const canonicalId = `${driverId}/${d.id}`;
-		const entry = { id: d.id, name: d.name, provider: driverId, vision: false };
+		const entry = { id: d.id, name: d.name, provider: driverId, vision: true };
 		modelsMap.set(canonicalId, entry);
 		modelsMap.set(d.id, entry);
 	}

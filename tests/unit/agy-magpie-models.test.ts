@@ -29,6 +29,7 @@ import { disposeAllIdleDrivers } from "../../server/universal/driver-pool.js";
 import { BaseAgentDriver, type AgentEventSink } from "../../server/universal/driver-base.js";
 import { buildAgyAcpSpawnArgs } from "../../server/universal/drivers/agy-acp.js";
 import { AGY_DEFAULT_MODELS, mergeAgyModels } from "../../server/universal/drivers/agy.js";
+import { seedDefaultAgyModels, type AgyModelEntry } from "../../server/universal/agy/agy-session-helpers.js";
 import {
 	namespacedAgyModelId,
 	parseAgyModelsOutput,
@@ -534,6 +535,18 @@ describe("mergeAgyModels 原生与 Magpie 模型合并兜底", () => {
 			{ id: "gemini-4-neon-high", name: "Gemini 4 Neon (High)" },
 			{ id: "wb2api/hy4flash-free", name: "Hy4 flash · wb2api" },
 		]);
+	});
+
+	it("seedDefaultAgyModels 填充的默认模型标记 vision=true 避免前端误报不支持识图", () => {
+		const map = new Map<string, AgyModelEntry>();
+		seedDefaultAgyModels(map, "agy-q");
+		expect(map.get("gemini-4-neon-medium")).toMatchObject({
+			id: "gemini-4-neon-medium",
+			provider: "agy-q",
+			vision: true,
+		});
+		expect(map.get("agy-q/gemini-4-neon-medium")?.vision).toBe(true);
+		expect([...map.values()].every((m) => m.vision === true)).toBe(true);
 	});
 });
 
