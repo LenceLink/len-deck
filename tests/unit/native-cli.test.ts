@@ -16,6 +16,8 @@ import { handleTerminalMessage } from "../../server/dispatch-domain-handlers.js"
 import type { DispatchSession } from "../../server/engine-service.js";
 import {
 	MAX_NATIVE_CLI_PASTE,
+	NATIVE_CLI_ENTRY,
+	persistNativeCliConfig,
 	prepareNativeCliPaste,
 	resolveNativeCliLaunch,
 	validateNativeCliConfig,
@@ -671,5 +673,43 @@ describe("native CLI prompt paste and attachments", () => {
 		handleTerminalMessage(request, cs, ctx);
 		expect(ctx.send).toHaveBeenLastCalledWith(expect.objectContaining({ ok: false }));
 		expect(existsSync(join(root, "data", "uploads"))).toBe(false);
+	});
+});
+
+describe("persistNativeCliConfig", () => {
+	it("creates missing parent session directories before writing the initial JSONL file", () => {
+		const sessionFile = join(root, "lazy-sessions", "--E--new-workspace--", "2027-01-01T00-00-00-000Z_test.jsonl");
+		const entries: unknown[] = [];
+		const header = { type: "session", version: 3, id: "test", timestamp: "2027-01-01T00:00:00.000Z", cwd: root };
+		const setSessionFile = vi.fn();
+		const fakeManager = {
+			appendCustomEntry: vi.fn((customType: string, data: unknown) => {
+				entries.push({ type: "custom", customType, data });
+			}),
+			appendSessionInfo: vi.fn((name: string) => {
+				entries.push({ type: "session_info", name });
+			}),
+			getSessionFile: () => sessionFile,
+			isPersisted: () => true,
+			getHeader: () => header,
+			getEntries: () => entries,
+			setSessionFile,
+		} as any;
+
+		persistNativeCliConfig(fakeManager, { preset: "agy-q" }, "agy-q CLI");
+
+		expect(existsSync(sessionFile)).toBe(true);
+		const lines = readFileSync(sessionFile, "utf8")
+			.trim()
+			.split("\n")
+			.map((line) => JSON.parse(line));
+		expect(lines[0]).toEqual(header);
+		expect(lines[1]).toEqual({
+			type: "custom",
+			customType: NATIVE_CLI_ENTRY,
+			data: { version: 1, config: { preset: "agy-q" } },
+		});
+		expect(lines[2]).toEqual({ type: "session_info", name: "agy-q CLI" });
+		expect(setSessionFile).toHaveBeenCalledWith(sessionFile);
 	});
 });

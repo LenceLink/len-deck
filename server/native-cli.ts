@@ -1,6 +1,6 @@
-import { existsSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import type { SessionManager } from "@earendil-works/pi-coding-agent";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import { isInsideRoots } from "./path-boundary.js";
 import type { NativeCliConfig, PromptAttachment, ServerMessage } from "./protocol.js";
 import { isUploadDataTooLong, uploadLimitBytes, type UploadLimits } from "./payload-limits.js";
@@ -33,6 +33,8 @@ export function persistNativeCliConfig(manager: SessionManager, config: NativeCl
 	manager.appendSessionInfo(title);
 	const path = manager.getSessionFile();
 	if (manager.isPersisted() && path && !existsSync(path)) {
+		// 新版 pi SDK 的 SessionManager.create() 延迟创建会话目录，直写前必须先确保父目录存在
+		mkdirSync(dirname(path), { recursive: true });
 		writeFileSync(
 			path,
 			[manager.getHeader(), ...manager.getEntries()].map((entry) => JSON.stringify(entry)).join("\n") + "\n",
