@@ -1,11 +1,16 @@
 import { describe, expect, it } from "vitest";
 import {
 	clampScmSidebarWidth,
+	computeScmDrawerGeometry,
 	parseScmSidebarWidth,
 	SCM_DIFF_MIN,
+	SCM_DRAWER_MAX_WIDTH,
+	SCM_DRAWER_SIDE_MIN_SPACE,
 	SCM_SIDEBAR_DEFAULT,
 	SCM_SIDEBAR_MAX,
 	SCM_SIDEBAR_MIN,
+	SCM_SPLIT_MIN_WIDTH,
+	shouldUseScmDiffDrawer,
 } from "../../web/src/scm-sidebar.js";
 
 describe("clampScmSidebarWidth", () => {
@@ -57,5 +62,45 @@ describe("parseScmSidebarWidth", () => {
 
 	it("合法存档原样读出", () => {
 		expect(parseScmSidebarWidth("420")).toBe(420);
+	});
+});
+
+describe("shouldUseScmDiffDrawer", () => {
+	it("桌面端窄容器（0 < width < SCM_SPLIT_MIN_WIDTH）启用单栏 + 宽抽屉", () => {
+		expect(shouldUseScmDiffDrawer(380, false)).toBe(true);
+		expect(shouldUseScmDiffDrawer(SCM_SPLIT_MIN_WIDTH - 1, false)).toBe(true);
+	});
+
+	it("容器宽够用或未测得宽度时保持栏内分栏", () => {
+		expect(shouldUseScmDiffDrawer(SCM_SPLIT_MIN_WIDTH, false)).toBe(false);
+		expect(shouldUseScmDiffDrawer(900, false)).toBe(false);
+		expect(shouldUseScmDiffDrawer(0, false)).toBe(false);
+	});
+
+	it("手机视口沿用既有栏内二级下钻，不弹宽抽屉", () => {
+		expect(shouldUseScmDiffDrawer(380, true)).toBe(false);
+	});
+});
+
+describe("computeScmDrawerGeometry", () => {
+	it("面板左侧空间充足时紧贴右栏左侧停靠，不遮挡右侧文件列表", () => {
+		const geo = computeScmDrawerGeometry(1060, 1440);
+		expect(geo.dockedBesidePanel).toBe(true);
+		expect(geo.right).toBe(380);
+		expect(geo.width).toBe(SCM_DRAWER_MAX_WIDTH);
+	});
+
+	it("面板左侧空间介于最小宽度与最大宽度之间时自适应填满并留边距", () => {
+		const geo = computeScmDrawerGeometry(640, 1020);
+		expect(geo.dockedBesidePanel).toBe(true);
+		expect(geo.right).toBe(380);
+		expect(geo.width).toBe(624);
+	});
+
+	it("面板左侧空间不足最小阈值时回退为贴右覆盖展示", () => {
+		const geo = computeScmDrawerGeometry(SCM_DRAWER_SIDE_MIN_SPACE - 20, 880);
+		expect(geo.dockedBesidePanel).toBe(false);
+		expect(geo.right).toBe(0);
+		expect(geo.width).toBe(760);
 	});
 });

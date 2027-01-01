@@ -48,6 +48,7 @@ import { parseBlamePorcelainText, parseStashListText, stripAnsiForScm } from "./
 import type { ScmBlameLine, ScmStashEntry } from "./scm/scm-text-parsers";
 import { ScmChangesList } from "./scm/ScmChangesList";
 import { ScmCommandPalette } from "./scm/ScmCommandPalette";
+import { ScmDiffDrawer, useScmCompactLayout } from "./scm/ScmDiffDrawer";
 import { ScmDiffPanel } from "./scm/ScmDiffPanel";
 import { ScmHistoryView } from "./scm/ScmHistoryView";
 import {
@@ -176,6 +177,13 @@ export function ScmPanel({
 	sidebarWidthRef.current = sidebarWidth;
 	const bodyRef = useRef<HTMLDivElement | null>(null);
 	const dividerDragCleanupRef = useRef<(() => void) | null>(null);
+	const compactLayout = useScmCompactLayout(bodyRef, active, isNarrow);
+	const useDiffDrawer = compactLayout.useDiffDrawer;
+	const diffDrawerOpen = active && useDiffDrawer && viewMode !== "stash" && Boolean(selected || selectedCommit);
+	const closeDiffDetail = useCallback(() => {
+		clearFileSelection();
+		setSelectedCommit(null);
+	}, [clearFileSelection]);
 
 	const busyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const opBusyRef = useRef(false);
@@ -1554,7 +1562,7 @@ export function ScmPanel({
 			</div>
 
 			<div
-				className={`scm-body${viewMode === "stash" ? " stash-mode" : ""}${selected || selectedCommit ? " detail-mode" : ""}`}
+				className={`scm-body${viewMode === "stash" ? " stash-mode" : ""}${selected || selectedCommit ? " detail-mode" : ""}${useDiffDrawer ? " compact-drawer" : ""}`}
 				ref={bodyRef}
 				style={{ "--scm-sidebar-w": `${sidebarWidth}px` } as CSSProperties}
 			>
@@ -1656,46 +1664,79 @@ export function ScmPanel({
 					/>
 				)}
 
-				<div
-					className="scm-divider"
-					role="separator"
-					aria-orientation="vertical"
-					title={t("dragToResize")}
-					onPointerDown={onDividerPointerDown}
-					onDoubleClick={resetSidebarWidth}
-				/>
+				{!useDiffDrawer && (
+					<>
+						<div
+							className="scm-divider"
+							role="separator"
+							aria-orientation="vertical"
+							title={t("dragToResize")}
+							onPointerDown={onDividerPointerDown}
+							onDoubleClick={resetSidebarWidth}
+						/>
 
-				<ScmDiffPanel
-					viewMode={viewMode}
-					selected={selected}
-					selectedCommit={selectedCommit}
-					commitDetail={commitDetail}
-					commitLoading={commitLoading}
-					diffLoading={diffLoading}
-					fileDiff={fileDiff && selected && fileDiff.file.path === selected.path ? fileDiff : null}
-					fileAdd={fileAdd}
-					fileDel={fileDel}
-					fileHunks={fileHunks}
-					prevFile={prevFile}
-					nextFile={nextFile}
-					onShowFileDiff={showFileDiff}
-					effectiveDiffView={effectiveDiffView}
-					onChangeDiffView={setDiffView}
-					isNarrow={isNarrow}
-					showLineNos={showLineNos}
-					onChangeShowLineNos={setShowLineNos}
-					showBlame={showBlame}
-					onToggleBlame={handleBlameToggle}
-					error={error}
-					blameLoading={blameLoading}
-					blameLines={blameLines}
-					blameError={blameError}
-					onBack={() => {
-						clearFileSelection();
-						setSelectedCommit(null);
-					}}
-				/>
+						<ScmDiffPanel
+							viewMode={viewMode}
+							selected={selected}
+							selectedCommit={selectedCommit}
+							commitDetail={commitDetail}
+							commitLoading={commitLoading}
+							diffLoading={diffLoading}
+							fileDiff={fileDiff && selected && fileDiff.file.path === selected.path ? fileDiff : null}
+							fileAdd={fileAdd}
+							fileDel={fileDel}
+							fileHunks={fileHunks}
+							prevFile={prevFile}
+							nextFile={nextFile}
+							onShowFileDiff={showFileDiff}
+							effectiveDiffView={effectiveDiffView}
+							onChangeDiffView={setDiffView}
+							isNarrow={isNarrow}
+							showLineNos={showLineNos}
+							onChangeShowLineNos={setShowLineNos}
+							showBlame={showBlame}
+							onToggleBlame={handleBlameToggle}
+							error={error}
+							blameLoading={blameLoading}
+							blameLines={blameLines}
+							blameError={blameError}
+							onBack={closeDiffDetail}
+						/>
+					</>
+				)}
 			</div>
+
+			<ScmDiffDrawer
+				open={diffDrawerOpen}
+				escapeDisabled={paletteOpen}
+				panelLeft={compactLayout.left}
+				viewportWidth={compactLayout.viewportWidth}
+				viewMode={viewMode}
+				selected={selected}
+				selectedCommit={selectedCommit}
+				commitDetail={commitDetail}
+				commitLoading={commitLoading}
+				diffLoading={diffLoading}
+				fileDiff={fileDiff && selected && fileDiff.file.path === selected.path ? fileDiff : null}
+				fileAdd={fileAdd}
+				fileDel={fileDel}
+				fileHunks={fileHunks}
+				prevFile={prevFile}
+				nextFile={nextFile}
+				onShowFileDiff={showFileDiff}
+				effectiveDiffView={diffView}
+				onChangeDiffView={setDiffView}
+				showLineNos={showLineNos}
+				onChangeShowLineNos={setShowLineNos}
+				showBlame={showBlame}
+				onToggleBlame={handleBlameToggle}
+				error={error}
+				blameLoading={blameLoading}
+				blameLines={blameLines}
+				blameError={blameError}
+				onBack={closeDiffDetail}
+				onClose={closeDiffDetail}
+			/>
 
 			<div className="gd-commit-bar">
 				<div className="commit-box">

@@ -1,4 +1,4 @@
-import { FiChevronLeft } from "react-icons/fi";
+import { FiChevronLeft, FiX } from "react-icons/fi";
 import { useT } from "../../i18n";
 import {
 	buildSideRows,
@@ -45,6 +45,8 @@ export interface ScmDiffPanelProps {
 	blameLines: ScmBlameLine[] | null;
 	blameError: string | null;
 	onBack: () => void;
+	/** 宽抽屉模式下渲染头部关闭按钮 */
+	onClose?: () => void;
 }
 
 /**
@@ -79,6 +81,7 @@ export function ScmDiffPanel(props: ScmDiffPanelProps) {
 		blameLines,
 		blameError,
 		onBack,
+		onClose,
 	} = props;
 
 	const commitStats = commitDetail ? estimateDiffStats(commitDetail) : null;
@@ -307,6 +310,17 @@ export function ScmDiffPanel(props: ScmDiffPanelProps) {
 							onClick={onToggleBlame}
 						>
 							{showBlame ? t("scmBlameHide") : t("scmBlame")}
+						</button>
+					)}
+					{onClose && (
+						<button
+							type="button"
+							className="scm-act scm-diff-close"
+							title={t("close")}
+							aria-label={t("close")}
+							onClick={onClose}
+						>
+							<FiX />
 						</button>
 					)}
 				</span>
