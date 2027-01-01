@@ -538,10 +538,11 @@ export function MessageList({
 	useLayoutEffect(() => {
 		if (!elsReset) return;
 		const keep = new Set(liveMessages.map((m) => m.id));
-		// 复用已缓存的 clusteredItems，避免切会话时重复全量执行 clusterMessages
+		// 复用已缓存的 clusteredItems，避免切会话时重复全量执行 clusterMessages；
+		// 仍在 DOM 中的孤岛 tool_cluster 节点通过 el.isConnected 保留，避免跨前缀/孤岛误删
 		for (const it of clusteredItems) if (it.type === "tool_cluster") keep.add(it.id);
-		for (const id of elsRef.current.keys()) {
-			if (!keep.has(id)) elsRef.current.delete(id);
+		for (const [id, el] of elsRef.current.entries()) {
+			if (!keep.has(id) && !el.isConnected) elsRef.current.delete(id);
 		}
 	}, [elsReset, liveMessages, clusteredItems]);
 
@@ -571,8 +572,8 @@ export function MessageList({
 		for (const it of clusteredItems) {
 			if (it.type === "tool_cluster") ids.add(it.id);
 		}
-		for (const id of elsRef.current.keys()) {
-			if (!ids.has(id)) elsRef.current.delete(id);
+		for (const [id, el] of elsRef.current.entries()) {
+			if (!ids.has(id) && !el.isConnected) elsRef.current.delete(id);
 		}
 	}, [liveMessages, clusteredItems, expanded]);
 

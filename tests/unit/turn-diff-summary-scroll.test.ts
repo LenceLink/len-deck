@@ -131,6 +131,48 @@ describe("TurnDiffSummaryCard 展开自动露出/贴底", () => {
 
 		expect(st).toBe(200);
 	});
+
+	it("超长卡片在底部展开高度超过视口时，最多滚到卡片顶部距视口顶部 8px，绝不把卡片头部顶出视口", () => {
+		scrollEl = document.createElement("div");
+		scrollEl.className = "messages";
+		scrollEl.style.paddingBottom = "120px";
+		let st = 400;
+		let sh = 1000;
+		Object.defineProperty(scrollEl, "clientHeight", { value: 600, configurable: true });
+		Object.defineProperty(scrollEl, "scrollHeight", { get: () => sh, configurable: true });
+		Object.defineProperty(scrollEl, "scrollTop", {
+			get: () => st,
+			set: (v: number) => {
+				st = v;
+			},
+			configurable: true,
+		});
+		scrollEl.getBoundingClientRect = () =>
+			({ top: 0, left: 0, right: 400, bottom: 600, width: 400, height: 600, x: 0, y: 0 }) as DOMRect;
+
+		const host = document.createElement("div");
+		scrollEl.appendChild(host);
+		document.body.appendChild(scrollEl);
+		root = createRoot(host);
+
+		act(() => {
+			root?.render(createElement(TurnDiffSummaryCard, { diff: makeDiff(), isStreaming: false }));
+		});
+
+		const cardEl = host.querySelector<HTMLElement>(".turn-diff-card")!;
+		// 展开后卡片从 top=300 伸展到 bottom=1500（高度 1200px 远超视口 600px）
+		cardEl.getBoundingClientRect = () =>
+			({ top: 300, left: 0, right: 400, bottom: 1500, width: 400, height: 1200, x: 0, y: 300 }) as DOMRect;
+		sh = 2200;
+
+		const toggleBtn = host.querySelector<HTMLButtonElement>(".turn-diff-card-toggle")!;
+		act(() => {
+			toggleBtn.click();
+		});
+
+		// maxDown = 300 - 0 - 8 = 292，绝不拉到底部 1600
+		expect(st).toBe(692);
+	});
 });
 
 function singleItem(message: UiMessage): MessageClusterItem {
