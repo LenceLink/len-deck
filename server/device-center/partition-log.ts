@@ -44,6 +44,8 @@ export class PartitionedAppendLog<T> {
 	private archivedIds = new Map<string, Set<string>>();
 	private deletes = new Map<string, number>();
 	private lines = new Map<string, number>();
+	/** 磁盘已知分区缓存是否已与目录对齐；为 true 时未触碰集合可 O(1) 跳过 commit 扫描 */
+	private knownPartitionsReady = false;
 	/**
 	 * 分区里出现了「认不出的行」时冻结该分区：只追加、绝不 rewrite。
 	 *
@@ -99,6 +101,9 @@ export class PartitionedAppendLog<T> {
 			const overRetention = this.retention !== undefined && loaded.rawRows > this.retention;
 			if (!options.readOnly && (loaded.needsRepair || overRetention || loaded.deletes > this.maxDeletes))
 				await this.rewrite(partition, this.archiveRetention !== undefined ? loaded.rawValues : loaded.values);
+		}
+		if (!options.readOnly) {
+			this.knownPartitionsReady = true;
 		}
 		return rows;
 	}
@@ -203,7 +208,12 @@ export class PartitionedAppendLog<T> {
 		return { values, rawValues, rawRows: rawValues.length, deletes, needsRepair };
 	}
 
-	async commit(next: readonly T[], partitions: ReadonlySet<string>): Promise<void> {
+	async commit(
+		next: readonly T[],
+		partitions: ReadonlySet<string>,
+		options?: { skipIfUntouched?: boolean },
+	): Promise<void> {
+		if (options?.skipIfUntouched && this.knownPartitionsReady) return;
 		await mkdir(this.dir, { recursive: true, mode: 0o700 });
 		const grouped = new Map<string, { value: T; digest: string }[]>();
 		for (const value of next) {
@@ -283,12 +293,14 @@ export class PartitionedAppendLog<T> {
 					);
 				}
 			}
+			this.knownPartitionsReady = true;
 		} catch (error) {
 			for (const [file, size] of rollback) await this.truncate(file, size).catch(() => {});
 			this.cache.clear();
 			this.archivedIds.clear();
 			this.deletes.clear();
 			this.lines.clear();
+			this.knownPartitionsReady = false;
 			throw error;
 		}
 	}
@@ -412,6 +424,7 @@ export class PartitionedAppendLog<T> {
 			this.deletes.delete(partition);
 			this.lines.delete(partition);
 		}
+		this.knownPartitionsReady = false;
 	}
 
 	invalidateCache(): void {
@@ -419,5 +432,6 @@ export class PartitionedAppendLog<T> {
 		this.archivedIds.clear();
 		this.deletes.clear();
 		this.lines.clear();
+		this.knownPartitionsReady = false;
 	}
 }

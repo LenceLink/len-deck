@@ -30,6 +30,11 @@ import type { GroupRouterConfig, RouterJob } from "./group-router.js";
 import type { WorkItem, WorkItemEvent, WorkItemOutbox } from "./work-items.js";
 
 const storeLog = createLogger("device-store");
+/** 连续事务达到该阈值时触发完整 index checkpoint 与 WAL 截断 */
+export const WAL_CHECKPOINT_INTERVAL = 50;
+/** WAL 体积达到该阈值时触发完整 index checkpoint 与 WAL 截断 */
+export const WAL_CHECKPOINT_MAX_BYTES = 512 * 1024;
+const EMPTY_PARTITIONS: ReadonlySet<string> = new Set();
 export type { GroupRouterConfig, RouterJob } from "./group-router.js";
 export type { WorkItem, WorkItemEvent, WorkItemOutbox } from "./work-items.js";
 
@@ -676,6 +681,7 @@ export class DeviceHubStore {
 	readonly wal: HubTransactionLog;
 	readonly logDir: string;
 	private readonly indexDoc: VersionedDoc<HubIndexDocument>;
+	private readonly checkpointInterval: number;
 	private lastSeq: number;
 	private checkpointSeq: number;
 	private projectionFailed = false;
@@ -691,6 +697,7 @@ export class DeviceHubStore {
 		wal: HubTransactionLog,
 		checkpointSeq: number,
 		indexDoc: VersionedDoc<HubIndexDocument>,
+		checkpointInterval: number,
 	) {
 		this.path = join(dataDir, "device-hub.json");
 		this.logDir = join(dataDir, "hub-log");
@@ -700,10 +707,15 @@ export class DeviceHubStore {
 		this.checkpointSeq = checkpointSeq;
 		this.lastSeq = checkpointSeq;
 		this.indexDoc = indexDoc;
+		this.checkpointInterval = checkpointInterval;
 	}
-	static async open(dataDir: string, options: { retainUnleasedQueued?: boolean } = {}): Promise<DeviceHubStore> {
+	static async open(
+		dataDir: string,
+		options: { retainUnleasedQueued?: boolean; checkpointInterval?: number } = {},
+	): Promise<DeviceHubStore> {
 		const { state, logs, wal, checkpointSeq, legacy, indexDoc } = await loadHubFiles(dataDir);
-		const store = new DeviceHubStore(dataDir, state, logs, wal, checkpointSeq, indexDoc);
+		const checkpointInterval = Math.max(1, Math.floor(options.checkpointInterval ?? WAL_CHECKPOINT_INTERVAL));
+		const store = new DeviceHubStore(dataDir, state, logs, wal, checkpointSeq, indexDoc, checkpointInterval);
 		if (legacy) await store.migrateInlineCollections();
 		const now = Date.now();
 		const recoveryGraceMs = 60_000;
@@ -837,6 +849,7 @@ export class DeviceHubStore {
 	async persist(state: HubState, checkpointSeq: number = this.lastSeq, diff?: HubTransactionDiff): Promise<void> {
 		const owned = this.ownedPersist?.state === state ? this.ownedPersist : null;
 		if (owned) this.ownedPersist = null;
+		const touchedKeys = owned?.touchedKeys;
 		if (owned) {
 			// 仅对本事务触碰过的集合做脱敏隔离，防止 update() 塞入的外部对象引用在 await 期间被原地篡改；未触碰集合保持零拷贝
 			const isolated: Record<string, unknown> = { ...state };
@@ -864,7 +877,8 @@ export class DeviceHubStore {
 			if (diff) diff = structuredClone(diff);
 		}
 
-		if (this.projectionFailed) {
+		const wasProjectionFailed = this.projectionFailed;
+		if (wasProjectionFailed) {
 			this.logs.messages.invalidateCache();
 			this.logs.tasks.invalidateCache();
 			this.logs.conversationMessages.invalidateCache();
@@ -875,11 +889,19 @@ export class DeviceHubStore {
 			this.lastSeq = checkpointSeq;
 		}
 		try {
-			await this.commitLogs(state);
+			await this.commitLogs(state, touchedKeys, wasProjectionFailed || !diff);
 			if (diff) this.trimConversationMessagesMemory();
-			await this.persistIndex(state, checkpointSeq);
-			await this.wal.checkpoint(checkpointSeq);
-			this.checkpointSeq = checkpointSeq;
+			const shouldCheckpoint =
+				!diff ||
+				this.checkpointSeq === 0 ||
+				wasProjectionFailed ||
+				checkpointSeq - this.checkpointSeq >= this.checkpointInterval ||
+				this.wal.estimatedSize() >= WAL_CHECKPOINT_MAX_BYTES;
+			if (shouldCheckpoint) {
+				await this.persistIndex(state, checkpointSeq);
+				await this.wal.checkpoint(checkpointSeq);
+				this.checkpointSeq = checkpointSeq;
+			}
 			this.projectionFailed = false;
 			this.projectionErrorLogged = false;
 			this.lastProjectionError = undefined;
@@ -938,15 +960,24 @@ export class DeviceHubStore {
 			this.logs.conversationMessages.markArchived(conversationId, ids);
 		}
 	}
-	private async commitLogs(state: HubState): Promise<void> {
-		const rooms = roomPartitionsOf(state);
-		const conversations = new Set(state.conversations.map((conversation) => conversation.id));
-		await this.logs.messages.commit(state.messages, rooms);
-		await this.logs.tasks.commit(state.tasks, rooms);
-		await this.logs.conversationMessages.commit(state.conversationMessages, conversations);
+	private async commitLogs(state: HubState, touchedKeys?: ReadonlySet<PropertyKey>, forceAll = false): Promise<void> {
+		const roomsChanged = forceAll || !touchedKeys || touchedKeys.has("rooms") || touchedKeys.has("conversations");
+		const messagesTouched = roomsChanged || touchedKeys.has("messages");
+		const tasksTouched = roomsChanged || touchedKeys.has("tasks");
+		const convMessagesTouched =
+			forceAll || !touchedKeys || touchedKeys.has("conversations") || touchedKeys.has("conversationMessages");
+		const rooms = messagesTouched || tasksTouched ? roomPartitionsOf(state) : EMPTY_PARTITIONS;
+		const conversations = convMessagesTouched
+			? new Set(state.conversations.map((conversation) => conversation.id))
+			: EMPTY_PARTITIONS;
+		await this.logs.messages.commit(state.messages, rooms, { skipIfUntouched: !messagesTouched });
+		await this.logs.tasks.commit(state.tasks, rooms, { skipIfUntouched: !tasksTouched });
+		await this.logs.conversationMessages.commit(state.conversationMessages, conversations, {
+			skipIfUntouched: !convMessagesTouched,
+		});
 	}
 	private async migrateInlineCollections(): Promise<void> {
-		await this.commitLogs(this.state);
+		await this.commitLogs(this.state, undefined, true);
 		await this.persistIndex(this.state, this.checkpointSeq);
 	}
 	private async persistIndex(state: HubState, checkpointSeq: number = this.checkpointSeq): Promise<void> {
@@ -954,5 +985,14 @@ export class DeviceHubStore {
 	}
 	async close(): Promise<void> {
 		await this.tail;
+		if (this.lastSeq > this.checkpointSeq && !this.projectionFailed && !this.wal.isPoisoned()) {
+			try {
+				await this.persistIndex(this.state, this.lastSeq);
+				await this.wal.checkpoint(this.lastSeq);
+				this.checkpointSeq = this.lastSeq;
+			} catch (error) {
+				storeLog.warn("store_close_checkpoint_failed", { path: this.path, err: error });
+			}
+		}
 	}
 }

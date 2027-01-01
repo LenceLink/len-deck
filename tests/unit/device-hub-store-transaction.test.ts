@@ -281,7 +281,7 @@ describe("Hub Transaction Log & Atomic Persistence", () => {
 
 	it("replays idempotently when index projection fails and preserves checkpointSeq order", async () => {
 		const dir = await dataDir();
-		const store = await DeviceHubStore.open(dir);
+		const store = await DeviceHubStore.open(dir, { checkpointInterval: 1 });
 		await store.transact((draft) => {
 			draft.rooms.push({ id: "room-idx", accountId: "account-1", name: "Idx", botIds: [], createdAt: 1 });
 		});

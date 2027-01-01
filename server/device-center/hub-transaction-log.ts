@@ -54,9 +54,15 @@ export class HubTransactionLog {
 	private blocked: { state: "foreign" | "damaged"; reason: string } | undefined;
 	/** 是否已对现有文件做过判态；首次追加/清空前补一次，避免直接向认不出的日志追加。 */
 	private inspected = false;
+	/** 内存跟踪的 WAL 当前字节数，省去每事务 open+fstat 并供阈值 checkpoint 判定 */
+	private currentSize: number | undefined;
 
 	constructor(options: HubTransactionLogOptions) {
 		this.walPath = options.walPath;
+	}
+
+	estimatedSize(): number {
+		return this.currentSize ?? 0;
 	}
 
 	isPoisoned(): boolean {
@@ -100,6 +106,7 @@ export class HubTransactionLog {
 		try {
 			await handle.truncate(size);
 			await handle.sync();
+			this.currentSize = size;
 		} finally {
 			await handle.close();
 		}
@@ -116,6 +123,7 @@ export class HubTransactionLog {
 			if ((error as NodeJS.ErrnoException).code === "ENOENT") {
 				this.blocked = undefined;
 				this.inspected = true;
+				this.currentSize = 0;
 				forgetStorageIssue(this.walPath);
 				return { records: [], tornTailDetected: false };
 			}
@@ -132,6 +140,7 @@ export class HubTransactionLog {
 		if (!raw.length) {
 			this.blocked = undefined;
 			this.inspected = true;
+			this.currentSize = 0;
 			forgetStorageIssue(this.walPath);
 			return { records: [], tornTailDetected: false };
 		}
@@ -216,6 +225,9 @@ export class HubTransactionLog {
 
 		this.blocked = undefined;
 		this.inspected = true;
+		if (!tornTailDetected || options.readOnly) {
+			this.currentSize = Buffer.byteLength(raw, "utf8");
+		}
 		forgetStorageIssue(this.walPath);
 		return { records, tornTailDetected };
 	}
@@ -228,7 +240,7 @@ export class HubTransactionLog {
 		if (this.blocked) throw new StorageBlockedError(this.walPath, this.blocked.state, this.blocked.reason);
 
 		await mkdir(dirname(this.walPath), { recursive: true, mode: 0o700 });
-		const previousSize = await this.size();
+		const previousSize = this.currentSize ?? (await this.size());
 
 		const time = Date.now();
 		const checksum = computeTransactionChecksum(seq, time, index, diff);
@@ -246,10 +258,12 @@ export class HubTransactionLog {
 		try {
 			await handle.writeFile(payload, "utf8");
 			await handle.sync();
+			this.currentSize = previousSize + Buffer.byteLength(payload, "utf8");
 		} catch (appendError) {
 			try {
 				await this.truncate(previousSize);
 			} catch {
+				this.currentSize = undefined;
 				this.poisoned = true;
 			}
 			throw appendError;
@@ -268,7 +282,11 @@ export class HubTransactionLog {
 			await this.truncate(0);
 			forgetStorageIssue(this.walPath);
 		} catch (error) {
-			if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+			if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+				this.currentSize = 0;
+			} else {
+				throw error;
+			}
 		}
 	}
 }
