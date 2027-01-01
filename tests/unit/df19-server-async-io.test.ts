@@ -1,4 +1,4 @@
-import { mkdtempSync, mkdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -92,5 +92,13 @@ describe("DF-19 服务端热路径去同步 I/O", () => {
 		await orch.flushNodeLog("g1", "n1");
 		const afterClear = new CanvasOrchestrator(dataDir, dataDir);
 		expect(afterClear.getNodeLog("g1", "n1")).toEqual([]);
+
+		// 拒绝非法路径穿越 graphId / nodeId，不读取也不删除 dataDir 下的其他 JSON 文件
+		const victim = join(dataDir, "victim.json");
+		writeFileSync(victim, JSON.stringify([{ id: "secret", ts: 1, kind: "done", text: "secret" }]));
+		expect(afterClear.getNodeLog("g1", "../../../victim")).toEqual([]);
+		afterClear.clearNodeLog("g1", "../../../victim");
+		await afterClear.flushNodeLog("g1", "../../../victim");
+		expect(JSON.parse(readFileSync(victim, "utf8"))).toHaveLength(1);
 	});
 });

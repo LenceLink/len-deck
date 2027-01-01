@@ -143,6 +143,7 @@ export class CanvasOrchestrator {
 	}
 
 	getNodeLog(graphId: string, nodeId: string): CanvasNodeLogEntry[] {
+		if (!isSafeGraphId(graphId) || !isSafeGraphId(nodeId)) return [];
 		const key = this.logKey(graphId, nodeId);
 		const mem = this.nodeLogs.get(key);
 		if (mem) return [...mem];
@@ -168,6 +169,7 @@ export class CanvasOrchestrator {
 	}
 
 	clearNodeLog(graphId: string, nodeId: string): void {
+		if (!isSafeGraphId(graphId) || !isSafeGraphId(nodeId)) return;
 		const key = this.logKey(graphId, nodeId);
 		this.logClearGens.set(key, (this.logClearGens.get(key) ?? 0) + 1);
 		this.nodeLogs.delete(key);

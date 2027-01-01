@@ -2631,6 +2631,7 @@ export class DshClientSession implements DispatchSession {
 	}
 
 	private sessionsTimer: ReturnType<typeof setTimeout> | null = null;
+	private sessionsPushSeq = 0;
 
 	private scheduleSessionsRefresh(): void {
 		if (this.sessionsTimer) return;
@@ -2647,10 +2648,14 @@ export class DshClientSession implements DispatchSession {
 	}
 
 	private async pushSessions(): Promise<void> {
+		const cwd = this.cwd;
+		const seq = ++this.sessionsPushSeq;
 		try {
-			const files = await findSessionFilesForCwdAsync(this.sessionRoot, this.cwd);
+			const files = await findSessionFilesForCwdAsync(this.sessionRoot, cwd);
+			if (this.disposed || this.cwd !== cwd || this.sessionsPushSeq !== seq) return;
 			const summaries: SessionSummary[] = [];
 			for (const file of files) {
+				if (this.disposed || this.cwd !== cwd || this.sessionsPushSeq !== seq) return;
 				try {
 					const sessionId = basename(dirname(file));
 					if (sessionId.startsWith("review-")) continue;
@@ -2663,10 +2668,10 @@ export class DshClientSession implements DispatchSession {
 					).length;
 					if (count === 0) continue;
 					const isPinned = Boolean(
-						this.stateStore?.isSessionPinned(this.cwd, file) || this.stateStore?.isSessionPinned(this.cwd, sessionId),
+						this.stateStore?.isSessionPinned(cwd, file) || this.stateStore?.isSessionPinned(cwd, sessionId),
 					);
 					const storedTitle =
-						this.stateStore?.getSessionTitle(this.cwd, file) ?? this.stateStore?.getSessionTitle(this.cwd, sessionId);
+						this.stateStore?.getSessionTitle(cwd, file) ?? this.stateStore?.getSessionTitle(cwd, sessionId);
 					const explicitTitle =
 						storedTitle ??
 						sessionLogTitle(events) ??
@@ -2677,7 +2682,7 @@ export class DshClientSession implements DispatchSession {
 					summaries.push({
 						path: file,
 						sessionId,
-						cwd: this.cwd,
+						cwd,
 						name: explicitTitle,
 						displayName,
 						firstMessage: firstMsg,
@@ -2688,10 +2693,12 @@ export class DshClientSession implements DispatchSession {
 					});
 				} catch {}
 			}
-			this.emit({ type: "sessions", sessions: summaries, cwd: this.cwd, total: summaries.length });
+			if (this.disposed || this.cwd !== cwd || this.sessionsPushSeq !== seq) return;
+			this.emit({ type: "sessions", sessions: summaries, cwd, total: summaries.length });
 		} catch (err) {
-			log.warn("dsh.list_sessions_failed", { clientId: this.clientId, cwd: this.cwd, err });
-			this.emit({ type: "sessions", sessions: [], cwd: this.cwd });
+			if (this.disposed || this.cwd !== cwd || this.sessionsPushSeq !== seq) return;
+			log.warn("dsh.list_sessions_failed", { clientId: this.clientId, cwd, err });
+			this.emit({ type: "sessions", sessions: [], cwd });
 		}
 	}
 
@@ -3293,10 +3300,13 @@ export class DshClientSession implements DispatchSession {
 			emitSessionSearchResults((m) => this.emit(m), reqId, query, true, []);
 			return;
 		}
+		const cwd = this.cwd;
 		try {
-			const files = await findSessionFilesForCwdAsync(this.sessionRoot, this.cwd);
+			const files = await findSessionFilesForCwdAsync(this.sessionRoot, cwd);
+			if (this.disposed || this.cwd !== cwd) return;
 			const results: SessionSearchResult[] = [];
 			for (const file of files) {
+				if (this.disposed || this.cwd !== cwd) return;
 				try {
 					const { events } = await readSessionLogAsync(file);
 					const texts: string[] = [];
@@ -3338,7 +3348,7 @@ export class DshClientSession implements DispatchSession {
 					const firstMsg = firstUserText(events, this.getLang());
 					if (all.includes(q) || sessionId.toLowerCase().includes(q) || firstMsg.toLowerCase().includes(q)) {
 						const storedTitle =
-							this.stateStore?.getSessionTitle(this.cwd, file) ?? this.stateStore?.getSessionTitle(this.cwd, sessionId);
+							this.stateStore?.getSessionTitle(cwd, file) ?? this.stateStore?.getSessionTitle(cwd, sessionId);
 						const explicitTitle =
 							storedTitle ??
 							sessionLogTitle(events) ??
@@ -3362,10 +3372,12 @@ export class DshClientSession implements DispatchSession {
 					}
 				} catch {}
 			}
+			if (this.disposed || this.cwd !== cwd) return;
 			results.sort((a, b) => b.modified - a.modified);
 			this.emit({ type: "session_search_results", reqId, query, ok: true, results: results.slice(0, 50) });
 		} catch (err) {
-			log.warn("dsh.session_search_failed", { clientId: this.clientId, cwd: this.cwd, err });
+			if (this.disposed || this.cwd !== cwd) return;
+			log.warn("dsh.session_search_failed", { clientId: this.clientId, cwd, err });
 			this.emit({ type: "session_search_results", reqId, query, ok: false, results: [] });
 		}
 	}
@@ -4753,8 +4765,9 @@ export class DshClientSession implements DispatchSession {
 	async listHistoryForPlugins(
 		limit = 50,
 	): Promise<{ id: string; title: string; cwd: string; kind: "history"; isStreaming: false }[]> {
+		const cwd = this.cwd;
 		try {
-			const files = await findSessionFilesForCwdAsync(this.sessionRoot, this.cwd);
+			const files = await findSessionFilesForCwdAsync(this.sessionRoot, cwd);
 			const out: { id: string; title: string; cwd: string; kind: "history"; isStreaming: false }[] = [];
 			for (const file of files.slice(0, Math.max(0, limit))) {
 				try {
@@ -4763,7 +4776,7 @@ export class DshClientSession implements DispatchSession {
 					out.push({
 						id: file,
 						title: title.slice(0, 60),
-						cwd: this.cwd,
+						cwd,
 						kind: "history",
 						isStreaming: false,
 					});
@@ -4771,7 +4784,7 @@ export class DshClientSession implements DispatchSession {
 			}
 			return out;
 		} catch (err) {
-			log.debug("dsh.list_history_for_plugins_failed", { clientId: this.clientId, cwd: this.cwd, err });
+			log.debug("dsh.list_history_for_plugins_failed", { clientId: this.clientId, cwd, err });
 			return [];
 		}
 	}
