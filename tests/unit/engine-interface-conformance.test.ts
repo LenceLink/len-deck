@@ -85,26 +85,26 @@ describe("引擎接口一致性门禁 (DispatchSession Interface Conformance)", 
 		}
 	});
 
-	it("沙盒全套生命周期在 UniversalSession 上具备统一实现", () => {
-		const proto = UniversalSession.prototype as unknown as Record<string, unknown>;
-		const sandboxMethods = [
-			"createSandbox",
-			"resetSandbox",
-			"persistSandbox",
-			"promoteSandbox",
-			"diffSandbox",
-			"applySandboxToSource",
-			"destroySandbox",
-		];
-		for (const m of sandboxMethods) {
-			expect(typeof proto[m], `UniversalSession 必须实现沙盒方法 ${m}`).toBe("function");
+	it("沙盒全套生命周期与工作树能力在三大引擎上通过 sandbox 端口统一暴露", () => {
+		const sandboxMethods = ["create", "reset", "persist", "promote", "diff", "applyToSource", "destroy"] as const;
+		for (const [name, proto] of [
+			["ClientSession", ClientSession.prototype],
+			["DshClientSession", DshClientSession.prototype],
+			["UniversalSession", UniversalSession.prototype],
+		] as const) {
+			const desc = Object.getOwnPropertyDescriptor(proto, "sandbox");
+			expect(typeof desc?.get, `${name} 必须提供 sandbox 端口 getter`).toBe("function");
+			const instance = Object.create(proto) as { sandbox: Record<string, unknown> };
+			const port = instance.sandbox;
+			for (const m of sandboxMethods) {
+				expect(typeof port[m], `${name}.sandbox 必须实现 ${m}`).toBe("function");
+			}
+			if (name !== "DshClientSession") {
+				expect(typeof port.refreshWorktreeInfo, `${name}.sandbox 必须实现 refreshWorktreeInfo`).toBe("function");
+				expect(typeof port.switchWorktree, `${name}.sandbox 必须实现 switchWorktree`).toBe("function");
+				expect(typeof port.removeWorktree, `${name}.sandbox 必须实现 removeWorktree`).toBe("function");
+			}
 		}
-	});
-
-	it("Git 工作树管理在 UniversalSession 上具备统一实现", () => {
-		const proto = UniversalSession.prototype as unknown as Record<string, unknown>;
-		expect(typeof proto.switchWorktree, "UniversalSession 必须实现 switchWorktree").toBe("function");
-		expect(typeof proto.removeWorktree, "UniversalSession 必须实现 removeWorktree").toBe("function");
 	});
 
 	it("会话回滚与分叉在 UniversalSession 上具备统一实现", () => {

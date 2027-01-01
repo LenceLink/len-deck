@@ -239,16 +239,17 @@ describe("文件 / SCM / 后台域宿主命令迁移", () => {
 	});
 
 	it("文件兼容包装保留沙盒优先认领顺序", () => {
+		const destroy = vi.fn(async () => {});
 		const cs = {
 			emitNotice: vi.fn(),
 			listFiles: vi.fn(async () => {}),
-			destroySandbox: vi.fn(async () => {}),
+			sandbox: { destroy },
 		} as unknown as DispatchSession;
 		expect(handleFileMessage({ type: "list_files", path: "/work" }, cs)).toBe(true);
 		expect(cs.listFiles).toHaveBeenCalledWith("/work");
 		expect(handleFileMessage({ type: "scm_status", reqId: 1 }, cs)).toBe(false);
 		expect(handleFileMessage({ type: "destroy_sandbox", path: "/sbx" }, cs)).toBe(true);
-		expect(cs.destroySandbox).toHaveBeenCalledWith("/sbx");
+		expect(destroy).toHaveBeenCalledWith("/sbx");
 		expect(FILE_HOST_COMMAND_HANDLERS).toHaveLength(1);
 	});
 });

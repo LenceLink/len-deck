@@ -130,18 +130,23 @@ export interface ModelProviderSession {
 	abortEnrichModels(reqId?: number): void;
 }
 
-/** 沙盒与工作树能力：沙盒生命周期及 Git worktree 管理。 */
-export interface SandboxSession {
-	createSandbox?(opts: { name?: string; sourcePath?: string; ephemeral?: boolean }): Promise<void>;
-	resetSandbox?(path?: string): Promise<void>;
-	persistSandbox?(path?: string): Promise<void>;
-	promoteSandbox?(targetPath: string, path?: string, switchToTarget?: boolean): Promise<void>;
-	diffSandbox?(path?: string, requestId?: string): Promise<void>;
-	applySandboxToSource?(path: string | undefined, expectedRevision: string): Promise<void>;
-	destroySandbox?(path: string): Promise<void>;
+/** 沙盒与工作树端口（整域全有或全无；三引擎共享标准实现工厂，工作树方法按引擎支持度可选）。 */
+export interface SandboxPort {
+	create(opts: { name?: string; sourcePath?: string; ephemeral?: boolean }): Promise<void>;
+	reset(path?: string): Promise<void>;
+	persist(path?: string): Promise<void>;
+	promote(targetPath: string, path?: string, switchToTarget?: boolean): Promise<void>;
+	diff(path?: string, requestId?: string): Promise<void>;
+	applyToSource(path: string | undefined, expectedRevision: string): Promise<void>;
+	destroy(path: string): Promise<void>;
 	refreshWorktreeInfo?(): Promise<void>;
 	switchWorktree?(path: string): Promise<void>;
 	removeWorktree?(path: string, force?: boolean): Promise<void>;
+}
+
+/** 沙盒与工作树能力切片：不支持沙盒的引擎只需不挂 `sandbox` 端口。 */
+export interface SandboxSession {
+	readonly sandbox?: SandboxPort;
 }
 
 /** 设置与插件能力：设置、插件/扩展、MCP、技能、预设与审批规则。 */

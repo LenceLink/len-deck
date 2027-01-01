@@ -134,18 +134,11 @@ import { unsupportedToolInfo } from "../tool-info.js";
 import { SandboxManager } from "../sandbox-service.js";
 import { assertEngineWorkspaceSupported } from "../sandbox-engines.js";
 import {
-	applyWorkspaceSandboxToSource,
-	createWorkspaceSandbox,
-	destroyWorkspaceSandbox,
-	diffWorkspaceSandbox,
-	persistWorkspaceSandbox,
-	promoteWorkspaceSandbox,
+	createWorkspaceSandboxPort,
 	refreshHostWorktreeInfo,
-	removeHostWorktree,
-	resetWorkspaceSandbox,
-	switchHostWorktree,
 	type WorkspaceSandboxHost,
 } from "../domains/workspace-sandbox.js";
+import type { SandboxPort } from "../contracts/session-slices.js";
 import { pickFallbackCwdAfterProjectRemoval } from "../domains/project-registry.js";
 import { MarkerService } from "../marker-service.js";
 import { UniversalConversationStateStore, type UniversalConversationStateSlice } from "./universal-conv-state.js";
@@ -799,7 +792,7 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 		this.onQuit = opts.onQuit;
 		this.sandboxes = new SandboxManager(this.dataDir);
 		assertEngineWorkspaceSupported(this.sandboxes, this.cwd, this.engine);
-		void this.refreshWorktreeInfo();
+		void this.refreshWorktreeInfoInternal();
 		this.lang = opts.lang ?? "zh";
 		this.webUi = new WebUIContext((msg) => this.send(msg));
 
@@ -3894,7 +3887,7 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 			void this.pushProjects();
 			void handleListCommands(this.cwd, (m) => this.send(m));
 			// git worktree 探测异步执行，不阻塞首屏聊天画面上屏
-			void this.refreshWorktreeInfo().catch(() => {});
+			void this.refreshWorktreeInfoInternal().catch(() => {});
 
 			// 跨项目切指定会话时，模型恢复、transcript 同步、首屏快照与侧边栏刷新由 switchConversation 统一完成，避免对无关会话白做一遍
 			if (opts?.deferSnapshot) {
@@ -3957,7 +3950,7 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 		this.flushSnapshot();
 	}
 
-	async refreshWorktreeInfo(): Promise<void> {
+	private async refreshWorktreeInfoInternal(): Promise<void> {
 		// 异步探测完成时若已切到别的项目/会话，不再用旧工作树结果触发旧会话快照，避免跨项目切换首屏串台
 		const gen = this.projectGeneration;
 		const convId = this.activeConvId;
@@ -4119,44 +4112,17 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 		};
 	}
 
-	async createSandbox(opts: { name?: string; sourcePath?: string; ephemeral?: boolean }): Promise<void> {
-		await createWorkspaceSandbox(
-			this.workspaceSandboxHost,
-			opts,
-			`引擎 ${this.engine} 不支持受管沙盒执行，请使用 pi。 Engine "${this.engine}" does not support managed sandbox execution; use pi.`,
-		);
-	}
-
-	async resetSandbox(path?: string): Promise<void> {
-		await resetWorkspaceSandbox(this.workspaceSandboxHost, path);
-	}
-
-	async persistSandbox(path?: string): Promise<void> {
-		await persistWorkspaceSandbox(this.workspaceSandboxHost, path);
-	}
-
-	async promoteSandbox(targetPath: string, path?: string, switchToTarget = true): Promise<void> {
-		await promoteWorkspaceSandbox(this.workspaceSandboxHost, targetPath, path, switchToTarget);
-	}
-
-	async diffSandbox(path?: string, requestId?: string): Promise<void> {
-		await diffWorkspaceSandbox(this.workspaceSandboxHost, path, requestId);
-	}
-
-	async applySandboxToSource(path: string | undefined, expectedRevision: string): Promise<void> {
-		await applyWorkspaceSandboxToSource(this.workspaceSandboxHost, path, expectedRevision);
-	}
-
-	async destroySandbox(path: string): Promise<void> {
-		await destroyWorkspaceSandbox(this.workspaceSandboxHost, path);
-	}
-
-	async switchWorktree(targetPath: string): Promise<void> {
-		await switchHostWorktree(this.workspaceSandboxHost, targetPath);
-	}
-
-	async removeWorktree(targetPath: string, force = false): Promise<void> {
-		await removeHostWorktree(this.workspaceSandboxHost, targetPath, force);
+	private sandboxPortCache?: SandboxPort;
+	get sandbox(): SandboxPort {
+		if (!this.sandboxPortCache) {
+			const port = createWorkspaceSandboxPort(() => this.workspaceSandboxHost, {
+				unsupportedNotice: `引擎 ${this.engine} 不支持受管沙盒执行，请使用 pi。 Engine "${this.engine}" does not support managed sandbox execution; use pi.`,
+				withWorktree: true,
+			});
+			port.refreshWorktreeInfo = () => this.refreshWorktreeInfoInternal();
+			this.sandboxPortCache = port;
+		}
+		return this.sandboxPortCache;
 	}
 
 	async completePath(path: string): Promise<void> {

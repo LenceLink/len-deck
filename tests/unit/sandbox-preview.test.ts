@@ -73,19 +73,19 @@ describe("sandbox approval preview", () => {
 	});
 
 	it("forwards request correlation and the exact approved revision through dispatch", () => {
-		const diffSandbox = vi.fn();
-		const applySandboxToSource = vi.fn();
-		const cs = { diffSandbox, applySandboxToSource } as unknown as DispatchSession;
+		const diff = vi.fn();
+		const applyToSource = vi.fn();
+		const cs = { sandbox: { diff, applyToSource } } as unknown as DispatchSession;
 		expect(handleFileMessage({ type: "diff_sandbox", path: sandbox.path, requestId: request.requestId }, cs)).toBe(
 			true,
 		);
-		expect(diffSandbox).toHaveBeenCalledWith(sandbox.path, request.requestId);
+		expect(diff).toHaveBeenCalledWith(sandbox.path, request.requestId);
 		expect(
 			handleFileMessage(
 				{ type: "apply_sandbox_to_source", path: sandbox.path, expectedRevision: preview.expectedRevision! },
 				cs,
 			),
 		).toBe(true);
-		expect(applySandboxToSource).toHaveBeenCalledWith(sandbox.path, preview.expectedRevision);
+		expect(applyToSource).toHaveBeenCalledWith(sandbox.path, preview.expectedRevision);
 	});
 });

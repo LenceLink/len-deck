@@ -165,7 +165,7 @@ describe("sandbox engine admission and execution", () => {
 			});
 			const release = manager.acquireExecution(sandboxPath);
 			try {
-				await session.resetSandbox(sandboxPath);
+				await session.sandbox.reset(sandboxPath);
 				expect(send).toHaveBeenCalled();
 				expect(JSON.stringify(send.mock.calls)).toContain("stop execution before mutation");
 			} finally {

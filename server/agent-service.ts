@@ -450,19 +450,8 @@ import { makeDeviceCollabTool } from "./device-center/collab-tool.js";
 import { makeBotMemoryTool } from "./bot-memory-tool.js";
 import { agentBotToolAvailable, makeAgentBotTool } from "./device-center/bot-creation-tool.js";
 import { makeCanvasTool } from "./canvas/canvas-agent-tool.js";
-import {
-	applyWorkspaceSandboxToSource,
-	createWorkspaceSandbox,
-	destroyWorkspaceSandbox,
-	diffWorkspaceSandbox,
-	persistWorkspaceSandbox,
-	promoteWorkspaceSandbox,
-	refreshHostWorktreeInfo,
-	removeHostWorktree,
-	resetWorkspaceSandbox,
-	switchHostWorktree,
-	type WorkspaceSandboxHost,
-} from "./domains/workspace-sandbox.js";
+import { createWorkspaceSandboxPort, type WorkspaceSandboxHost } from "./domains/workspace-sandbox.js";
+import type { SandboxPort } from "./contracts/session-slices.js";
 import { pickFallbackCwdAfterProjectRemoval, resolveEngineProjectList } from "./domains/project-registry.js";
 import type { WorktreeInfo, MaterialBlob } from "./protocol.js";
 import { type SchedulerStore } from "./scheduler-tasks.js";
@@ -3829,7 +3818,7 @@ export class ClientSession implements DispatchSession {
 
 			cs.settingsSvc.subscribeSharedSettings();
 			cs.rememberEngineSession();
-			void cs.refreshWorktreeInfo();
+			void cs.sandbox.refreshWorktreeInfo?.();
 			return cs;
 		} catch (err) {
 			const terminalsAttached = tempTerminals
@@ -3942,7 +3931,7 @@ export class ClientSession implements DispatchSession {
 				coordinateSandboxLifecycle: (target, op, revision) => this.coordinateSandboxLifecycle(target, op, revision),
 				setCwd: (newCwd) => this.setCwd(newCwd),
 				pushProjects: () => this.pushProjects(),
-				refreshWorktreeInfo: () => this.refreshWorktreeInfo(),
+				refreshWorktreeInfo: () => this.sandbox.refreshWorktreeInfo?.() ?? Promise.resolve(),
 				memoryQuotaFor: (id) => this.memoryQuotaFor(id),
 				askApproval: (toolCallId, toolName, params, reason, reasonEn, convId, category, hits, signal) =>
 					this.askApproval(toolCallId, toolName, params, reason, reasonEn, convId, category, hits, signal),
@@ -8719,7 +8708,7 @@ export class ClientSession implements DispatchSession {
 	async removeProject(path: string): Promise<void> {
 		const sbx = this.sandboxes.get(path) ?? this.sandboxes.getByCwd(path);
 		if (sbx) {
-			await this.destroySandbox(sbx.path);
+			await this.sandbox.destroy(sbx.path);
 			return;
 		}
 		this.stateStore.removeProject(this.clientId, path);
@@ -9352,7 +9341,7 @@ export class ClientSession implements DispatchSession {
 			pushSlashCommands: () => this.pushSlashCommands(),
 			notifyConversationChanged: () => this.notifyConversationChanged(),
 			pushSettings: () => this.pushSettings(),
-			refreshWorktreeInfo: () => this.refreshWorktreeInfo(),
+			refreshWorktreeInfo: () => this.sandbox.refreshWorktreeInfo?.() ?? Promise.resolve(),
 			allSandboxOwners: () => [...new Set([this, ...(this.allSubagentSessions?.() ?? [])])].map(wrapOwner),
 		}));
 	}
@@ -9381,8 +9370,11 @@ export class ClientSession implements DispatchSession {
 		};
 	}
 
-	async createSandbox(opts: { name?: string; sourcePath?: string; ephemeral?: boolean }): Promise<void> {
-		await createWorkspaceSandbox(this.workspaceSandboxHost, opts);
+	private sandboxPortCache?: SandboxPort;
+	get sandbox(): SandboxPort {
+		return (this.sandboxPortCache ??= createWorkspaceSandboxPort(() => this.workspaceSandboxHost, {
+			withWorktree: true,
+		}));
 	}
 
 	private async coordinateSandboxLifecycle<T extends "reset" | "destroy" | "apply">(
@@ -9397,42 +9389,6 @@ export class ClientSession implements DispatchSession {
 				: Awaited<ReturnType<SandboxManager["applyToSource"]>>
 	> {
 		return runPiCoordinateSandboxLifecycle(this.buildPiWorkspaceCwdDeps(), target, action, expectedRevision);
-	}
-
-	async resetSandbox(path?: string): Promise<void> {
-		await resetWorkspaceSandbox(this.workspaceSandboxHost, path);
-	}
-
-	async persistSandbox(path?: string): Promise<void> {
-		await persistWorkspaceSandbox(this.workspaceSandboxHost, path);
-	}
-
-	async promoteSandbox(targetPath: string, path?: string, switchToTarget = true): Promise<void> {
-		await promoteWorkspaceSandbox(this.workspaceSandboxHost, targetPath, path, switchToTarget);
-	}
-
-	async diffSandbox(path?: string, requestId?: string): Promise<void> {
-		await diffWorkspaceSandbox(this.workspaceSandboxHost, path, requestId);
-	}
-
-	async applySandboxToSource(path: string | undefined, expectedRevision: string): Promise<void> {
-		await applyWorkspaceSandboxToSource(this.workspaceSandboxHost, path, expectedRevision);
-	}
-
-	async destroySandbox(path: string): Promise<void> {
-		await destroyWorkspaceSandbox(this.workspaceSandboxHost, path);
-	}
-
-	async refreshWorktreeInfo(): Promise<void> {
-		await refreshHostWorktreeInfo(this.workspaceSandboxHost);
-	}
-
-	async switchWorktree(targetPath: string): Promise<void> {
-		await switchHostWorktree(this.workspaceSandboxHost, targetPath);
-	}
-
-	async removeWorktree(targetPath: string, force = false): Promise<void> {
-		await removeHostWorktree(this.workspaceSandboxHost, targetPath, force);
 	}
 
 	private cleanModelDisplayName(name: string): string {

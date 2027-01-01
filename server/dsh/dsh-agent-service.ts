@@ -30,16 +30,8 @@ import {
 import { loadTurnDiffs, saveTurnDiffs, upsertTurnDiff } from "../domains/turn-diff-store.js";
 import type { UiTurnDiff } from "../protocol.js";
 import { resolveEngineProjectList } from "../domains/project-registry.js";
-import {
-	applyWorkspaceSandboxToSource,
-	createWorkspaceSandbox,
-	destroyWorkspaceSandbox,
-	diffWorkspaceSandbox,
-	persistWorkspaceSandbox,
-	promoteWorkspaceSandbox,
-	resetWorkspaceSandbox,
-	type WorkspaceSandboxHost,
-} from "../domains/workspace-sandbox.js";
+import { createWorkspaceSandboxPort, type WorkspaceSandboxHost } from "../domains/workspace-sandbox.js";
+import type { SandboxPort } from "../contracts/session-slices.js";
 import { existsSync, mkdirSync } from "node:fs";
 import { access, mkdir, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve, sep } from "node:path";
@@ -3224,7 +3216,7 @@ export class DshClientSession implements DispatchSession {
 	async removeProject(path: string): Promise<void> {
 		const sbx = this.sandboxes.get(path) ?? this.sandboxes.getByCwd(path);
 		if (sbx) {
-			await this.destroySandbox(sbx.path);
+			await this.sandbox.destroy(sbx.path);
 			return;
 		}
 		this.stateStore.removeProject(this.clientId, path);
@@ -3260,36 +3252,12 @@ export class DshClientSession implements DispatchSession {
 		};
 	}
 
-	async createSandbox(opts: { name?: string; sourcePath?: string; ephemeral?: boolean }): Promise<void> {
-		await createWorkspaceSandbox(
-			this.workspaceSandboxHost,
-			opts,
-			"DSH 不支持受管沙盒执行，请使用 pi 引擎。 DSH does not support managed sandbox execution; use the pi engine.",
-		);
-	}
-
-	async resetSandbox(path?: string): Promise<void> {
-		await resetWorkspaceSandbox(this.workspaceSandboxHost, path);
-	}
-
-	async persistSandbox(path?: string): Promise<void> {
-		await persistWorkspaceSandbox(this.workspaceSandboxHost, path);
-	}
-
-	async promoteSandbox(targetPath: string, path?: string, switchToTarget = true): Promise<void> {
-		await promoteWorkspaceSandbox(this.workspaceSandboxHost, targetPath, path, switchToTarget);
-	}
-
-	async diffSandbox(path?: string, requestId?: string): Promise<void> {
-		await diffWorkspaceSandbox(this.workspaceSandboxHost, path, requestId);
-	}
-
-	async applySandboxToSource(path: string | undefined, expectedRevision: string): Promise<void> {
-		await applyWorkspaceSandboxToSource(this.workspaceSandboxHost, path, expectedRevision);
-	}
-
-	async destroySandbox(path: string): Promise<void> {
-		await destroyWorkspaceSandbox(this.workspaceSandboxHost, path);
+	private sandboxPortCache?: SandboxPort;
+	get sandbox(): SandboxPort {
+		return (this.sandboxPortCache ??= createWorkspaceSandboxPort(() => this.workspaceSandboxHost, {
+			unsupportedNotice:
+				"DSH 不支持受管沙盒执行，请使用 pi 引擎。 DSH does not support managed sandbox execution; use the pi engine.",
+		}));
 	}
 
 	async searchSessions(query: string, reqId: number): Promise<void> {

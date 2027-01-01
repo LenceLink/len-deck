@@ -168,13 +168,13 @@ export function handleScmCommand(msg: ClientMessage, ctx: ScmCommandContext): bo
 			}
 			return true;
 		case "refresh_worktrees":
-			void cs.refreshWorktreeInfo?.();
+			void cs.sandbox?.refreshWorktreeInfo?.();
 			return true;
 		case "switch_worktree":
-			void cs.switchWorktree?.(msg.path);
+			void cs.sandbox?.switchWorktree?.(msg.path);
 			return true;
 		case "remove_worktree":
-			void cs.removeWorktree?.(msg.path, msg.force);
+			void cs.sandbox?.removeWorktree?.(msg.path, msg.force);
 			return true;
 		default:
 			return false;

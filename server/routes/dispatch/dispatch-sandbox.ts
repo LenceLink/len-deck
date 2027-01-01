@@ -16,7 +16,7 @@ import type {
 } from "../../contracts/host-command-context.js";
 import type { SandboxSession } from "../../contracts/session-slices.js";
 import type { ClientMessage, ServerMessage } from "../../protocol.js";
-import { buildUnsupportedCapabilityNotice, invokeSessionCapability } from "../../domains/session-capability.js";
+import { buildUnsupportedCapabilityNotice } from "../../domains/session-capability.js";
 
 const SANDBOX_DESC = {
 	capability: "sandboxes",
@@ -33,22 +33,23 @@ export type SandboxCommandContext = HostCommandContext<SandboxCommandSession>;
 
 /** 处理沙盒域命令：认领返回 `true`，与本域无关返回 `false`。 */
 export function handleSandboxMessage(msg: ClientMessage, ctx: SandboxCommandContext): boolean {
-	const cs = ctx.session;
-	const emitNotice = (notice: ServerMessage) => {
+	const sandbox = ctx.session.sandbox;
+	const emitUnsupported = () => {
+		const notice: ServerMessage = buildUnsupportedCapabilityNotice(SANDBOX_DESC);
 		if (notice.type === "notice") {
 			ctx.emitNotice(notice.level, notice.text, notice.textEn);
 		}
 	};
 	switch (msg.type) {
 		case "create_sandbox":
-			if (typeof cs.createSandbox !== "function") {
-				emitNotice(buildUnsupportedCapabilityNotice(SANDBOX_DESC));
+			if (!sandbox) {
+				emitUnsupported();
 				return true;
 			}
 			// 沙盒创建末尾会 setCwd（工作区换到沙盒里），所以它在队列里占位，后续建会话排在它之后。
 			void ctx.enqueueWorkspaceCommand(async () => {
 				try {
-					await cs.createSandbox?.({
+					await sandbox.create({
 						name: msg.name,
 						sourcePath: msg.sourcePath,
 						ephemeral: msg.ephemeral,
@@ -63,47 +64,47 @@ export function handleSandboxMessage(msg: ClientMessage, ctx: SandboxCommandCont
 			});
 			return true;
 		case "reset_sandbox":
-			if (typeof cs.resetSandbox !== "function") {
-				emitNotice(buildUnsupportedCapabilityNotice(SANDBOX_DESC));
+			if (!sandbox) {
+				emitUnsupported();
 				return true;
 			}
-			void ctx.enqueueWorkspaceCommand(() => cs.resetSandbox?.(msg.path));
+			void ctx.enqueueWorkspaceCommand(() => sandbox.reset(msg.path));
 			return true;
 		case "persist_sandbox":
-			if (typeof cs.persistSandbox !== "function") {
-				emitNotice(buildUnsupportedCapabilityNotice(SANDBOX_DESC));
+			if (!sandbox) {
+				emitUnsupported();
 				return true;
 			}
-			void ctx.enqueueWorkspaceCommand(() => cs.persistSandbox?.(msg.path));
+			void ctx.enqueueWorkspaceCommand(() => sandbox.persist(msg.path));
 			return true;
 		case "promote_sandbox":
-			if (typeof cs.promoteSandbox !== "function") {
-				emitNotice(buildUnsupportedCapabilityNotice(SANDBOX_DESC));
+			if (!sandbox) {
+				emitUnsupported();
 				return true;
 			}
-			void ctx.enqueueWorkspaceCommand(() => cs.promoteSandbox?.(msg.targetPath, msg.path, msg.switchToTarget));
+			void ctx.enqueueWorkspaceCommand(() => sandbox.promote(msg.targetPath, msg.path, msg.switchToTarget));
 			return true;
-		case "diff_sandbox": {
-			const res = invokeSessionCapability(cs, "diffSandbox", SANDBOX_DESC, emitNotice, (fn) =>
-				fn.call(cs, msg.path, msg.requestId),
-			);
-			if (res.supported) void res.result;
+		case "diff_sandbox":
+			if (!sandbox) {
+				emitUnsupported();
+				return true;
+			}
+			void sandbox.diff(msg.path, msg.requestId);
 			return true;
-		}
-		case "apply_sandbox_to_source": {
-			const res = invokeSessionCapability(cs, "applySandboxToSource", SANDBOX_DESC, emitNotice, (fn) =>
-				fn.call(cs, msg.path, msg.expectedRevision),
-			);
-			if (res.supported) void res.result;
+		case "apply_sandbox_to_source":
+			if (!sandbox) {
+				emitUnsupported();
+				return true;
+			}
+			void sandbox.applyToSource(msg.path, msg.expectedRevision);
 			return true;
-		}
-		case "destroy_sandbox": {
-			const res = invokeSessionCapability(cs, "destroySandbox", SANDBOX_DESC, emitNotice, (fn) =>
-				fn.call(cs, msg.path),
-			);
-			if (res.supported) void res.result;
+		case "destroy_sandbox":
+			if (!sandbox) {
+				emitUnsupported();
+				return true;
+			}
+			void sandbox.destroy(msg.path);
 			return true;
-		}
 		default:
 			return false;
 	}

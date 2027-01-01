@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
+import type { SandboxPort } from "../contracts/session-slices.js";
 import type { ServerLang } from "../i18n.js";
 import type { SandboxInfo, ServerMessage, WorktreeInfo } from "../protocol.js";
 import type { SandboxManager } from "../sandbox-service.js";
@@ -269,6 +270,32 @@ export async function destroyWorkspaceSandbox(host: WorkspaceSandboxHost, path: 
 			`Failed to destroy sandbox: ${(err as Error).message}`,
 		);
 	}
+}
+
+/**
+ * 跨引擎共享标准 `SandboxPort` 工厂：
+ * 接收惰性 `getHost`（兼容 `Object.create(Session.prototype)` 假体），将沙盒及可选 Git 工作树操作统一委托给工作区沙盒原语。
+ */
+export function createWorkspaceSandboxPort(
+	getHost: () => WorkspaceSandboxHost,
+	opts?: { unsupportedNotice?: string; withWorktree?: boolean },
+): SandboxPort {
+	const port: SandboxPort = {
+		create: (createOpts) => createWorkspaceSandbox(getHost(), createOpts, opts?.unsupportedNotice),
+		reset: (path) => resetWorkspaceSandbox(getHost(), path),
+		persist: (path) => persistWorkspaceSandbox(getHost(), path),
+		promote: (targetPath, path, switchToTarget = true) =>
+			promoteWorkspaceSandbox(getHost(), targetPath, path, switchToTarget),
+		diff: (path, requestId) => diffWorkspaceSandbox(getHost(), path, requestId),
+		applyToSource: (path, expectedRevision) => applyWorkspaceSandboxToSource(getHost(), path, expectedRevision),
+		destroy: (path) => destroyWorkspaceSandbox(getHost(), path),
+	};
+	if (opts?.withWorktree) {
+		port.refreshWorktreeInfo = () => refreshHostWorktreeInfo(getHost());
+		port.switchWorktree = (targetPath) => switchHostWorktree(getHost(), targetPath);
+		port.removeWorktree = (targetPath, force = false) => removeHostWorktree(getHost(), targetPath, force);
+	}
+	return port;
 }
 
 export async function refreshHostWorktreeInfo(host: WorkspaceSandboxHost): Promise<void> {

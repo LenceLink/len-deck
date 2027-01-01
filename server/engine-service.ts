@@ -31,6 +31,7 @@ import type {
 	FileSession,
 	GoalPlanSession,
 	ModelProviderSession,
+	SandboxPort,
 	SandboxSession,
 	SettingsPluginSession,
 } from "./contracts/session-slices.js";
@@ -41,6 +42,7 @@ export type {
 	FileSession,
 	GoalPlanSession,
 	ModelProviderSession,
+	SandboxPort,
 	SandboxSession,
 	SettingsPluginSession,
 } from "./contracts/session-slices.js";

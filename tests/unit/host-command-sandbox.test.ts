@@ -54,11 +54,11 @@ describe("HostCommandContext 沙盒命令派发", () => {
 
 	it("create_sandbox 进工作区队列，透传选项并排在其他工作区命令之后", async () => {
 		const order: string[] = [];
-		const createSandbox = vi.fn(async (opts: { name?: string; sourcePath?: string; ephemeral?: boolean }) => {
+		const create = vi.fn(async (opts: { name?: string; sourcePath?: string; ephemeral?: boolean }) => {
 			await delay(5);
 			order.push(`create:${opts.name}`);
 		});
-		const { session } = makeSession({ createSandbox });
+		const { session } = makeSession({ sandbox: { create } as any });
 		const ctx = buildHostCommandContext(session);
 
 		expect(
@@ -70,14 +70,14 @@ describe("HostCommandContext 沙盒命令派发", () => {
 		});
 
 		await vi.waitFor(() => expect(order).toEqual(["create:sbx", "after"]));
-		expect(createSandbox).toHaveBeenCalledWith({ name: "sbx", sourcePath: "/src", ephemeral: true });
+		expect(create).toHaveBeenCalledWith({ name: "sbx", sourcePath: "/src", ephemeral: true });
 	});
 
 	it("reset / persist / promote 同样入队并按原参数调用", async () => {
-		const resetSandbox = vi.fn(async () => {});
-		const persistSandbox = vi.fn(async () => {});
-		const promoteSandbox = vi.fn(async () => {});
-		const { session } = makeSession({ resetSandbox, persistSandbox, promoteSandbox });
+		const reset = vi.fn(async () => {});
+		const persist = vi.fn(async () => {});
+		const promote = vi.fn(async () => {});
+		const { session } = makeSession({ sandbox: { reset, persist, promote } as any });
 		const ctx = buildHostCommandContext(session);
 
 		expect(handleSandboxMessage({ type: "reset_sandbox", path: "/sbx-a" }, ctx)).toBe(true);
@@ -89,17 +89,17 @@ describe("HostCommandContext 沙盒命令派发", () => {
 			),
 		).toBe(true);
 
-		await vi.waitFor(() => expect(promoteSandbox).toHaveBeenCalled());
-		expect(resetSandbox).toHaveBeenCalledWith("/sbx-a");
-		expect(persistSandbox).toHaveBeenCalledWith("/sbx-b");
-		expect(promoteSandbox).toHaveBeenCalledWith("/target", "/sbx-c", true);
+		await vi.waitFor(() => expect(promote).toHaveBeenCalled());
+		expect(reset).toHaveBeenCalledWith("/sbx-a");
+		expect(persist).toHaveBeenCalledWith("/sbx-b");
+		expect(promote).toHaveBeenCalledWith("/target", "/sbx-c", true);
 	});
 
 	it("diff / apply / destroy 不入队，按原参数直接派发", () => {
-		const diffSandbox = vi.fn();
-		const applySandboxToSource = vi.fn();
-		const destroySandbox = vi.fn();
-		const { session } = makeSession({ diffSandbox, applySandboxToSource, destroySandbox });
+		const diff = vi.fn();
+		const applyToSource = vi.fn();
+		const destroy = vi.fn();
+		const { session } = makeSession({ sandbox: { diff, applyToSource, destroy } as any });
 		const ctx = buildHostCommandContext(session);
 
 		expect(handleSandboxMessage({ type: "diff_sandbox", path: "/sbx", requestId: "req-9" }, ctx)).toBe(true);
@@ -108,16 +108,16 @@ describe("HostCommandContext 沙盒命令派发", () => {
 		).toBe(true);
 		expect(handleSandboxMessage({ type: "destroy_sandbox", path: "/sbx" }, ctx)).toBe(true);
 
-		expect(diffSandbox).toHaveBeenCalledWith("/sbx", "req-9");
-		expect(applySandboxToSource).toHaveBeenCalledWith("/sbx", "rev-9");
-		expect(destroySandbox).toHaveBeenCalledWith("/sbx");
+		expect(diff).toHaveBeenCalledWith("/sbx", "req-9");
+		expect(applyToSource).toHaveBeenCalledWith("/sbx", "rev-9");
+		expect(destroy).toHaveBeenCalledWith("/sbx");
 	});
 
 	it("create_sandbox 失败时捕获异常并 emitNotice 中英双语提示", async () => {
-		const createSandbox = vi.fn(async () => {
+		const create = vi.fn(async () => {
 			throw new Error("disk full");
 		});
-		const { session, emitNotice } = makeSession({ createSandbox });
+		const { session, emitNotice } = makeSession({ sandbox: { create } as any });
 		const ctx = buildHostCommandContext(session);
 
 		expect(handleSandboxMessage({ type: "create_sandbox", name: "sbx" }, ctx)).toBe(true);
