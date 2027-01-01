@@ -515,21 +515,3 @@
 	font-size: calc(13px * var(--ui-font-scale, 1));
 	border-radius: 999px;
 }
-
-/* 文件预览窄屏目录布局 */
-
-@media (max-width: 900px) {
-	.fp-toc-layout {
-		flex-direction: column;
-		gap: 10px;
-	}
-	.fp-toc {
-		display: block;
-		width: 100%;
-		max-height: 36dvh;
-		border-right: none;
-		border-bottom: 1px solid var(--border-soft);
-		padding: 0 0 8px;
-		position: static;
-	}
-}

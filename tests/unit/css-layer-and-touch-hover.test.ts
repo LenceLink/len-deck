@@ -84,9 +84,9 @@ describe("Stage D 4B-1：CSS @layer 归层收口与高频触屏 Hover 守卫", (
 		expect(cssImports).toEqual(["./styles.css"]);
 	});
 
-	it("styles.css 声明 5 层阶梯，且所有域 CSS 均已显式归入 @layer（无未归层泄漏）", () => {
+	it("styles.css 声明 6 层阶梯，且所有域 CSS 均已显式归入 @layer（无未归层泄漏）", () => {
 		const stylesCss = readFileSync(resolve(WEB_SRC, "styles.css"), "utf8");
-		expect(stylesCss.split("\n")[0]?.trim()).toBe("@layer guard, base, theme, drawer, shell;");
+		expect(stylesCss.split("\n")[0]?.trim()).toBe("@layer guard, base, responsive, theme, drawer, shell;");
 
 		const domainsCss = readFileSync(resolve(STYLES_DIR, "domains.css"), "utf8");
 		const importRe = /@import\s+["']([^"']+\.css)["']([^;]*);/g;

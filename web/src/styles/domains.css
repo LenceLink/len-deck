@@ -1,4 +1,4 @@
-/* 域样式统一归层导入入口（由 styles.css 顶部 @layer guard, base, theme, drawer, shell; 声明层序） */
+/* 域样式统一归层导入入口（由 styles.css 顶部 @layer guard, base, responsive, theme, drawer, shell; 声明层序） */
 /* 规则：无内部 @layer 的文件通过 layer(...) 显式归层；内部已写 @layer base 的文件保持裸导入，避免形成 base.base 嵌套子层 */
 
 /* 原 styles.css 顶部域样式 */

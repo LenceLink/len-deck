@@ -138,13 +138,13 @@ function listCssFiles(dir: string): string[] {
 }
 
 describe("CSS 分层契约（@layer guard, base, theme）", () => {
-	it("styles.css 声明层序：guard < base < theme，可在末尾追加组件层", () => {
+	it("styles.css 声明层序：guard < base < responsive < theme，可在末尾追加组件层", () => {
 		const css = readText(STYLES_CSS);
-		// 前三个是契约层序；`drawer` 这类组件层只能追加到最后（优先级最高）。
-		const order = css.match(/@layer\s+guard\s*,\s*base\s*,\s*theme(?:\s*,\s*[a-z-]+)*\s*;/);
+		// 前四个是契约层序（responsive 必须高于 base，防止懒加载 @layer base 样式后插入反压移动端适配，同时低于 theme）；`drawer`/`shell` 等组件层只能追加到最后。
+		const order = css.match(/@layer\s+guard\s*,\s*base\s*,\s*responsive\s*,\s*theme(?:\s*,\s*[a-z-]+)*\s*;/);
 		expect(
 			order,
-			"web/src/styles.css 必须显式声明层序 `@layer guard, base, theme[, <component>];`（顺序即优先级：普通声明后层 > 前层）",
+			"web/src/styles.css 必须显式声明层序 `@layer guard, base, responsive, theme[, <component>];`（顺序即优先级：普通声明后层 > 前层）",
 		).not.toBeNull();
 		const firstBaseImport = css.search(/@import\s+["']\.\/styles\/[^"']+\.css["']\s+layer\(base\)\s*;/);
 		expect(firstBaseImport, "styles.css 应以 layer(base) @import 引入 styles/*.css 域样式").toBeGreaterThan(-1);
@@ -176,7 +176,12 @@ describe("CSS 分层契约（@layer guard, base, theme）", () => {
 				if (qualifier) offenders.push(`${file}（应保持裸导入）`);
 				continue;
 			}
-			if (!/\blayer\s*\(\s*base\s*\)/.test(qualifier)) {
+			// responsive.css 必须归入高于 base 的 responsive 层，避免懒加载 @layer base 样式动态插入后反压移动端规则。
+			if (file === "responsive.css") {
+				if (!/\blayer\s*\(\s*responsive\s*\)/.test(qualifier)) {
+					offenders.push(`${file}（必须使用 layer(responsive) 归层）`);
+				}
+			} else if (!/\blayer\s*\(\s*base\s*\)/.test(qualifier)) {
 				offenders.push(`${file}（缺少 layer(base) 归层）`);
 			}
 			const content = readText(join(STYLES_DIR, file));
@@ -367,6 +372,98 @@ describe("CSS 分层契约（@layer guard, base, theme）", () => {
 		for (const keyword of ["guard", "base", "theme", "!important"]) {
 			expect(doc, `docs/architecture-core.md 的分层说明缺少关键字 \`${keyword}\``).toContain(keyword);
 		}
-		expect(doc).toMatch(/@layer guard, base, theme(?:, [a-z-]+)*;/);
+		expect(doc).toMatch(/@layer guard, base, responsive, theme(?:, [a-z-]+)*;/);
+	});
+
+	it("懒加载 @layer base 域样式不得在运行时反压首屏 @layer base 的 @media 响应规则", () => {
+		const stylesCss = readText(STYLES_CSS);
+		const domainsCss = readText(DOMAINS_CSS);
+		const entryBaseFiles: string[] = [];
+		for (const m of stylesCss.matchAll(/@import\s+["']\.\/styles\/([^"']+\.css)["']\s+layer\(base\)\s*;/g)) {
+			entryBaseFiles.push(m[1]!);
+		}
+		const allImported = new Set<string>(entryBaseFiles);
+		for (const m of (stylesCss + "\n" + domainsCss).matchAll(/@import\s+["']\.\/(?:styles\/)?([^"']+\.css)["']/g)) {
+			allImported.add(m[1]!);
+		}
+		const lazyFiles = readdirSync(STYLES_DIR)
+			.filter((f) => f.endsWith(".css") && !allImported.has(f))
+			.sort();
+
+		// 解析每个样式文件中的 (selector, media, props) 集合，核对懒加载默认规则不会覆盖首屏 @media 适配
+		const parseRules = (css: string) => {
+			const clean = css.replace(/\/\*[\s\S]*?\*\//g, "");
+			const rules: Array<{ sel: string; media: string; props: Set<string> }> = [];
+			let i = 0;
+			const walk = (mediaStack: string[]) => {
+				let buf = "";
+				while (i < clean.length) {
+					const ch = clean[i++]!;
+					if (ch === "}") return;
+					if (ch === "{") {
+						const head = buf.trim();
+						buf = "";
+						if (head.startsWith("@media") || head.startsWith("@supports") || head.startsWith("@layer")) {
+							walk(head.startsWith("@media") ? [...mediaStack, head] : mediaStack);
+						} else if (head.startsWith("@keyframes") || head.startsWith("@-webkit-keyframes")) {
+							let depth = 1;
+							while (i < clean.length && depth > 0) {
+								if (clean[i] === "{") depth++;
+								else if (clean[i] === "}") depth--;
+								i++;
+							}
+						} else {
+							let body = "";
+							let depth = 1;
+							while (i < clean.length && depth > 0) {
+								const c = clean[i++]!;
+								if (c === "{") depth++;
+								else if (c === "}") depth--;
+								if (depth > 0) body += c;
+							}
+							const props = new Set([...body.matchAll(/([a-zA-Z-]+)\s*:/g)].map((m) => m[1]!));
+							for (const sel of head
+								.split(",")
+								.map((s) => s.replace(/\s+/g, " ").trim())
+								.filter(Boolean)) {
+								rules.push({ sel, media: mediaStack.join(" & "), props });
+							}
+						}
+					} else if (ch === ";" && buf.trim().startsWith("@")) {
+						buf = "";
+					} else {
+						buf += ch;
+					}
+				}
+			};
+			walk([]);
+			return rules;
+		};
+
+		const entryMediaRules = entryBaseFiles.flatMap((file) =>
+			parseRules(readText(join(STYLES_DIR, file)))
+				.filter((r) => r.media.includes("max-width") || r.media.includes("min-width"))
+				.map((r) => ({ file, ...r })),
+		);
+
+		const collisions: string[] = [];
+		for (const lazyFile of lazyFiles) {
+			const lazyRules = parseRules(readText(join(STYLES_DIR, lazyFile)));
+			for (const lr of lazyRules) {
+				for (const er of entryMediaRules) {
+					if (lr.sel !== er.sel) continue;
+					const shared = [...lr.props].filter((p) => er.props.has(p));
+					if (shared.length > 0) {
+						collisions.push(
+							`lazy styles/${lazyFile} (${lr.media || "default"}) 覆盖 entry styles/${er.file} (${er.media}): ${lr.sel} [${shared.join(", ")}]`,
+						);
+					}
+				}
+			}
+		}
+		expect(
+			collisions,
+			"懒加载 @layer base 样式在运行时晚于首屏 index.css 插入，会反压首屏 @layer base 里的 @media 适配；请将对应 @media 规则迁入懒加载样式文件末尾或收口至 responsive.css",
+		).toEqual([]);
 	});
 });
