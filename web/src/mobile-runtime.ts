@@ -163,9 +163,9 @@ export function configureMobileRuntime(config: MobileRuntimeConfig): void {
 		const request = typeof Request !== "undefined" && input instanceof Request ? input : null;
 		const url = request ? request.url : String(input);
 		const snap = runtime;
-		if (!snap?.token || !isMobileServerUrl(url)) return fetchService(input, init);
+		if (!snap || (!snap.token && !snap.onUnauthorized) || !isMobileServerUrl(url)) return fetchService(input, init);
 		const headers = new Headers(init?.headers ?? request?.headers);
-		headers.set("Authorization", `Bearer ${snap.token}`);
+		if (snap.token) headers.set("Authorization", `Bearer ${snap.token}`);
 		const response = await fetchService(input, { ...init, headers, credentials: "omit", redirect: "error" });
 		if ((response.status !== 401 && response.status !== 403) || !snap.onUnauthorized || !canReplay(input, init)) {
 			return response;
@@ -177,18 +177,33 @@ export function configureMobileRuntime(config: MobileRuntimeConfig): void {
 			return response;
 		}
 		const latest = runtime;
-		if (!renewed || !latest?.token) return response;
-		const retryHeaders = new Headers(init?.headers ?? request?.headers);
-		retryHeaders.set("Authorization", `Bearer ${latest.token}`);
+		if (!renewed || !latest) return response;
 		const retryTarget = request
 			? rewriteUrlForUpdatedEndpoint(request.url, snap.serverUrl, latest.serverUrl)
 			: rewriteUrlForUpdatedEndpoint(url, snap.serverUrl, latest.serverUrl);
-		return fetchService(request && retryTarget === request.url ? request : retryTarget, {
+		if (!isMobileServerUrl(retryTarget)) return response;
+		const retryHeaders = new Headers(init?.headers ?? request?.headers);
+		if (latest.token) retryHeaders.set("Authorization", `Bearer ${latest.token}`);
+		else retryHeaders.delete("Authorization");
+		const retryInit: RequestInit = {
 			...init,
 			headers: retryHeaders,
 			credentials: "omit",
 			redirect: "error",
-		});
+		};
+		if (request && retryTarget !== request.url) {
+			const cloned = new Request(retryTarget, {
+				method: init?.method ?? request.method,
+				headers: retryHeaders,
+				signal: init?.signal ?? request.signal,
+				cache: init?.cache ?? request.cache,
+				referrerPolicy: init?.referrerPolicy ?? request.referrerPolicy,
+				credentials: "omit",
+				redirect: "error",
+			});
+			return fetchService(cloned);
+		}
+		return fetchService(request ?? retryTarget, retryInit);
 	};
 	globalThis.fetch = installedFetch;
 }

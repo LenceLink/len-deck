@@ -98,4 +98,45 @@ describe("DF-18 移动端切设备去重复 /access 与自动续期", () => {
 			{ url: "https://new-node.example.com/api/health", auth: "Bearer fresh-token" },
 		]);
 	});
+
+	it("Hub 空 token 模式下收到 403 仍能续期重写 capability 路径并保留 Request 的 method/signal", async () => {
+		const calls: Array<{ url: string; method: string; auth: string | null; aborted: boolean }> = [];
+		globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+			const req = input instanceof Request ? input : null;
+			const url = req ? req.url : typeof input === "string" ? input : input instanceof URL ? input.href : String(input);
+			const method = init?.method ?? req?.method ?? "GET";
+			const auth = new Headers(init?.headers ?? req?.headers).get("Authorization");
+			const aborted = Boolean((init?.signal ?? req?.signal)?.aborted);
+			calls.push({ url, method, auth, aborted });
+			if (calls.length === 1) return new Response("forbidden", { status: 403 });
+			return new Response(JSON.stringify({ ok: true }), { status: 200 });
+		}) as unknown as typeof fetch;
+
+		const onUnauthorized = vi.fn(async () => {
+			updateMobileRuntimeEndpoint({
+				serverUrl: "https://hub.example.com/r/cap-new",
+				token: "",
+			});
+			return true;
+		});
+
+		configureMobileRuntime({
+			serverUrl: "https://hub.example.com/r/cap-old",
+			token: "",
+			onUnauthorized,
+		});
+
+		const controller = new AbortController();
+		const req = new Request("https://hub.example.com/r/cap-old/api/sessions", {
+			method: "POST",
+			signal: controller.signal,
+		});
+		const res = await fetch(req);
+		expect(res.status).toBe(200);
+		expect(onUnauthorized).toHaveBeenCalledTimes(1);
+		expect(calls).toEqual([
+			{ url: "https://hub.example.com/r/cap-old/api/sessions", method: "POST", auth: null, aborted: false },
+			{ url: "https://hub.example.com/r/cap-new/api/sessions", method: "POST", auth: null, aborted: false },
+		]);
+	});
 });
