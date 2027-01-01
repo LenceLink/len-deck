@@ -669,7 +669,13 @@ export class GoalService {
 		goal.reviewing = false;
 		goal.conversationId = goalConversationId;
 		goal.goal = text;
-		goal.materials = await this.applyMaterialBlobs(conv, goalMaterialRefs(opts?.materials), opts?.materialBlobs);
+		const appliedMaterials = await this.applyMaterialBlobs(
+			conv,
+			goalMaterialRefs(opts?.materials),
+			opts?.materialBlobs,
+		);
+		if (!this.isCurrentGoalRequest(conv, gen)) return;
+		goal.materials = appliedMaterials;
 		if (opts?.reviewModel !== undefined) goal.reviewModel = opts.reviewModel || null;
 		if (typeof opts?.maxRounds === "number") {
 			const mr = Math.round(opts.maxRounds);
@@ -1458,14 +1464,15 @@ export class GoalService {
 		if (!this.isCurrentDelegated(conv, goalGeneration)) return;
 		if (!this.isConvStreaming(conv)) return;
 		if (conv.preemptedGoalGen === goalGeneration) return;
-		conv.preemptedGoalGen = goalGeneration;
 		conv.preemptingMainRun = true;
+		let preempted = false;
 		try {
 			if (this.host.interruptMainConv) {
 				await this.host.interruptMainConv(conv.id);
 			} else {
 				await this.host.stopRoleAgent?.(conv.id);
 			}
+			preempted = true;
 		} catch (err) {
 			goalLog.warn("goal_preempt_main_run_failed", {
 				conversationId: conv.id,
@@ -1474,6 +1481,8 @@ export class GoalService {
 		} finally {
 			conv.preemptingMainRun = false;
 		}
+		if (!preempted) return;
+		conv.preemptedGoalGen = goalGeneration;
 		if (!this.isCurrentDelegated(conv, goalGeneration)) return;
 		this.host.emit({
 			type: "notice",

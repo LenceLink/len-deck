@@ -2165,8 +2165,13 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 		});
 		const hadNoTurnUsingDriver = !this.turn && !Array.from(this.bgTurns.values()).some((t) => t.driver === this.driver);
 		if (disposeCurrentDriver && hadNoTurnUsingDriver && this.driver !== bgTurn.driver) {
+			const disposedDriver = this.driver;
+			// dispose 前同步清除 driverSlots 中指向旧 driver 的所有槽位，防止后续 switchDriverSlot 复用已销毁实例
+			for (const [slotKey, cached] of this.driverSlots) {
+				if (cached === disposedDriver) this.driverSlots.delete(slotKey);
+			}
 			try {
-				void this.driver.dispose();
+				void disposedDriver.dispose();
 			} catch {}
 		}
 		this.driver = bgTurn.driver;

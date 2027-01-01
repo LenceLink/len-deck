@@ -315,9 +315,10 @@ export function repairSessionTranscript(raw: string): TranscriptRepairResult {
 					reorderedSlots.push(s);
 				}
 			}
-			const prefixSlots = slots.filter((s) => !s.removed && s.entry === null);
+			// 非空坏行保留在末尾而非前置到 session header 之前；空行直接丢弃，避免破坏 JSONL 首行 header 契约
+			const trailingBadSlots = slots.filter((s) => !s.removed && s.entry === null && s.raw.trim() !== "");
 			slots.length = 0;
-			slots.push(...prefixSlots, ...reorderedSlots);
+			slots.push(...reorderedSlots, ...trailingBadSlots);
 		}
 	}
 
@@ -341,7 +342,11 @@ export function repairSessionTranscript(raw: string): TranscriptRepairResult {
 					full.parentId = s.entry.parentId;
 					out.push(JSON.stringify(full));
 					continue;
-				} catch {}
+				} catch {
+					// partial 长行完整解析失败时必须保留原行，严禁用仅含头部字段的 stub 覆盖丢正文
+					out.push(s.raw);
+					continue;
+				}
 			}
 			out.push(JSON.stringify(s.entry));
 		} else {

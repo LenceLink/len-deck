@@ -86,13 +86,15 @@ export async function resumeDshInBackground(opts: {
 		clientId: string,
 		send: () => void,
 	) => Promise<DshRestartResumeClient & { detachSink(send: () => void): void }>;
+	detach?: (clientId: string, send: () => void) => void;
 	stateStore: ClientStateStore;
 	isQuiesced: () => boolean;
 }): Promise<void> {
 	if (opts.quiesced) return;
 	const noop = () => {};
 	const cs = await opts.attach(opts.clientId, noop);
-	cs.detachSink(noop);
+	if (opts.detach) opts.detach(opts.clientId, noop);
+	else cs.detachSink(noop);
 	await resumeDshInterruptedRuns({
 		clientId: opts.clientId,
 		client: cs,

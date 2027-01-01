@@ -167,6 +167,10 @@ export class ConversationDelivery {
 		return this.queue;
 	}
 
+	get active(): DeliveryIntent | null {
+		return this.activeIntent;
+	}
+
 	hasKind(kind: DeliveryKind): boolean {
 		return this.queue.some((intent) => intent.kind === kind);
 	}

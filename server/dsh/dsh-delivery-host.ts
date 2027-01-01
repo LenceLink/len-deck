@@ -89,6 +89,8 @@ export function dropPendingIntents(
 	if (!delivery) return [];
 	const dropped: DeliveryIntent[] = [];
 	for (const intent of [...delivery.pending]) {
+		// 正在 deliver 中的在飞意图由 drain 自己完成结算，不可提前移出并重复 onDropped
+		if (intent === delivery.active) continue;
 		const removed = delivery.removeKind(intent.kind, (candidate) => candidate === intent);
 		for (const item of removed) {
 			dropped.push(item);

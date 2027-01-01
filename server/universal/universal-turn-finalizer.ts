@@ -584,6 +584,10 @@ export function finalizeUniversalTurn(
 		);
 		host.unshiftFollowUpQueue(conv.id, converted);
 	}
+	// 追加了已提交插话或未提交插话转入 followUp 后再补一次落盘，避免之前的冻结快照丢失这些变更
+	if (orphanCommittedSteers.length > 0 || pendingUncommittedSteers.length > 0) {
+		host.store.queueWrite(turn.cwd, conv);
+	}
 	if (isFg) {
 		host.flushSnapshot();
 		void host.refreshSessions();
@@ -596,6 +600,8 @@ export function finalizeUniversalTurn(
 		host.notifyPeerViewers?.(turn.cwd, conv.id, { conv, refreshSessions: true });
 	}
 
+	// 先释放本轮投递闸门再派发下一条 followUp，避免 followUp 启动窗口被 onTurnFinalized 清锁并与 drain 并发撞轮
+	host.deliveryGate.onTurnFinalized(conv);
 	if (!host.disposed && !opts?.aborted && !host.switchingProject && !host.abortPromise) {
 		const dispatchNextFollowUp = () => {
 			if (host.disposed || host.switchingProject || host.abortPromise || host.isConvStreaming(conv.id)) return;
@@ -634,7 +640,6 @@ export function finalizeUniversalTurn(
 			dispatchNextFollowUp();
 		}
 	}
-	host.deliveryGate.onTurnFinalized(conv);
 
 	// 主收口完成后才启动非阻塞后置阶段：任一后置失败/慢 I/O 不得影响落盘、队列派发与 deliveryGate
 	try {

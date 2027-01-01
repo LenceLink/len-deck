@@ -4978,30 +4978,41 @@ export class DshAgentService implements EngineService {
 		const wrappedSend = this.rooms.wrapSink(clientId, send);
 		let cs = this.clients.get(clientId);
 		if (!cs) {
-			if (this.quiesced) {
-				throw new QuiesceRejectedError(
-					bilingual("New connections rejected; retry after the server resumes", "新连接被拒绝，请等服务器恢复后重试"),
-				);
-			}
-			let cwd = this.cwd;
-			const saved = this.stateStore.get(clientId);
-			if (saved.lastCwd && saved.lastCwd !== this.cwd) {
-				try {
-					if ((await stat(saved.lastCwd)).isDirectory()) cwd = saved.lastCwd;
-				} catch {}
-			}
-			cs = DshClientSession.create(clientId, cwd, this.stateStore, this.dataDir, this.agentDir);
-			this.clients.set(clientId, cs);
-			// 只有真的从历史恢复到别的目录才算「打开过这个项目」；启动默认目录不登记。
-			if (cwd !== this.cwd) this.stateStore.remember(clientId, cwd, { promote: false });
-			if (cwd !== this.cwd) {
-				wrappedSend({
-					type: "notice",
-					level: "info",
-					text: `已恢复上次的工作目录：${cwd}`,
-					textEn: `Restored the last working directory: ${cwd}`,
+			let creating = this.pending.get(clientId);
+			if (!creating) {
+				if (this.quiesced) {
+					throw new QuiesceRejectedError(
+						bilingual("New connections rejected; retry after the server resumes", "新连接被拒绝，请等服务器恢复后重试"),
+					);
+				}
+				const promise = (async () => {
+					let cwd = this.cwd;
+					const saved = this.stateStore.get(clientId);
+					if (saved.lastCwd && saved.lastCwd !== this.cwd) {
+						try {
+							if ((await stat(saved.lastCwd)).isDirectory()) cwd = saved.lastCwd;
+						} catch {}
+					}
+					const created = DshClientSession.create(clientId, cwd, this.stateStore, this.dataDir, this.agentDir);
+					this.clients.set(clientId, created);
+					// 只有真的从历史恢复到别的目录才算「打开过这个项目」；启动默认目录不登记。
+					if (cwd !== this.cwd) this.stateStore.remember(clientId, cwd, { promote: false });
+					if (cwd !== this.cwd) {
+						wrappedSend({
+							type: "notice",
+							level: "info",
+							text: `已恢复上次的工作目录：${cwd}`,
+							textEn: `Restored the last working directory: ${cwd}`,
+						});
+					}
+					return created;
+				})().finally(() => {
+					if (this.pending.get(clientId) === promise) this.pending.delete(clientId);
 				});
+				this.pending.set(clientId, promise);
+				creating = promise;
 			}
+			cs = await creating;
 		}
 		cs.attachSink(wrappedSend);
 		cs.onQuit = this.onQuit;
@@ -5096,6 +5107,7 @@ export class DshAgentService implements EngineService {
 			clientId,
 			quiesced: this.quiesced,
 			attach: (id, s) => this.attach(id, s),
+			detach: (id, s) => this.detach(id, s),
 			stateStore: this.stateStore,
 			isQuiesced: () => this.quiesced,
 		});
