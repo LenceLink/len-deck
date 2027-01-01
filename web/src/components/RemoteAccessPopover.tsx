@@ -40,7 +40,6 @@ import {
 	rotateRemoteAccessLink,
 	sortRemoteAccessLinks,
 	totalRemoteAccessSessions,
-	updateRemoteAccessConfig,
 	type RemoteAccessStatus,
 	type RemoteAccessTunnelLinkView,
 	type TunnelAccessMode,
@@ -100,7 +99,6 @@ export function RemoteAccessPopover({ anchor, onClose }: RemoteAccessPopoverProp
 	const [ttlMs, setTtlMs] = useState<number>(DEFAULT_TTL_MS);
 	const [passcodeMode, setPasscodeMode] = useState<TunnelPasscodeMode>("random");
 	const [passcode, setPasscode] = useState("");
-	const [relayInput, setRelayInput] = useState("");
 	const [showQr, setShowQr] = useState(false);
 	const [qrDataUrl, setQrDataUrl] = useState("");
 	const [qrError, setQrError] = useState(false);
@@ -110,10 +108,8 @@ export function RemoteAccessPopover({ anchor, onClose }: RemoteAccessPopoverProp
 	const [tempPasscodeMode, setTempPasscodeMode] = useState<TunnelPasscodeMode>("random");
 	const [tempPasscode, setTempPasscode] = useState("");
 	const [showRelaySettings, setShowRelaySettings] = useState(false);
-	const [relaySaved, setRelaySaved] = useState(false);
 	const [copiedId, setCopiedId] = useState<string | null>(null);
 	const copyTimerRef = useRef<number | null>(null);
-	const savedTimerRef = useRef<number | null>(null);
 	// 递增代数防止写操作（启用/关闭/撤销/轮换）与 5s 后台轮询回包竞态覆写最新状态
 	const statusEpochRef = useRef(0);
 
@@ -135,7 +131,6 @@ export function RemoteAccessPopover({ anchor, onClose }: RemoteAccessPopoverProp
 				const next = await fetchRemoteAccessStatus();
 				if (cancelled) return;
 				setStatus(next);
-				setRelayInput(next.relayUrl ?? "");
 				const existingFixed = next.links.find((l) => l.mode === "fixed" && l.status !== "revoked");
 				if (existingFixed?.accessMode) {
 					setAccessMode(existingFixed.accessMode);
@@ -190,7 +185,6 @@ export function RemoteAccessPopover({ anchor, onClose }: RemoteAccessPopoverProp
 	useEffect(() => {
 		return () => {
 			if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
-			if (savedTimerRef.current !== null) window.clearTimeout(savedTimerRef.current);
 		};
 	}, []);
 
@@ -261,12 +255,9 @@ export function RemoteAccessPopover({ anchor, onClose }: RemoteAccessPopoverProp
 				const trimmedPasscode = passcode.trim();
 				if (trimmedPasscode) body.passcode = trimmedPasscode;
 			}
-			const trimmedRelay = relayInput.trim();
-			if (trimmedRelay && !status?.relayUrlFromEnv) body.relayUrl = trimmedRelay;
 			const next = await enableRemoteAccess(body);
 			const { link, ...rest } = next;
 			setStatus(mergeLinkIntoStatus(rest as RemoteAccessStatus, link));
-			setRelayInput(rest.relayUrl ?? "");
 			setPasscode("");
 			setShowAdvanced(false);
 			setForbidden(false);
@@ -276,7 +267,6 @@ export function RemoteAccessPopover({ anchor, onClose }: RemoteAccessPopoverProp
 		runAction("disable", async () => {
 			const next = await disableRemoteAccess();
 			setStatus(next);
-			setRelayInput(next.relayUrl ?? "");
 			setShowQr(false);
 			setConfirmRotateId(null);
 		});
@@ -307,31 +297,6 @@ export function RemoteAccessPopover({ anchor, onClose }: RemoteAccessPopoverProp
 			const next = await revokeRemoteAccessLink(id);
 			setStatus(next.status);
 			if (confirmRotateId === id) setConfirmRotateId(null);
-		});
-
-	const markRelaySaved = () => {
-		setRelaySaved(true);
-		if (savedTimerRef.current !== null) window.clearTimeout(savedTimerRef.current);
-		savedTimerRef.current = window.setTimeout(() => {
-			setRelaySaved(false);
-			savedTimerRef.current = null;
-		}, 1800);
-	};
-
-	const handleSaveRelay = () =>
-		runAction("relay", async () => {
-			const next = await updateRemoteAccessConfig({ relayUrl: relayInput.trim() });
-			setStatus(next);
-			setRelayInput(next.relayUrl ?? "");
-			markRelaySaved();
-		});
-
-	const handleRestoreRelay = () =>
-		runAction("relay", async () => {
-			const next = await updateRemoteAccessConfig({ relayUrl: "" });
-			setStatus(next);
-			setRelayInput(next.relayUrl ?? "");
-			markRelaySaved();
 		});
 
 	const renderLinkPasscode = (link: RemoteAccessTunnelLinkView) => {
@@ -450,20 +415,10 @@ export function RemoteAccessPopover({ anchor, onClose }: RemoteAccessPopoverProp
 							/>
 						</label>
 					) : null}
-					<label className="ra-field">
-						<span>{t("remoteAccessRelayLabel")}</span>
-						{status.relayUrlFromEnv ? (
-							<p className="ra-muted">{t("remoteAccessRelayFromEnv")}</p>
-						) : (
-							<input
-								type="url"
-								inputMode="url"
-								value={relayInput}
-								placeholder={t("remoteAccessRelayPlaceholder")}
-								onChange={(e) => setRelayInput(e.target.value)}
-							/>
-						)}
-					</label>
+					<div className="ra-kv">
+						<span>{t("remoteAccessRelayCurrent")}</span>
+						<code>{status.relayUrl || "—"}</code>
+					</div>
 				</div>
 			) : null}
 		</div>
@@ -734,28 +689,6 @@ export function RemoteAccessPopover({ anchor, onClose }: RemoteAccessPopoverProp
 						<span>{t("remoteAccessRelayCurrent")}</span>
 						<code>{status.relayUrl || "—"}</code>
 					</div>
-					{status.relayUrlFromEnv ? (
-						<p className="ra-muted">{t("remoteAccessRelayFromEnv")}</p>
-					) : (
-						<>
-							<div className="ra-form-row">
-								<input
-									type="url"
-									inputMode="url"
-									value={relayInput}
-									placeholder={t("remoteAccessRelayPlaceholder")}
-									onChange={(e) => setRelayInput(e.target.value)}
-								/>
-								<button type="button" className="ra-btn" disabled={busy === "relay"} onClick={handleSaveRelay}>
-									{t("remoteAccessRelaySave")}
-								</button>
-								<button type="button" className="ra-btn" disabled={busy === "relay"} onClick={handleRestoreRelay}>
-									{t("remoteAccessRelayRestoreDefault")}
-								</button>
-							</div>
-							{relaySaved ? <span className="ra-saved">{t("remoteAccessSaved")}</span> : null}
-						</>
-					)}
 				</div>
 			) : null}
 		</div>

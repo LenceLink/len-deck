@@ -56,13 +56,24 @@ export async function openPageDesktop(
 	t: Translate,
 	name: string,
 	signal?: AbortSignal,
-	options?: { allowTunnelFallback?: boolean },
+	options?: { allowTunnelFallback?: boolean; onlyIfAvailable?: boolean },
 ) {
 	const id = pageDeviceId();
 	if (!id) return;
 	const initialRevision = revision;
 	if (desktopAccess) return;
 	const timeoutSignal = signal ? AbortSignal.any([signal, AbortSignal.timeout(15000)]) : AbortSignal.timeout(15000);
+	if (options?.onlyIfAvailable) {
+		// 自动展开前先探测目标设备是否支持并已启用远程桌面，避免无桌面主机弹出报错卡片
+		const desktopStatusResponse = await apiFetch("/api/device-desktop/status", { signal: timeoutSignal }).catch(
+			() => null,
+		);
+		if (signal?.aborted || revision !== initialRevision || desktopAccess) return;
+		if (!desktopStatusResponse?.ok) return;
+		const desktopStatus = await desktopStatusResponse.json().catch(() => null);
+		if (signal?.aborted || revision !== initialRevision || desktopAccess) return;
+		if (desktopStatus?.available !== true) return;
+	}
 	const response = await apiFetch("/api/device-center/chat-status", { signal: timeoutSignal });
 	if (!response.ok) {
 		if (response.status === 403) {

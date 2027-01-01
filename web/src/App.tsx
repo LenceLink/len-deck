@@ -402,7 +402,7 @@ export function App() {
 		void loadI18nDomain("desktop")
 			.then(() => {
 				if (controller.signal.aborted) return;
-				return openPageDesktop(t, t("desktop.currentDevice"), controller.signal);
+				return openPageDesktop(t, t("desktop.currentDevice"), controller.signal, { onlyIfAvailable: true });
 			})
 			.catch(() => {});
 		return () => controller.abort();

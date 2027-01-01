@@ -421,6 +421,7 @@ describe("Road 2C：端到端中继与 P2P 网关双层只读纵深防御", () =
 		const manager = createRemoteTunnelManager({
 			dataDir,
 			localOrigin,
+			envRelayUrl: relayUrl,
 		});
 		cleanups.push(() => manager.close());
 		installRemoteAccessRoutes(app, {

@@ -78,7 +78,7 @@ async function startLocalLenApp(opts: {
 		dataDir,
 		localOrigin,
 		localAuthToken: opts.authToken,
-		envRelayUrl: opts.envRelayUrl ?? "",
+		envRelayUrl: opts.envRelayUrl ?? opts.relayUrl,
 		connectTimeoutMs: 5_000,
 	});
 	installRemoteAccessRoutes(app, {
@@ -270,17 +270,24 @@ describe("remote-tunnel 本机端到端与鉴权/存储完整性", () => {
 		expect(readFileSync(file, "utf8")).toBe(foreignContent);
 	});
 
-	it("环境变量 PI_WEB_TUNNEL_RELAY_URL 锁定中继地址时 PUT /api/remote-access/config 返回 400", async () => {
+	it("禁止通过 PUT /api/remote-access/config 或 POST /api/remote-access/enable 修改中继地址，均返回 403 relay_url_locked", async () => {
 		const { publicUrl } = await startManagedRelay();
-		const local = await startLocalLenApp({ relayUrl: publicUrl, envRelayUrl: publicUrl });
-		const res = await fetch(`${local.localOrigin}/api/remote-access/config`, {
+		const local = await startLocalLenApp({ relayUrl: publicUrl, envRelayUrl: "" });
+		const putRes = await fetch(`${local.localOrigin}/api/remote-access/config`, {
 			method: "PUT",
 			headers: { "content-type": "application/json" },
 			body: JSON.stringify({ relayUrl: "https://other.example.com" }),
 		});
-		expect(res.status).toBe(400);
-		const body = (await res.json()) as { error: string };
-		expect(body.error).toBe("relay_url_locked_by_env");
+		expect(putRes.status).toBe(403);
+		expect(((await putRes.json()) as { error: string }).error).toBe("relay_url_locked");
+
+		const enableRes = await fetch(`${local.localOrigin}/api/remote-access/enable`, {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ relayUrl: "https://other.example.com" }),
+		});
+		expect(enableRes.status).toBe(403);
+		expect(((await enableRes.json()) as { error: string }).error).toBe("relay_url_locked");
 	});
 
 	it("固定链接 DELETE /api/remote-access/links/:id 返回 400 fixed_link_cannot_revoke，临时链接可正常撤销", async () => {

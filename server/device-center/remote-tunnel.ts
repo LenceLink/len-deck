@@ -670,54 +670,25 @@ export function createRemoteTunnelManager(options: RemoteTunnelManagerOptions) {
 	): Promise<RemoteAccessStatus & { link?: RemoteAccessTunnelLinkView }> {
 		const prevCfg = await doc.assertWritableAsync();
 		let cfg = prevCfg;
-		const envRelay = resolveEnvRelayUrl();
-		let relayChanged = false;
-		let candidateRelayUrl: string | undefined;
 		if (input.relayUrl !== undefined) {
 			const nextRelay = normalizeRelayUrl(input.relayUrl);
-			if (envRelay && nextRelay !== envRelay) {
-				throw new RemoteTunnelError(400, "relay_url_locked_by_env", "Relay URL is locked by PI_WEB_TUNNEL_RELAY_URL");
-			}
-			const prevRelay = cfg.relayUrl ? normalizeRelayUrl(cfg.relayUrl) : DEFAULT_TUNNEL_RELAY_URL;
-			if (nextRelay !== prevRelay) {
-				relayChanged = true;
-				candidateRelayUrl = nextRelay;
+			const currentRelay = effectiveRelayUrl(cfg).url;
+			if (nextRelay !== currentRelay) {
+				throw new RemoteTunnelError(403, "relay_url_locked", "Relay URL cannot be modified");
 			}
 		}
 
 		const ensured = ensureIdentity(cfg);
 		cfg = ensured.cfg;
 		if (ensured.changed) {
-			// 先持久化设备身份（不改动 relayUrl 与 fixedLink），确保切换失败时旧固定链凭据完整保留
+			// 先持久化设备身份（不改动 relayUrl 与 fixedLink），确保失败时旧固定链凭据完整保留
 			await doc.write(cfg);
 		}
 
-		const targetRelayUrl = candidateRelayUrl ?? effectiveRelayUrl(cfg).url;
-		if (relayChanged) stopConnector();
+		const targetRelayUrl = effectiveRelayUrl(cfg).url;
 		const active = ensureConnector(cfg, targetRelayUrl);
-		try {
-			await waitUntilConnected(active);
-		} catch (error) {
-			if (relayChanged) {
-				stopConnector();
-				if (prevCfg.enabled) {
-					ensureConnector(cfg, effectiveRelayUrl(prevCfg).url);
-				}
-			}
-			throw error;
-		}
+		await waitUntilConnected(active);
 
-		// 试连成功后再提交新 relayUrl、清空旧中继的 fixedLink 并标记 enabled: true
-		if (relayChanged) {
-			cfg = {
-				...cfg,
-				relayUrl: candidateRelayUrl === DEFAULT_TUNNEL_RELAY_URL ? undefined : candidateRelayUrl,
-				fixedLink: undefined,
-				pendingStop: undefined,
-			};
-			ephemeralUrls.clear();
-			remoteLinksCache = [];
-		}
 		cfg = { ...cfg, enabled: true };
 		await doc.write(cfg);
 
@@ -1015,31 +986,9 @@ export function createRemoteTunnelManager(options: RemoteTunnelManagerOptions) {
 		};
 	}
 
-	async function updateConfig(input: { relayUrl?: string }): Promise<RemoteAccessStatus> {
-		let cfg = await doc.assertWritableAsync();
-		if (resolveEnvRelayUrl()) {
-			throw new RemoteTunnelError(400, "relay_url_locked_by_env", "Relay URL is locked by PI_WEB_TUNNEL_RELAY_URL");
-		}
-		const nextRelay = normalizeRelayUrl(input.relayUrl ?? "");
-		const prevRelay = cfg.relayUrl ? normalizeRelayUrl(cfg.relayUrl) : DEFAULT_TUNNEL_RELAY_URL;
-		const changed = nextRelay !== prevRelay;
-		if (changed) {
-			cfg = {
-				...cfg,
-				relayUrl: nextRelay === DEFAULT_TUNNEL_RELAY_URL ? undefined : nextRelay,
-				fixedLink: undefined,
-			};
-			await doc.write(cfg);
-			ephemeralUrls.clear();
-			remoteLinksCache = [];
-			route = "unknown";
-			routeUpdatedAt = undefined;
-			if (cfg.enabled && cfg.clientKeyId && cfg.clientSecret) {
-				stopConnector();
-				ensureConnector(cfg, nextRelay);
-			}
-		}
-		return buildStatus(cfg, remoteLinksCache);
+	async function updateConfig(_input: { relayUrl?: string }): Promise<RemoteAccessStatus> {
+		// 中继地址禁止通过接口修改，仅允许启动时由 PI_WEB_TUNNEL_RELAY_URL 或默认值决定
+		throw new RemoteTunnelError(403, "relay_url_locked", "Relay URL cannot be modified");
 	}
 
 	function close() {
