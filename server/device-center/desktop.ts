@@ -469,6 +469,10 @@ export function createDeviceDesktop({
 		const sendVideo = (frame: VideoFrame) => {
 			if (ended || failing || ws.readyState !== WebSocket.OPEN) return;
 			if (!videoDeclared || frame.reset || (frame.codec && frame.codec !== videoCodec)) {
+				if (!videoDeclared) {
+					// 视频流模式不会向 preview 喂 JPEG 帧，立即释放 live 占位让按需预览截图恢复工作
+					preview.liveStopped(previewKey);
+				}
 				if (frame.reset) {
 					videoFlow.reset();
 					paceVideo();

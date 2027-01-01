@@ -1364,8 +1364,9 @@ export function createDeviceRuntime(options: {
 					command.overwritePaths.every((path) => typeof path === "string")
 				) {
 					const decisions = Object.fromEntries(command.overwritePaths.map((path) => [path, "overwrite" as const]));
+					let report;
 					try {
-						return await receipt.files.applyChunked({
+						report = await receipt.files.applyChunked({
 							transferId: command.transferId as string,
 							revision: command.revision,
 							decisions,
@@ -1373,13 +1374,17 @@ export function createDeviceRuntime(options: {
 						});
 					} catch (err) {
 						if (!isUnknownTransferError(err)) throw err;
-						return await receipt.files.apply({
+						report = await receipt.files.apply({
 							id: command.transferId as string,
 							revision: command.revision,
 							decisions,
 							signal: commandSignal,
 						});
 					}
+					if (!report.rejected.some((item) => item.reason !== "Skipped by decision")) {
+						receipts.delete(command.transferId as string);
+					}
+					return report;
 				}
 				throw new Error("Unsupported device command");
 			} catch (error) {

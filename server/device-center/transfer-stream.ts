@@ -1261,6 +1261,10 @@ export function createChunkedTransferReceiver(config: { root: string; dataDir: s
 					}
 
 					const decision = decisions[fileEntry.path];
+					if (decision === "skip") {
+						report.rejected.push({ path: fileEntry.path, reason: "Skipped by decision" });
+						continue;
+					}
 					if (previewEntry.status === "conflict" && decision !== "overwrite") {
 						report.rejected.push({ path: fileEntry.path, reason: "Conflict not authorized for overwrite" });
 						continue;
@@ -1317,6 +1321,20 @@ export function createChunkedTransferReceiver(config: { root: string; dataDir: s
 					} catch (err) {
 						report.rejected.push({ path: fileEntry.path, reason: (err as Error).message });
 					}
+				}
+
+				// 仅在全部成功或显式 skip 时清理暂存并释放配额；存在真实拒绝时保留暂存并清空旧预览以便重新 preview 重试
+				const hasRealRejection = report.rejected.some((item) => item.reason !== "Skipped by decision");
+				if (hasRealRejection) {
+					session.preview = undefined;
+					session.baselines = undefined;
+					try {
+						await persistState(session);
+					} catch (e) {
+						report.cleanupError = (e as Error).message;
+						transferStreamLog.warn("transfer_stream_apply_persist_failed", { transferId, err: e });
+					}
+					return report;
 				}
 
 				session.status = "applied";

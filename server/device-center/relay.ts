@@ -2573,7 +2573,18 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 							item.ws?.resume();
 						} else if (frame.type === "ws_chunk" || frame.type === "ws_end") {
 							if (!item.ws) throw new Error("Missing WS stream");
-							entry.messages.receive(frame, item.ws);
+							try {
+								entry.messages.receive(frame, item.ws);
+							} catch {
+								// 单条浏览器 WS 流背压/关闭/分片异常只收敛到该条流，不中断整台设备的 Relay 连接
+								const streamId = frame.id!;
+								entry.messages.discard(streamId);
+								item.ws.terminate();
+								clearTimeout(item.timer);
+								item.cleanupCap?.();
+								entry.streams.delete(streamId);
+								sendFrame(ws, { type: "ws_close", id: streamId });
+							}
 						} else if (frame.type === "ws_close") item.ws?.close();
 					} catch {
 						ws.terminate();
