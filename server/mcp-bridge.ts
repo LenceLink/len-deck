@@ -658,6 +658,7 @@ export class McpClient {
 					method: "POST",
 					headers,
 					body,
+					redirect: "manual",
 					signal: abortController.signal,
 				});
 
@@ -676,6 +677,7 @@ export class McpClient {
 							method: "POST",
 							headers,
 							body,
+							redirect: "manual",
 							signal: abortController.signal,
 						});
 					}
@@ -788,6 +790,7 @@ export class McpClient {
 				signal: controller.signal,
 				method: "POST",
 				headers,
+				redirect: "manual",
 				body: JSON.stringify({ jsonrpc: "2.0", method, params }),
 			});
 			controller.signal.throwIfAborted();

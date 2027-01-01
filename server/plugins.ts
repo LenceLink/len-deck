@@ -5,7 +5,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { ttsService } from "./tts-service.js";
 import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { readBoundedBuffer, readBoundedText } from "./bounded-fs.js";
-import { cpSync, existsSync, lstatSync, readFileSync, readdirSync, watch as fsWatch } from "node:fs";
+import { cpSync, existsSync, lstatSync, readFileSync, readdirSync, realpathSync, watch as fsWatch } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
@@ -801,17 +801,19 @@ export class PluginManager {
 
 	reload(lang?: () => ServerLang): Promise<UiPluginInfo[]> {
 		if (this.reloading) return this.reloading;
-		void this.dispose();
+		const prevDispose = this.dispose().catch(() => {});
 		this.epochCounter += 1;
-		const generation = this.lifecycleGeneration;
-		const pending = this.ensureLoaded(lang)
-			.then((list) => {
-				if (generation !== this.lifecycleGeneration) return [];
-				for (const s of this.senders) {
-					const cid = s.cid();
-					if (cid) this.notifyAttach(cid);
-				}
-				return list;
+		const pending = prevDispose
+			.then(() => {
+				const generation = this.lifecycleGeneration;
+				return this.ensureLoaded(lang).then((list) => {
+					if (generation !== this.lifecycleGeneration) return [];
+					for (const s of this.senders) {
+						const cid = s.cid();
+						if (cid) this.notifyAttach(cid);
+					}
+					return list;
+				});
 			})
 			.finally(() => {
 				if (this.reloading === pending) this.reloading = undefined;
@@ -3869,7 +3871,20 @@ export class PluginManager {
 				const target = resolve(self.cwdValue, String(relOrAbsPath ?? ""));
 				// 用户在权限弹窗里授权过的目录与工作区同权（见 host.fs.requestAccess）：
 				// 否则「双击下载目录里的 Word」永远只能预览不能保存。
-				if (!self.isInsideWorkspace(target) && !self.grants.has(info.id, target)) {
+				const inWorkspace = self.isInsideWorkspace(target);
+				let inGranted = !inWorkspace && self.grants.has(info.id, target);
+				if (inGranted && existsSync(target)) {
+					try {
+						// 对已存在的授权目录内路径再做一次 realpath 复核，防止符号链接越出授权范围
+						const real = realpathSync(target);
+						if (!self.isInsideWorkspace(real) && !self.grants.has(info.id, real)) {
+							inGranted = false;
+						}
+					} catch {
+						inGranted = false;
+					}
+				}
+				if (!inWorkspace && !inGranted) {
 					const err: any = new Error("路径超出工作区范围");
 					err.statusCode = 403;
 					throw err;

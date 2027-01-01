@@ -84,21 +84,36 @@ export function sanitizeCardInput(
 	return out;
 }
 
+/** 按 dataDir 串行化自定义卡片的读-改-写，避免并发增删改互相覆盖 */
+const cardsWriteChains = new Map<string, Promise<unknown>>();
+
+function withCardsLock<T>(dataDir: string, fn: () => Promise<T>): Promise<T> {
+	const prev = cardsWriteChains.get(dataDir) ?? Promise.resolve();
+	const next = prev.catch(() => {}).then(fn);
+	const settled = next.finally(() => {
+		if (cardsWriteChains.get(dataDir) === settled) cardsWriteChains.delete(dataDir);
+	});
+	cardsWriteChains.set(dataDir, settled);
+	return next;
+}
+
 export async function addCustomCard(
 	dataDir: string,
 	input: CardInput,
 	isValidRole: (r: string) => boolean,
 ): Promise<CanvasCustomCard> {
 	const clean = sanitizeCardInput(input, isValidRole);
-	const cards = listCustomCards(dataDir);
-	const card: CanvasCustomCard = {
-		id: `card_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-		...clean,
-		updatedAt: Date.now(),
-	};
-	cards.push(card);
-	await persist(dataDir, cards);
-	return card;
+	return withCardsLock(dataDir, async () => {
+		const cards = listCustomCards(dataDir);
+		const card: CanvasCustomCard = {
+			id: `card_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+			...clean,
+			updatedAt: Date.now(),
+		};
+		cards.push(card);
+		await persist(dataDir, cards);
+		return card;
+	});
 }
 
 export async function updateCustomCard(
@@ -108,34 +123,38 @@ export async function updateCustomCard(
 	isValidRole: (r: string) => boolean,
 ): Promise<CanvasCustomCard> {
 	if (!isSafeCardId(id)) throw new Error(`Invalid card id: ${JSON.stringify(id)}`);
-	const cards = listCustomCards(dataDir);
-	const card = cards.find((c) => c.id === id);
-	if (!card) throw new Error(`Card not found: ${id}`);
-	const merged: CardInput = {
-		title: patch.title ?? card.title,
-		role: patch.role ?? card.role,
-		instruction: patch.instruction ?? card.instruction ?? "",
-		systemPrompt: patch.systemPrompt ?? card.systemPrompt ?? "",
-		model: patch.model ?? card.model ?? "",
-		engine: patch.engine ?? card.engine ?? "",
-		config: patch.config ?? card.config ?? {},
-	};
-	const clean = sanitizeCardInput(merged, isValidRole);
-	Object.assign(card, clean, { updatedAt: Date.now() });
-	if (!clean.instruction) delete card.instruction;
-	if (!clean.systemPrompt) delete card.systemPrompt;
-	if (!clean.model) delete card.model;
-	if (!clean.engine) delete card.engine;
-	if (!clean.config) delete card.config;
-	await persist(dataDir, cards);
-	return card;
+	return withCardsLock(dataDir, async () => {
+		const cards = listCustomCards(dataDir);
+		const card = cards.find((c) => c.id === id);
+		if (!card) throw new Error(`Card not found: ${id}`);
+		const merged: CardInput = {
+			title: patch.title ?? card.title,
+			role: patch.role ?? card.role,
+			instruction: patch.instruction ?? card.instruction ?? "",
+			systemPrompt: patch.systemPrompt ?? card.systemPrompt ?? "",
+			model: patch.model ?? card.model ?? "",
+			engine: patch.engine ?? card.engine ?? "",
+			config: patch.config ?? card.config ?? {},
+		};
+		const clean = sanitizeCardInput(merged, isValidRole);
+		Object.assign(card, clean, { updatedAt: Date.now() });
+		if (!clean.instruction) delete card.instruction;
+		if (!clean.systemPrompt) delete card.systemPrompt;
+		if (!clean.model) delete card.model;
+		if (!clean.engine) delete card.engine;
+		if (!clean.config) delete card.config;
+		await persist(dataDir, cards);
+		return card;
+	});
 }
 
 export async function deleteCustomCard(dataDir: string, id: string): Promise<boolean> {
 	if (!isSafeCardId(id)) throw new Error(`Invalid card id: ${JSON.stringify(id)}`);
-	const cards = listCustomCards(dataDir);
-	const next = cards.filter((c) => c.id !== id);
-	if (next.length === cards.length) return false;
-	await persist(dataDir, next);
-	return true;
+	return withCardsLock(dataDir, async () => {
+		const cards = listCustomCards(dataDir);
+		const next = cards.filter((c) => c.id !== id);
+		if (next.length === cards.length) return false;
+		await persist(dataDir, next);
+		return true;
+	});
 }

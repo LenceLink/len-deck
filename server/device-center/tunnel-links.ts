@@ -222,6 +222,9 @@ export class TunnelLinkManager {
 	private readonly onRevokeCapabilities?: TunnelLinkManagerOptions["onRevokeCapabilities"];
 	private readonly onRoutesChanged?: TunnelLinkManagerOptions["onRoutesChanged"];
 	private readonly passcodeLimiter = new HubFailureRateLimiter(8, 60_000, 2048);
+	/** 同步占位在飞口令校验，防止并发请求在 await verifyPassword 前绕过限速并放大 scrypt 消耗 */
+	private readonly inFlightPasscodeKeys = new Set<string>();
+	private static readonly MAX_GLOBAL_INFLIGHT_PASSCODE_CHECKS = 16;
 
 	private readonly byId = new Map<string, TunnelLinkRecord>();
 	private readonly byTokenHash = new Map<string, TunnelLinkRecord>();
@@ -954,7 +957,27 @@ export class TunnelLinkManager {
 					accessMode: record.accessMode,
 				};
 			}
-			const matched = await verifyPassword(candidate, record.passcodeHash);
+			if (
+				this.inFlightPasscodeKeys.has(rateKey) ||
+				this.inFlightPasscodeKeys.size >= TunnelLinkManager.MAX_GLOBAL_INFLIGHT_PASSCODE_CHECKS
+			) {
+				tunnelLog.warn("tunnel_passcode_concurrent_limited", { linkId: record.id });
+				return {
+					ok: false,
+					status: 429,
+					reason: "rate_limited",
+					message: "口令校验过于频繁，请稍后重试",
+					accessMode: record.accessMode,
+					retryAfterMs: 1000,
+				};
+			}
+			this.inFlightPasscodeKeys.add(rateKey);
+			let matched = false;
+			try {
+				matched = await verifyPassword(candidate, record.passcodeHash);
+			} finally {
+				this.inFlightPasscodeKeys.delete(rateKey);
+			}
 			if (!matched) {
 				const fail = this.passcodeLimiter.recordFailure(rateKey, this.now());
 				tunnelLog.warn("tunnel_passcode_failed", { linkId: record.id, blocked: fail.blocked });

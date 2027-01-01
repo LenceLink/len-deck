@@ -489,6 +489,15 @@ export class FilesService {
 			}
 		} catch {}
 
+		const walkRootReal = await fsp.realpath(walkAbs).catch(() => walkAbs);
+		const isInsideWalkRoot = (candidateReal: string): boolean => {
+			if (process.platform === "win32") {
+				const rootLower = walkRootReal.toLowerCase();
+				const candLower = candidateReal.toLowerCase();
+				return candLower === rootLower || candLower.startsWith(rootLower + sep);
+			}
+			return candidateReal === walkRootReal || candidateReal.startsWith(walkRootReal + sep);
+		};
 		const budgetLeft = () => results.length < MAX_RESULTS && visited < MAX_VISITED && Date.now() - start < MAX_MS;
 		const walk = async (abs: string, rel: string, depth: number): Promise<void> => {
 			if (!budgetLeft() || depth > 24) {
@@ -512,7 +521,15 @@ export class FilesService {
 				let isDir = d.isDirectory();
 				if (d.isSymbolicLink()) {
 					try {
-						isDir = (await fsp.stat(join(abs, d.name))).isDirectory();
+						const linkPath = join(abs, d.name);
+						const st = await fsp.stat(linkPath);
+						if (st.isDirectory()) {
+							const realTarget = await fsp.realpath(linkPath);
+							// 符号链接目录指向工作区外部时禁止下潜遍历，防止越界枚举宿主机目录
+							isDir = isInsideWalkRoot(realTarget);
+						} else {
+							isDir = false;
+						}
 					} catch {
 						isDir = false;
 					}
@@ -1312,6 +1329,11 @@ export class FilesService {
 			const parent = this.wireParent(path);
 			if (!t || parent === null) {
 				err(`此处不可重命名：${path}`, `Cannot rename here: ${path}`);
+				return;
+			}
+			const risk = protectedRootKind(t.abs, this.host.protectedRoots);
+			if (risk) {
+				err(`禁止重命名系统高危目录（${risk}）：${t.abs}`, `Refused to rename protected directory (${risk}): ${t.abs}`);
 				return;
 			}
 			const safe = this.sanitizeName(newName);

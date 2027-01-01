@@ -31,10 +31,10 @@ export function proxyHttp(hit: ProxyHit, req: express.Request, res: express.Resp
 	const headers: Record<string, string | string[]> = {};
 	for (const [k, v] of Object.entries(req.headers)) {
 		if (v === undefined) continue;
-		if (k.toLowerCase() === "host") continue;
-		if (hit.pluginId === "live-preview" && ["cookie", "authorization", "x-pi-token"].includes(k.toLowerCase()))
-			continue;
-		if (k.toLowerCase() === "content-length" && req.method !== "GET" && req.method !== "HEAD") continue;
+		const lk = k.toLowerCase();
+		if (lk === "host" || lk.startsWith("x-pi-")) continue;
+		if (hit.pluginId === "live-preview" && ["cookie", "authorization"].includes(lk)) continue;
+		if (lk === "content-length" && req.method !== "GET" && req.method !== "HEAD") continue;
 		headers[k] = v as string | string[];
 	}
 	headers["x-pi-proxy-prefix"] = hit.prefix;
@@ -117,7 +117,23 @@ export function proxyHttp(hit: ProxyHit, req: express.Request, res: express.Resp
 	res.on("finish", cleanup);
 	if (req.aborted || res.destroyed) onAborted();
 	else if (body) up.end(body);
-	else req.pipe(up);
+	else {
+		const MAX_STREAM_PROXY_BYTES = 64 * 1024 * 1024;
+		let streamedBytes = 0;
+		const onData = (chunk: Buffer | string) => {
+			streamedBytes += typeof chunk === "string" ? Buffer.byteLength(chunk) : chunk.length;
+			if (streamedBytes > MAX_STREAM_PROXY_BYTES) {
+				req.off("data", onData);
+				cancel();
+				if (!res.headersSent) res.status(413).end("proxy request body too large");
+				else res.destroy();
+			}
+		};
+		req.on("data", onData);
+		res.once("close", () => req.off("data", onData));
+		res.once("finish", () => req.off("data", onData));
+		req.pipe(up);
+	}
 }
 
 export interface ProxyConfig {

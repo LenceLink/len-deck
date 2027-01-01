@@ -85,7 +85,21 @@ export function buildAssetCandidateUrls(specUrls: string[]): string[] {
 }
 
 export function resolveTargetDir(pluginDir: string, targetDir: string): string {
-	return isAbsolute(targetDir) ? resolve(targetDir) : resolve(pluginDir, targetDir);
+	const raw = String(targetDir ?? "").trim();
+	if (!raw || isAbsolute(raw)) {
+		throw new Error(`Invalid plugin asset targetDir: ${JSON.stringify(targetDir)}`);
+	}
+	const root = resolve(pluginDir);
+	const resolved = resolve(root, raw);
+	const rel = resolved.slice(root.length);
+	if (
+		!resolved.startsWith(root) ||
+		(rel !== "" && !rel.startsWith("/") && !rel.startsWith("\\")) ||
+		resolved === root
+	) {
+		throw new Error(`Plugin asset targetDir escapes plugin directory: ${JSON.stringify(targetDir)}`);
+	}
+	return resolved;
 }
 
 export function getPluginAssetStatus(pluginDir: string, spec: PluginAssetSpec): PluginAssetStatus {

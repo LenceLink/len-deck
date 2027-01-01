@@ -183,11 +183,13 @@ export function isTunnelHttpAllowed(
 	if (!READONLY_HTTP_METHODS.has(upperMethod)) return false;
 	const normalized = normalizeRelayPath(path);
 	if (!normalized) return false;
-	if (READONLY_BLOCKED_PREFIXES.some((prefix) => normalized === prefix || normalized.startsWith(prefix + "/"))) {
+	// 去除尾斜杠，防止 /api/file/、/api/office-media/ 等等价变体绕过 Express 非严格路由校验
+	const trimmed = normalized.length > 1 ? normalized.replace(/\/+$/, "") : normalized;
+	if (READONLY_BLOCKED_PREFIXES.some((prefix) => trimmed === prefix || trimmed.startsWith(prefix + "/"))) {
 		return false;
 	}
 	// 只读文件下载/Office 媒体预览：严禁绝对路径、敏感文件以及伪造 clientId 越界到机主其他工作区
-	if (normalized === "/api/file" || normalized === "/api/office-media") {
+	if (trimmed === "/api/file" || trimmed === "/api/office-media") {
 		try {
 			const parsed = new URL(path, "http://local");
 			if (parsed.searchParams.has("clientId") && parsed.searchParams.get("clientId")?.trim()) {
@@ -200,7 +202,7 @@ export function isTunnelHttpAllowed(
 		}
 	}
 	// 只读沙箱预览：严禁 __abs__ 绝对路径模式、敏感路径与伪造 clientId
-	if (normalized === "/api/preview" || normalized.startsWith("/api/preview/")) {
+	if (trimmed === "/api/preview" || trimmed.startsWith("/api/preview/")) {
 		try {
 			const parsed = new URL(path, "http://local");
 			if (parsed.searchParams.has("clientId") && parsed.searchParams.get("clientId")?.trim()) {
@@ -209,7 +211,7 @@ export function isTunnelHttpAllowed(
 		} catch {
 			return false;
 		}
-		const previewRel = normalized.slice("/api/preview/".length);
+		const previewRel = trimmed.slice("/api/preview/".length);
 		if (!isSafeReadonlyRelativePath(previewRel, { allowEmpty: false })) return false;
 	}
 	return true;

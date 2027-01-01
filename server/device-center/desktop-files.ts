@@ -121,7 +121,12 @@ export function createDesktopFiles(options: {
 		const access = options.access?.(req);
 		if (options.access && !access && !(req.method === "GET" && downloadId && downloads.has(downloadId)))
 			return void res.status(403).json({ error: "Connect the remote desktop before transferring files" });
-		if (access === "read" && req.method !== "GET" && (req.path === "/mkdir" || /^\/jobs(?:\/|$)/.test(req.path)))
+		const normalizedPath = req.path.toLowerCase().replace(/\/+$/, "") || "/";
+		if (
+			access === "read" &&
+			req.method !== "GET" &&
+			(normalizedPath === "/mkdir" || normalizedPath === "/jobs" || normalizedPath.startsWith("/jobs/"))
+		)
 			return void res.status(403).json({ error: "File sending is unavailable in view-only mode" });
 		next();
 	});
