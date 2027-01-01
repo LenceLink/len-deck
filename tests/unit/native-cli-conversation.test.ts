@@ -66,7 +66,7 @@ function runtimeFor(manager: SessionManager, cwd: string): any {
 function client(overrides: Record<string, unknown> = {}): any {
 	const cs = fakeClientSession({
 		cwd: project,
-		files: { unwatchGit: vi.fn() },
+		filesHost: { unwatchGit: vi.fn() },
 		agentDir: join(root, "agent"),
 		activeId: "normal",
 		disposed: false,
@@ -290,7 +290,7 @@ describe("native CLI conversations", () => {
 			mcpOAuthUi: { dispose: vi.fn() },
 			modelAdmin: { dispose: vi.fn() },
 			bg: { stop: vi.fn() },
-			files: { unwatchDir: vi.fn(), unwatchGit: vi.fn() },
+			filesHost: { unwatchDir: vi.fn(), unwatchGit: vi.fn() },
 			webUi: fakeWebUi(),
 			settingsSvc: { current: {}, dispose: vi.fn() },
 			cancelPendingQuestions: vi.fn(),
@@ -492,7 +492,7 @@ describe("native CLI conversations", () => {
 			stateStore: { getWorkspaceRoots: vi.fn(() => roots), remember: vi.fn() },
 			onCwdChanged: vi.fn(),
 			refreshSessionsOnSwitch: vi.fn(),
-			listFiles: vi.fn(async () => {}),
+			files: { listFiles: vi.fn(async () => {}) },
 			pushSessionsForCwd: vi.fn(async () => {}),
 			pushProjects: vi.fn(async () => {}),
 		});
@@ -503,12 +503,12 @@ describe("native CLI conversations", () => {
 		expect(cs.cwd).toBe(targetCwd);
 		expect(cs.conv.cwd).toBe(targetCwd);
 		expect(cs.roots).toBe(roots);
-		expect(cs.files.unwatchGit).toHaveBeenCalledOnce();
+		expect(cs.filesHost.unwatchGit).toHaveBeenCalledOnce();
 		expect(cs.onCwdChanged).toHaveBeenCalledWith(targetCwd, roots);
 		expect(cs.stateStore.remember).toHaveBeenCalledWith(cs.clientId, targetCwd, { promote: false });
 		expect(cs.refreshSessionsOnSwitch).toHaveBeenCalledOnce();
 		expect(cs.pushProjects).toHaveBeenCalledOnce();
-		expect(cs.listFiles).toHaveBeenCalledWith(undefined);
+		expect(cs.files.listFiles).toHaveBeenCalledWith(undefined);
 		expect(cs.emit).toHaveBeenCalledWith(expect.objectContaining({ type: "commands" }));
 		expect(snapshotCwds).toEqual([targetCwd]);
 		expect(cs.convs.get("normal").cwd).toBe(project);
@@ -524,7 +524,7 @@ describe("native CLI conversations", () => {
 		const second = cs.conv;
 		ptys[1].data("second output\r\n");
 		expect(cs.cwd).toBe(project);
-		expect(cs.files.unwatchGit).not.toHaveBeenCalled();
+		expect(cs.filesHost.unwatchGit).not.toHaveBeenCalled();
 		expect(cs.applyCwdSideEffects).not.toHaveBeenCalled();
 		expect(first.id).not.toBe(second.id);
 		expect(ready.mock.calls.map(([id]) => id)).toEqual([first.id, second.id]);
@@ -681,7 +681,7 @@ describe("native CLI conversations", () => {
 		expect(cs.activeId).toBe("normal");
 		expect(cs.cwd).toBe(project);
 		expect(cs.applyCwdSideEffects).not.toHaveBeenCalled();
-		expect(cs.files.unwatchGit).not.toHaveBeenCalled();
+		expect(cs.filesHost.unwatchGit).not.toHaveBeenCalled();
 		expect(cs.convs.size).toBe(1);
 		expect(ready).not.toHaveBeenCalled();
 		expect(runtimes[1].dispose).toHaveBeenCalledOnce();

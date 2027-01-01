@@ -57,9 +57,11 @@ function makeClient(initialCwd: string, opts: { delayMs?: number; fail?: boolean
 			await delay(opts.delayMs ?? 10);
 			deletedMessages.push(`${messageId}@${state.cwd}`);
 		},
-		async makeDir(path: string, setAsCwd?: boolean) {
-			mkdirIn.push(`${path}@${state.cwd}`);
-			if (setAsCwd) state.cwd = path;
+		files: {
+			async makeDir(path: string, setAsCwd?: boolean) {
+				mkdirIn.push(`${path}@${state.cwd}`);
+				if (setAsCwd) state.cwd = path;
+			},
 		},
 		emitNotice: vi.fn(),
 	};

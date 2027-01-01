@@ -35,6 +35,7 @@ import type {
 	SandboxPort,
 	SandboxSession,
 	SettingsPluginSession,
+	WorkspaceFilesPort,
 } from "./contracts/session-slices.js";
 
 export type {
@@ -47,6 +48,7 @@ export type {
 	SandboxPort,
 	SandboxSession,
 	SettingsPluginSession,
+	WorkspaceFilesPort,
 } from "./contracts/session-slices.js";
 
 export interface TerminalManagerLike {

@@ -1,10 +1,11 @@
 /**
  * ARCH-02 / Wave 4 守卫：`server/domains/session-core/workspace-files-host.ts` 的行为与接入面。
  *
- * 覆盖四块：
+ * 覆盖四块（DF-A6 端口化后）：
  * 1. `WorkspaceFilesHost` 的宿主配置转发（emit / getCwd / getActiveCwd / getLang / 上传上限 / protectedRoots）；
- * 2. 13 个文件/SCM 方法的唯一实现与原型安装（参数逐项透传、非枚举原型方法）；
- * 3. 三套引擎（ClientSession / UniversalSession / DshClientSession）原型均具备 13 个方法，且不再重复定义薄包装；
+ * 2. `createStandardFilesPort` 标准端口与参数透传（含 makeDir 回调与可选 scmGenCommitMessage）；
+ * 3. 三套引擎（ClientSession / UniversalSession / DshClientSession）通过 `get files(): WorkspaceFilesPort`
+ *    WeakMap 惰性缓存暴露端口，原型上不再有 13 个原型补丁方法；
  * 4. 差异点静态守卫：send/emit、cwd、语言、上传上限来源与 createConversationFiles 保留原状。
  */
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -15,12 +16,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ClientSession } from "../../server/agent-service.js";
 import { DshClientSession } from "../../server/dsh/dsh-agent-service.js";
 import {
-	WORKSPACE_FILES_SESSION_METHOD_NAMES,
 	WorkspaceFilesHost,
-	installWorkspaceFilesMethods,
+	createStandardFilesPort,
 	type WorkspaceFilesHostOptions,
-	type WorkspaceFilesSessionApi,
 } from "../../server/domains/session-core/index.js";
+import type { WorkspaceFilesPort } from "../../server/engine-service.js";
 import { FilesService } from "../../server/files-service.js";
 import type { ServerMessage } from "../../server/protocol.js";
 import { UniversalSession } from "../../server/universal/universal-session.js";
@@ -131,7 +131,7 @@ describe("WorkspaceFilesHost · 宿主配置与三引擎差异保留", () => {
 		expect(readFileSync(join(cwdDir, "a.txt"), "utf8")).toBe("beta");
 		expect(messages).toContainEqual(expect.objectContaining({ type: "notice", level: "info", text: "已保存：a.txt" }));
 
-		// 非 13 个方法（makeDir）同样继承可用，三引擎既有调用点零改动
+		// 非端口方法（makeDir）同样继承可用，三引擎既有调用点零改动
 		const created = await host.makeDir("newdir");
 		expect(created).toBe(join(cwdDir, "newdir"));
 		expect(existsSync(join(cwdDir, "newdir"))).toBe(true);
@@ -232,17 +232,26 @@ describe("WorkspaceFilesHost · 宿主配置与三引擎差异保留", () => {
 	});
 });
 
-describe("installWorkspaceFilesMethods · 13 个方法唯一实现与参数透传", () => {
-	class Harness {
-		files: WorkspaceFilesHost;
-		constructor(files: WorkspaceFilesHost) {
-			this.files = files;
-		}
-	}
-	interface Harness extends WorkspaceFilesSessionApi {}
-	installWorkspaceFilesMethods(Harness.prototype);
+const PORT_METHOD_NAMES = [
+	"listFiles",
+	"searchFiles",
+	"readFile",
+	"writeFile",
+	"uploadFile",
+	"createEntry",
+	"renameEntry",
+	"deleteEntry",
+	"copyEntry",
+	"revealEntry",
+	"openDefaultEntry",
+	"openPath",
+	"scmQuery",
+	"completePath",
+	"makeDir",
+] as const;
 
-	it("13 个方法全部装到原型且为非枚举函数，参数逐一透传给 this.files", async () => {
+describe("createStandardFilesPort · 标准端口与参数透传", () => {
+	it("15 个方法逐一透传给 getFiles()，未传 scmGenCommitMessage 时不挂属性", async () => {
 		const host = new WorkspaceFilesHost({
 			emit: () => {},
 			isDisposed: () => false,
@@ -263,28 +272,29 @@ describe("installWorkspaceFilesMethods · 13 个方法唯一实现与参数透�
 			openDefaultEntry: vi.spyOn(host, "openDefaultEntry").mockResolvedValue(undefined),
 			openPath: vi.spyOn(host, "openPath").mockResolvedValue(undefined),
 			scmQuery: vi.spyOn(host, "scmQuery").mockResolvedValue(undefined),
+			completePath: vi.spyOn(host, "completePath").mockResolvedValue(undefined),
+			makeDir: vi.spyOn(host, "makeDir").mockResolvedValue("/tmp/created"),
 		};
 
-		for (const name of WORKSPACE_FILES_SESSION_METHOD_NAMES) {
-			const desc = Object.getOwnPropertyDescriptor(Harness.prototype, name);
-			expect(typeof desc?.value, `${name} 必须是原型方法`).toBe("function");
-			expect(desc?.enumerable, `${name} 应与 class 方法一样非枚举`).toBe(false);
-		}
+		const port = createStandardFilesPort({ getFiles: () => host });
+		expect("scmGenCommitMessage" in port).toBe(false);
+		expect(typeof port.scmGenCommitMessage).toBe("undefined");
 
-		const session = new Harness(host);
-		await session.listFiles("p");
-		await session.searchFiles("q", 11, "scope");
-		await session.readFile("p");
-		await session.writeFile("p", "text");
-		await session.uploadFile("dir", "n.txt", "ZGF0YQ==", "up");
-		await session.createEntry("dir", "n.txt", "file");
-		await session.renameEntry("p", "n2");
-		await session.deleteEntry("p");
-		await session.copyEntry("src", "dest", true);
-		await session.revealEntry("p");
-		await session.openDefaultEntry("p");
-		await session.openPath("p");
-		await session.scmQuery("filediff", 12, { path: "p" });
+		await port.listFiles("p");
+		await port.searchFiles("q", 11, "scope");
+		await port.readFile("p");
+		await port.writeFile("p", "text");
+		await port.uploadFile("dir", "n.txt", "ZGF0YQ==", "up");
+		await port.createEntry("dir", "n.txt", "file");
+		await port.renameEntry("p", "n2");
+		await port.deleteEntry("p");
+		await port.copyEntry("src", "dest", true);
+		await port.revealEntry("p");
+		await port.openDefaultEntry("p");
+		await port.openPath("p");
+		await port.scmQuery("filediff", 12, { path: "p" });
+		await port.completePath("c");
+		await port.makeDir("d", false);
 
 		expect(spies.listFiles).toHaveBeenCalledWith("p");
 		expect(spies.searchFiles).toHaveBeenCalledWith("q", 11, "scope");
@@ -299,9 +309,105 @@ describe("installWorkspaceFilesMethods · 13 个方法唯一实现与参数透�
 		expect(spies.openDefaultEntry).toHaveBeenCalledWith("p");
 		expect(spies.openPath).toHaveBeenCalledWith("p");
 		expect(spies.scmQuery).toHaveBeenCalledWith("filediff", 12, { path: "p" });
+		expect(spies.completePath).toHaveBeenCalledWith("c");
+		expect(spies.makeDir).toHaveBeenCalledWith("d");
 	});
 
-	it("三套引擎原型都具备 13 个方法，且测试假体（Object.create(原型)）可正常委托 this.files", async () => {
+	it("makeDir 仅在创建成功且 setAsCwd === true 时回调 onMakeDirCreated", async () => {
+		const host = new WorkspaceFilesHost({
+			emit: () => {},
+			isDisposed: () => false,
+			getCwd: () => process.cwd(),
+		});
+		hosts.push(host);
+		const makeDirSpy = vi.spyOn(host, "makeDir").mockResolvedValue("/tmp/created");
+		const onMakeDirCreated = vi.fn(async () => {});
+		const port = createStandardFilesPort({ getFiles: () => host, onMakeDirCreated });
+
+		await port.makeDir("created", true);
+		expect(onMakeDirCreated).toHaveBeenCalledTimes(1);
+		expect(onMakeDirCreated).toHaveBeenCalledWith("/tmp/created");
+
+		onMakeDirCreated.mockClear();
+		await port.makeDir("created", false);
+		await port.makeDir("created");
+		expect(onMakeDirCreated).not.toHaveBeenCalled();
+
+		makeDirSpy.mockResolvedValueOnce(null);
+		await port.makeDir("blocked", true);
+		expect(onMakeDirCreated).not.toHaveBeenCalled();
+	});
+
+	it("传入 scmGenCommitMessage 时挂载到端口并转发 reqId", async () => {
+		const host = new WorkspaceFilesHost({
+			emit: () => {},
+			isDisposed: () => false,
+			getCwd: () => process.cwd(),
+		});
+		hosts.push(host);
+		const scmGenCommitMessage = vi.fn(async () => {});
+		const port = createStandardFilesPort({ getFiles: () => host, scmGenCommitMessage });
+		expect(typeof port.scmGenCommitMessage).toBe("function");
+		await port.scmGenCommitMessage!(42);
+		expect(scmGenCommitMessage).toHaveBeenCalledWith(42);
+	});
+
+	it("三套引擎通过原型 getter 暴露 files 端口（WeakMap 缓存）且无原型补丁方法", () => {
+		const host = new WorkspaceFilesHost({
+			emit: () => {},
+			isDisposed: () => false,
+			getCwd: () => process.cwd(),
+		});
+		hosts.push(host);
+
+		for (const [name, proto] of [
+			["ClientSession", ClientSession.prototype],
+			["UniversalSession", UniversalSession.prototype],
+			["DshClientSession", DshClientSession.prototype],
+		] as const) {
+			const desc = Object.getOwnPropertyDescriptor(proto, "files");
+			expect(typeof desc?.get, `${name} 必须提供 files 端口 getter`).toBe("function");
+			for (const method of PORT_METHOD_NAMES) {
+				expect(
+					Object.getOwnPropertyDescriptor(proto, method),
+					`${name}.${method} 不应再作为原型补丁方法存在`,
+				).toBeUndefined();
+			}
+
+			const instance = Object.create(proto) as { files: WorkspaceFilesPort; filesHost: WorkspaceFilesHost };
+			Object.defineProperty(instance, "filesHost", { value: host, writable: true, configurable: true });
+			const first = instance.files;
+			expect(first, `${name}.files 必须惰性缓存同一端口实例`).toBe(instance.files);
+			for (const method of PORT_METHOD_NAMES) {
+				expect(typeof first[method], `${name}.files 必须实现 ${method}`).toBe("function");
+			}
+		}
+
+		// Pi / Universal 暴露 scmGenCommitMessage，DSH 不挂该属性。
+		const piProto = ClientSession.prototype;
+		const piInstance = Object.create(piProto) as {
+			files: WorkspaceFilesPort;
+			filesHost: WorkspaceFilesHost;
+			setCwd: (p: string) => Promise<void>;
+			scmGenCommitMessage: (reqId: number) => Promise<void>;
+		};
+		Object.defineProperty(piInstance, "filesHost", { value: host, writable: true, configurable: true });
+		Object.defineProperty(piInstance, "setCwd", { value: vi.fn(async () => {}), configurable: true });
+		Object.defineProperty(piInstance, "scmGenCommitMessage", { value: vi.fn(async () => {}), configurable: true });
+		expect(typeof piInstance.files.scmGenCommitMessage).toBe("function");
+
+		const dshProto = DshClientSession.prototype;
+		const dshInstance = Object.create(dshProto) as { files: WorkspaceFilesPort };
+		Object.defineProperty(dshInstance, "filesHost", { value: host, writable: true, configurable: true });
+		expect(typeof dshInstance.files.scmGenCommitMessage).toBe("undefined");
+
+		const uniProto = UniversalSession.prototype;
+		const uniInstance = Object.create(uniProto) as { files: WorkspaceFilesPort };
+		Object.defineProperty(uniInstance, "filesHost", { value: host, writable: true, configurable: true });
+		expect(typeof uniInstance.files.scmGenCommitMessage).toBe("function");
+	});
+
+	it("测试假体（fakeClientSession）通过 files 端口委托 filesHost", async () => {
 		const host = new WorkspaceFilesHost({
 			emit: () => {},
 			isDisposed: () => false,
@@ -309,18 +415,14 @@ describe("installWorkspaceFilesMethods · 13 个方法唯一实现与参数透�
 		});
 		hosts.push(host);
 		const listSpy = vi.spyOn(host, "listFiles").mockResolvedValue(undefined);
-
-		for (const proto of [ClientSession.prototype, UniversalSession.prototype, DshClientSession.prototype]) {
-			for (const name of WORKSPACE_FILES_SESSION_METHOD_NAMES) {
-				const desc = Object.getOwnPropertyDescriptor(proto, name);
-				expect(typeof desc?.value, `${proto.constructor.name}.${name} 必须已安装`).toBe("function");
-			}
-		}
-
-		// fakeClientSession 走原型委托，原型方法必须能通过实例上的 this.files 转发
-		const fake = fakeClientSession({ files: host });
-		await fake.listFiles("via-fake");
+		const fake = fakeClientSession({
+			filesHost: host,
+			setCwd: vi.fn(async () => {}),
+			scmGenCommitMessage: vi.fn(async () => {}),
+		});
+		await fake.files.listFiles("via-fake");
 		expect(listSpy).toHaveBeenCalledWith("via-fake");
+		expect(fake.files).toBe(fake.files);
 	});
 });
 
@@ -343,20 +445,20 @@ describe("ARCH-02 · 三套引擎接入 WorkspaceFilesHost 与差异点静态守
 		},
 	] as const;
 
-	it("三套引擎都装配 WorkspaceFilesHost 并安装原型方法，不再重复定义 13 个薄包装", () => {
+	it("三套引擎都装配 WorkspaceFilesHost 并经 createStandardFilesPort 暴露端口，不再有原型补丁与薄壳", () => {
 		for (const { file, className, hasConversationFiles } of ENGINES) {
 			const src = source(file);
 			expect(src, `${file} 必须从 session-core 引入 WorkspaceFilesHost`).toContain("WorkspaceFilesHost");
 			expect(src, `${file} 必须装配 WorkspaceFilesHost`).toContain("new WorkspaceFilesHost({");
-			expect(src, `${file} 必须调用 installWorkspaceFilesMethods(${className}.prototype)`).toContain(
-				`installWorkspaceFilesMethods(${className}.prototype);`,
-			);
-			expect(src, `${file} 必须用接口合并获得 13 个方法的类型`).toContain(
-				`export interface ${className} extends WorkspaceFilesSessionApi {}`,
-			);
-			for (const name of WORKSPACE_FILES_SESSION_METHOD_NAMES) {
+			expect(src, `${file} 必须通过 createStandardFilesPort 装配 files 端口`).toContain("createStandardFilesPort({");
+			expect(src, `${file} 必须提供 get files(): WorkspaceFilesPort`).toMatch(/\bget files\(\): WorkspaceFilesPort \{/);
+			expect(src, `${file} 必须持有私有 filesHost 字段`).toContain("private readonly filesHost");
+			expect(src, `${file} 不应再调用 installWorkspaceFilesMethods`).not.toContain("installWorkspaceFilesMethods");
+			expect(src, `${file} 不应再合并 WorkspaceFilesSessionApi`).not.toContain("WorkspaceFilesSessionApi");
+			for (const name of PORT_METHOD_NAMES) {
 				expect(src, `${file} 不应再定义薄包装 ${name}`).not.toMatch(new RegExp(`\\basync\\s+${name}\\s*\\(`));
 			}
+			expect(src, `${className} 不应再声明空接口合并`).not.toContain(`export interface ${className} extends`);
 			const filesServiceCtorCount = (src.match(/new FilesService\(/g) ?? []).length;
 			expect(filesServiceCtorCount, `${file} 的 new FilesService 数量应保持原状`).toBe(hasConversationFiles ? 1 : 0);
 		}
@@ -373,7 +475,7 @@ describe("ARCH-02 · 三套引擎接入 WorkspaceFilesHost 与差异点静态守
 		expect(agentConfig).toContain(
 			"getUploadMaxBytes: () => (this.settingsSvc.current.workspaceUploadMaxMb ?? 2048) * 1024 * 1024,",
 		);
-		// Pi 的会话级文件宿主（createConversationFiles）不在 13 个方法范围内，保持原样
+		// Pi 的会话级文件宿主（createConversationFiles）不在端口范围内，保持原样
 		expect(agent).toContain(
 			"createConversationFiles(conv: Conversation, send: (message: ServerMessage) => void): FilesService",
 		);
@@ -402,12 +504,14 @@ describe("ARCH-02 · 三套引擎接入 WorkspaceFilesHost 与差异点静态守
 		expect(dshConfig, "DSH 原配置不传 getLang").not.toContain("getLang");
 	});
 
-	it("session-core 统一出口导出 WorkspaceFilesHost 相关符号", () => {
+	it("session-core 统一出口导出 WorkspaceFilesHost 与 createStandardFilesPort，不再导出原型补丁", () => {
 		const index = source("server/domains/session-core/index.ts");
 		expect(index).toContain("WorkspaceFilesHost");
-		expect(index).toContain("installWorkspaceFilesMethods");
-		expect(index).toContain("WORKSPACE_FILES_SESSION_METHOD_NAMES");
-		expect(index).toContain("WorkspaceFilesSessionApi");
+		expect(index).toContain("createStandardFilesPort");
+		expect(index).toContain("StandardFilesPortOptions");
+		expect(index).not.toContain("installWorkspaceFilesMethods");
+		expect(index).not.toContain("WorkspaceFilesSessionApi");
+		expect(index).not.toContain("WORKSPACE_FILES_SESSION_METHOD_NAMES");
 	});
 
 	it("workspace-files-host.ts 强类型与卫生红线：无静默空 catch、无 as any / as unknown as", () => {
@@ -416,6 +520,7 @@ describe("ARCH-02 · 三套引擎接入 WorkspaceFilesHost 与差异点静态守
 		expect(src).not.toMatch(/\bas\s+any\b/);
 		expect(src).not.toContain("as unknown as");
 		expect(src).toContain("export class WorkspaceFilesHost extends FilesService");
-		expect(src).toContain("export function installWorkspaceFilesMethods");
+		expect(src).toContain("export function createStandardFilesPort");
+		expect(src).not.toContain("export function installWorkspaceFilesMethods");
 	});
 });

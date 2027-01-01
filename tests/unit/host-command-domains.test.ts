@@ -114,15 +114,17 @@ describe("文件 / SCM / 后台域宿主命令迁移", () => {
 	it("文件域认领文件命令，不认领 SCM / 模型命令", () => {
 		const session = {
 			emitNotice: vi.fn(),
-			listFiles: vi.fn(async () => {}),
-			makeDir: vi.fn(async () => {}),
+			files: {
+				listFiles: vi.fn(async () => {}),
+				makeDir: vi.fn(async () => {}),
+			},
 		};
 		const { ctx, enqueueWorkspaceCommand } = makeCtx(session);
 		expect(handleFileCommand({ type: "list_files", path: "/work" }, ctx)).toBe(true);
-		expect(session.listFiles).toHaveBeenCalledWith("/work");
+		expect(session.files.listFiles).toHaveBeenCalledWith("/work");
 		expect(handleFileCommand({ type: "make_dir", path: "/work/sub" }, ctx)).toBe(true);
 		expect(enqueueWorkspaceCommand).not.toHaveBeenCalled();
-		expect(session.makeDir).toHaveBeenCalledWith("/work/sub", false);
+		expect(session.files.makeDir).toHaveBeenCalledWith("/work/sub", false);
 
 		for (const msg of [
 			{ type: "scm_status", reqId: 1 },
@@ -136,7 +138,7 @@ describe("文件 / SCM / 后台域宿主命令迁移", () => {
 	it("make_dir(setAsCwd) / set_cwd / set_workspace_roots 透传队列选项（set_cwd 180s）", async () => {
 		const session = {
 			emitNotice: vi.fn(),
-			makeDir: vi.fn(async () => {}),
+			files: { makeDir: vi.fn(async () => {}) },
 			setCwd: vi.fn(async () => {}),
 			setWorkspaceRoots: vi.fn(async () => {}),
 		};
@@ -151,7 +153,7 @@ describe("文件 / SCM / 后台域宿主命令迁移", () => {
 		expect(enqueueWorkspaceCommand.mock.calls[1][1]).toEqual({ label: "set_cwd", timeoutMs: 180_000 });
 		expect(enqueueWorkspaceCommand.mock.calls[2][1]).toEqual({ label: "set_workspace_roots" });
 		await vi.waitFor(() => expect(session.setWorkspaceRoots).toHaveBeenCalledWith(["/work/a", "/work/b"]));
-		expect(session.makeDir).toHaveBeenCalledWith("/work/new", true);
+		expect(session.files.makeDir).toHaveBeenCalledWith("/work/new", true);
 		expect(session.setCwd).toHaveBeenCalledWith("/work/project");
 	});
 
@@ -175,7 +177,7 @@ describe("文件 / SCM / 后台域宿主命令迁移", () => {
 		const makeDir = vi.fn(async () => {
 			throw new Error("EACCES");
 		});
-		const session = { emitNotice: vi.fn(), makeDir };
+		const session = { emitNotice: vi.fn(), files: { makeDir } };
 		const ctx = buildHostCommandContext(session) as unknown as FileCommandContext;
 		expect(handleFileCommand({ type: "make_dir", path: "/work/x", setAsCwd: true }, ctx)).toBe(true);
 		await vi.waitFor(() =>
@@ -189,7 +191,7 @@ describe("文件 / SCM / 后台域宿主命令迁移", () => {
 
 	it("SCM 域认领自身命令，并通过 send 回执不支持 AI 提交信息", () => {
 		const scmQuery = vi.fn(async () => {});
-		const session = { emitNotice: vi.fn(), scmQuery };
+		const session = { emitNotice: vi.fn(), files: { scmQuery } };
 		const { ctx } = makeCtx(session);
 		expect(handleScmCommand({ type: "scm_status", reqId: 7 }, ctx)).toBe(true);
 		expect(scmQuery).toHaveBeenCalledWith("status", 7);
@@ -197,7 +199,7 @@ describe("文件 / SCM / 后台域宿主命令迁移", () => {
 		expect(dispatchHostCommand({ type: "list_bg_servers" }, ctx, SCM_HOST_COMMAND_HANDLERS)).toBe(false);
 
 		const send = vi.fn();
-		const wrapperSession = { emitNotice: vi.fn(), scmQuery } as unknown as DispatchSession;
+		const wrapperSession = { emitNotice: vi.fn(), files: { scmQuery } } as unknown as DispatchSession;
 		expect(handleScmMessage({ type: "scm_commitmsg", reqId: 9 }, wrapperSession, send)).toBe(true);
 		expect(send).toHaveBeenCalledWith({
 			type: "scm_data",
@@ -213,7 +215,7 @@ describe("文件 / SCM / 后台域宿主命令迁移", () => {
 		expect(
 			handleScmMessage(
 				{ type: "scm_commitmsg", reqId: 10 },
-				{ emitNotice: vi.fn(), scmQuery, scmGenCommitMessage } as unknown as DispatchSession,
+				{ emitNotice: vi.fn(), files: { scmQuery, scmGenCommitMessage } } as unknown as DispatchSession,
 				okSend,
 			),
 		).toBe(true);
@@ -244,11 +246,11 @@ describe("文件 / SCM / 后台域宿主命令迁移", () => {
 		const destroy = vi.fn(async () => {});
 		const cs = {
 			emitNotice: vi.fn(),
-			listFiles: vi.fn(async () => {}),
+			files: { listFiles: vi.fn(async () => {}) },
 			sandbox: { destroy },
 		} as unknown as DispatchSession;
 		expect(handleFileMessage({ type: "list_files", path: "/work" }, cs)).toBe(true);
-		expect(cs.listFiles).toHaveBeenCalledWith("/work");
+		expect(cs.files.listFiles).toHaveBeenCalledWith("/work");
 		expect(handleFileMessage({ type: "scm_status", reqId: 1 }, cs)).toBe(false);
 		expect(handleFileMessage({ type: "destroy_sandbox", path: "/sbx" }, cs)).toBe(true);
 		expect(destroy).toHaveBeenCalledWith("/sbx");
@@ -594,9 +596,11 @@ describe("宿主命令总线上下文选项透传", () => {
 	it("make_dir(setAsCwd=false) 失败同样通过 emitNotice 回告双语错误", async () => {
 		const session = {
 			emitNotice: vi.fn(),
-			makeDir: vi.fn(async () => {
-				throw new Error("EACCES");
-			}),
+			files: {
+				makeDir: vi.fn(async () => {
+					throw new Error("EACCES");
+				}),
+			},
 		};
 		const { ctx } = makeCtx(session);
 		expect(handleFileCommand({ type: "make_dir", path: "/denied", setAsCwd: false }, ctx)).toBe(true);

@@ -38,10 +38,8 @@ export {
 	type RoomHubViewerState,
 } from "./room-hub-core.js";
 export {
-	WORKSPACE_FILES_SESSION_METHOD_NAMES,
 	WorkspaceFilesHost,
-	installWorkspaceFilesMethods,
+	createStandardFilesPort,
+	type StandardFilesPortOptions,
 	type WorkspaceFilesHostOptions,
-	type WorkspaceFilesSessionApi,
-	type WorkspaceFilesSessionMethodName,
 } from "./workspace-files-host.js";

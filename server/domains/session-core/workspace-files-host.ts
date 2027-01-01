@@ -7,14 +7,15 @@
  *    （listFiles / searchFiles / readFile / writeFile / uploadFile / createEntry /
  *     renameEntry / deleteEntry / copyEntry / revealEntry / openDefaultEntry / openPath / scmQuery）。
  *
- * 本域把两者收成统一的 WorkspaceFilesHost：
+ * 本域把两者收成统一的 WorkspaceFilesHost + WorkspaceFilesPort（DF-A6）：
  * - `WorkspaceFilesHost extends FilesService`：把三引擎的宿主差异（send/emit 回调、cwd 来源、
  *   上传上限来源、语言、销毁判定）收敛为一份强类型配置；路径边界、高危根保护、错误处理与
  *   notice 文案仍由 `FilesService` 单源负责，不在引擎侧复制；
- * - `installWorkspaceFilesMethods(引擎原型)`：把 13 个同名方法一次性装到三套引擎原型上，
- *   方法内部仍委托 `this.files`，保持对外方法名/签名、原型链与测试假体（`Object.create(原型)`）语义不变。
+ * - `createStandardFilesPort`：三引擎通过 `get files(): WorkspaceFilesPort` 暴露端口，
+ *   彻底消除原型补丁与双轨薄壳方法。
  */
 import { FilesService, type ProtectedRootOptions } from "../../files-service.js";
+import type { WorkspaceFilesPort } from "../../contracts/session-slices.js";
 import type { ServerLang } from "../../i18n.js";
 import type { ServerMessage } from "../../protocol.js";
 
@@ -60,126 +61,44 @@ export class WorkspaceFilesHost extends FilesService {
 	}
 }
 
-/** 13 个文件/SCM 会话方法的对外签名（与三引擎既有方法及 `FileSession` 契约一致）。 */
-export interface WorkspaceFilesSessionApi {
-	listFiles(path?: string): Promise<void>;
-	searchFiles(query: string, reqId: number, scope?: string): Promise<void>;
-	readFile(path: string): Promise<void>;
-	writeFile(path: string, text: string): Promise<void>;
-	uploadFile(dirPath: string, name: string, data: string, uploadId?: string): Promise<void>;
-	createEntry(dir: string, name: string, kind: "file" | "dir"): Promise<void>;
-	renameEntry(path: string, newName: string): Promise<void>;
-	deleteEntry(path: string): Promise<void>;
-	copyEntry(src: string, destDir: string, move?: boolean): Promise<void>;
-	revealEntry(path: string): Promise<void>;
-	openDefaultEntry(path: string): Promise<void>;
-	openPath(path: string): Promise<void>;
-	scmQuery(
-		kind: "status" | "history" | "filediff" | "commit",
-		reqId: number,
-		opts?: { path?: string; hash?: string },
-	): Promise<void>;
+/** 标准文件端口工厂配置：三引擎差异仅通过 getFiles 与可选回调注入。 */
+export interface StandardFilesPortOptions {
+	/** 惰性获取文件宿主（兼容测试假体按需覆盖 filesHost）。 */
+	getFiles: () => WorkspaceFilesHost;
+	/** `makeDir(path, setAsCwd)` 创建成功且 setAsCwd === true 时回调（Pi/DSH 用于切换 cwd）。 */
+	onMakeDirCreated?: (created: string) => Promise<void>;
+	/** 仅支持 AI 生成提交信息的引擎（Pi/Universal）传入；未传入时不挂该属性。 */
+	scmGenCommitMessage?: (reqId: number) => Promise<void>;
 }
 
-/** 13 个方法名的唯一清单（导出给测试与安装器复用）。 */
-export const WORKSPACE_FILES_SESSION_METHOD_NAMES = [
-	"listFiles",
-	"searchFiles",
-	"readFile",
-	"writeFile",
-	"uploadFile",
-	"createEntry",
-	"renameEntry",
-	"deleteEntry",
-	"copyEntry",
-	"revealEntry",
-	"openDefaultEntry",
-	"openPath",
-	"scmQuery",
-] as const satisfies readonly (keyof WorkspaceFilesSessionApi)[];
-
-export type WorkspaceFilesSessionMethodName = (typeof WORKSPACE_FILES_SESSION_METHOD_NAMES)[number];
-
-/** 原型方法运行时的接收者：三套引擎都持有 `files` 字段（WorkspaceFilesHost）。 */
-interface WorkspaceFilesCarrier {
-	files: WorkspaceFilesHost;
-}
-
-type WorkspaceFilesSessionMethods = {
-	[K in WorkspaceFilesSessionMethodName]: (
-		this: WorkspaceFilesCarrier,
-		...args: Parameters<WorkspaceFilesSessionApi[K]>
-	) => ReturnType<WorkspaceFilesSessionApi[K]>;
-};
-
-/**
- * 13 个方法的唯一实现：只做参数转发，具体路径边界/校验/通知全部在 WorkspaceFilesHost（FilesService）内。
- * 逐条保留三引擎原有参数顺序与可选参数（含 scmQuery 的 `{ path, hash }` 选项对象）。
- */
-const WORKSPACE_FILES_SESSION_METHODS: WorkspaceFilesSessionMethods = {
-	async listFiles(this: WorkspaceFilesCarrier, path?: string): Promise<void> {
-		return this.files.listFiles(path);
-	},
-	async searchFiles(this: WorkspaceFilesCarrier, query: string, reqId: number, scope?: string): Promise<void> {
-		return this.files.searchFiles(query, reqId, scope);
-	},
-	async readFile(this: WorkspaceFilesCarrier, path: string): Promise<void> {
-		return this.files.readFile(path);
-	},
-	async writeFile(this: WorkspaceFilesCarrier, path: string, text: string): Promise<void> {
-		return this.files.writeFile(path, text);
-	},
-	async uploadFile(
-		this: WorkspaceFilesCarrier,
-		dirPath: string,
-		name: string,
-		data: string,
-		uploadId?: string,
-	): Promise<void> {
-		return this.files.uploadFile(dirPath, name, data, uploadId);
-	},
-	async createEntry(this: WorkspaceFilesCarrier, dir: string, name: string, kind: "file" | "dir"): Promise<void> {
-		return this.files.createEntry(dir, name, kind);
-	},
-	async renameEntry(this: WorkspaceFilesCarrier, path: string, newName: string): Promise<void> {
-		return this.files.renameEntry(path, newName);
-	},
-	async deleteEntry(this: WorkspaceFilesCarrier, path: string): Promise<void> {
-		return this.files.deleteEntry(path);
-	},
-	async copyEntry(this: WorkspaceFilesCarrier, src: string, destDir: string, move?: boolean): Promise<void> {
-		return this.files.copyEntry(src, destDir, move);
-	},
-	async revealEntry(this: WorkspaceFilesCarrier, path: string): Promise<void> {
-		return this.files.revealEntry(path);
-	},
-	async openDefaultEntry(this: WorkspaceFilesCarrier, path: string): Promise<void> {
-		return this.files.openDefaultEntry(path);
-	},
-	async openPath(this: WorkspaceFilesCarrier, path: string): Promise<void> {
-		return this.files.openPath(path);
-	},
-	async scmQuery(
-		this: WorkspaceFilesCarrier,
-		kind: "status" | "history" | "filediff" | "commit",
-		reqId: number,
-		opts?: { path?: string; hash?: string },
-	): Promise<void> {
-		return this.files.scmQuery(kind, reqId, opts);
-	},
-};
-
-/**
- * 把 13 个文件/SCM 方法安装到引擎原型上（非枚举，与 class 方法描述符一致）。
- * 三套引擎在模块顶层各调用一次，方法定义与转发逻辑只在本文件维护一份。
- */
-export function installWorkspaceFilesMethods(target: object): void {
-	for (const name of WORKSPACE_FILES_SESSION_METHOD_NAMES) {
-		Object.defineProperty(target, name, {
-			configurable: true,
-			enumerable: false,
-			writable: true,
-			value: WORKSPACE_FILES_SESSION_METHODS[name],
-		});
+/** 创建标准 WorkspaceFilesPort：13 个文件/SCM 方法 + completePath / makeDir 统一转发到 WorkspaceFilesHost。 */
+export function createStandardFilesPort(options: StandardFilesPortOptions): WorkspaceFilesPort {
+	const { getFiles, onMakeDirCreated, scmGenCommitMessage } = options;
+	const port: WorkspaceFilesPort = {
+		listFiles: (path) => getFiles().listFiles(path),
+		searchFiles: (query, reqId, scope) => getFiles().searchFiles(query, reqId, scope),
+		readFile: (path) => getFiles().readFile(path),
+		writeFile: (path, text) => getFiles().writeFile(path, text),
+		uploadFile: (dirPath, name, data, uploadId) => getFiles().uploadFile(dirPath, name, data, uploadId),
+		createEntry: (dir, name, kind) => getFiles().createEntry(dir, name, kind),
+		renameEntry: (path, newName) => getFiles().renameEntry(path, newName),
+		deleteEntry: (path) => getFiles().deleteEntry(path),
+		copyEntry: (src, destDir, move) => getFiles().copyEntry(src, destDir, move),
+		revealEntry: (path) => getFiles().revealEntry(path),
+		openDefaultEntry: (path) => getFiles().openDefaultEntry(path),
+		openPath: (path) => getFiles().openPath(path),
+		scmQuery: (kind, reqId, opts) => getFiles().scmQuery(kind, reqId, opts),
+		completePath: (path) => getFiles().completePath(path),
+		makeDir: async (path, setAsCwd) => {
+			const created = await getFiles().makeDir(path);
+			if (created && setAsCwd === true && onMakeDirCreated) {
+				await onMakeDirCreated(created);
+			}
+		},
+	};
+	// 仅在传入时挂载属性，保证 typeof port.scmGenCommitMessage === "function" 判定准确。
+	if (scmGenCommitMessage) {
+		port.scmGenCommitMessage = scmGenCommitMessage;
 	}
+	return port;
 }

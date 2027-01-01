@@ -544,7 +544,7 @@ describe("通用底座与多引擎 / 和 @ 命令体系测试", () => {
 				driver,
 			});
 
-			await session.scmGenCommitMessage(999);
+			await session.files.scmGenCommitMessage!(999);
 
 			const scmMsg = messages.find(
 				(m): m is Extract<ServerMessage, { type: "scm_data" }> =>

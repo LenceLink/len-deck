@@ -94,7 +94,7 @@ export interface PiSessionCoreHost {
 	readonly piHousekeeper: PiHousekeeper;
 	readonly stateStore: ClientStateStore;
 	readonly webUi: WebUIContext;
-	readonly files: WorkspaceFilesHost;
+	readonly filesHost: WorkspaceFilesHost;
 	readonly goalSvc: GoalService;
 	readonly openingSessions: Map<string, Promise<string | undefined>>;
 	readonly botExecution?: BotExecutionCapability;
@@ -173,7 +173,7 @@ export function createPiSessionCore(host: PiSessionCoreHost): PiSessionCore {
 			return host.webUi;
 		},
 		get files() {
-			return host.files;
+			return host.filesHost;
 		},
 		get goalSvc() {
 			return host.goalSvc;

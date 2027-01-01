@@ -84,8 +84,7 @@ import {
 	SnapshotEmitter,
 	SnapshotSchedulerHost,
 	WorkspaceFilesHost,
-	installWorkspaceFilesMethods,
-	type WorkspaceFilesSessionApi,
+	createStandardFilesPort,
 } from "./domains/session-core/index.js";
 import type {
 	ElsewhereClientRow,
@@ -853,9 +852,7 @@ import {
 import { resolveCwdTarget } from "./process-utils.js";
 export { processTreeKillPlan, resolveCwdTarget } from "./process-utils.js";
 
-import type { DispatchSession, TerminalPort } from "./engine-service.js";
-/** 13 个文件/SCM 方法由 session-core 的 WorkspaceFilesHost 在原型上统一安装（见文件末尾）。 */
-export interface ClientSession extends WorkspaceFilesSessionApi {}
+import type { DispatchSession, TerminalPort, WorkspaceFilesPort } from "./engine-service.js";
 /** 把空格分隔的宿主字段名安装成缓存 deps 对象上的实时 getter（避免持有旧引用）。 */
 function cachedPiDeps<T extends object>(
 	owner: object,
@@ -897,6 +894,7 @@ const REFS_WORKSPACE_CWD = "agentDir stateStore sandboxes modelAdmin convs";
 const REFS_BACKGROUND_BRIDGE = "convs disposed activeId subagentLedger";
 
 const piTerminalPortCache = new WeakMap<ClientSession, TerminalPort>();
+const filesPortCache = new WeakMap<ClientSession, WorkspaceFilesPort>();
 
 export class ClientSession implements DispatchSession {
 	static get mcpProjects(): McpProjectRuntimeRegistry | null {
@@ -1115,7 +1113,7 @@ export class ClientSession implements DispatchSession {
 		return (conv.bashKills ??= new Set<AbortController>());
 	}
 	private userTerminals!: TerminalManager;
-	private readonly files = new WorkspaceFilesHost({
+	private readonly filesHost = new WorkspaceFilesHost({
 		emit: (msg) => this.emit(msg),
 		isDisposed: () => this.disposed,
 		getCwd: () => this.cwd,
@@ -1216,6 +1214,20 @@ export class ClientSession implements DispatchSession {
 	}
 	get session(): AgentSession {
 		return this.conv.session;
+	}
+
+	/** 工作区文件/SCM 端口（惰性缓存，兼容 `fakeClientSession` 原型继承与单测 spy）。 */
+	get files(): WorkspaceFilesPort {
+		let port = filesPortCache.get(this);
+		if (!port) {
+			port = createStandardFilesPort({
+				getFiles: () => this.filesHost,
+				onMakeDirCreated: (created) => this.setCwd(created),
+				scmGenCommitMessage: (reqId) => this.scmGenCommitMessage(reqId),
+			});
+			filesPortCache.set(this, port);
+		}
+		return port;
 	}
 
 	/** 终端与后台任务域端口（惰性缓存，兼容 `fakeClientSession` 原型继承与单测 spy）。 */
@@ -1333,7 +1345,7 @@ export class ClientSession implements DispatchSession {
 			bindSession: (conv) => this.bindSession(conv),
 			displaceActive: () => this.displaceActive() ?? undefined,
 			removeConversation: (id, ...rest) => this.removeConversation(id, ...rest),
-			unwatchGit: () => this.files.unwatchGit(),
+			unwatchGit: () => this.filesHost.unwatchGit(),
 			applyCwdSideEffects: (cwd) => this.applyCwdSideEffects(cwd),
 			invalidateSessionInfos: (filePath) => this.invalidateSessionInfos(filePath),
 			pushTerminals: () => this.pushTerminals(),
@@ -4356,8 +4368,8 @@ export class ClientSession implements DispatchSession {
 		this.rememberEngineSession();
 		this.sinks.delete(send);
 		if (this.sinks.size === 0) {
-			this.files.unwatchDir();
-			this.files.unwatchGit();
+			this.filesHost.unwatchDir();
+			this.filesHost.unwatchGit();
 		}
 	}
 
@@ -8460,7 +8472,7 @@ export class ClientSession implements DispatchSession {
 		this.stateStore.remember(this.clientId, abs, { promote: false });
 		void this.pushProjects();
 		this.refreshSessionsOnSwitch();
-		void this.listFiles(undefined);
+		void this.files.listFiles(undefined);
 		void handleListCommands(this.cwd, (m) => this.emit(m));
 	}
 
@@ -8963,7 +8975,7 @@ export class ClientSession implements DispatchSession {
 					quiesceBlocked: () => this.quiesceBlocked(),
 					refreshWebUi: () => this.webUi.refresh(),
 					emitGoalStatus: () => this.goalSvc.emitGoalStatus(),
-					unwatchGit: () => this.files.unwatchGit(),
+					unwatchGit: () => this.filesHost.unwatchGit(),
 					switchConversation: (id: string) => this.switchConversation(id),
 					resolveSessionPathById: (sid: string) => this.resolveSessionPathById(sid),
 					applyToolGating: (session: AgentSession, preset?: string) => this.applyToolGating(session, preset),
@@ -9166,17 +9178,6 @@ export class ClientSession implements DispatchSession {
 		});
 	}
 
-	async makeDir(relPath: string, setAsCwd = false): Promise<void> {
-		const created = await this.files.makeDir(relPath);
-		if (created && setAsCwd) {
-			await this.setCwd(created);
-		}
-	}
-
-	async completePath(input: string): Promise<void> {
-		return this.files.completePath(input);
-	}
-
 	get workspaceRoots(): string[] {
 		return this.roots;
 	}
@@ -9231,7 +9232,7 @@ export class ClientSession implements DispatchSession {
 			getRuntime: () => this.runtime,
 			getOpenRecentOnSwitch: () => this.settingsSvc?.current.openRecentSessionOnProjectSwitch ?? true,
 			isSessionsRequested: () => this.sessionsRequested,
-			unwatchGit: () => this.files.unwatchGit(),
+			unwatchGit: () => this.filesHost.unwatchGit(),
 			emit: (msg) => this.emit(msg),
 			flushSnapshot: (forceFull) => this.flushSnapshot(forceFull),
 			displaceActive: () => this.displaceActive(),
@@ -9278,7 +9279,7 @@ export class ClientSession implements DispatchSession {
 			setCwd: (cwd) => this.setCwd(cwd),
 			pushProjects: () => this.pushProjects(),
 			flushSnapshot: () => this.flushSnapshot(),
-			listFiles: (rel) => this.listFiles(rel),
+			listFiles: (rel) => this.files.listFiles(rel),
 			removeProjectFromStore: (path) => this.stateStore.removeProject(this.clientId, path),
 			coordinateLifecycle: (target, action, expectedRevision) =>
 				this.coordinateSandboxLifecycle(target, action, expectedRevision),
@@ -9445,8 +9446,8 @@ export class ClientSession implements DispatchSession {
 			clearInterval(this.subagentRecycleTimer);
 			this.subagentRecycleTimer = null;
 		}
-		this.files.unwatchDir();
-		this.files.unwatchGit();
+		this.filesHost.unwatchDir();
+		this.filesHost.unwatchGit();
 		this.unwatchMcpInventory();
 		this.webUi.dispose();
 		for (const entry of this.subagentNoticeTimers.values()) {
@@ -9517,9 +9518,6 @@ export class ClientSession implements DispatchSession {
 		invalidatePiDepsCache(this);
 	}
 }
-
-// 13 个文件/SCM 方法统一由 session-core 的 WorkspaceFilesHost 安装到原型上。
-installWorkspaceFilesMethods(ClientSession.prototype);
 
 import { checkPluginCwd, isPseudoClientId } from "./client-id-utils.js";
 export { checkPluginCwd, isPseudoClientId };

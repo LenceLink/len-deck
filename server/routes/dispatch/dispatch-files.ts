@@ -16,9 +16,7 @@ export type FileCommandSession = FileSession & Pick<CoreSession, "setCwd" | "set
 export type FileCommandContext = HostCommandContext<FileCommandSession>;
 
 /** SCM 与工作树域会话切片。 */
-export type ScmCommandSession = Pick<FileSession, "scmQuery" | "scmGenCommitMessage"> &
-	SandboxSession &
-	HostCommandSession;
+export type ScmCommandSession = Pick<FileSession, "files"> & SandboxSession & HostCommandSession;
 /** SCM 与工作树域宿主命令上下文。 */
 export type ScmCommandContext = HostCommandContext<ScmCommandSession>;
 
@@ -30,45 +28,46 @@ export type BgServerCommandContext = HostCommandContext<BgServerCommandSession>;
 /** 处理文件域命令：认领返回 `true`，与本域无关返回 `false`。 */
 export function handleFileCommand(msg: ClientMessage, ctx: FileCommandContext): boolean {
 	const cs = ctx.session;
+	const f = cs.files;
 	switch (msg.type) {
 		case "list_files":
-			void cs.listFiles(msg.path);
+			void f.listFiles(msg.path);
 			return true;
 		case "search_files":
-			void cs.searchFiles(msg.query, msg.reqId, msg.scope);
+			void f.searchFiles(msg.query, msg.reqId, msg.scope);
 			return true;
 		case "read_file":
-			void cs.readFile(msg.path);
+			void f.readFile(msg.path);
 			return true;
 		case "open_path":
-			void (cs as unknown as { openPath?: (p: string) => Promise<void> }).openPath?.(msg.path);
+			void f.openPath(msg.path);
 			return true;
 		case "write_file":
-			void cs.writeFile(msg.path, msg.text);
+			void f.writeFile(msg.path, msg.text);
 			return true;
 		case "upload_file":
-			void cs.uploadFile(msg.dirPath, msg.name, msg.data, msg.uploadId);
+			void f.uploadFile(msg.dirPath, msg.name, msg.data, msg.uploadId);
 			return true;
 		case "file_create":
-			void cs.createEntry(msg.dir, msg.name, msg.kind);
+			void f.createEntry(msg.dir, msg.name, msg.kind);
 			return true;
 		case "file_rename":
-			void cs.renameEntry(msg.path, msg.newName);
+			void f.renameEntry(msg.path, msg.newName);
 			return true;
 		case "file_delete":
-			void cs.deleteEntry(msg.path);
+			void f.deleteEntry(msg.path);
 			return true;
 		case "file_copy":
-			void cs.copyEntry(msg.src, msg.destDir, msg.move);
+			void f.copyEntry(msg.src, msg.destDir, msg.move);
 			return true;
 		case "file_reveal":
-			void cs.revealEntry(msg.path);
+			void f.revealEntry(msg.path);
 			return true;
 		case "file_open_default":
-			void cs.openDefaultEntry(msg.path);
+			void f.openDefaultEntry(msg.path);
 			return true;
 		case "complete_path":
-			void cs.completePath(msg.path);
+			void f.completePath(msg.path);
 			return true;
 		case "make_dir":
 			// 新建目录并设为工作区 = 一次工作区绑定，入队保持与后续建会话/切会话的先后顺序。
@@ -76,7 +75,7 @@ export function handleFileCommand(msg: ClientMessage, ctx: FileCommandContext): 
 				void ctx
 					.enqueueWorkspaceCommand(
 						async () => {
-							await cs.makeDir(msg.path, true);
+							await f.makeDir(msg.path, true);
 						},
 						{ label: "make_dir" },
 					)
@@ -88,7 +87,7 @@ export function handleFileCommand(msg: ClientMessage, ctx: FileCommandContext): 
 						);
 					});
 			} else {
-				void Promise.resolve(cs.makeDir(msg.path, false)).catch((err) => {
+				void Promise.resolve(f.makeDir(msg.path, false)).catch((err) => {
 					const message = err instanceof Error ? err.message : String(err ?? "unknown error");
 					ctx.emitNotice("error", `创建目录失败：${message}`, `Failed to create directory: ${message}`);
 				});
@@ -140,22 +139,23 @@ export const FILE_HOST_COMMAND_HANDLERS: readonly HostCommandHandler<FileCommand
 /** 处理 SCM 与工作树域命令：认领返回 `true`，与本域无关返回 `false`。 */
 export function handleScmCommand(msg: ClientMessage, ctx: ScmCommandContext): boolean {
 	const cs = ctx.session;
+	const f = cs.files;
 	switch (msg.type) {
 		case "scm_status":
-			void cs.scmQuery("status", msg.reqId);
+			void f.scmQuery("status", msg.reqId);
 			return true;
 		case "scm_history":
-			void cs.scmQuery("history", msg.reqId);
+			void f.scmQuery("history", msg.reqId);
 			return true;
 		case "scm_filediff":
-			void cs.scmQuery("filediff", msg.reqId, { path: msg.path });
+			void f.scmQuery("filediff", msg.reqId, { path: msg.path });
 			return true;
 		case "scm_commit":
-			void cs.scmQuery("commit", msg.reqId, { hash: msg.hash });
+			void f.scmQuery("commit", msg.reqId, { hash: msg.hash });
 			return true;
 		case "scm_commitmsg":
-			if (typeof cs.scmGenCommitMessage === "function") {
-				void cs.scmGenCommitMessage(msg.reqId);
+			if (typeof f.scmGenCommitMessage === "function") {
+				void f.scmGenCommitMessage(msg.reqId);
 			} else {
 				// 未接线 send 时不伪造回包；接线时按原格式回执失败结果。
 				ctx.send?.({

@@ -11,8 +11,7 @@ import {
 	SnapshotEmitter,
 	SnapshotSchedulerHost,
 	WorkspaceFilesHost,
-	installWorkspaceFilesMethods,
-	type WorkspaceFilesSessionApi,
+	createStandardFilesPort,
 } from "../domains/session-core/index.js";
 import { dshSessionRoot, resumeDshSdkSession, normalizeToolResult } from "./dsh-session-helpers.js";
 // 对外导出保持兼容：既有单测仍从本模块导入 resumeDshSdkSession。
@@ -80,7 +79,7 @@ import { discoverDiskSkills, readSkillInstruction } from "../skill-discovery.js"
 import { scanAtMentions, formatPromptWithSkills } from "../domains/attachments.js";
 import { SessionDraftCache, emitSessionSearchResults, persistSessionTitles } from "../domains/session-meta.js";
 import type { ProjectRunnerInfo, SessionOwnerInfo } from "../contracts/agent-contracts.js";
-import type { DispatchSession, EngineService, TerminalPort } from "../engine-service.js";
+import type { DispatchSession, EngineService, TerminalPort, WorkspaceFilesPort } from "../engine-service.js";
 import { bilingual, pick, resolveServerLang, type ServerLang } from "../i18n.js";
 import { ModelAdminService } from "../model-admin.js";
 import { normalizeToolInfo, unsupportedToolInfo } from "../tool-info.js";
@@ -234,9 +233,8 @@ const PERMISSION_OFFERED = ["read-only", "workspace-write-never", "danger-full-a
 const DEFAULT_CONV_TITLE = "新对话";
 const DEFAULT_CONV_TITLE_EN = "New chat";
 
-/** 13 个文件/SCM 方法由 session-core 的 WorkspaceFilesHost 在原型上统一安装（见文件末尾）。 */
-export interface DshClientSession extends WorkspaceFilesSessionApi {}
 const dshTerminalPortCache = new WeakMap<DshClientSession, TerminalPort>();
+const dshFilesPortCache = new WeakMap<DshClientSession, WorkspaceFilesPort>();
 
 export class DshClientSession implements DispatchSession {
 	readonly clientId: string;
@@ -328,7 +326,7 @@ export class DshClientSession implements DispatchSession {
 	cachedPromptSections: { name: string; text: string; chars: number }[] = [];
 	cachedPromptSourceDefaults: Record<string, string> = {};
 
-	private readonly files: WorkspaceFilesHost;
+	private readonly filesHost: WorkspaceFilesHost;
 	private readonly bg: BgTaskCoordinator;
 	readonly sandboxes: SandboxManager;
 	private bridgeCancellation = new AbortController();
@@ -386,7 +384,7 @@ export class DshClientSession implements DispatchSession {
 		try {
 			mkdirSync(this.sessionRoot, { recursive: true });
 		} catch {}
-		this.files = new WorkspaceFilesHost({
+		this.filesHost = new WorkspaceFilesHost({
 			emit: (msg) => this.emit(msg),
 			isDisposed: () => this.disposed,
 			getCwd: () => this.cwd,
@@ -1723,7 +1721,7 @@ export class DshClientSession implements DispatchSession {
 
 	detachSink(send: (msg: ServerMessage) => void): void {
 		this.sinks.delete(send);
-		if (this.sinks.size === 0) this.files.unwatchDir();
+		if (this.sinks.size === 0) this.filesHost.unwatchDir();
 	}
 
 	emit(msg: ServerMessage): void {
@@ -1747,6 +1745,19 @@ export class DshClientSession implements DispatchSession {
 			userTerminals: this.userTerminals,
 			convTerminals: activeConv?.terminals,
 		});
+	}
+
+	/** 工作区文件/SCM 端口（惰性缓存，兼容 `Object.create(原型)` 测试假体）。 */
+	get files(): WorkspaceFilesPort {
+		let port = dshFilesPortCache.get(this);
+		if (!port) {
+			port = createStandardFilesPort({
+				getFiles: () => this.filesHost,
+				onMakeDirCreated: (created) => this.setCwd(created),
+			});
+			dshFilesPortCache.set(this, port);
+		}
+		return port;
 	}
 
 	/** 终端与后台任务域端口（惰性缓存）。 */
@@ -3215,7 +3226,7 @@ export class DshClientSession implements DispatchSession {
 			setCwd: (cwd) => this.setCwd(cwd),
 			pushProjects: () => this.pushProjects(),
 			flushSnapshot: () => this.flushSnapshot(),
-			listFiles: (rel) => this.listFiles(rel),
+			listFiles: (rel) => this.files.listFiles(rel),
 			removeProjectFromStore: (path) => this.stateStore.removeProject(this.clientId, path),
 			resolveSandboxFallbackCwd: async (info) => {
 				if (info.sourcePath && (await pathExists(info.sourcePath))) return info.sourcePath;
@@ -3328,17 +3339,6 @@ export class DshClientSession implements DispatchSession {
 			if (this.disposed || this.cwd !== cwd) return;
 			log.warn("dsh.session_search_failed", { clientId: this.clientId, cwd, err });
 			this.emit({ type: "session_search_results", reqId, query, ok: false, results: [] });
-		}
-	}
-
-	async completePath(input: string): Promise<void> {
-		await this.files.completePath(input);
-	}
-
-	async makeDir(input: string, setAsCwd = false): Promise<void> {
-		const created = await this.files.makeDir(input);
-		if (created && setAsCwd) {
-			await this.setCwd(created);
 		}
 	}
 
@@ -4497,7 +4497,7 @@ export class DshClientSession implements DispatchSession {
 			this.emitConversations();
 			void this.pushSessions();
 			void this.pushProjects();
-			void this.listFiles(undefined);
+			void this.files.listFiles(undefined);
 			this.pushTerminals();
 			this.pushSettings();
 			if (!forNewChat) {
@@ -4749,9 +4749,6 @@ export class DshClientSession implements DispatchSession {
 		return [{ id: `${this.modelProvider}/${this.model}`, provider: this.modelProvider, vision: this.modelVision }];
 	}
 }
-
-// 13 个文件/SCM 方法统一由 session-core 的 WorkspaceFilesHost 安装到原型上。
-installWorkspaceFilesMethods(DshClientSession.prototype);
 
 export class DshAgentService implements EngineService {
 	private clients = new Map<string, DshClientSession>();

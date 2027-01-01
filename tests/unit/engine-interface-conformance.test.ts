@@ -280,13 +280,15 @@ describe("引擎接口一致性门禁 (DispatchSession Interface Conformance)", 
 
 			"saveSubagentTemplate",
 			"deleteSubagentTemplate",
-
-			"scmGenCommitMessage",
 		];
 
 		for (const m of UNIVERSAL_EXTENDED_METHODS) {
 			expect(typeof uniProto[m], `UniversalSession 必须实现高级方法 ${m}`).toBe("function");
 		}
+
+		// SCM 提交信息生成改由 files 端口暴露（DF-A6），不再是会话原型顶层方法。
+		const uniFiles = (Object.create(UniversalSession.prototype) as { files: Record<string, unknown> }).files;
+		expect(typeof uniFiles.scmGenCommitMessage, "UniversalSession.files 必须暴露 scmGenCommitMessage").toBe("function");
 	});
 });
 

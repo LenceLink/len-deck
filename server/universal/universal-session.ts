@@ -4,8 +4,7 @@ import {
 	SnapshotEmitter,
 	SnapshotSchedulerHost,
 	WorkspaceFilesHost,
-	installWorkspaceFilesMethods,
-	type WorkspaceFilesSessionApi,
+	createStandardFilesPort,
 } from "../domains/session-core/index.js";
 import { buildIdleDriverPoolKey, checkoutIdleDriver, parkIdleDriver } from "./driver-pool.js";
 import { getEngineKeepCount } from "../domains/engine-idle-timeout.js";
@@ -20,7 +19,7 @@ import { resolveDataDir } from "../data-dir.js";
 import { createLogger } from "../logger.js";
 
 const sessionLog = createLogger("universal-session");
-import type { DispatchSession, TerminalPort } from "../engine-service.js";
+import type { DispatchSession, TerminalPort, WorkspaceFilesPort } from "../engine-service.js";
 import type {
 	BgServer,
 	ClientMessage,
@@ -251,7 +250,7 @@ import {
 	sharePreset as sharePresetImpl,
 	uninstallSkill as uninstallSkillImpl,
 } from "./universal-settings-ops.js";
-import { scmGenCommitMessage as scmGenCommitMessageImpl } from "./universal-scm-commit.js";
+import { scmGenCommitMessage as scmGenCommitMessageImpl, type UniversalScmCommitHost } from "./universal-scm-commit.js";
 import { subagentToSnapshot, waitForSubagentChangeImpl } from "./universal-subagent-helpers.js";
 import {
 	getSubagentResult as getSubagentResultImpl,
@@ -273,9 +272,8 @@ export { readTranscriptTailCached } from "./agy-bg-tasks.js";
 const UNIVERSAL_SNAPSHOT_INTERVAL_MS = 350;
 
 const universalTerminalPortCache = new WeakMap<UniversalSession, TerminalPort>();
+const universalFilesPortCache = new WeakMap<UniversalSession, WorkspaceFilesPort>();
 
-/** 13 个文件/SCM 方法由 session-core 的 WorkspaceFilesHost 在原型上统一安装（见文件末尾）。 */
-export interface UniversalSession extends WorkspaceFilesSessionApi {}
 export class UniversalSession implements DispatchSession, UniversalPromptRunnerHost {
 	public cwd: string;
 	readonly clientId: string;
@@ -289,7 +287,7 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 	private worktreeInfo: WorktreeInfo | null = null;
 	readonly dataDir: string;
 
-	private readonly files: WorkspaceFilesHost;
+	private readonly filesHost: WorkspaceFilesHost;
 	private readonly terminalMgr: TerminalManager;
 	readonly bg: BgTaskCoordinator;
 	private readonly modelAdmin: ModelAdminService;
@@ -1063,7 +1061,7 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 			pushModels: async () => this.listModels(),
 		});
 
-		this.files = new WorkspaceFilesHost({
+		this.filesHost = new WorkspaceFilesHost({
 			emit: (msg) => this.send(msg),
 			isDisposed: () => this.disposed,
 			getCwd: () => this.cwd,
@@ -3575,6 +3573,24 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 		return searchSessionsImpl(this.convOpsHost, query, reqId);
 	}
 
+	/** SCM 提交信息生成宿主视图（实时读取会话状态，避免缓存陈旧字段）。 */
+	private scmCommitHost(): UniversalScmCommitHost {
+		return this;
+	}
+
+	/** 工作区文件/SCM 端口（惰性缓存，兼容 `Object.create(原型)` 测试假体）。 */
+	get files(): WorkspaceFilesPort {
+		let port = universalFilesPortCache.get(this);
+		if (!port) {
+			port = createStandardFilesPort({
+				getFiles: () => this.filesHost,
+				scmGenCommitMessage: (reqId) => scmGenCommitMessageImpl(this.scmCommitHost(), reqId),
+			});
+			universalFilesPortCache.set(this, port);
+		}
+		return port;
+	}
+
 	/** 终端与后台任务域端口（惰性缓存）。 */
 	get terminals(): TerminalPort {
 		let port = universalTerminalPortCache.get(this);
@@ -4106,14 +4122,6 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 		return this.sandboxPortCache;
 	}
 
-	async completePath(path: string): Promise<void> {
-		await this.files.completePath(path);
-	}
-
-	async makeDir(path: string): Promise<void> {
-		await this.files.makeDir(path);
-	}
-
 	emitNotice(level: "info" | "warning" | "error", text: string, textEn?: string): void {
 		this.send({ type: "notice", level, text, textEn });
 	}
@@ -4521,10 +4529,6 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 		await this.presetHost.deletePreset(name);
 	}
 
-	scmGenCommitMessage(reqId: number): Promise<void> {
-		return scmGenCommitMessageImpl(this, reqId);
-	}
-
 	exportPreset(msg: Extract<ClientMessage, { type: "preset_export" }>): Promise<void> {
 		return exportPresetImpl(this, msg);
 	}
@@ -4790,7 +4794,7 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 		}
 		this.subagentDrivers.clear();
 		this.subagentWaitListeners.clear();
-		this.files.unwatchDir();
+		this.filesHost.unwatchDir();
 		this.approvalCoordinator.dispose();
 		this.approvalConvIds.clear();
 		this.modelAdmin.dispose();
@@ -4818,6 +4822,3 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 		}
 	}
 }
-
-// 13 个文件/SCM 方法统一由 session-core 的 WorkspaceFilesHost 安装到原型上。
-installWorkspaceFilesMethods(UniversalSession.prototype);

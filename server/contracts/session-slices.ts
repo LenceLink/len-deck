@@ -55,18 +55,10 @@ export interface CoreSession {
 	pendingMessages(): number;
 }
 
-/** 文件与项目能力：工作区文件、项目管理、路径补全与 SCM。 */
-export interface FileSession {
-	pushProjects(): Promise<void>;
-	removeProject(path: string): Promise<void>;
+/** 工作区文件/SCM 端口（DF-A6）：三引擎统一由标准工厂装配，路由层只经 `session.files` 调用。 */
+export interface WorkspaceFilesPort {
 	listFiles(path?: string): Promise<void>;
 	searchFiles(query: string, reqId: number, scope?: string): Promise<void>;
-	scmQuery(
-		kind: "status" | "history" | "filediff" | "commit",
-		reqId: number,
-		opts?: { path?: string; hash?: string },
-	): Promise<void>;
-	scmGenCommitMessage?(reqId: number): Promise<void>;
 	readFile(path: string): Promise<void>;
 	writeFile(path: string, text: string): Promise<void>;
 	uploadFile(dirPath: string, name: string, data: string, uploadId?: string): Promise<void>;
@@ -76,9 +68,22 @@ export interface FileSession {
 	copyEntry(src: string, destDir: string, move?: boolean): Promise<void>;
 	revealEntry(path: string): Promise<void>;
 	openDefaultEntry(path: string): Promise<void>;
-	openPath?(path: string): Promise<void>;
+	openPath(path: string): Promise<void>;
+	scmQuery(
+		kind: "status" | "history" | "filediff" | "commit",
+		reqId: number,
+		opts?: { path?: string; hash?: string },
+	): Promise<void>;
 	completePath(path: string): Promise<void>;
 	makeDir(path: string, setAsCwd?: boolean): Promise<void>;
+	scmGenCommitMessage?(reqId: number): Promise<void>;
+}
+
+/** 文件与项目能力：工作区文件端口、项目管理。 */
+export interface FileSession {
+	pushProjects(): Promise<void>;
+	removeProject(path: string): Promise<void>;
+	readonly files: WorkspaceFilesPort;
 }
 
 /** 模型与供应商能力：模型切换、供应商密钥/OAuth 与模型配置。 */
