@@ -29,32 +29,8 @@ const NODE_BUILTINS = new Set(builtinModules.map((name) => name.replace(/^node:/
  *  若把 `server/protocol-version.ts` 改成 re-export 会破坏老桌面壳在线更新运行时，因此该模块保留在 server/。 */
 const PROTOCOL_VERSION_WHITELIST = "web/src/protocol-version.ts -> server/protocol-version";
 
-/** 存量待迁模块冻结清单（精确到 `web/src 文件 -> 规范化后的 server 目标`，只许减少不许新增）。 */
-const LEGACY_WEB_SERVER_WHITELIST: ReadonlySet<string> = new Set([
-	"web/src/components/GroupDeliveries.tsx -> server/device-center/delivery-subject",
-	"web/src/components/GroupIntegration.tsx -> server/device-center/delivery-subject",
-	"web/src/components/GroupIntegration.tsx -> server/device-center/verification-limits",
-	"web/src/components/PresetShareModal.tsx -> server/preset-fields",
-	"web/src/components/canvas/canvas-i18n.ts -> server/canvas/canvas-runtime-messages",
-	"web/src/components/canvas/canvas-state.ts -> server/canvas/canvas-runtime-messages",
-	"web/src/components/canvas/pstack-skills-data.ts -> server/canvas/pstack-skills-content",
-	"web/src/components/desktop-clipboard-control.tsx -> server/device-center/desktop-clipboard-dialog",
-	"web/src/components/desktop-clipboard-control.tsx -> server/device-center/desktop-clipboard-manual",
-	"web/src/components/desktop-clipboard-control.tsx -> server/device-center/desktop-clipboard-status",
-	"web/src/components/desktop-clipboard-control.tsx -> server/device-center/desktop-preferences",
-	"web/src/components/desktop-files-control.tsx -> server/device-center/desktop-file-manager",
-	"web/src/components/desktop-files-control.tsx -> server/device-center/desktop-files-bridge",
-	"web/src/components/desktop-files-control.tsx -> server/device-center/desktop-files-browser",
-	"web/src/components/desktop-files-control.tsx -> server/device-center/desktop-files-protocol",
-	"web/src/desktop-clipboard-bridge.ts -> server/device-center/desktop-clipboard-bridge",
-	"web/src/device-access.ts -> server/device-center/device-label",
-	"web/src/group-attention.ts -> server/device-center/delivery-subject",
-	"web/src/group-desktop.ts -> server/device-center/device-label",
-	"web/src/preset-plugins.ts -> server/preset-plugin-dependencies",
-	"web/src/terminal-bridge.ts -> server/terminal-query",
-	"web/src/use-desktop-preferences.ts -> server/device-center/desktop-preferences",
-	"web/src/use-desktop-theme.ts -> server/device-center/desktop-theme",
-]);
+/** 存量待迁模块冻结清单（已全部下沉至 shared/ 清零，禁止新增）。 */
+const LEGACY_WEB_SERVER_WHITELIST: ReadonlySet<string> = new Set();
 
 const ALLOWED_WEB_SERVER_IMPORTS = new Set([PROTOCOL_VERSION_WHITELIST, ...LEGACY_WEB_SERVER_WHITELIST]);
 
@@ -66,6 +42,25 @@ const MIGRATED_SERVER_TARGETS = new Set([
 	"server/approval-default-rules",
 	"server/prompt-composer",
 	"server/engine-catalog",
+	"server/preset-fields",
+	"server/preset-plugin-dependencies",
+	"server/terminal-query",
+	"server/canvas/canvas-runtime-messages",
+	"server/canvas/pstack-skills-content",
+	"server/device-center/delivery-subject",
+	"server/device-center/verification-limits",
+	"server/device-center/device-label",
+	"server/device-center/desktop-theme",
+	"server/device-center/desktop-preferences",
+	"server/device-center/desktop-clipboard-protocol",
+	"server/device-center/desktop-clipboard-bridge",
+	"server/device-center/desktop-clipboard-dialog",
+	"server/device-center/desktop-clipboard-manual",
+	"server/device-center/desktop-clipboard-status",
+	"server/device-center/desktop-files-protocol",
+	"server/device-center/desktop-files-browser",
+	"server/device-center/desktop-file-manager",
+	"server/device-center/desktop-files-bridge",
 ]);
 
 /** 明确允许使用 Node API 的 shared 模块（内核锁 / Windows 控制台隐藏）。 */

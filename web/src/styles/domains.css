@@ -20,6 +20,7 @@
 @import "./device-sidebar.css";
 @import "./message-markdown.css";
 @import "./turn-diff-card.css" layer(base);
+@import "./native-cli.css";
 
 /* 需压过主题层 / 第三方库的刻意覆盖收口（与主题同名选择器冲突的兜底、触屏 :active、壁纸透明底） */
 @import "./shell-overrides.css" layer(shell);

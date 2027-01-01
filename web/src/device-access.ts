@@ -1,4 +1,4 @@
-import { deviceLabel } from "../../server/device-center/device-label";
+import { deviceLabel } from "../../shared/device-center/device-label";
 import { apiFetch } from "./api-client";
 import { appBase, appUrl } from "./base-url";
 import { withToken } from "./auth-token";

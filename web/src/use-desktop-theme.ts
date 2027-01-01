@@ -1,5 +1,5 @@
 import { useEffect, type RefObject } from "react";
-import { DESKTOP_THEME_TOKENS } from "../../server/device-center/desktop-theme";
+import { DESKTOP_THEME_TOKENS } from "../../shared/device-center/desktop-theme";
 import { THEME_CHANGE_EVENT } from "./theme";
 
 export function useDesktopTheme(frame: RefObject<HTMLIFrameElement | null>, url?: string, local = false) {

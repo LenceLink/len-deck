@@ -2,7 +2,7 @@ import {
 	PSTACK_SKILLS_CONTENT,
 	type PstackCategory,
 	type PstackSkillContent,
-} from "../../../../server/canvas/pstack-skills-content.js";
+} from "../../../../shared/canvas/pstack-skills-content.js";
 import type { Translate } from "../../i18n";
 
 export type { PstackCategory };

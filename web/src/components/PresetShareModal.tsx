@@ -31,7 +31,7 @@ import {
 	presetFieldHint,
 	formatPresetFieldValue,
 	type PresetFieldGroup,
-} from "../../../server/preset-fields.js";
+} from "../../../shared/preset-fields.js";
 import { Modal } from "./Modal";
 import type {
 	ChatState,

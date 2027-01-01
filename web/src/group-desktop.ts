@@ -1,4 +1,4 @@
-import { deviceLabel } from "../../server/device-center/device-label";
+import { deviceLabel } from "../../shared/device-center/device-label";
 import type { GroupDetail, GroupDevice } from "./device-group-messages";
 import type { Device } from "./components/DeviceDirectory";
 

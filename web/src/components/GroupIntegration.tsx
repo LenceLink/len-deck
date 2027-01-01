@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { artifactRefsMatch, deliveryReviewMatches } from "../../../server/device-center/delivery-subject";
+import { artifactRefsMatch, deliveryReviewMatches } from "../../../shared/device-center/delivery-subject";
 import {
 	INTEGRATION_UI_TIMEOUT_MS,
 	VERIFICATION_UI_TIMEOUT_MS,
-} from "../../../server/device-center/verification-limits";
+} from "../../../shared/device-center/verification-limits";
 import { createDeviceCenterRequester } from "../device-center-client";
 import { useT } from "../i18n";
 import type { GroupDevice } from "../device-group-messages";

@@ -1,4 +1,4 @@
-import { deliveryReviewMatches } from "../../server/device-center/delivery-subject";
+import { deliveryReviewMatches } from "../../shared/device-center/delivery-subject";
 import type { MessageKey } from "./i18n/catalog";
 import type { GroupBotConversation } from "./device-group-messages";
 

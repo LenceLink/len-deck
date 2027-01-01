@@ -1,6 +1,6 @@
 import { useEffect, type RefObject } from "react";
 import { pageDeviceId, type DesktopAccess } from "./device-access";
-import { desktopPreferences } from "../../server/device-center/desktop-preferences";
+import { desktopPreferences } from "../../shared/device-center/desktop-preferences";
 
 export function useDesktopPreferences(
 	frame: RefObject<HTMLIFrameElement | null>,

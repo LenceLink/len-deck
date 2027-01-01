@@ -66,9 +66,15 @@ const BottomDock = lazy(() => import("./components/BottomDock").then((m) => ({ d
 const TerminalPanel = lazy(() => import("./components/TerminalPanel").then((m) => ({ default: m.TerminalPanel })));
 import type { BottomDockTab } from "./components/BottomDock";
 const NativeCliPanel = lazy(() => import("./components/NativeCliPanel").then((m) => ({ default: m.NativeCliPanel })));
-import "./styles/native-cli.css";
 import { requestNativeCliChat } from "./new-chat-request";
-const DeviceCenter = lazy(() => Promise.all([import("./components/DeviceCenter"), import("./styles/device-center.css"), import("./styles/settings.css"), import("./styles/settings-prompt-tools.css")]).then(([m]) => ({ default: m.DeviceCenter })));
+const DeviceCenter = lazy(() =>
+	Promise.all([
+		import("./components/DeviceCenter"),
+		import("./styles/device-center.css"),
+		import("./styles/settings.css"),
+		import("./styles/settings-prompt-tools.css"),
+	]).then(([m]) => ({ default: m.DeviceCenter })),
+);
 const CanvasStudio = lazy(() => import("./components/canvas/CanvasStudio").then((m) => ({ default: m.CanvasStudio })));
 import { PluginView } from "./components/PluginView";
 import { PluginViewFallback } from "./components/PluginViewFallback";
@@ -91,14 +97,20 @@ const ToolApprovalDialog = lazy(() =>
 );
 const PlanBoard = lazy(() => import("./components/PlanBoard").then((m) => ({ default: m.PlanBoard })));
 import { TemplateProvider } from "./components/PromptTemplates";
-const FilePreview = lazy(() => Promise.all([import("./components/FilePreview"), import("./styles/file-preview-panel.css")]).then(([m]) => ({ default: m.FilePreview })));
+const FilePreview = lazy(() =>
+	Promise.all([import("./components/FilePreview"), import("./styles/file-preview-panel.css")]).then(([m]) => ({
+		default: m.FilePreview,
+	})),
+);
 import { DeferredMount } from "./components/DeferredMount";
 const PluginFilePreview = lazy(() =>
 	import("./components/PluginFilePreview").then((m) => ({ default: m.PluginFilePreview })),
 );
 import { useChat } from "./use-chat";
 const GroupConversation = lazy(() =>
-	Promise.all([import("./components/GroupConversation"), import("./styles/device-center.css")]).then(([m]) => ({ default: m.GroupConversation })),
+	Promise.all([import("./components/GroupConversation"), import("./styles/device-center.css")]).then(([m]) => ({
+		default: m.GroupConversation,
+	})),
 );
 import type { ClientMessage, NativeCliConfig, NativeCliConversation, PromptAttachment } from "./types";
 import { openPageDesktop, pageDeviceId } from "./device-access";

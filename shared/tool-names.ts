@@ -376,3 +376,78 @@ export function filterToolsByPreset(tools: Iterable<string>, preset?: string): s
 export function presetShowsSkillCatalog(preset?: string): boolean {
 	return filterToolsByPreset([SKILL_TOOL_NAME], preset).includes(SKILL_TOOL_NAME);
 }
+
+export const GROUP_BOT_TOOL_CATALOG: readonly AgentToolEntry[] = [
+	{
+		name: DEVICE_COLLAB_TOOL_NAME,
+		group: "other",
+		defaultOn: false,
+		allowAgentToggle: false,
+		dshVisible: false,
+		descKey: "toolsDeviceCollabDesc",
+		offHintKey: "toolsDeviceCollabOffHint",
+	},
+	{
+		// 记忆是 Bot 私产：开关由 Bot 的工具白名单决定，不在用户 Web 设置里出现。
+		name: BOT_MEMORY_TOOL_NAME,
+		group: "other",
+		defaultOn: false,
+		allowAgentToggle: false,
+		dshVisible: false,
+	},
+] as const;
+
+export const ALL_AGENT_TOOL_ENTRIES: readonly AgentToolEntry[] = [
+	...CORE_TOOL_CATALOG.map((c): AgentToolEntry => ({
+		name: c.name,
+		group: "core",
+		defaultOn: c.defaultOn,
+		platform: c.platform,
+		allowAgentToggle: c.allowAgentToggle,
+		dshVisible: false,
+		descKey: c.descKey,
+	})),
+	...AGENT_TOOL_CATALOG,
+	...GROUP_BOT_TOOL_CATALOG,
+];
+
+const ALL_KNOWN_TOOL_SET = new Set(ALL_AGENT_TOOL_ENTRIES.map((t) => t.name));
+
+export const ALL_KNOWN_AGENT_TOOL_NAMES: readonly string[] = ALL_AGENT_TOOL_ENTRIES.map((t) => t.name);
+
+export function defaultDisabledAgentTools(): string[] {
+	return ALL_AGENT_TOOL_ENTRIES.filter((t) => !t.defaultOn).map((t) => t.name);
+}
+
+export function normalizeDisabledAgentTools(v: unknown): string[] {
+	if (!Array.isArray(v)) return defaultDisabledAgentTools();
+	const out: string[] = [];
+	for (const x of v) {
+		let name = x;
+		if (typeof name === "string" && (LEGACY_TERMINAL_TOOL_NAMES as readonly string[]).includes(name)) {
+			name = TERMINAL_TOOL_NAME;
+		}
+		if (typeof name === "string" && (LEGACY_SUBAGENT_TOOL_NAMES as readonly string[]).includes(name)) {
+			name = CONVERSATION_TOOL_NAME;
+		}
+		if (name === "conversation_read") name = CONVERSATION_TOOL_NAME;
+		if (typeof name === "string" && (LEGACY_SCHEDULE_TOOL_NAMES as readonly string[]).includes(name)) {
+			name = SCHEDULE_TOOL_NAME;
+		}
+		if (typeof name === "string" && ALL_KNOWN_TOOL_SET.has(name) && !out.includes(name)) {
+			out.push(name);
+		}
+	}
+	return out;
+}
+
+export function resolveEnabledAgentTools(disabled: readonly string[]): string[] {
+	const disabledSet = new Set(normalizeDisabledAgentTools(disabled));
+	return ALL_KNOWN_AGENT_TOOL_NAMES.filter((name) => !disabledSet.has(name));
+}
+
+export function resolveDisabledAgentToolsFromEnabled(enabled: readonly string[]): string[] {
+	const enabledSet = new Set(enabled);
+	if (LEGACY_TERMINAL_TOOL_NAMES.every((name) => enabledSet.has(name))) enabledSet.add(TERMINAL_TOOL_NAME);
+	return ALL_KNOWN_AGENT_TOOL_NAMES.filter((name) => !enabledSet.has(name));
+}

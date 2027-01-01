@@ -120,7 +120,7 @@ describe("Stage D 4B-1：CSS @layer 归层收口与高频触屏 Hover 守卫", (
 		expect(violations).toEqual([]);
 	});
 
-	it("多入口共用的 styles/*.css 必须收口进 domains.css，禁止在组件中重复导入或已被收口后再次导入", () => {
+	it("已收口进 domains.css 的样式禁止在组件中重复导入，且所有组件按需导入的 styles/*.css 必须显式归层", () => {
 		const domainsCss = readFileSync(resolve(STYLES_DIR, "domains.css"), "utf8");
 		const domainFiles = new Set(Array.from(domainsCss.matchAll(/@import\s+["']\.\/([^"']+\.css)["']/g), (m) => m[1]));
 
@@ -133,8 +133,9 @@ describe("Stage D 4B-1：CSS @layer 归层收口与高频触屏 Hover 守卫", (
 			return acc;
 		};
 
-		const importersByStyle = new Map<string, string[]>();
+		const lazyStyleFiles = new Set<string>();
 		const redundantImports: string[] = [];
+		const entryLazyImports: string[] = [];
 		const styleImportRe = /import\s+["'][^"']*\/styles\/([^/"']+\.css)["']/g;
 		for (const file of walkTs(WEB_SRC)) {
 			const rel = file.slice(ROOT.length + 1).replace(/\\/g, "/");
@@ -144,21 +145,26 @@ describe("Stage D 4B-1：CSS @layer 归层收口与高频触屏 Hover 守卫", (
 				if (domainFiles.has(cssFile)) {
 					redundantImports.push(`${rel} 重复导入已收口样式 styles/${cssFile}`);
 				} else {
-					const list = importersByStyle.get(cssFile) ?? [];
-					list.push(rel);
-					importersByStyle.set(cssFile, list);
+					lazyStyleFiles.add(cssFile);
+					// 首屏入口文件不应静态直引按需懒加载域 CSS（应经 domains.css 收口或由懒加载子组件导入）
+					if (rel === "web/src/main.tsx" || rel === "web/src/App.tsx") {
+						entryLazyImports.push(`${rel} 首屏入口直引按需样式 styles/${cssFile}`);
+					}
 				}
 			}
 		}
 
-		const sharedLazy = Array.from(importersByStyle.entries())
-			.filter(([, importers]) => importers.length >= 2)
-			.map(
-				([cssFile, importers]) =>
-					`styles/${cssFile} 被 ${importers.length} 个组件重复导入（请收口进 domains.css）：${importers.join(", ")}`,
-			);
+		// 所有由组件按需加载的 styles/*.css 自身必须显式包裹 @layer，防止动态注入时跌出层序
+		const unlayeredLazy: string[] = [];
+		for (const cssFile of Array.from(lazyStyleFiles).sort()) {
+			const content = readFileSync(resolve(STYLES_DIR, cssFile), "utf8");
+			if (!/^\s*@layer\s+\w+\s*\{/m.test(content)) {
+				unlayeredLazy.push(`styles/${cssFile}（按需加载但未显式包裹 @layer）`);
+			}
+		}
 
 		expect(redundantImports).toEqual([]);
-		expect(sharedLazy).toEqual([]);
+		expect(entryLazyImports).toEqual([]);
+		expect(unlayeredLazy).toEqual([]);
 	});
 });

@@ -2,7 +2,7 @@ import type { CanvasGraph } from "../../types";
 import type { Translate } from "../../i18n";
 import { randomUuid } from "../../uuid";
 import { getRoleMetas, getInPortDefs, outPortsForRole } from "./CanvasTypes";
-import { isCanvasMessage } from "../../../../server/canvas/canvas-runtime-messages.js";
+import { isCanvasMessage } from "../../../../shared/canvas/canvas-runtime-messages.js";
 
 export function graphFingerprint(graph: CanvasGraph): string {
 	const { rev: _rev, updatedAt: _updated, status: _status, run: _run, ...rest } = graph;

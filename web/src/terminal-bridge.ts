@@ -1,4 +1,4 @@
-import { stripTerminalQueryRequests } from "../../server/terminal-query.js";
+import { stripTerminalQueryRequests } from "../../shared/terminal-query.js";
 
 export interface TerminalWriter {
 	write(data: string): void;

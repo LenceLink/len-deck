@@ -1,4 +1,4 @@
-import { clipboardBrowserBridge, type ClipboardSocket } from "../../server/device-center/desktop-clipboard-bridge";
+import { clipboardBrowserBridge, type ClipboardSocket } from "../../shared/device-center/desktop-clipboard-bridge";
 export function createClipboardBridge(options: {
 	frame: () => Window | null;
 	origin: string;

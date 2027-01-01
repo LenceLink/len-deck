@@ -1,7 +1,2 @@
-/** Labels are presentation only; device IDs remain the routing/authorization identity. */
-export function deviceLabel(name: unknown, remark: unknown, fallback = "Device"): string {
-	const clean = (value: unknown) => (typeof value === "string" ? value.trim().slice(0, 256) : "");
-	const computer = clean(name),
-		note = clean(remark);
-	return note && computer && note !== computer ? `${note} · ${computer}` : note || computer || fallback;
-}
+// 纯共享模块已下沉至 shared/device-center/device-label.ts（前后端单源），此处保留兼容重导出。
+export * from "../../shared/device-center/device-label.js";

@@ -1,6 +1,6 @@
 import type { UiPresetPluginDependency, UiPluginInfo, UiPluginCatalogEntry } from "./types";
 import type { PluginJobState } from "./chat/chat-types";
-import { portablePresetPluginSource } from "../../server/preset-plugin-dependencies.js";
+import { portablePresetPluginSource } from "../../shared/preset-plugin-dependencies.js";
 
 export function presetPluginDependency(
 	plugin: UiPresetPluginDependency,
