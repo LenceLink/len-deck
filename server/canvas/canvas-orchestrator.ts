@@ -12,7 +12,8 @@ import type {
 	ServerMessage,
 	UiMessage,
 } from "../protocol.js";
-import { existsSync as fsExistsSync, mkdirSync as fsMkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync as fsExistsSync, mkdirSync as fsMkdirSync, readFileSync, unlinkSync } from "node:fs";
+import { mkdir as fsMkdir, unlink as fsUnlink, writeFile as fsWriteFile } from "node:fs/promises";
 import { join as pathJoin } from "node:path";
 import {
 	applyCanvasRuntimeFields,
@@ -58,6 +59,10 @@ interface ActiveNodeExecution {
 export class CanvasOrchestrator {
 	private readonly dataDir: string;
 	private readonly nodeLogs = new Map<string, CanvasNodeLogEntry[]>();
+	/** 按节点串行化的异步日志落盘链，避免流式热路径阻塞事件循环与乱序覆盖 */
+	private readonly logPersistChains = new Map<string, Promise<void>>();
+	/** 每次 clearNodeLog 递增，防止在途异步写把已清空日志写回磁盘 */
+	private readonly logClearGens = new Map<string, number>();
 	private readonly nodeMessages = new Map<string, UiMessage[]>();
 	private logSeq = 0;
 	private readonly baseCwd: string;
@@ -164,15 +169,35 @@ export class CanvasOrchestrator {
 
 	clearNodeLog(graphId: string, nodeId: string): void {
 		const key = this.logKey(graphId, nodeId);
+		this.logClearGens.set(key, (this.logClearGens.get(key) ?? 0) + 1);
 		this.nodeLogs.delete(key);
 		this.nodeMessages.delete(key);
 		try {
 			const file = pathJoin(this.dataDir, "canvas", "logs", `${graphId}__${nodeId}.json`);
 			if (fsExistsSync(file)) unlinkSync(file);
 		} catch {}
+		const prev = this.logPersistChains.get(key) ?? Promise.resolve();
+		const next = prev
+			.catch(() => {})
+			.then(async () => {
+				const file = pathJoin(this.dataDir, "canvas", "logs", `${graphId}__${nodeId}.json`);
+				try {
+					await fsUnlink(file);
+				} catch {}
+			})
+			.finally(() => {
+				if (this.logPersistChains.get(key) === next) this.logPersistChains.delete(key);
+			});
+		this.logPersistChains.set(key, next);
 	}
 
-	/** 追加一条对话实录并广播 + 节流落盘 */
+	/** 等待指定节点的异步日志落盘链完成 */
+	async flushNodeLog(graphId: string, nodeId: string): Promise<void> {
+		const pending = this.logPersistChains.get(this.logKey(graphId, nodeId));
+		if (pending) await pending;
+	}
+
+	/** 追加一条对话实录并广播 + 异步节流落盘 */
 	private appendLog(
 		graphId: string,
 		nodeId: string,
@@ -200,17 +225,30 @@ export class CanvasOrchestrator {
 		this.broadcast({ type: "canvas_node_log", graphId, nodeId, entry });
 		if ((this.graphGenerations.get(graphId) ?? 0) !== generation) return;
 		if (list.length % 10 === 0 || kind === "error" || kind === "done") {
-			try {
-				const dir = pathJoin(this.dataDir, "canvas", "logs");
-				if (!fsExistsSync(dir)) fsMkdirSync(dir, { recursive: true });
-				writeFileSync(pathJoin(dir, `${graphId}__${nodeId}.json`), JSON.stringify(list.slice(-300)));
-			} catch (err) {
-				log.warn("canvas.log_persist_failed", {
-					graphId,
-					nodeId,
-					error: (err as Error).message,
+			const payload = JSON.stringify(list.slice(-300));
+			const clearGen = this.logClearGens.get(key) ?? 0;
+			const prev = this.logPersistChains.get(key) ?? Promise.resolve();
+			const next = prev
+				.catch(() => {})
+				.then(async () => {
+					if ((this.graphGenerations.get(graphId) ?? 0) !== generation) return;
+					if ((this.logClearGens.get(key) ?? 0) !== clearGen) return;
+					const dir = pathJoin(this.dataDir, "canvas", "logs");
+					await fsMkdir(dir, { recursive: true });
+					if ((this.logClearGens.get(key) ?? 0) !== clearGen) return;
+					await fsWriteFile(pathJoin(dir, `${graphId}__${nodeId}.json`), payload);
+				})
+				.catch((err) => {
+					log.warn("canvas.log_persist_failed", {
+						graphId,
+						nodeId,
+						error: (err as Error).message,
+					});
+				})
+				.finally(() => {
+					if (this.logPersistChains.get(key) === next) this.logPersistChains.delete(key);
 				});
-			}
+			this.logPersistChains.set(key, next);
 		}
 	}
 
@@ -915,6 +953,7 @@ export class CanvasOrchestrator {
 			});
 		} finally {
 			releaseCapacity();
+			await this.flushNodeLog(graph.id, nodeId);
 		}
 	}
 

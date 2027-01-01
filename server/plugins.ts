@@ -1519,28 +1519,42 @@ export class PluginManager {
 		};
 		const domToken = await statToken(join(this.dataDir, "plugin-dom.json"));
 		if (domToken === null) return null;
-		const parts: string[] = [`dom:${domToken}`];
-		for (const name of names.sort()) {
-			if (!ID_RE.test(name)) continue;
-			const dir = pluginCodeDir(this.dataDir, name);
-			const stateDir = pluginStateDir(this.dataDir, name);
-			const metaParts: string[] = [name];
-			for (const filePath of [
-				join(dir, "manifest.json"),
-				join(dir, "index.mjs"),
-				join(dir, "client", "entry.mjs"),
-				join(dir, ".pi-source.json"),
-				join(stateDir, "storage.json"),
-				join(stateDir, "secrets.bin"),
-				join(this.dataDir, "plugin-overrides", `${name}.json`),
-			]) {
-				const tok = await statToken(filePath);
-				if (tok === null) return null;
-				metaParts.push(tok);
+		const validNames = names.filter((name) => ID_RE.test(name)).sort();
+		const CONCURRENCY = 8;
+		const pluginParts = new Array<string>(validNames.length);
+		let aborted = false;
+		let cursor = 0;
+		const worker = async (): Promise<void> => {
+			while (!aborted) {
+				const idx = cursor++;
+				if (idx >= validNames.length) return;
+				if (generation !== this.lifecycleGeneration) {
+					aborted = true;
+					return;
+				}
+				const name = validNames[idx]!;
+				const dir = pluginCodeDir(this.dataDir, name);
+				const stateDir = pluginStateDir(this.dataDir, name);
+				const files = [
+					join(dir, "manifest.json"),
+					join(dir, "index.mjs"),
+					join(dir, "client", "entry.mjs"),
+					join(dir, ".pi-source.json"),
+					join(stateDir, "storage.json"),
+					join(stateDir, "secrets.bin"),
+					join(this.dataDir, "plugin-overrides", `${name}.json`),
+				];
+				const tokens = await Promise.all(files.map((filePath) => statToken(filePath)));
+				if (tokens.some((tok) => tok === null) || generation !== this.lifecycleGeneration) {
+					aborted = true;
+					return;
+				}
+				pluginParts[idx] = [name, ...(tokens as string[])].join("|");
 			}
-			parts.push(metaParts.join("|"));
-		}
-		return parts.join("\n");
+		};
+		await Promise.all(Array.from({ length: Math.min(CONCURRENCY, validNames.length) }, () => worker()));
+		if (aborted || generation !== this.lifecycleGeneration) return null;
+		return [`dom:${domToken}`, ...pluginParts].join("\n");
 	}
 
 	/** 基于缓存快照深拷贝并补齐最新的激活态、动态 UI 与动态注册工具列表 */

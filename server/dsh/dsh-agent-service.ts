@@ -183,8 +183,10 @@ import {
 import {
 	firstUserText,
 	findSessionFilesForCwd,
+	findSessionFilesForCwdAsync,
 	isDshInternalUserMessage,
 	readSessionLog,
+	readSessionLogAsync,
 	replayEventsToMessages,
 	sessionLogPermission,
 	sessionLogPreset,
@@ -2646,13 +2648,13 @@ export class DshClientSession implements DispatchSession {
 
 	private async pushSessions(): Promise<void> {
 		try {
-			const files = findSessionFilesForCwd(this.sessionRoot, this.cwd);
+			const files = await findSessionFilesForCwdAsync(this.sessionRoot, this.cwd);
 			const summaries: SessionSummary[] = [];
 			for (const file of files) {
 				try {
 					const sessionId = basename(dirname(file));
 					if (sessionId.startsWith("review-")) continue;
-					const { events } = readSessionLog(file);
+					const { events } = await readSessionLogAsync(file);
 					const count = events.filter(
 						(e) =>
 							(e.type === "user/message" && !isDshInternalUserMessage(e.data as Record<string, unknown>)) ||
@@ -3292,11 +3294,11 @@ export class DshClientSession implements DispatchSession {
 			return;
 		}
 		try {
-			const files = findSessionFilesForCwd(this.sessionRoot, this.cwd);
+			const files = await findSessionFilesForCwdAsync(this.sessionRoot, this.cwd);
 			const results: SessionSearchResult[] = [];
 			for (const file of files) {
 				try {
-					const { events } = readSessionLog(file);
+					const { events } = await readSessionLogAsync(file);
 					const texts: string[] = [];
 					const anchors: { role: string; timestamp: number }[] = [];
 					for (const ev of events) {
@@ -4752,11 +4754,11 @@ export class DshClientSession implements DispatchSession {
 		limit = 50,
 	): Promise<{ id: string; title: string; cwd: string; kind: "history"; isStreaming: false }[]> {
 		try {
-			const files = findSessionFilesForCwd(this.sessionRoot, this.cwd);
+			const files = await findSessionFilesForCwdAsync(this.sessionRoot, this.cwd);
 			const out: { id: string; title: string; cwd: string; kind: "history"; isStreaming: false }[] = [];
 			for (const file of files.slice(0, Math.max(0, limit))) {
 				try {
-					const { events } = readSessionLog(file);
+					const { events } = await readSessionLogAsync(file);
 					const title = sessionLogTitle(events) || firstUserText(events, this.getLang()) || basename(dirname(file));
 					out.push({
 						id: file,

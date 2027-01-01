@@ -1,4 +1,5 @@
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { readFile, readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { zstdDecompressSync } from "node:zlib";
 import { pick, type ServerLang } from "../i18n.js";
@@ -149,8 +150,7 @@ export function sessionLogPreset(log: SessionLog): string | null {
 	return typeof h === "string" && h ? h : null;
 }
 
-export function readSessionLog(file: string): SessionLog {
-	const raw = readFileSync(file);
+function parseSessionLogBuffer(file: string, raw: Buffer): SessionLog {
 	const text = file.endsWith(".jsonl.zstd") ? zstdDecompressAll(raw) : raw.toString("utf8");
 	const lines = text.split("\n").filter((l) => l.trim());
 	let header: SessionHeader | null = null;
@@ -175,6 +175,49 @@ export function readSessionLog(file: string): SessionLog {
 	return { header, events };
 }
 
+export function readSessionLog(file: string): SessionLog {
+	return parseSessionLogBuffer(file, readFileSync(file));
+}
+
+/** 异步读取并解析单个 DSH 会话日志，避免热路径同步读盘阻塞事件循环 */
+export async function readSessionLogAsync(file: string): Promise<SessionLog> {
+	return parseSessionLogBuffer(file, await readFile(file));
+}
+
+function sortSessionFilesByMtimeSync(files: string[]): string[] {
+	// Schwartzian transform：每个文件仅 statSync 1 次，避免排序比较器 O(N log N) 次同步 stat
+	const withMtime = files.map((file) => {
+		let mtimeMs = 0;
+		try {
+			mtimeMs = statSync(file).mtimeMs;
+		} catch {}
+		return { file, mtimeMs };
+	});
+	withMtime.sort((a, b) => b.mtimeMs - a.mtimeMs);
+	return withMtime.map((item) => item.file);
+}
+
+async function sortSessionFilesByMtimeAsync(files: string[]): Promise<string[]> {
+	const CONCURRENCY = 16;
+	const withMtime = new Array<{ file: string; mtimeMs: number }>(files.length);
+	let cursor = 0;
+	const worker = async (): Promise<void> => {
+		while (true) {
+			const idx = cursor++;
+			if (idx >= files.length) return;
+			const file = files[idx]!;
+			let mtimeMs = 0;
+			try {
+				mtimeMs = (await stat(file)).mtimeMs;
+			} catch {}
+			withMtime[idx] = { file, mtimeMs };
+		}
+	};
+	await Promise.all(Array.from({ length: Math.min(CONCURRENCY, files.length) }, () => worker()));
+	withMtime.sort((a, b) => b.mtimeMs - a.mtimeMs);
+	return withMtime.map((item) => item.file);
+}
+
 export function findSessionFiles(root: string): string[] {
 	if (!existsSync(root)) return [];
 	const out: string[] = [];
@@ -194,22 +237,62 @@ export function findSessionFiles(root: string): string[] {
 		}
 	};
 	walk(root);
-	return out.sort(sessionFileNewest);
+	return sortSessionFilesByMtimeSync(out);
 }
 
-function sessionFileNewest(a: string, b: string): number {
-	try {
-		return statSync(b).mtimeMs - statSync(a).mtimeMs;
-	} catch {
-		return 0;
-	}
+async function collectSessionFilesAsync(root: string): Promise<string[]> {
+	const out: string[] = [];
+	const walk = async (dir: string): Promise<void> => {
+		let entries;
+		try {
+			entries = await readdir(dir, { withFileTypes: true });
+		} catch {
+			return;
+		}
+		for (const e of entries) {
+			const full = join(dir, e.name);
+			if (e.isDirectory()) await walk(full);
+			else if (e.name.endsWith(".jsonl") || e.name.endsWith(".jsonl.zstd")) {
+				out.push(full);
+			}
+		}
+	};
+	await walk(root);
+	return out;
+}
+
+export async function findSessionFilesAsync(root: string): Promise<string[]> {
+	const files = await collectSessionFilesAsync(root);
+	return sortSessionFilesByMtimeAsync(files);
 }
 
 export function findSessionFilesForCwd(sessionRoot: string, cwd: string): string[] {
 	const dirs = [join(sessionRoot, projectKey(cwd)), join(sessionRoot, encodeURIComponent(cwd), projectKey(cwd))];
 	const out: string[] = [];
-	for (const d of dirs) out.push(...findSessionFiles(d));
-	return out.sort(sessionFileNewest);
+	for (const d of dirs) {
+		if (!existsSync(d)) continue;
+		const walk = (dir: string): void => {
+			let entries;
+			try {
+				entries = readdirSync(dir, { withFileTypes: true });
+			} catch {
+				return;
+			}
+			for (const e of entries) {
+				const full = join(dir, e.name);
+				if (e.isDirectory()) walk(full);
+				else if (e.name.endsWith(".jsonl") || e.name.endsWith(".jsonl.zstd")) out.push(full);
+			}
+		};
+		walk(d);
+	}
+	return sortSessionFilesByMtimeSync(out);
+}
+
+export async function findSessionFilesForCwdAsync(sessionRoot: string, cwd: string): Promise<string[]> {
+	const dirs = [join(sessionRoot, projectKey(cwd)), join(sessionRoot, encodeURIComponent(cwd), projectKey(cwd))];
+	const nested = await Promise.all(dirs.map((d) => collectSessionFilesAsync(d)));
+	return sortSessionFilesByMtimeAsync(nested.flat());
 }
 
 export function isDshInternalUserMessage(data: Record<string, unknown> | undefined): boolean {
