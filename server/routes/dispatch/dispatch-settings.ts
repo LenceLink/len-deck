@@ -5,7 +5,8 @@ import type {
 	HostCommandSession,
 } from "../../contracts/host-command-context.js";
 import type { SettingsPluginSession } from "../../contracts/session-slices.js";
-import type { DispatchSession, TerminalSession } from "../../engine-service.js";
+import { handleListCommands, handleSaveCommands } from "../../domains/host-capabilities.js";
+import type { DispatchSession } from "../../engine-service.js";
 import type { ClientMessage, ServerMessage } from "../../protocol.js";
 import { buildHostCommandContext, dispatchHostCommand } from "./host-command-bus.js";
 
@@ -14,10 +15,8 @@ export type PresetAndDshCommandSession = SettingsPluginSession & HostCommandSess
 /** 预设 / 审批 / DSH 域宿主命令上下文。 */
 export type PresetAndDshCommandContext = HostCommandContext<PresetAndDshCommandSession>;
 
-/** 设置域会话切片：设置与插件能力 + 终端域的命令列表能力。 */
-export type SettingsCommandSession = SettingsPluginSession &
-	Pick<TerminalSession, "listCommands" | "saveCommands"> &
-	HostCommandSession;
+/** 设置域会话切片：设置与插件能力（commands 已下沉为纯宿主能力）。 */
+export type SettingsCommandSession = SettingsPluginSession & HostCommandSession;
 /** 设置域宿主命令上下文。 */
 export type SettingsCommandContext = HostCommandContext<SettingsCommandSession>;
 
@@ -124,10 +123,10 @@ export function handleSettingsCommand(msg: ClientMessage, ctx: SettingsCommandCo
 	const send = ctx.send;
 	switch (msg.type) {
 		case "list_commands":
-			void cs.listCommands();
+			if (send) void handleListCommands(cs.cwd, send);
 			return true;
 		case "save_commands":
-			void cs.saveCommands(msg.commands);
+			if (send) void handleSaveCommands(cs.cwd, msg.commands, send);
 			return true;
 		case "get_settings":
 			cs.refreshSettings();

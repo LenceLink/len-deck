@@ -33,6 +33,8 @@ export interface PluginDispatchContext {
 	pushPluginPermissions: () => void;
 	reloadPluginsAndPush: (lang: () => ServerLang) => Promise<void>;
 	confirmPluginInstallHelper: (items: Array<{ id: string; source: string }>) => Promise<boolean>;
+	/** 宿主共享插件更新检查（DF-A1）：安装/更新/卸载成功后刷新插件更新角标。 */
+	checkPluginUpdates?: (manual: boolean) => Promise<void>;
 }
 
 export function handlePluginMessage(msg: ClientMessage, ctx: PluginDispatchContext): boolean {
@@ -173,8 +175,8 @@ export function handlePluginMessage(msg: ClientMessage, ctx: PluginDispatchConte
 								}
 							}
 							await reloadPluginsAndPush(jobLang);
-							if (typeof cs?.checkPluginUpdates === "function") {
-								void cs.checkPluginUpdates(false);
+							if (ctx.checkPluginUpdates) {
+								void ctx.checkPluginUpdates(false);
 							}
 							const isZh = jobLang() === "zh";
 							const actionLabel =

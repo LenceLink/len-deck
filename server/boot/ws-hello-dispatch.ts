@@ -8,20 +8,11 @@ import { randomUUID } from "node:crypto";
 import { VERSION } from "@earendil-works/pi-coding-agent";
 import { WebSocket, type WebSocketServer } from "ws";
 import { QuiesceRejectedError } from "../contracts/agent-contracts.js";
-import { handleCanvasMessage } from "../canvas/canvas-dispatch.js";
 import type { CanvasOrchestrator } from "../canvas/canvas-orchestrator.js";
-import type { HostNativeCliPasteContext } from "../contracts/host-command-context.js";
 import type { ClientStateStore } from "../client-state.js";
 import { configFilePath } from "../server-config.js";
 import { botExecutionMessageAllowed } from "../device-center/bot-execution.js";
-import {
-	handleInteractiveResponseMessage,
-	handlePlanAndGoalMessage,
-	handleRemoteSshMessage,
-	handleScheduleMessage,
-	handleSessionLifecycleMessage,
-} from "../dispatch-domain-handlers.js";
-import { handlePluginMessage } from "../dispatch-plugin-handlers.js";
+import { createHostUpdatesService, handleListCommands } from "../domains/host-capabilities.js";
 import { getCachedEngineStatuses, probeAllEngines } from "../engine-probe.js";
 import type { EngineRuntime } from "../engine-runtime.js";
 import type { DispatchSession, EngineService } from "../engine-service.js";
@@ -30,28 +21,15 @@ import { managedRefusal } from "../managed.js";
 import type { MessageWindowConfig, MessageWindowTap } from "../message-window.js";
 import { readMessageWindowConfig, resolveClientMessageWindowConfig } from "../message-window.js";
 import type { MultiEngineBroker } from "../multi-engine.js";
-import { materializeNativeCliReferences } from "../native-cli-references.js";
 import type { PluginInstaller } from "../plugin-installer.js";
 import type { PluginManager } from "../plugins.js";
 import { PROTOCOL_VERSION } from "../protocol-version.js";
 import type { ClientMessage, ServerMessage, ServiceSupervisor, UiServiceInfo } from "../protocol.js";
 import type { RemoteSshService } from "../remote-ssh-service.js";
 import type { PluginBridge } from "../routes/plugin-bridge-routes.js";
+import { dispatchViaWsTable } from "../routes/dispatch/ws-dispatch-table.js";
 import { dispatchInlineMessage } from "../routes/ws-dispatch-routes.js";
 import type { WsEngineRoutes } from "../routes/ws-engine-routes.js";
-import {
-	BG_SERVER_HOST_COMMAND_HANDLERS,
-	FILE_HOST_COMMAND_HANDLERS,
-	SCM_HOST_COMMAND_HANDLERS,
-} from "../routes/dispatch/dispatch-files.js";
-import { MODEL_PROVIDER_HOST_COMMAND_HANDLERS } from "../routes/dispatch/dispatch-models.js";
-import { SANDBOX_HOST_COMMAND_HANDLERS } from "../routes/dispatch/dispatch-sandbox.js";
-import {
-	PRESET_AND_DSH_HOST_COMMAND_HANDLERS,
-	SETTINGS_HOST_COMMAND_HANDLERS,
-} from "../routes/dispatch/dispatch-settings.js";
-import { TERMINAL_HOST_COMMAND_HANDLERS } from "../routes/dispatch/dispatch-terminal.js";
-import { buildHostCommandContext, dispatchHostCommand } from "../routes/dispatch/host-command-bus.js";
 import type { SchedulerStore } from "../scheduler-tasks.js";
 import type { parseTabs } from "../tabs.js";
 import { tabsRefusal } from "../tabs.js";
@@ -139,6 +117,10 @@ export function createWsHelloDispatch(
 	const { service, runtime, pluginMgr, sharedStateStore } = deps;
 	const { ensureEngine, resolveClientEngine, setClientEngine } = runtime;
 	const { dataDir: DATA_DIR, cwd: CWD, pluginBridge } = deps;
+	const hostUpdates = createHostUpdatesService({
+		dataDir: DATA_DIR,
+		appVersion: deps.appVersion,
+	});
 
 	const dispatch = (msg: ClientMessage, wireBytes?: number): void => {
 		if (!ctx.clientId) {
@@ -319,72 +301,34 @@ export function createWsHelloDispatch(
 	): void => {
 		try {
 			if (targetSvc.dispatchSharedConversationMessage?.(clientId, msg)) return;
-			if (handleInteractiveResponseMessage(msg, cs, targetSvc, clientId, ctx.send)) return;
-			// 宿主命令总线（架构重构 10.2b）：按原优先级依次派发各域，命中即停。
-			const baseCtx = buildHostCommandContext(cs);
-			const sendCtx = buildHostCommandContext(cs, { send: ctx.send });
-			if (dispatchHostCommand(msg, baseCtx, SANDBOX_HOST_COMMAND_HANDLERS)) return;
-			if (dispatchHostCommand(msg, baseCtx, FILE_HOST_COMMAND_HANDLERS)) return;
-			if (dispatchHostCommand(msg, sendCtx, SCM_HOST_COMMAND_HANDLERS)) return;
-			if (dispatchHostCommand(msg, baseCtx, BG_SERVER_HOST_COMMAND_HANDLERS)) return;
-			if (dispatchHostCommand(msg, baseCtx, PRESET_AND_DSH_HOST_COMMAND_HANDLERS)) return;
-			if (dispatchHostCommand(msg, baseCtx, MODEL_PROVIDER_HOST_COMMAND_HANDLERS)) return;
-			const cliPasteClientId = clientId;
-			const cliPasteSettings = sharedStateStore.getSettingsSnapshot(cliPasteClientId);
-			const cliPasteContext: HostNativeCliPasteContext = {
-				clientId: cliPasteClientId,
-				dataDir: DATA_DIR,
-				settings: cliPasteSettings,
-				send: ctx.send,
-				materializeAttachments: (attachments, conversationId, pasteText) =>
-					materializeNativeCliReferences(attachments, {
-						clientId: cliPasteClientId,
-						settings: cliPasteSettings,
-						dataDir: DATA_DIR,
-						pasteText,
-						readPage: async (req, signal) => {
-							if (!cs.pageCall) throw new Error("This engine cannot read browser references");
-							return cs.pageCall(req, signal, conversationId);
-						},
-						readConversation: async (source, signal) => {
-							if (!cs.readQuickAskConversation) throw new Error("This engine cannot read conversation references");
-							return cs.readQuickAskConversation(source, signal);
-						},
-					}),
-			};
+			// WS O(1) 路由表（DF-A1）：按 msg.type 精确查表直达目标域，未命中交由内联派发兜底。
 			if (
-				dispatchHostCommand(
+				dispatchViaWsTable({
 					msg,
-					buildHostCommandContext(cs, { send: ctx.send, nativeCliPaste: cliPasteContext }),
-					TERMINAL_HOST_COMMAND_HANDLERS,
-				)
-			)
-				return;
-			if (handleSessionLifecycleMessage(msg, cs, ctx.send, targetSvc, clientId, ctx.sendShared)) return;
-			if (handlePlanAndGoalMessage(msg, cs, ctx.send)) return;
-			if (handleScheduleMessage(msg, deps.scheduler, ctx.send)) return;
-			if (handleRemoteSshMessage(msg, deps.remoteSshService, ctx.send)) return;
-			if (dispatchHostCommand(msg, sendCtx, SETTINGS_HOST_COMMAND_HANDLERS)) return;
-			if (handleCanvasMessage(msg, DATA_DIR, deps.canvasOrchestrator, ctx.send, { runBase: cs.cwd })) return;
-			if (
-				handlePluginMessage(msg, {
-					pluginMgr,
-					pluginInstaller: deps.pluginInstaller,
 					cs,
+					targetSvc,
 					clientId,
 					send: ctx.send,
+					sendShared: ctx.sendShared,
 					dataDir: DATA_DIR,
 					cwd: CWD,
-					clients: deps.wss.clients,
-					pendingPathRequests: pluginBridge.pendingPathRequests,
-					pendingPermissionRequests: pluginBridge.pendingPermissionRequests,
-					pendingDomConsents: pluginBridge.pendingDomConsents,
-					findDomConsentById: pluginBridge.findDomConsentById,
+					sharedStateStore,
+					scheduler: deps.scheduler,
+					remoteSshService: deps.remoteSshService,
+					canvasOrchestrator: deps.canvasOrchestrator,
+					pluginMgr,
+					pluginInstaller: deps.pluginInstaller,
+					pluginBridge,
+					wss: deps.wss,
 					applyDomConsent: ctx.applyDomConsent,
-					pushPluginGrants: pluginBridge.pushPluginGrants,
-					pushPluginPermissions: pluginBridge.pushPluginPermissions,
-					reloadPluginsAndPush: pluginBridge.reloadPluginsAndPush,
-					confirmPluginInstallHelper: pluginBridge.confirmPluginInstallHelper,
+					checkPluginUpdates: (manual) =>
+						hostUpdates.checkPluginUpdates({
+							getLang: () => cs.getLang(),
+							send: (m) => {
+								if (!ctx.closed) ctx.send(m);
+							},
+							manual,
+						}),
 				})
 			)
 				return;
@@ -400,6 +344,7 @@ export function createWsHelloDispatch(
 					unifiedSessionIndex: () => deps.unifiedSessionIndex,
 					supervisor: () => Boolean(deps.originSupervisor),
 					scheduleQuit: deps.scheduleQuit,
+					hostUpdates,
 				},
 			);
 		} catch (err) {
@@ -541,7 +486,7 @@ export function createWsHelloDispatch(
 						nextCs.pushSettings();
 						void nextCs.listModels();
 						void nextCs.pushProjects();
-						void nextCs.listCommands?.();
+						void handleListCommands(nextCs.cwd, ctx.send);
 						void nextCs.refreshAgentPresets?.();
 						void nextCs.refreshPermission?.();
 						void nextCs.refreshPermissionOptions?.();

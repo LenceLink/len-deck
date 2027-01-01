@@ -8,6 +8,7 @@ import { resolve } from "node:path";
 import { createLogger, withLogContext } from "../logger.js";
 import type { ClientMessage, ServerMessage } from "../protocol.js";
 import type { DispatchSession, EngineService } from "../engine-service.js";
+import type { HostUpdatesService } from "../domains/host-capabilities.js";
 import { handleSessionLifecycleMessage } from "../dispatch-domain-handlers.js";
 import { probeAllEngines } from "../engine-probe.js";
 import { recordUnknownWsType } from "../ws-unknown-types.js";
@@ -29,6 +30,8 @@ export interface WsDispatchRoutesDeps {
 	/** 是否由 pi-web-ui 服务（supervisor）拉起：否则 restart_service 直接拒绝。 */
 	supervisor: () => boolean;
 	scheduleQuit: () => boolean;
+	/** 宿主共享更新检查服务（DF-A1）。 */
+	hostUpdates?: HostUpdatesService;
 }
 
 export interface WsDispatchRoutesContext {
@@ -363,14 +366,29 @@ function dispatchInlineMessageInner(ctx: WsDispatchRoutesContext, deps: WsDispat
 			void cs.checkUpdate();
 			break;
 		case "check_updates_all":
-			void cs.checkUpdatesAll(msg.force === true);
+			if (deps.hostUpdates) {
+				void deps.hostUpdates.checkUpdatesAll({
+					cwd: cs.cwd,
+					getLang: () => cs.getLang(),
+					send: (m) => {
+						if (!deps.isClosed()) send(m);
+					},
+					force: msg.force === true,
+				});
+			}
 			void probeAllEngines(true).then((engines) => {
 				if (!deps.isClosed()) send({ type: "engines_status", engines });
 			});
 			break;
 		case "check_plugin_updates":
-			if (typeof cs.checkPluginUpdates === "function") {
-				void cs.checkPluginUpdates(true);
+			if (deps.hostUpdates) {
+				void deps.hostUpdates.checkPluginUpdates({
+					getLang: () => cs.getLang(),
+					send: (m) => {
+						if (!deps.isClosed()) send(m);
+					},
+					manual: true,
+				});
 			}
 			break;
 		case "restart_service": {

@@ -8,6 +8,7 @@
 import type { ClientMessage, EngineId, EngineStatus, ServerMessage } from "../protocol.js";
 import { ENGINE_CATALOG, ENGINE_IDS, isEngineId } from "../engine-catalog.js";
 import type { EngineService } from "../engine-service.js";
+import { handleListCommands } from "../domains/host-capabilities.js";
 import {
 	ENGINE_PACKAGES,
 	getCachedEngineStatuses,
@@ -295,7 +296,7 @@ export function createWsEngineRoutes(deps: WsEngineRoutesDeps): WsEngineRoutes {
 				void newCs.pushProjects();
 				void newCs.listModels();
 				// 切换引擎后立即推送全局快捷命令列表（命令已改为全局持久化，不再依赖当前引擎/工作区）
-				void newCs.listCommands();
+				void handleListCommands(newCs.cwd, send);
 				const pm = deps.pluginMgr();
 				pm.ensureLoaded(() => newCs.getLang())
 					.then((plugins) => {
