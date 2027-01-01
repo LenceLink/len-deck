@@ -1954,6 +1954,28 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 		driver.onSessionTitleUpdate?.((sessionId, title) => {
 			this.handleDriverSessionTitleUpdate(sessionId, title);
 		});
+		driver.onPermissionModeFallback?.((event) => {
+			if (driver !== this.driver) return;
+			const conv = this.activeConv;
+			if (conv && conv.lastPermissionMode === event.requestedMode) {
+				conv.lastPermissionMode = event.fallbackMode;
+				this.store.queueWrite(this.cwd, conv);
+			}
+			this.pushClaudePermissionState();
+			const fallbackLabel =
+				event.fallbackMode === "default"
+					? "Always Ask"
+					: event.fallbackMode === "acceptEdits"
+						? "Accept edits"
+						: event.fallbackMode === "plan"
+							? "Plan"
+							: event.fallbackMode;
+			this.emitNotice(
+				"warning",
+				`${event.requestedMode} 模式不可用（${event.reason}），已回退到 ${fallbackLabel}`,
+				`Mode "${event.requestedMode}" is unavailable (${event.reason}); reverted to ${fallbackLabel}`,
+			);
+		});
 		this.driverHooks.bindNativeListeners(this, driver);
 	}
 

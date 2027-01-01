@@ -36,6 +36,7 @@ import {
 	type AgentEventSink,
 	BaseAgentDriver,
 	type DriverModelInfo,
+	type DriverPermissionModeFallbackEvent,
 	type InternalMcpEndpoint,
 } from "../driver-base.js";
 import {
@@ -234,6 +235,12 @@ export class AgyNativeDriver extends BaseAgentDriver {
 			if (this.systemPromptAppendix) delegate.setSystemPromptAppendix(this.systemPromptAppendix);
 			if (this.internalMcp && typeof delegate.setInternalMcp === "function") delegate.setInternalMcp(this.internalMcp);
 			if (this.sessionTitleListener) delegate.onSessionTitleUpdate(this.sessionTitleListener);
+			delegate.onPermissionModeFallback((event) => {
+				if (this.permissionMode === event.requestedMode) {
+					this.permissionMode = event.fallbackMode;
+				}
+				this.permissionModeFallbackListener?.(event);
+			});
 			this.magpieDelegate = delegate;
 		}
 		return this.magpieDelegate;
@@ -1467,9 +1474,15 @@ export class AgyNativeDriver extends BaseAgentDriver {
 		return this.modelRegistry.selectedModelOrAlias ? { ...this.modelRegistry.selectedModelOrAlias } : null;
 	}
 
+	private permissionModeFallbackListener: ((event: DriverPermissionModeFallbackEvent) => void) | null = null;
+
 	onSessionTitleUpdate(listener: (sessionId: string, title: string) => void): void {
 		this.sessionTitleListener = listener;
 		this.magpieDelegate?.onSessionTitleUpdate(listener);
+	}
+
+	override onPermissionModeFallback(listener: (event: DriverPermissionModeFallbackEvent) => void): void {
+		this.permissionModeFallbackListener = listener;
 	}
 
 	/** 仅释放本 driver 持有的流订阅与本地缓存。 严禁调用 `deleteTrajectory`，也绝不关闭或杀掉全局共享的 `agy server`。 */

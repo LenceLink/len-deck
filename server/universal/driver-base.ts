@@ -110,6 +110,16 @@ export interface DriverHookEvent {
 	phase: "before" | "after";
 }
 
+/** 底层引擎拒绝某权限模式时的温和降级事件（如 agy acp 拒绝 auto） */
+export interface DriverPermissionModeFallbackEvent {
+	/** 请求切换但被底层拒绝的模式（如 "auto"） */
+	requestedMode: string;
+	/** 回退后的实际生效模式（如 "default"） */
+	fallbackMode: string;
+	/** 底层返回的失败原因 */
+	reason: string;
+}
+
 export interface AgentEventSink {
 	onSessionStarted?(sessionId: string): void;
 	onTextDelta(delta: string): void;
@@ -516,6 +526,9 @@ export abstract class BaseAgentDriver {
 
 	/** 注册会话标题变更监听（由底层引擎异步推送，如 ACP session_info_update） */
 	onSessionTitleUpdate?(_listener: (sessionId: string, title: string) => void): void;
+
+	/** 注册权限模式温和降级监听（底层拒绝某模式时通知宿主刷新芯片并提示用户） */
+	onPermissionModeFallback?(_listener: (event: DriverPermissionModeFallbackEvent) => void): void;
 
 	/**
 	 * 是否支持通过 watchSessionTitle / fetchSessionTitle 订阅或补查自动标题。

@@ -8,7 +8,12 @@ import type {
 	SlashCommandInfo,
 	UiQuestion,
 } from "../../protocol.js";
-import type { AgentCapabilities, AgentEventSink, AgentTurnMeta } from "../driver-base.js";
+import type {
+	AgentCapabilities,
+	AgentEventSink,
+	AgentTurnMeta,
+	DriverPermissionModeFallbackEvent,
+} from "../driver-base.js";
 import {
 	maybeCleanupAfterAgyTurn,
 	registerBillionContextDriver,
@@ -170,6 +175,7 @@ export class AgyAcpDriver extends AcpAgentDriver {
 	private agentVersion: string | null = null;
 	private suppressReplaySessionIds = new Set<string>();
 	private sessionTitleListener?: (sessionId: string, title: string) => void;
+	private permissionModeFallbackListener?: (event: DriverPermissionModeFallbackEvent) => void;
 	private closingProcess = false;
 	private pendingLaunchMeta = { proxyKey: "", skipPermissions: true, geminiRouteKey: "" };
 	private permissionMode: string = AGY_DEFAULT_PERMISSION_MODE;
@@ -464,8 +470,12 @@ export class AgyAcpDriver extends AcpAgentDriver {
 		const sid = this.sessionId;
 		if (sid) void this.applyEnginePermissionMode(connection, sid);
 	}
+	override onPermissionModeFallback(listener: (event: DriverPermissionModeFallbackEvent) => void): void {
+		this.permissionModeFallbackListener = listener;
+	}
 	private async applyEnginePermissionMode(connection: AcpConnection, sid: string, throwOnError = false): Promise<void> {
-		const engineMode = agyEngineModeFor(this.permissionMode);
+		const requestedMode = this.permissionMode;
+		const engineMode = agyEngineModeFor(requestedMode);
 		const entry = this.loadedSessions.get(sid);
 		if (entry && entry.mode === engineMode) return;
 		try {
@@ -474,6 +484,14 @@ export class AgyAcpDriver extends AcpAgentDriver {
 		} catch (err) {
 			const reason = err instanceof Error ? err.message : String(err);
 			console.warn(`[agy-acp] session/set_mode(${engineMode}) failed:`, reason);
+			if (engineMode === "auto" && this.permissionMode === requestedMode) {
+				// agy acp 拒绝 auto 时温和降级：回退到当前会话实际停留的模式并通知宿主刷新芯片与提示，本轮继续执行
+				const fallbackMode =
+					entry?.mode === "accept-edits" ? "acceptEdits" : entry?.mode === "plan" ? "plan" : "default";
+				this.permissionMode = fallbackMode;
+				this.permissionModeFallbackListener?.({ requestedMode, fallbackMode, reason });
+				return;
+			}
 			if (throwOnError && (engineMode === "plan" || engineMode === "default")) {
 				throw new Error(`切换权限模式失败（${engineMode}）：${reason}`);
 			}

@@ -480,6 +480,31 @@ describe("全引擎权限模式选择器与审批语义统一", () => {
 		expect(driverB.currentPermissionMode()).toBe("plan");
 	});
 
+	it("AGY ACP 切换 auto 被底层拒绝时温和降级回退并触发 onPermissionModeFallback（不中断本轮）", async () => {
+		const driver = new AgyAcpDriver("/tmp/agy-auto-fallback");
+		const fallbacks: Array<{ requestedMode: string; fallbackMode: string; reason: string }> = [];
+		driver.onPermissionModeFallback((ev) => fallbacks.push(ev));
+		driver.setPermissionMode("auto");
+		expect(driver.currentPermissionMode()).toBe("auto");
+
+		const conn = {
+			isAlive: () => true,
+			request: vi.fn(async () => {
+				throw new Error("Auto mode is not available: it needs the OS terminal sandbox");
+			}),
+		};
+		// 模拟首轮 configureSession（throwOnError = true）：不抛错，温和降级到 default
+		await expect((driver as any).applyEnginePermissionMode(conn, "sid-auto", true)).resolves.toBeUndefined();
+		expect(driver.currentPermissionMode()).toBe("default");
+		expect(fallbacks).toEqual([
+			{
+				requestedMode: "auto",
+				fallbackMode: "default",
+				reason: "Auto mode is not available: it needs the OS terminal sandbox",
+			},
+		]);
+	});
+
 	it("agy-session-sync 同步写回会话时保留 existing.lastPermissionMode", () => {
 		const src = readFileSync(join(process.cwd(), "server", "universal", "agy-session-sync.ts"), "utf8");
 		expect(src).toContain("existing?.lastPermissionMode ? { lastPermissionMode: existing.lastPermissionMode } : {}");
