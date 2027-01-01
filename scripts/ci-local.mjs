@@ -111,6 +111,13 @@ const STEPS = [
 	},
 	{ id: "unit", title: "单测（vitest 默认池）", cmd: "npx vitest run", timeout: 3600, tier: ["pr", "full"] },
 	{
+		id: "browser",
+		title: "浏览器测试（vitest browser 池）",
+		cmd: "npm run test:browser",
+		timeout: 1800,
+		tier: ["pr", "full"],
+	},
+	{
 		id: "integration",
 		title: "集成测试（真 git / 真子进程 / 真 Hub）",
 		cmd: "npm run test:integration",
