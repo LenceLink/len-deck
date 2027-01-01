@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { getOrCreatePiDeps, hasCachedPiDeps, invalidatePiDepsCache } from "../../server/pi/pi-core-context.js";
+import { ClientSession } from "../../server/agent-service.js";
 
 describe("DF-15.1 PiCoreContext 实例级依赖缓存", () => {
 	it("同一宿主实例重复获取返回严格同一对象引用，且 getter 实时反映宿主最新字段", () => {
@@ -58,5 +59,20 @@ describe("DF-15.1 PiCoreContext 实例级依赖缓存", () => {
 		const b = fake.getDeps();
 		expect(b).not.toBe(a);
 		expect(b.readFlag()).toBe(42);
+	});
+
+	it("ClientSession.buildPiEventDeps 按实例缓存同一引用，且宿主 convs 变更实时透传", () => {
+		const fake = Object.create(ClientSession.prototype) as ClientSession;
+		const initial = new Map();
+		fake.convs = initial;
+		const first = (fake as any).buildPiEventDeps();
+		const second = (fake as any).buildPiEventDeps();
+		expect(first).toBe(second);
+		expect(first.convs).toBe(initial);
+
+		// 动态替换宿主字段后，缓存对象上的 getter 必须实时同步
+		const replaced = new Map();
+		fake.convs = replaced;
+		expect(second.convs).toBe(replaced);
 	});
 });

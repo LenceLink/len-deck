@@ -100,6 +100,7 @@ import type {
 	TakeoverPayload,
 	TakeoverQuestion,
 } from "./pi-session-helpers.js";
+import { getOrCreatePiDeps, invalidatePiDepsCache } from "./pi/pi-core-context.js";
 export { clampThinkingLevelToAvailable, pinnedPathsOwnedBy, resolvePiAvailableThinkingLevels, sessionOwnerCwd };
 export { OFFLINE_ROW_TTL_MS, clipListText } from "./pi-session-helpers.js";
 export type {
@@ -610,10 +611,7 @@ import {
 	makeLateToolGuard,
 	withToolGuard,
 	withApprovalGate,
-	isInsideWorkspaceRoots,
 	wrapWriteToolWithPermission,
-	wrapEditToolWithPermission,
-	wrapBashToolWithPermission,
 	wrapPatchToolWithPermission,
 } from "./tool-guards.js";
 export {
@@ -625,17 +623,14 @@ export {
 	makeLateToolGuard,
 	withToolGuard,
 	withApprovalGate,
-	isInsideWorkspaceRoots,
 	wrapWriteToolWithPermission,
-	wrapEditToolWithPermission,
-	wrapBashToolWithPermission,
 	wrapPatchToolWithPermission,
 };
 
 import { normalizeSolPlanToPlanSteps, makePlanUpdateTool } from "./plan-update-tool.js";
 export { normalizeSolPlanToPlanSteps, makePlanUpdateTool };
 
-import { makeAskUserQuestionTool, shouldPopQuestion } from "./ask-user-question-tool.js";
+import { makeAskUserQuestionTool } from "./ask-user-question-tool.js";
 import {
 	type PageCallResult,
 	type PageCallRequest,
@@ -644,7 +639,6 @@ import {
 	formatPageCallResult,
 	formatBrowserPageError,
 	makeBrowserPageTool,
-	extractShotImage,
 } from "./browser-page-tool.js";
 import { makeBrowserScriptTool } from "./browser-script-tool.js";
 import { makeBrowserDesignTool } from "./browser-design-tool.js";
@@ -653,7 +647,6 @@ import { makePhoneFilesTool } from "./phone-files-tool.js";
 export { makeBrowserScriptTool, makeBrowserDesignTool };
 export {
 	makeAskUserQuestionTool,
-	shouldPopQuestion,
 	type PageCallResult,
 	type PageCallRequest,
 	normalizePageCallTimeoutMs,
@@ -661,7 +654,6 @@ export {
 	formatPageCallResult,
 	formatBrowserPageError,
 	makeBrowserPageTool,
-	extractShotImage,
 };
 
 import {
@@ -880,6 +872,44 @@ export { processTreeKillPlan, resolveCwdTarget } from "./process-utils.js";
 import type { DispatchSession } from "./engine-service.js";
 /** 13 个文件/SCM 方法由 session-core 的 WorkspaceFilesHost 在原型上统一安装（见文件末尾）。 */
 export interface ClientSession extends WorkspaceFilesSessionApi {}
+/** 把空格分隔的宿主字段名安装成缓存 deps 对象上的实时 getter（避免持有旧引用）。 */
+function cachedPiDeps<T extends object>(
+	owner: object,
+	key: string,
+	refs: string,
+	factory: () => Partial<T>,
+	derived?: Record<string, () => unknown>,
+): T {
+	return getOrCreatePiDeps(owner, key, () => {
+		const deps = factory() as T;
+		for (const ref of refs.split(" ")) {
+			if (!ref) continue;
+			Object.defineProperty(deps, ref, { enumerable: true, get: () => (owner as Record<string, unknown>)[ref] });
+		}
+		for (const [k, read] of Object.entries(derived ?? {})) {
+			Object.defineProperty(deps, k, { enumerable: true, get: read });
+		}
+		return deps;
+	});
+}
+
+const REFS_NATIVE_CLI = "agentDir convs pendingNativeCliConversations pendingCliManagers stateStore planManager";
+const REFS_SUBAGENT_SPAWN =
+	"agentDir convs sandboxes stateStore subagentSpawnBudget subagentLedger subagentTemplates pendingNotices";
+const REFS_SUBAGENT_LIFECYCLE = "convs subagentSettle subagentNoticeTimers";
+const REFS_SUBAGENT_COMM = "convs";
+const REFS_BOT_CHAT = "agentDir stateStore convs pendingBotChat botMcpByConversation";
+const REFS_HISTORY_OPS = "convs stateStore";
+const REFS_EVENT = "bg markerSvc turnDiffCaptures goalSvc settingsSvc conversationSettingsTargets convs";
+const REFS_INTERACTION_BRIDGE = "convs pendingQuestions pendingPageCalls pendingPhoneCalls";
+const REFS_APPROVAL = "convs auditLogger";
+const REFS_GOAL_PLAN = "convs planManager";
+const REFS_PROMPT = "settingsSvc convs markerSvc drafts slash";
+const REFS_TAKEOVER = "convs pluginModelKeys turnEndWaiters pendingQuestions pendingPageCalls";
+const REFS_SESSION_DISMISS = "agentDir convs stateStore drafts";
+const REFS_SESSION_LIFECYCLE = "agentDir convs stateStore schedulerStore";
+const REFS_WORKSPACE_CWD = "agentDir stateStore sandboxes modelAdmin convs";
+
 export class ClientSession implements DispatchSession {
 	static get mcpProjects(): McpProjectRuntimeRegistry | null {
 		return getDefaultPiMcpProjects();
@@ -1335,13 +1365,7 @@ export class ClientSession implements DispatchSession {
 	}
 
 	private buildPiNativeCliDeps(): PiNativeCliDeps {
-		return {
-			agentDir: this.agentDir,
-			convs: this.convs,
-			pendingNativeCliConversations: this.pendingNativeCliConversations,
-			pendingCliManagers: this.pendingCliManagers,
-			stateStore: this.stateStore,
-			planManager: this.planManager,
+		return cachedPiDeps<PiNativeCliDeps>(this, "nativeCli", REFS_NATIVE_CLI, () => ({
 			getSettings: () => this.settingsSvc.current,
 			getActiveId: () => this.activeId,
 			setActiveId: (id) => {
@@ -1377,7 +1401,7 @@ export class ClientSession implements DispatchSession {
 			notifyConversationChanged: () => this.notifyConversationChanged(),
 			pushSettings: () => this.pushSettings(),
 			pushSessionsForCwd: (cwd) => this.pushSessionsForCwd(cwd),
-		};
+		}));
 	}
 
 	private nativeCliOwner(conversationId: string, manager: TerminalManager): Conversation | undefined {
@@ -1566,7 +1590,9 @@ export class ClientSession implements DispatchSession {
 
 	private asPiSubagentHolder(session: ClientSession): PiSubagentHolderLike {
 		return {
-			convs: session.convs,
+			get convs() {
+				return session.convs;
+			},
 			get activeId() {
 				return session.activeId;
 			},
@@ -1587,16 +1613,8 @@ export class ClientSession implements DispatchSession {
 	}
 
 	private buildPiSubagentSpawnDeps(): PiSubagentSpawnDeps {
-		return {
-			agentDir: this.agentDir,
+		return cachedPiDeps<PiSubagentSpawnDeps>(this, "subagentSpawn", REFS_SUBAGENT_SPAWN, () => ({
 			selfHolder: this.asPiSubagentHolder(this),
-			convs: this.convs,
-			sandboxes: this.sandboxes,
-			stateStore: this.stateStore,
-			subagentSpawnBudget: this.subagentSpawnBudget,
-			subagentLedger: this.subagentLedger,
-			subagentTemplates: this.subagentTemplates,
-			pendingNotices: this.pendingNotices,
 			sinksSize: () => this.sinks?.size ?? 0,
 			getCwd: () => this.cwd,
 			getActiveId: () => this.activeId,
@@ -1632,7 +1650,7 @@ export class ClientSession implements DispatchSession {
 			recordSubagentRunStart: (conv, meta) => this.recordSubagentRunStart(conv, meta),
 			syncSubagentLedger: (conv, patch) => this.syncSubagentLedger(conv, patch as never),
 			emit: (msg) => this.emit(msg),
-		};
+		}));
 	}
 
 	private asPiSubagentLifecycleOwner(session: ClientSession): PiSubagentLifecycleOwnerLike {
@@ -1659,10 +1677,7 @@ export class ClientSession implements DispatchSession {
 
 	private buildPiSubagentLifecycleDeps(): PiSubagentLifecycleDeps {
 		const wrapOwner = (s: ClientSession) => ClientSession.prototype.asPiSubagentLifecycleOwner.call(this, s);
-		return {
-			convs: this.convs,
-			subagentSettle: this.subagentSettle,
-			subagentNoticeTimers: this.subagentNoticeTimers,
+		return cachedPiDeps<PiSubagentLifecycleDeps>(this, "subagentLifecycle", REFS_SUBAGENT_LIFECYCLE, () => ({
 			getLang: () => this.getLang?.() ?? "zh",
 			allOwners: () => [...new Set([this, ...(this.allSubagentSessions?.() ?? [])])].map(wrapOwner),
 			subagentOwnerOf: (convId) => wrapOwner(this.subagentOwnerOf ? this.subagentOwnerOf(convId) : this),
@@ -1691,7 +1706,7 @@ export class ClientSession implements DispatchSession {
 					child,
 					generation,
 				),
-		};
+		}));
 	}
 
 	private asPiSubagentCommOwner(session: ClientSession): PiSubagentCommOwnerLike {
@@ -1727,8 +1742,7 @@ export class ClientSession implements DispatchSession {
 	}
 
 	private buildPiSubagentCommDeps(): PiSubagentCommDeps {
-		return {
-			convs: this.convs,
+		return cachedPiDeps<PiSubagentCommDeps>(this, "subagentComm", REFS_SUBAGENT_COMM, () => ({
 			allOwners: () =>
 				[...new Set([this, ...(this.allSubagentSessions?.() ?? [])])].map((s) => this.asPiSubagentCommOwner(s)),
 			subagentOwnerOf: (convId) => this.asPiSubagentCommOwner(this.subagentOwnerOf(convId)),
@@ -1736,7 +1750,7 @@ export class ClientSession implements DispatchSession {
 			parentExecutionConv: (child) => this.parentExecution(child)?.conv,
 			submitText: (conv, text, mode) => this.submitText(conv, text, mode),
 			commitCommunication: (conv, envelope) => this.commitCommunication(conv, envelope),
-		};
+		}));
 	}
 
 	private async spawnSubagentConversation(
@@ -3711,12 +3725,7 @@ export class ClientSession implements DispatchSession {
 	 * 会话对象还没创建时（运行时工厂先跑）先看 pending 槽，并顺手落到会话上。
 	 */
 	private buildPiBotChatDeps(): PiBotChatDeps {
-		return {
-			agentDir: this.agentDir,
-			stateStore: this.stateStore,
-			convs: this.convs,
-			pendingBotChat: this.pendingBotChat,
-			botMcpByConversation: this.botMcpByConversation,
+		return cachedPiDeps<PiBotChatDeps>(this, "botChat", REFS_BOT_CHAT, () => ({
 			getClientId: () => this.clientId,
 			getCwd: () => this.cwd,
 			getActiveId: () => this.activeId,
@@ -3735,7 +3744,7 @@ export class ClientSession implements DispatchSession {
 				this.newChat(preset, ephemeral, onReady, independent, botId),
 			applyToolGating: (session, preset) => this.applyToolGating(session, preset),
 			setModel: (modelId, conv) => this.setModel(modelId, conv),
-		};
+		}));
 	}
 
 	private botOf(conversationId?: string): BotExecutionCapability | undefined {
@@ -4880,9 +4889,7 @@ export class ClientSession implements DispatchSession {
 	}
 
 	private buildPiHistoryOpsDeps(): PiHistoryOpsDeps {
-		return {
-			convs: this.convs,
-			stateStore: this.stateStore,
+		return cachedPiDeps<PiHistoryOpsDeps>(this, "historyOps", REFS_HISTORY_OPS, () => ({
 			getClientId: () => this.clientId,
 			getCwd: () => this.cwd,
 			getActiveId: () => this.activeId,
@@ -4904,7 +4911,7 @@ export class ClientSession implements DispatchSession {
 			uiMessageKey: (conv, m) => this.uiMessageKey(conv, m),
 			getTurnDiffs: (conv) => this.getTurnDiffs(conv),
 			loadSessionInfos: (cwd, opts) => this.loadSessionInfos(cwd, opts),
-		};
+		}));
 	}
 
 	readConversationForPlugins(opts?: {
@@ -5065,13 +5072,7 @@ export class ClientSession implements DispatchSession {
 	}
 
 	private buildPiEventDeps(): PiEventHandlerDeps {
-		return {
-			bg: this.bg,
-			markerSvc: this.markerSvc,
-			turnDiffCaptures: this.turnDiffCaptures,
-			goalSvc: this.goalSvc,
-			settingsSvc: this.settingsSvc,
-			conversationSettingsTargets: this.conversationSettingsTargets,
+		return cachedPiDeps<PiEventHandlerDeps>(this, "event", REFS_EVENT, () => ({
 			isDisposed: () => this.disposed,
 			isSessionsRequested: () => this.sessionsRequested,
 			getConversationViewers: () => this.conversationViewers,
@@ -5123,7 +5124,7 @@ export class ClientSession implements DispatchSession {
 			invalidateSessionStatsCache: () => {
 				this.sessionStatsCache = null;
 			},
-		};
+		}));
 	}
 
 	private onEvent(conv: Conversation, event: AgentSessionEvent): void {
@@ -5580,11 +5581,7 @@ export class ClientSession implements DispatchSession {
 	}
 
 	private buildPiInteractionBridgeDeps(): PiInteractionBridgeDeps {
-		return {
-			convs: this.convs,
-			pendingQuestions: this.pendingQuestions,
-			pendingPageCalls: this.pendingPageCalls,
-			pendingPhoneCalls: this.pendingPhoneCalls,
+		return cachedPiDeps<PiInteractionBridgeDeps>(this, "interactionBridge", REFS_INTERACTION_BRIDGE, () => ({
 			sinksSize: () => this.sinks.size,
 			nextPageSeq: () => ++this.pageSeq,
 			nextPhoneSeq: () => ++this.phoneSeq,
@@ -5601,13 +5598,11 @@ export class ClientSession implements DispatchSession {
 			parentExecution: (conv) => this.parentExecution(conv),
 			escalateChildConsults: (parentId) => this.escalateChildConsults(parentId),
 			communicate: (convId, action, args) => this.communicate(convId, action as never, args as never),
-		};
+		}));
 	}
 
 	private buildPiApprovalDeps(): PiApprovalDeps {
-		return {
-			convs: this.convs,
-			auditLogger: this.auditLogger,
+		return cachedPiDeps<PiApprovalDeps>(this, "approval", REFS_APPROVAL, () => ({
 			getClientId: () => this.clientId,
 			getActiveId: () => this.activeId,
 			getActiveConv: () => this.conv,
@@ -5628,7 +5623,7 @@ export class ClientSession implements DispatchSession {
 			findPendingApproval: (id) =>
 				typeof this.findPendingApproval === "function" ? this.findPendingApproval(id) : undefined,
 			getLegacyPendingApprovals: () => (this as any).pendingApprovals,
-		};
+		}));
 	}
 
 	askUser(
@@ -6007,9 +6002,7 @@ export class ClientSession implements DispatchSession {
 	 * 返回事件 id（= `readPlanFromSession()` 读回的 `sourceEntryId` 游标）。
 	 */
 	private buildPiGoalPlanDeps(): PiGoalPlanDeps {
-		return {
-			convs: this.convs,
-			planManager: this.planManager,
+		return cachedPiDeps<PiGoalPlanDeps>(this, "goalPlan", REFS_GOAL_PLAN, () => ({
 			getActiveId: () => this.activeId,
 			getActiveConv: () => this.conv,
 			emit: (msg) => this.emit(msg),
@@ -6018,7 +6011,7 @@ export class ClientSession implements DispatchSession {
 			setGoal: (goal, opts) => this.goalSvc.setGoal(goal, opts),
 			prompt: (text) => this.prompt(text),
 			applyToolGating: (session, preset) => this.applyToolGating(session, preset),
-		};
+		}));
 	}
 
 	private appendPlanEvent(conv: Conversation | undefined, plan: import("./protocol.js").PlanState): string | undefined {
@@ -8025,63 +8018,66 @@ export class ClientSession implements DispatchSession {
 	}
 
 	private buildPiPromptDeps(): PiPromptRunnerDeps {
-		return {
-			settingsSvc: this.settingsSvc,
-			convs: this.convs,
-			markerSvc: this.markerSvc,
-			drafts: this.drafts,
-			slash: this.slash,
-			getClientId: () => this.clientId,
-			getActiveId: () => this.activeId,
-			getActiveConv: () => this.conv,
-			peekActive: () => this.peekActive(),
-			isDisposed: () => this.disposed,
-			getLang: () => this.getLang(),
-			getClientBotExecution: () => this.botExecution,
-			getConversationViewers: () => this.conversationViewers,
-			botOf: (conversationId) => this.botOf(conversationId),
-			memoryQuotaFor: (conversationId) => this.memoryQuotaFor(conversationId),
-			assertSubagentWorktreeAdmission: (conv) => this.assertSubagentWorktreeAdmission(conv),
-			deliveryModeOf: (conv) => this.deliveryModeOf(conv),
-			parkGatedPrompt: (conv, text, attachments) => this.parkGatedPrompt(conv, text, attachments),
-			drainSuspendedSubagents: (conv) => {
-				const drainer = this.drainSuspendedSubagents ?? (ClientSession.prototype as any).drainSuspendedSubagents;
-				return drainer ? drainer.call(this, conv) : [];
+		return cachedPiDeps<PiPromptRunnerDeps>(
+			this,
+			"prompt",
+			REFS_PROMPT,
+			() => ({
+				getClientId: () => this.clientId,
+				getActiveId: () => this.activeId,
+				getActiveConv: () => this.conv,
+				peekActive: () => this.peekActive(),
+				isDisposed: () => this.disposed,
+				getLang: () => this.getLang(),
+				getClientBotExecution: () => this.botExecution,
+				getConversationViewers: () => this.conversationViewers,
+				botOf: (conversationId) => this.botOf(conversationId),
+				memoryQuotaFor: (conversationId) => this.memoryQuotaFor(conversationId),
+				assertSubagentWorktreeAdmission: (conv) => this.assertSubagentWorktreeAdmission(conv),
+				deliveryModeOf: (conv) => this.deliveryModeOf(conv),
+				parkGatedPrompt: (conv, text, attachments) => this.parkGatedPrompt(conv, text, attachments),
+				drainSuspendedSubagents: (conv) => {
+					const drainer = this.drainSuspendedSubagents ?? (ClientSession.prototype as any).drainSuspendedSubagents;
+					return drainer ? drainer.call(this, conv) : [];
+				},
+				markProjectConversationActivity: (cwd) => this.markProjectConversationActivity(cwd),
+				applyToolGating: (session) => this.applyToolGating(session),
+				dispatchToDelegate: (conv, text) => this.dispatchToDelegate(conv, text),
+				dispatchToGoalExecutor: (conv, text, queue) => this.dispatchToGoalExecutor(conv, text, queue),
+				emit: (msg) => this.emit(msg),
+				emitPromptRejected: (conv, clientTurnId, text) => this.emitPromptRejected(conv, clientTurnId, text),
+				emitNotice: (level, text, textEn) => this.emitNotice(level, text, textEn),
+				flushSnapshot: (forceFull) => this.flushSnapshot(forceFull),
+				quiesceBlocked: () => this.quiesceBlocked(),
+				danglingCauseFor: (sessionFile) => this.danglingCauseFor(sessionFile),
+				applySessionOverrides: (conv) => this.applySessionOverrides(conv),
+				activeSessionFileResolved: () => this.activeSessionFileResolved(),
+				findSessionOwner: (file) => this.findSessionOwner?.(file),
+				conversationStreaming: (conv) => this.conversationStreaming(conv),
+				parentExecution: (conv) => this.parentExecution(conv),
+				convTranscript: (conv) => this.convTranscript(conv),
+				emitConversations: () => this.emitConversations(),
+				notificationTurn: (conv) => this.notificationTurn(conv),
+				findTerminalManager: (terminalId) => this.findTerminalManager(terminalId),
+				prepareCanvasReference: (session, conv) => this.prepareCanvasReference(session, conv),
+				triggerSoftCapCompactionIfExceeded: (conv) => this.triggerSoftCapCompactionIfExceeded(conv),
+				consumeCancelledInFlightQueue: (conv, kind, rawText, fullPromptText) =>
+					this.consumeCancelledInFlightQueue(conv, kind, rawText, fullPromptText),
+				startWorkspaceSnapshot: (conv) => this.startWorkspaceSnapshot(conv),
+				releaseConversationClaims: (conv) => this.releaseConversationClaims(conv),
+				notifyHomeConversations: (session) => {
+					const owner = this.findConversationHome?.(session)?.session ?? this;
+					if (owner !== this) owner.emitConversations();
+				},
+				interruptRun: (conv, reason) => this.interruptRun(conv, reason),
+			}),
+			{
+				getClaimStore: () => (this.getClaimStore ? () => this.getClaimStore!() : undefined),
+				listProjectRunners: () => (this.listProjectRunners ? (cwd) => this.listProjectRunners!(cwd) : undefined),
+				notifyExternalClients: () =>
+					this.notifyExternalClients ? (msg) => this.notifyExternalClients!(msg) : undefined,
 			},
-			markProjectConversationActivity: (cwd) => this.markProjectConversationActivity(cwd),
-			applyToolGating: (session) => this.applyToolGating(session),
-			dispatchToDelegate: (conv, text) => this.dispatchToDelegate(conv, text),
-			dispatchToGoalExecutor: (conv, text, queue) => this.dispatchToGoalExecutor(conv, text, queue),
-			emit: (msg) => this.emit(msg),
-			emitPromptRejected: (conv, clientTurnId, text) => this.emitPromptRejected(conv, clientTurnId, text),
-			emitNotice: (level, text, textEn) => this.emitNotice(level, text, textEn),
-			flushSnapshot: (forceFull) => this.flushSnapshot(forceFull),
-			quiesceBlocked: () => this.quiesceBlocked(),
-			danglingCauseFor: (sessionFile) => this.danglingCauseFor(sessionFile),
-			applySessionOverrides: (conv) => this.applySessionOverrides(conv),
-			activeSessionFileResolved: () => this.activeSessionFileResolved(),
-			findSessionOwner: (file) => this.findSessionOwner?.(file),
-			getClaimStore: this.getClaimStore ? () => this.getClaimStore!() : undefined,
-			conversationStreaming: (conv) => this.conversationStreaming(conv),
-			parentExecution: (conv) => this.parentExecution(conv),
-			convTranscript: (conv) => this.convTranscript(conv),
-			listProjectRunners: this.listProjectRunners ? (cwd) => this.listProjectRunners!(cwd) : undefined,
-			notifyExternalClients: this.notifyExternalClients ? (msg) => this.notifyExternalClients!(msg) : undefined,
-			emitConversations: () => this.emitConversations(),
-			notificationTurn: (conv) => this.notificationTurn(conv),
-			findTerminalManager: (terminalId) => this.findTerminalManager(terminalId),
-			prepareCanvasReference: (session, conv) => this.prepareCanvasReference(session, conv),
-			triggerSoftCapCompactionIfExceeded: (conv) => this.triggerSoftCapCompactionIfExceeded(conv),
-			consumeCancelledInFlightQueue: (conv, kind, rawText, fullPromptText) =>
-				this.consumeCancelledInFlightQueue(conv, kind, rawText, fullPromptText),
-			startWorkspaceSnapshot: (conv) => this.startWorkspaceSnapshot(conv),
-			releaseConversationClaims: (conv) => this.releaseConversationClaims(conv),
-			notifyHomeConversations: (session) => {
-				const owner = this.findConversationHome?.(session)?.session ?? this;
-				if (owner !== this) owner.emitConversations();
-			},
-			interruptRun: (conv, reason) => this.interruptRun(conv, reason),
-		};
+		);
 	}
 
 	async prompt(
@@ -9339,41 +9335,41 @@ export class ClientSession implements DispatchSession {
 	}
 
 	private buildPiTakeoverDeps(): PiSessionTakeoverDeps {
-		return {
-			homeToken: this,
-			convs: this.convs,
-			getActiveId: () => this.activeId,
-			setActiveId: (id) => {
-				this.activeId = id;
-			},
-			isBotExecution: () => Boolean(this.botExecution),
-			pluginModelKeys: this.pluginModelKeys,
-			turnEndWaiters: this.turnEndWaiters,
-			pendingQuestions: this.pendingQuestions,
-			pendingPageCalls: this.pendingPageCalls,
-			nextPageSeq: () => ++this.pageSeq,
-			localParentId: (conv) => this.localParentId(conv),
-			parentExecution: (conv) => this.parentExecution(conv),
-			switchConversation: (id) => this.switchConversation(id),
-			newChat: () => this.newChat(),
-			clearAllToolWatchdogs: (conv) => this.clearAllToolWatchdogs(conv),
-			notifyGoalTakeover: (conv) => this.goalSvc.notifyTakeover(conv),
-			emit: (msg) => this.emit(msg),
-			questionsChanged: () => this.questionsChanged(),
-			registerQuestion: (q) => this.registerQuestion(q),
-			armPageCallTimeout: (id, resolveFn, timeoutMs) => this.armPageCallTimeout(id, resolveFn, timeoutMs),
-			ensurePendingApprovals: (conv) => this.ensurePendingApprovals(conv),
-			nextConversationId: () => this.nextConversationId(),
-			emitTerminal: (convId, msg) => this.emitTerminal(convId, msg),
-			configureNativeCliRuntime: (convId, terminals, conv) => this.configureNativeCliRuntime(convId, terminals, conv),
-			notifyTerminalIdle: (convId, terminalId, idleMs, title, lastLines) =>
-				this.notifyTerminalIdle(convId, terminalId, idleMs, title, lastLines),
-			onEvent: (conv, event) => this.onEvent(conv, event),
-			getBaseToolWatchdogTimeoutMs: () => this.getBaseToolWatchdogTimeoutMs(),
-			rearmToolWatchdog: (conv, toolCallId, remainingMs, baseMs) =>
-				this.rearmToolWatchdog(conv, toolCallId, remainingMs, baseMs),
-			removeConversation: (id) => this.removeConversation(id),
-		};
+		return cachedPiDeps<PiSessionTakeoverDeps>(
+			this,
+			"takeover",
+			REFS_TAKEOVER,
+			() => ({
+				getActiveId: () => this.activeId,
+				setActiveId: (id) => {
+					this.activeId = id;
+				},
+				isBotExecution: () => Boolean(this.botExecution),
+				nextPageSeq: () => ++this.pageSeq,
+				localParentId: (conv) => this.localParentId(conv),
+				parentExecution: (conv) => this.parentExecution(conv),
+				switchConversation: (id) => this.switchConversation(id),
+				newChat: () => this.newChat(),
+				clearAllToolWatchdogs: (conv) => this.clearAllToolWatchdogs(conv),
+				notifyGoalTakeover: (conv) => this.goalSvc.notifyTakeover(conv),
+				emit: (msg) => this.emit(msg),
+				questionsChanged: () => this.questionsChanged(),
+				registerQuestion: (q) => this.registerQuestion(q),
+				armPageCallTimeout: (id, resolveFn, timeoutMs) => this.armPageCallTimeout(id, resolveFn, timeoutMs),
+				ensurePendingApprovals: (conv) => this.ensurePendingApprovals(conv),
+				nextConversationId: () => this.nextConversationId(),
+				emitTerminal: (convId, msg) => this.emitTerminal(convId, msg),
+				configureNativeCliRuntime: (convId, terminals, conv) => this.configureNativeCliRuntime(convId, terminals, conv),
+				notifyTerminalIdle: (convId, terminalId, idleMs, title, lastLines) =>
+					this.notifyTerminalIdle(convId, terminalId, idleMs, title, lastLines),
+				onEvent: (conv, event) => this.onEvent(conv, event),
+				getBaseToolWatchdogTimeoutMs: () => this.getBaseToolWatchdogTimeoutMs(),
+				rearmToolWatchdog: (conv, toolCallId, remainingMs, baseMs) =>
+					this.rearmToolWatchdog(conv, toolCallId, remainingMs, baseMs),
+				removeConversation: (id) => this.removeConversation(id),
+			}),
+			{ homeToken: () => this },
+		);
 	}
 
 	takeoverBriefs(): {
@@ -9942,11 +9938,7 @@ export class ClientSession implements DispatchSession {
 	}
 
 	private buildPiSessionDismissDeps(): PiSessionDismissDeps {
-		return {
-			agentDir: this.agentDir,
-			convs: this.convs,
-			stateStore: this.stateStore,
-			drafts: this.drafts,
+		return cachedPiDeps<PiSessionDismissDeps>(this, "sessionDismiss", REFS_SESSION_DISMISS, () => ({
 			getCwd: () => this.cwd,
 			getActiveId: () => this.activeId,
 			emit: (msg) => this.emit(msg),
@@ -9971,7 +9963,7 @@ export class ClientSession implements DispatchSession {
 			stopNativeCliConversation: (conv) => this.stopNativeCliConversation(conv),
 			stopSubagent: (identity) => this.subagentHost.stopSubagent(identity),
 			interruptRun: (conv, reason) => this.interruptRun(conv, reason),
-		};
+		}));
 	}
 
 	async deleteSession(path: string): Promise<void> {
@@ -10651,11 +10643,7 @@ export class ClientSession implements DispatchSession {
 	}
 
 	private buildPiSessionLifecycleDeps(): PiSessionLifecycleDeps {
-		return {
-			agentDir: this.agentDir,
-			convs: this.convs,
-			stateStore: this.stateStore,
-			schedulerStore: this.schedulerStore,
+		return cachedPiDeps<PiSessionLifecycleDeps>(this, "sessionLifecycle", REFS_SESSION_LIFECYCLE, () => ({
 			getActiveId: () => this.activeId,
 			setActiveId: (id) => {
 				this.activeId = id;
@@ -10709,7 +10697,7 @@ export class ClientSession implements DispatchSession {
 					samplingOverrides as import("./protocol.js").SamplingOverrides,
 					clientTurnIdOverride,
 				),
-		};
+		}));
 	}
 
 	async forkSession(messageId: string, position: "before" | "at" = "before", targetConvId?: string): Promise<void> {
@@ -10832,12 +10820,7 @@ export class ClientSession implements DispatchSession {
 			removeConversation: (id, force) => owner.removeConversation(id, force),
 			setCwd: (newCwd) => owner.setCwd(newCwd),
 		});
-		return {
-			agentDir: this.agentDir,
-			stateStore: this.stateStore,
-			sandboxes: this.sandboxes,
-			modelAdmin: this.modelAdmin,
-			convs: this.convs,
+		return cachedPiDeps<PiWorkspaceCwdDeps>(this, "workspaceCwd", REFS_WORKSPACE_CWD, () => ({
 			isDisposed: () => this.disposed,
 			isBotExecution: () => Boolean(this.botExecution),
 			getCwd: () => this.cwd,
@@ -10884,7 +10867,7 @@ export class ClientSession implements DispatchSession {
 			pushSettings: () => this.pushSettings(),
 			refreshWorktreeInfo: () => this.refreshWorktreeInfo(),
 			allSandboxOwners: () => [...new Set([this, ...(this.allSubagentSessions?.() ?? [])])].map(wrapOwner),
-		};
+		}));
 	}
 
 	async setCwd(newCwd: string, options?: { forBotChat?: boolean; forNewChat?: boolean }): Promise<void> {
@@ -11190,6 +11173,7 @@ export class ClientSession implements DispatchSession {
 		this.conversationViewers?.clear();
 		this.notifiedQuestions.clear();
 		this.turnDiffsBySession.clear();
+		invalidatePiDepsCache(this);
 	}
 }
 
