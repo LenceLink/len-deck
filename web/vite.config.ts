@@ -55,6 +55,16 @@ export default defineConfig({
 							test: /(?:node_modules[\\/](rehype-katex|katex)[\\/]|[\\/]markdown-math-renderer\.ts$)/,
 						},
 						{ name: "xterm", test: /node_modules[\\/]@xterm[\\/](xterm|addon-fit)[\\/]/ },
+						{
+							name: "app-shared",
+							// 仅聚合首屏共用的小体量根目录工具模块、shared/ 纯工具与基础 UI 原语，
+							// 避免把仅懒加载组件共用的子目录模块（如 xterm/DeviceCenter/Canvas/Bot 表单）误吸进首屏
+							test: /(?:[\\/]web[\\/]src[\\/](?!App\.tsx$|main\.tsx$|desktop-|group-|terminal-|device-|bot-create|bot-draft-|bot-import|file-transfer|image-preview-actions|preset-plugins)[^\\/]+\.tsx?$|[\\/]shared[\\/][^\\/]+\.ts$|[\\/]web[\\/]src[\\/]chat[\\/]chat-storage\.ts$|[\\/]web[\\/]src[\\/]components[\\/](?:Modal|Dropdown|AppDialog|HintTip|CollapsibleHead|extra-icons|copy-button|scroll-viewport-controller|tool-diff-events)\.tsx?$)/,
+							minShareCount: 2,
+							maxModuleSize: 25_000,
+							includeDependenciesRecursively: false,
+							priority: -10,
+						},
 					],
 				},
 			},
