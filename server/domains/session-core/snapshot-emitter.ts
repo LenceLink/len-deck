@@ -131,6 +131,7 @@ export class SnapshotEmitter {
 			opts.streaming === true &&
 			opts.allowIncremental !== false &&
 			!opts.forceFull &&
+			seqMatch &&
 			prev !== null &&
 			baseRev > 0 &&
 			this.emittedConvId === opts.conversationId;

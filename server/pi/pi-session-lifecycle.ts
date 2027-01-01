@@ -264,7 +264,7 @@ export async function runPiRollbackSession(
 			text: "找不到指定的回滚检查点（可能已被压缩或不存在）",
 			textEn: "Rollback checkpoint not found (may have been compacted or not exist)",
 		});
-		deps.flushSnapshot();
+		deps.flushSnapshot(true);
 		return;
 	}
 
@@ -395,6 +395,7 @@ export async function runPiRollbackSession(
 			text: `回滚失败：${(err as Error).message}`,
 			textEn: `Rollback failed: ${(err as Error).message}`,
 		});
+		deps.flushSnapshot(true);
 	}
 }
 
@@ -427,7 +428,7 @@ export async function runPiEditMessage(
 			textEn: "Edited content is empty — cancelled",
 		});
 		deps.emitPromptRejected(targetConversation ?? deps.getActiveConv(), clientTurnId, text);
-		deps.flushSnapshot();
+		deps.flushSnapshot(true);
 		return;
 	}
 	if (targetConversation && deps.convs.get(targetConversation.id) !== targetConversation)
@@ -443,7 +444,7 @@ export async function runPiEditMessage(
 			textEn: "Message to edit not found (may have been compacted or is on another branch)",
 		});
 		deps.emitPromptRejected(targetConversation ?? deps.getActiveConv(), clientTurnId, text);
-		deps.flushSnapshot();
+		deps.flushSnapshot(true);
 		return;
 	}
 	const target = targetConversation ?? deps.getActiveConv();
@@ -571,6 +572,8 @@ export async function runPiEditMessage(
 			text: `编辑重问失败：${(err as Error).message}`,
 			textEn: `Edit-and-reask failed: ${(err as Error).message}`,
 		});
+		deps.flushSnapshot(true);
+		return;
 	}
 	deps.flushSnapshot();
 }

@@ -670,6 +670,33 @@ describe("UniversalSession.rollbackSession 原生回滚同步", () => {
 		}
 	});
 
+	it("rollbackSession 截断后必须递增 convMutationSeq 并推送全量 snapshot", async () => {
+		const { session, testAgentDir, testDataDir, emitted } = createTestSession({
+			agyNativeRollback: false,
+		});
+		cleanups.push({ session, dirs: [testAgentDir, testDataDir] });
+
+		const internals = session as unknown as {
+			activeConv: { messages: Array<Record<string, unknown>> };
+			convMutationSeq: number;
+		};
+		internals.activeConv.messages = [
+			{ id: "u-1", role: "user", content: [{ type: "text", text: "第一轮" }], timestamp: 1000 },
+			{ id: "a-1", role: "assistant", content: [{ type: "text", text: "第一轮答" }], timestamp: 1001 },
+			{ id: "u-2", role: "user", content: [{ type: "text", text: "第二轮" }], timestamp: 2000 },
+			{ id: "a-2", role: "assistant", content: [{ type: "text", text: "第二轮答" }], timestamp: 2001 },
+		];
+		session.flushSnapshot(true);
+		emitted.length = 0;
+		const seqBefore = internals.convMutationSeq;
+
+		await session.rollbackSession("u-2");
+
+		expect(internals.convMutationSeq).toBeGreaterThan(seqBefore);
+		const snapFrames = emitted.filter((m) => m.type === "snapshot" || m.type === "snapshot_delta");
+		expect(snapFrames.some((m) => m.type === "snapshot")).toBe(true);
+	});
+
 	it("forkSession 继承分叉点的模型/思考档位/权限模式", async () => {
 		const { session, testAgentDir, testDataDir } = createTestSession({ agyNativeRollback: false });
 		cleanups.push({ session, dirs: [testAgentDir, testDataDir] });

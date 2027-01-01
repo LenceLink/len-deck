@@ -262,6 +262,7 @@ export async function rollbackSession(
 	}
 
 	targetConv.messages = targetConv.messages.slice(0, cutIdx);
+	host.markMessagesMutated();
 	// 截断后若已无底层会话绑定（非原生回滚解绑、mutated 解绑等），且仍有保留历史，下一轮需重建上下文再发送
 	if (!targetConv.driverSessionId && targetConv.messages.length > 0) {
 		targetConv.pendingContextRebuild = true;

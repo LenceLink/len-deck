@@ -396,6 +396,48 @@ describe("SnapshotEmitter · 帧构造与状态机", () => {
 		expect(f5.type).toBe("snapshot_delta");
 	});
 
+	it("mutationSeq 变化时即使处于 streaming 也不得被 canStayDeltaInStream 压成空增量帧", () => {
+		const emitter = new SnapshotEmitter();
+		const oldU = msg("u1-old");
+		const oldA = msg("a1-old", "assistant");
+		const newU = msg("u1-new");
+		const light = (rev: number, incremental: boolean) => makeLightState(rev, incremental);
+
+		const f1 = emitter.buildFrame({
+			conversationId: "c1",
+			rev: 1,
+			messages: [oldU, oldA],
+			mutationSeq: 1,
+			buildLightState: (incremental) => light(1, incremental),
+		});
+		expect(f1.type).toBe("snapshot");
+
+		// 发生结构性变更（mutationSeq 1 -> 2）且立刻进入流式：不能走 canStayDeltaInStream 吞掉 newU
+		const f2 = emitter.buildFrame({
+			conversationId: "c1",
+			rev: 2,
+			messages: [newU],
+			mutationSeq: 2,
+			streaming: true,
+			buildLightState: (incremental) => light(2, incremental),
+		});
+		expect(f2.type).toBe("snapshot");
+		if (f2.type === "snapshot") {
+			expect(f2.state.messages.map((m) => m.id)).toEqual(["u1-new"]);
+		}
+
+		// 基线已同步到 mutationSeq=2，后续流式帧恢复走轻量增量
+		const f3 = emitter.buildFrame({
+			conversationId: "c1",
+			rev: 3,
+			messages: [newU],
+			mutationSeq: 2,
+			streaming: true,
+			buildLightState: (incremental) => light(3, incremental),
+		});
+		expect(f3.type).toBe("snapshot_delta");
+	});
+
 	it("reset 清空全部状态：同会话纯追加回落全量，且 mutationSeq 归零", () => {
 		const emitter = new SnapshotEmitter();
 		const a = msg("a");
@@ -667,10 +709,13 @@ describe("SnapshotEmitter · 三引擎接入与域隔离守卫", () => {
 		}
 	});
 
-	it("Pi 引擎：subscribeConversation 复用 SnapshotEmitter 且不手写 snapshot_delta，rollback 走 snapshotEmitter.reset()", () => {
-		const src = stripComments(source("server/agent-service.ts"));
-		expect(src).not.toContain('type: "snapshot_delta"');
-		expect(src).toContain("this.snapshotEmitter.reset()");
+	it("Pi 引擎：subscribeConversation 复用 SnapshotEmitter 且不手写 snapshot_delta，rollback/edit 走 snapshotEmitter.reset()", () => {
+		const agentSrc = stripComments(source("server/agent-service.ts"));
+		const factorySrc = stripComments(source("server/pi/pi-layer2-deps-factory.ts"));
+		const lifecycleSrc = stripComments(source("server/pi/pi-session-lifecycle.ts"));
+		expect(agentSrc).not.toContain('type: "snapshot_delta"');
+		expect(factorySrc).toContain("host.snapshotEmitter.reset()");
+		expect(lifecycleSrc).toContain("deps.resetSnapshotEmitter()");
 	});
 
 	it("Universal 引擎：显式下发 externalWorking: Boolean(conv.externalWorking)，并透传 allowIncremental 与 mutationSeq", () => {
