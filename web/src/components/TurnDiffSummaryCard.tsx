@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { UiTurnDiff } from "../../../server/protocol";
 import { appSend } from "../app-globals";
 import { useI18n } from "../i18n";
@@ -33,6 +33,31 @@ export function TurnDiffSummaryCard({
 	const { locale, t } = useI18n();
 	const zh = locale.startsWith("zh");
 	const [collapsed, setCollapsed] = useState(true);
+	const cardRef = useRef<HTMLDivElement | null>(null);
+	const prevCollapsedRef = useRef(true);
+
+	// 用户点击展开卡片时，CollapsibleHead 的 data-disclosure 会暂停自动贴底 900ms；
+	// 若卡片靠近视口底部，展开出的文件列表会被底部浮动输入框遮挡。
+	// 在绘制前仅做最小量向下滚动：把展开内容露到输入框上方（在列表最底时即贴底），且不把卡片顶部顶出视口。
+	useLayoutEffect(() => {
+		const justExpanded = prevCollapsedRef.current && !collapsed;
+		prevCollapsedRef.current = collapsed;
+		if (!justExpanded) return;
+		const cardEl = cardRef.current;
+		const scrollEl = cardEl?.closest<HTMLElement>(".messages");
+		if (!cardEl || !scrollEl) return;
+		const scrollRect = scrollEl.getBoundingClientRect();
+		const cardRect = cardEl.getBoundingClientRect();
+		const paddingBottom = Number.parseFloat(getComputedStyle(scrollEl).paddingBottom) || 0;
+		const visibleBottom = scrollRect.bottom - paddingBottom;
+		const overflowBottom = cardRect.bottom - visibleBottom;
+		if (overflowBottom <= 1) return;
+		const maxDown = Math.max(0, cardRect.top - scrollRect.top - 8);
+		const delta = Math.min(overflowBottom + 8, maxDown);
+		if (delta <= 0) return;
+		const maxScrollTop = Math.max(0, scrollEl.scrollHeight - scrollEl.clientHeight);
+		scrollEl.scrollTop = Math.min(maxScrollTop, scrollEl.scrollTop + delta);
+	}, [collapsed]);
 
 	const totals = useMemo(() => {
 		let additions = 0;
@@ -66,7 +91,7 @@ export function TurnDiffSummaryCard({
 	const hiddenCount = Math.max(0, diff.files.length - previewFiles.length);
 
 	return (
-		<div className="turn-diff-card">
+		<div ref={cardRef} className="turn-diff-card">
 			<CollapsibleHead
 				open={!collapsed}
 				onToggle={() => setCollapsed((v) => !v)}
