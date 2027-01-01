@@ -34,7 +34,6 @@ import type {
 	ModelProviderSession,
 	SandboxPort,
 	SandboxSession,
-	SettingsPluginPort,
 	SettingsPluginSession,
 } from "./contracts/session-slices.js";
 

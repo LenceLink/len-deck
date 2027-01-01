@@ -222,7 +222,7 @@ export interface SettingsPluginPort {
 	setDefaultPermissionPreset?(preset: string): Promise<void>;
 	setClaudePermissionMode?(mode: string): Promise<void>;
 	savePreset(name: string, groups?: readonly string[]): Promise<void>;
-	applyPreset(name: string): Promise<void>;
+	applyPreset(name: string, targetConv?: unknown): Promise<void>;
 	deletePreset(name: string): Promise<void>;
 	saveMcpServer?(
 		server: import("../protocol.js").UiMcpServer,
