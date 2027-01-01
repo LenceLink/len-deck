@@ -11,6 +11,7 @@
 import { getAgentDir, VERSION } from "@earendil-works/pi-coding-agent";
 import { collectInstalledEngineTargets } from "../engine-probe.js";
 import type { ServerLang } from "../i18n.js";
+import { createLogger } from "../logger.js";
 import { checkPluginUpdates as runCheckPluginUpdates } from "../plugin-updater.js";
 import type { CommandDef, ServerMessage, UiPluginUpdateInfo } from "../protocol.js";
 import { isBundledInUse, sdkCopies } from "../sdk-origin.js";
@@ -233,7 +234,7 @@ export function createHostUpdatesService(options: HostUpdatesServiceOptions): Ho
 					});
 				}
 			} catch (err) {
-				console.warn("[host-capabilities] 检查插件更新失败:", err);
+				createLogger("host-capabilities").warn("plugin_updates_check_failed", { err });
 			}
 
 			const allItems = sortUpdateItems([...items, ...pluginItems]);

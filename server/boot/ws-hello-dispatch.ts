@@ -430,6 +430,12 @@ export function createWsHelloDispatch(
 			ctx.role = msg.role === "delegate" ? "delegate" : "ui";
 			ctx.subscribeSessions =
 				typeof msg.subscribeSessions === "boolean" ? msg.subscribeSessions : ctx.role !== "delegate";
+			if (ctx.role === "delegate") {
+				helloLog.info("ws_hello_delegate_connected", {
+					clientId: cid,
+					subscribeSessions: ctx.subscribeSessions,
+				});
+			}
 			if (msg.locale) {
 				const code = msg.locale.trim().slice(0, 16);
 				if (code) sharedStateStore.saveLocale(cid, code);

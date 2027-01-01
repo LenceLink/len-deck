@@ -2575,9 +2575,15 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 							if (!item.ws) throw new Error("Missing WS stream");
 							try {
 								entry.messages.receive(frame, item.ws);
-							} catch {
+							} catch (error) {
 								// 单条浏览器 WS 流背压/关闭/分片异常只收敛到该条流，不中断整台设备的 Relay 连接
 								const streamId = frame.id!;
+								relayLog.warn("relay_ws_stream_error", {
+									deviceId: device,
+									streamId,
+									frameType: frame.type,
+									err: error,
+								});
 								entry.messages.discard(streamId);
 								item.ws.terminate();
 								clearTimeout(item.timer);

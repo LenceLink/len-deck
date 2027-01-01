@@ -677,6 +677,7 @@ export class MultiEngineBroker {
 				clientId: this.options.clientId,
 				fromEngine: prevEngine,
 				toEngine: targetEngine,
+				wasCliOverlay,
 				error: err instanceof Error ? err.message.slice(0, 500) : String(err).slice(0, 500),
 			});
 			if (!this.disposed && seq === this.switchSeq) {

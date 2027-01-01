@@ -898,9 +898,11 @@ export class DeviceHubStore {
 				checkpointSeq - this.checkpointSeq >= this.checkpointInterval ||
 				this.wal.estimatedSize() >= WAL_CHECKPOINT_MAX_BYTES;
 			if (shouldCheckpoint) {
+				const walBytes = this.wal.estimatedSize();
 				await this.persistIndex(state, checkpointSeq);
 				await this.wal.checkpoint(checkpointSeq);
 				this.checkpointSeq = checkpointSeq;
+				storeLog.debug("store_wal_checkpoint", { checkpointSeq, walBytes });
 			}
 			this.projectionFailed = false;
 			this.projectionErrorLogged = false;
