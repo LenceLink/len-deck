@@ -81,7 +81,12 @@ export function useQuestionNavActive({ questions, scrollRef, elsRef, stickRef, e
 		const margin = 140;
 		let best = -1;
 		for (let i = 0; i < qs.length; i++) {
-			const node = elsRef.current.get(qs[i].id) ?? el.querySelector<HTMLElement>(`[data-msg-id="${qs[i].id}"]`);
+			const cached = elsRef.current.get(qs[i].id);
+			// 虚拟滚动卸载后的旧节点 isConnected === false，rect 全为 0 会污染问题导航高亮，须剔除并回退 DOM 查询
+			const node =
+				cached && cached.isConnected
+					? cached
+					: el.querySelector<HTMLElement>(`[data-msg-id="${CSS.escape(qs[i].id)}"]`);
 			if (!node) continue;
 			if (getElementVisualRect(node).top <= containerTop + margin) best = i;
 			else break;

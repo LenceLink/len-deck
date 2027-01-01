@@ -101,6 +101,10 @@ export function PromptDshSection({
 					}}
 					onBlur={() => {
 						dshPromptFocus.current = false;
+						if (dshPromptDebounceTimer.current) {
+							clearTimeout(dshPromptDebounceTimer.current);
+							dshPromptDebounceTimer.current = null;
+						}
 						const val = dshCustomPromptDraftRef.current;
 						if (val !== (settings?.customSystemPrompt ?? "")) {
 							setPartial({ customSystemPrompt: val });

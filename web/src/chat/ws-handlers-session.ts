@@ -76,6 +76,8 @@ export const sessionWsHandlers: Record<string, WsMessageHandler> = {
 			latencyMs: initialLatencyMs,
 			engines: msg.engines,
 		});
+		// 重连握手成功后清理可能残留的切会话过渡态，防止断线导致服务端未完成切换时重连快照被丢弃长达 20 秒
+		dispatch({ type: "transition_clear" });
 		// 与原 reducer 语义一致：仅在握手拿到有效延迟且当前尚无延迟时写入
 		if (typeof initialLatencyMs === "number" && getHostTelemetrySnapshot().latencyMs == null) {
 			updateHostTelemetry({ latencyMs: initialLatencyMs });

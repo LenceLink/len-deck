@@ -89,9 +89,9 @@ export function useChatSideEffects({
 			streamLastScanTimeRef.current = 0;
 		};
 
-		// 切会话时先结束旧会话的流式朗读队列，避免跨会话混流
+		// 切会话时立即停止旧会话的流式朗读与排队语音，避免跨会话串话
 		if (streamConvIdRef.current && streamConvIdRef.current !== conversationId) {
-			flushAndClose(true);
+			flushAndClose(false);
 		}
 
 		if (!canStreamTts) {
@@ -138,7 +138,10 @@ export function useChatSideEffects({
 		return () => {
 			unsubscribe();
 			const latest = ttsRef.current;
-			flushAndClose(Boolean(latest.enabled && latest.readReplies && latest.streamReplies));
+			const snap = getLiveMessagesSnapshot();
+			const sameConv = Boolean(streamConvIdRef.current && snap.conversationId === streamConvIdRef.current);
+			// 仅当仍在同一会话且 TTS 流式开关保持开启时才 flush 尾句，切会话或关闭开关时立即停止朗读
+			flushAndClose(Boolean(sameConv && latest.enabled && latest.readReplies && latest.streamReplies));
 		};
 	}, [isStreaming, conversationId, canStreamTts]);
 

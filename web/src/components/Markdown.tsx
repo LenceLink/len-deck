@@ -62,7 +62,6 @@ import { PluginFenceBlock } from "./PluginFenceBlock";
 import { openFilePreview } from "../file-preview-bridge";
 import { openImageLightbox } from "../image-lightbox-bridge";
 import { appResourceCrossOrigin, appResourceUrl } from "../base-url";
-import { isMobileRuntime } from "../mobile-runtime";
 import { appSend, useAppField } from "../app-globals";
 import {
 	isExternalOrProtocolLink,
@@ -523,7 +522,8 @@ function MdImage({ node: _node, src, alt, ...rest }: JSX.IntrinsicElements["img"
 	const cwd = useAppField("cwd");
 	const baseDir = useContext(MdBaseDirContext);
 	let effectiveSrc = rawSrc;
-	if (isMobileRuntime() && rawSrc.startsWith("/api/")) {
+	// 桌面端与移动端统一优先处理 /api/ 绝对接口路径，避免被误当工作区相对路径二次包装成 /api/file?path=%2Fapi%2F...
+	if (rawSrc.startsWith("/api/")) {
 		effectiveSrc = appResourceUrl(rawSrc);
 	} else if (
 		rawSrc &&

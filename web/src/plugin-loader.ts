@@ -213,6 +213,13 @@ export function createScopedImporter(importFn: (url: string) => Promise<unknown>
 
 const importPluginBundle = createScopedImporter((url) => import(/* @vite-ignore */ url));
 
+/** 统一清理单个插件在前端宿主中的所有运行时注册、OCR 提供方与底栏状态，防止陈旧或失败 bundle 残留。 */
+function cleanupPluginRuntime(pluginId: string): void {
+	clearImageOcrProviders(pluginId);
+	clearPluginRegistrations(pluginId);
+	clearFooterStatusesOf(pluginId);
+}
+
 export async function loadPluginBundleModule(
 	p: UiPluginInfo,
 	epoch: number,
@@ -224,12 +231,17 @@ export async function loadPluginBundleModule(
 		const mod = (await importPluginBundle(p.id, pluginEntryUrl(p.id, epoch))) as PluginFileHandlerModule & {
 			default?: PluginFileHandlerModule;
 		};
+		if ((lastEpoch !== -1 && epoch !== lastEpoch) || (activePluginIds && !activePluginIds.has(p.id))) {
+			cleanupPluginRuntime(p.id);
+			return null;
+		}
 		const candidate = mod.default ?? mod;
 		return {
 			...candidate,
 			fileHandlers: candidate.fileHandlers ?? mod.fileHandlers,
 		};
 	} catch (err) {
+		cleanupPluginRuntime(p.id);
 		console.error(`[plugin:${p.id}] 客户端 bundle 加载失败:`, err);
 		return null;
 	}
@@ -248,7 +260,7 @@ async function loadOne(p: UiPluginInfo, epoch: number): Promise<boolean> {
 			} catch (err) {
 				console.error(`[plugin:${p.id}] stale bundle cleanup failed:`, err);
 			}
-			clearImageOcrProviders(p.id);
+			cleanupPluginRuntime(p.id);
 			return false;
 		}
 		const m = mod.default;
@@ -260,15 +272,13 @@ async function loadOne(p: UiPluginInfo, epoch: number): Promise<boolean> {
 			preloaded.set(p.id, typeof m?.dispose === "function" ? () => m.dispose?.() : undefined);
 			return true;
 		}
-		clearImageOcrProviders(p.id);
-		clearPluginRegistrations(p.id);
+		cleanupPluginRuntime(p.id);
 		failed.add(p.id);
 		notifyFailed();
 		console.error(`[plugin:${p.id}] entry.mjs 缺少 default.mount`);
 		return false;
 	} catch (err) {
-		clearImageOcrProviders(p.id);
-		clearPluginRegistrations(p.id);
+		cleanupPluginRuntime(p.id);
 		failed.add(p.id);
 		notifyFailed();
 		console.error(`[plugin:${p.id}] 客户端加载失败:`, err);
@@ -311,8 +321,7 @@ export async function syncPluginViews(plugins: UiPluginInfo[], epoch: number): P
 	// eslint-disable-next-line unicorn/no-useless-spread -- snapshot: handlers may unsubscribe mid-emit
 	for (const id of [...loaded.keys()]) {
 		if (!active.has(id) || plugins.find((p) => p.id === id)?.error) {
-			clearImageOcrProviders(id);
-			clearPluginRegistrations(id);
+			cleanupPluginRuntime(id);
 			loaded.delete(id);
 			retrySalt.set(id, (retrySalt.get(id) ?? 0) + 1);
 		}
@@ -320,8 +329,7 @@ export async function syncPluginViews(plugins: UiPluginInfo[], epoch: number): P
 	// eslint-disable-next-line unicorn/no-useless-spread -- snapshot: handlers may unsubscribe mid-emit
 	for (const id of [...preloaded.keys()]) {
 		if (!active.has(id) || plugins.find((p) => p.id === id)?.error) {
-			clearImageOcrProviders(id);
-			clearPluginRegistrations(id);
+			cleanupPluginRuntime(id);
 			disposePreloaded(id);
 			retrySalt.set(id, (retrySalt.get(id) ?? 0) + 1);
 		}

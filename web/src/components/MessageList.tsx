@@ -1111,9 +1111,11 @@ export function MessageList({
 						const itemIdx = segment.index;
 						const item = clusteredItems[itemIdx]!;
 						const itemWrapKey = clusteredItemKeys[itemIdx]!;
+						const itemLazyId = item.type === "single" ? item.message.id : item.id;
 						const afterDiff = turnDiffAfterItemIndex.get(itemIdx);
 						const attachAndMeasure = (el: HTMLDivElement | null) => {
-							attachEl(el);
+							if (el) attachEl(el);
+							else elsRef.current.delete(itemLazyId);
 							if (virtualPlan.enabled) measureItemElement(itemWrapKey, el);
 						};
 						const renderItemNode = () => {
