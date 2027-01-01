@@ -8073,9 +8073,12 @@ export class ClientSession implements DispatchSession {
 			}),
 			{
 				getClaimStore: () => (this.getClaimStore ? () => this.getClaimStore!() : undefined),
-				listProjectRunners: () => (this.listProjectRunners ? (cwd) => this.listProjectRunners!(cwd) : undefined),
+				listProjectRunners: () => (this.listProjectRunners ? (cwd: string) => this.listProjectRunners!(cwd) : undefined),
 				notifyExternalClients: () =>
-					this.notifyExternalClients ? (msg) => this.notifyExternalClients!(msg) : undefined,
+					this.notifyExternalClients
+						? (msg: { type: "notice"; level: "info" | "warning" | "error"; text: string; textEn?: string }) =>
+								this.notifyExternalClients!(msg)
+						: undefined,
 			},
 		);
 	}

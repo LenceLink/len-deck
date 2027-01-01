@@ -62,11 +62,11 @@ describe("DF-15.1 PiCoreContext 实例级依赖缓存", () => {
 	});
 
 	it("ClientSession.buildPiEventDeps 按实例缓存同一引用，且宿主 convs 变更实时透传", () => {
-		const fake = Object.create(ClientSession.prototype) as ClientSession;
+		const fake = Object.create(ClientSession.prototype) as any;
 		const initial = new Map();
 		fake.convs = initial;
-		const first = (fake as any).buildPiEventDeps();
-		const second = (fake as any).buildPiEventDeps();
+		const first = fake.buildPiEventDeps();
+		const second = fake.buildPiEventDeps();
 		expect(first).toBe(second);
 		expect(first.convs).toBe(initial);
 

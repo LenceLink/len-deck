@@ -84,7 +84,7 @@ const STYLES_CSS_LINE_BASELINE = 32;
 
 /** 尚未拆完的存量超标后端核心文件有效代码行数基线（排除空行与注释，只降不升，每完成一个 4.x 子步同步下调） */
 const LEGACY_SERVER_LINE_BASELINE: Record<string, number> = {
-	"server/agent-service.ts": 10189,
+	"server/agent-service.ts": 10173,
 	"server/universal/universal-session.ts": 4257,
 	"server/dsh/dsh-agent-service.ts": 4848,
 	"server/index.ts": 1061,
