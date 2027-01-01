@@ -418,4 +418,53 @@ describe("useChatScroll — 用户发送后的强制贴底", () => {
 		});
 		expect(h.getScrollTop()).toBe(1390);
 	});
+
+	it("发送后 120ms 内新回复超屏到达时，延迟补偿定时器不得用 force=true 将新回复硬拉到底再弹回", async () => {
+		const h = mountHarness({ messages: [], isStreaming: false, nonce: 0 });
+		// 1. 用户发送消息：触发 scrollToBottom() 并埋下 120ms 补偿定时器
+		h.render({ messages: [], isStreaming: false, nonce: 1 });
+		// 2. 120ms 内新回复超屏到达：立即停在回复顶部 1197
+		h.render({ messages, isStreaming: true, nonce: 1 });
+		expect(h.getScrollTop()).toBe(1197);
+		expect(h.api.stickBottom).toBe(false);
+
+		// 3. 等待超过 120ms 让补偿定时器执行：必须仍稳稳停在 1197，不能被拉到底部 2000
+		await act(async () => {
+			await new Promise((r) => setTimeout(r, 150));
+		});
+		expect(h.getScrollTop()).toBe(1197);
+		expect(h.api.stickBottom).toBe(false);
+	});
+
+	it("流式已结束且已贴底时，后续非流式 messages 刷新不会新启用顶部停靠把视口拉回回复开头", () => {
+		// 初始非流式且未超屏（scrollHeight=1600, bottomTop=1000 <= 1197）：处于 stick-bottom
+		const h = mountHarness({ messages: messages.slice(0, 1), isStreaming: false, nonce: 0 });
+		Object.defineProperty(h.scrollEl, "scrollHeight", { value: 1600, configurable: true });
+		h.render({ messages, isStreaming: false, nonce: 0 });
+		expect(h.api.stickBottom).toBe(true);
+
+		// 流式已结束，外部异步卡片/内容撑高至超屏（scrollHeight=2000）并触发 messages 引用刷新：仅贴底，不跳回 1197
+		Object.defineProperty(h.scrollEl, "scrollHeight", { value: 2000, configurable: true });
+		h.render({ messages: [...messages], isStreaming: false, nonce: 0 });
+		expect(h.getScrollTop()).toBe(2000);
+		expect(h.api.stickBottom).toBe(true);
+	});
+
+	it("尚未进入 pinned-reply-top 且视口已滚过同一条回复 stopTop 下方时，pinToBottom 不得倒车拉回回复顶部", () => {
+		const h = mountHarness({ messages, isStreaming: true });
+		// 先模拟该回复因 force=true 滚到底部（scrollHeight=2000, clientHeight=600 -> 有效 scrollTop=1400 > 1197）
+		Object.defineProperty(h.scrollEl, "scrollHeight", { value: 2000, configurable: true });
+		act(() => {
+			(h.api.pinToBottom as (force?: boolean) => void)(true);
+		});
+		expect(h.getScrollTop()).toBe(2000);
+		expect(h.api.stickBottom).toBe(true);
+
+		// 随后同一条回复再次触发普通 pinToBottom()（且尚未豁免）：因视口已越过 1197 下方，禁止倒车拉回 1197
+		act(() => {
+			h.api.pinToBottom();
+		});
+		expect(h.getScrollTop()).toBe(2000);
+		expect(h.api.stickBottom).toBe(true);
+	});
 });

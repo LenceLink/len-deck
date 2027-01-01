@@ -95,6 +95,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 
 	const prevStRef = useRef(0);
 	const prevScrollHeightRef = useRef(0);
+	const lastPinnedFinalKeyRef = useRef<string | null>(null);
 	const holdPinUntilRef = useRef(0);
 	const userUpwardGestureTimeRef = useRef(0);
 	const touchEndUpwardTimeRef = useRef(0);
@@ -255,16 +256,30 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 			// 否则已读完的最终回复会因底部卡片或键盘压缩视口而被跳到回复开头、尾部被裁切；
 			// 已处于 pinned-reply-top 时仍按停靠点维持，避免被布局事件拉离回复开头。
 			const keepReplyStop = allowReplyStop || isFsmAtReplyStop(fsm);
-			const stopTop =
+			const rawStopTop =
 				keepReplyStop && !force && !isPendingOldReply && !isReplyExemptFromStop(fsm, finalKey)
 					? computeFinalReplyPinTop(el, domFinalId)
 					: null;
+			// 禁止“倒车拉回”：同一条最终回复在上一帧已出现且视口已明显越过其 stopTop 下方
+			// （尚未处于 pinned-reply-top），则不再反向拉回回复顶部，避免肉眼可见的“先下后上”跳变。
+			const prevMaxScroll = Math.max(0, prevScrollHeightRef.current - el.clientHeight);
+			const prevEffectiveScrollTop = Math.min(prevStRef.current, prevMaxScroll);
+			const alreadyPassedSameReply =
+				finalKey !== null &&
+				lastPinnedFinalKeyRef.current === finalKey &&
+				prevEffectiveScrollTop > (rawStopTop ?? Infinity) + 4;
+			const stopTop = rawStopTop !== null && !isFsmAtReplyStop(fsm) && alreadyPassedSameReply ? null : rawStopTop;
 			const targetTop = stopTop ?? Math.max(0, el.scrollHeight - el.clientHeight);
 			if (Math.abs(el.scrollTop - targetTop) >= 1) {
 				writeProgrammaticScrollTop(el, progUntilRef, stopTop ?? el.scrollHeight, PROGRAMMATIC_SCROLL_GRACE_MS);
 			}
 			prevStRef.current = el.scrollTop;
 			prevScrollHeightRef.current = el.scrollHeight;
+			// 仅当该最终回复节点已真实挂载到 DOM 时才记录已见键，避免首帧节点未挂载误触发“已越过”判定
+			const hasFinalNodeInDom =
+				domFinalId !== null &&
+				(rawStopTop !== null || el.querySelector(`[data-msg-id="${CSS.escape(domFinalId)}"]`) !== null);
+			lastPinnedFinalKeyRef.current = hasFinalNodeInDom ? finalKey : null;
 			// 超长回复停靠只做纯位置钳制（切入 pinned-reply-top），若后续出现 toolCall 导致 stopTop 回到 null，自动回 stick-bottom
 			dispatchFsm({ type: "PIN_SETTLED", atReplyStop: stopTop !== null });
 		},
@@ -337,13 +352,19 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 			touchEndUpwardTimeRef.current = 0;
 			touchMovedUpwardRef.current = false;
 			const allowExempt = userInitiated && canExemptCurrentReply(el);
+			// 记录本次主动滚底触发时的回复键：120ms 延迟补偿仅对同一条（或旧）回复保持 force，
+			// 若延迟期间已换上新回复，则走普通 pinToBottom(false) 允许新回复首帧正常停靠在开头，避免先拉底再弹回。
+			const initiatedReplyKey = finalReplyKeyRef.current;
 			dispatchFsm({
 				type: "SCROLL_TO_BOTTOM",
 				userInitiated,
-				finalReplyId: finalReplyKeyRef.current,
+				finalReplyId: initiatedReplyKey,
 				canExempt: allowExempt,
 			});
-			const runPin = () => pinToBottom(allowExempt);
+			const runPin = () => {
+				const sameReply = finalReplyKeyRef.current === initiatedReplyKey;
+				pinToBottom(allowExempt && sameReply);
+			};
 			runPin();
 			requestAnimationFrame(() => requestAnimationFrame(runPin));
 			scrollTimersRef.current.push(setTimeout(runPin, 120));
@@ -484,6 +505,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 			pendingPromptRef.current = false;
 			prePromptReplyIdsRef.current.clear();
 			workSuspendRef.current = null;
+			lastPinnedFinalKeyRef.current = null;
 			streamingFinalReplyRef.current = { active: false, rawId: null, stableKey: null };
 			syncEffectiveFinalReplyRefs();
 			if (pendingPromptTimerRef.current) {
@@ -577,7 +599,9 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 		const el = scrollRef.current;
 		if (!el) return;
 		if (shouldPinOnLayoutGrowth(readFsm())) {
-			pinToBottom();
+			// 与 ResizeObserver 保持同一口径：仅流式进行中或发送等待首条回复期允许新启用顶部停靠；
+			// 流式结束后若本已处于 stick-bottom，仅同步贴底，避免异步 toolStatuses/metadata 更新把视口拉回回复开头。
+			pinToBottom(false, isStreamingRef.current || pendingPromptRef.current);
 		}
 	}, [messages, isStreaming, liveOutputs, toolStatuses, pinToBottom, scrollRef, readFsm]);
 
