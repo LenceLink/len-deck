@@ -15,44 +15,24 @@ import {
 	type SessionManager,
 } from "@earendil-works/pi-coding-agent";
 import { getMaxOpenConversations } from "../agent-formatters.js";
-import type { ClientStateStore } from "../client-state.js";
 import type { Conversation } from "../contracts/agent-contracts.js";
-import type { BotExecutionCapability } from "../device-center/bot-execution.js";
 import { startLoadTiming } from "../load-timing.js";
 import { createLogger } from "../logger.js";
 import type { PreviewIdSeed } from "../pi-session-helpers.js";
-import type { ServerMessage, UiMessage } from "../protocol.js";
+import type { UiMessage } from "../protocol.js";
 import { resolveWorkspaceSessionDir, restoreWorkspaceUriFromSessionDir } from "../remote-ssh-service.js";
 import { calibrateSessionLeaf } from "../session-branch.js";
 import { openSessionManagerAsync, readSessionStoredCwd } from "../session-open.js";
 import { isInsideSessionsDir } from "../session-search.js";
 import type { TerminalManager } from "../terminals.js";
 import { normalizeSessionAllowedTools } from "../tool-manager.js";
+import type { PiSessionCore } from "./pi-session-core.js";
 
 const agentLog = createLogger("agent-service");
 
-/** 会话切换协调器依赖接口（由 ClientSession 组装注入，严禁反向依赖 ClientSession 类） */
-export interface PiSessionSwitchDeps {
-	agentDir: string;
-	convs: Map<string, Conversation>;
-	stateStore: ClientStateStore;
-	openingSessions: Map<string, Promise<string | undefined>>;
-	botExecution?: BotExecutionCapability;
-	disposed: boolean;
-	getActiveId: () => string;
-	setActiveId: (id: string) => void;
-	getCwd: () => string;
-	setCwd: (cwd: string) => void;
-	getConv: () => Conversation;
+/** 会话切换协调器依赖接口（继承强类型 PiSessionCore，仅声明本域特有回调） */
+export interface PiSessionSwitchDeps extends PiSessionCore {
 	quiesceBlocked: () => boolean;
-	emit: (msg: ServerMessage) => void;
-	flushSnapshot: (forceFull?: boolean) => void;
-	emitNotice: (level: "info" | "warning" | "error", text: string, textEn?: string) => void;
-	emitConversations: () => void;
-	pushTerminals: () => void;
-	pushSlashCommands: () => void;
-	pushSettings: () => void;
-	notifyConversationChanged: () => void;
 	refreshWebUi: () => void;
 	emitGoalStatus: () => void;
 	unwatchGit: () => void;
@@ -60,9 +40,6 @@ export interface PiSessionSwitchDeps {
 	resolveSessionPathById: (sessionId: string) => Promise<string | null>;
 	applyToolGating: (session: AgentSession, preset?: string) => void;
 	setConversationIndependent: (convId: string, independent: boolean) => void;
-	isTranscriptStaleForConv: (conv: Conversation, targetPath: string) => boolean;
-	isConversationBusyForReload: (conv: Conversation) => boolean;
-	removeConversation: (id: string, runtimeDisposed?: boolean) => void;
 	repairTranscriptFileBeforeOpen: (targetPath: string) => Promise<unknown>;
 	findSessionOwner?: (
 		abs: string,
@@ -82,14 +59,9 @@ export interface PiSessionSwitchDeps {
 	makeTerminalManager: (conversationId: string, cwd: string) => TerminalManager;
 	makeRuntimeFactory: (terminals: TerminalManager, apply: unknown, ownerId: string) => CreateAgentSessionRuntimeFactory;
 	makeConversation: (runtime: AgentSessionRuntime, id: string, terminals: TerminalManager) => Conversation;
-	displaceActive: () => Conversation | null;
 	projectedOpenSlots: (cwd: string, displaced?: Conversation | null) => number;
-	refreshTranscriptSig: (conv: Conversation) => void;
 	noticeInterruptedCompaction: (conv: Conversation) => void;
 	bindSession: (target?: Conversation) => Promise<void>;
-	restoreProjectProviderKeysForCwd: (cwd: string) => Promise<void>;
-	restoreProjectModelForCwd: (cwd: string) => Promise<void>;
-	applyCwdSideEffects: (abs: string) => void;
 }
 
 /** 切换/打开历史会话（完整等价迁出 ClientSession.switchSession） */

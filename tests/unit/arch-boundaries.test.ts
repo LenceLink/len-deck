@@ -1058,6 +1058,7 @@ describe("DF-13：Pi 引擎 server/pi/* 拆层架构守卫", () => {
 	const PI_LAYER1 = new Set([
 		"server/pi/pi-client-state.ts",
 		"server/pi/pi-core-context.ts",
+		"server/pi/pi-session-core.ts",
 		"server/pi/pi-client-events.ts",
 		"server/pi/pi-mcp-host.ts",
 		"server/pi/pi-housekeeper.ts",

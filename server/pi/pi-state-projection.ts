@@ -9,64 +9,25 @@
 import { resolve } from "node:path";
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import { DEFAULT_CONV_TITLE } from "../agent-formatters.js";
-import type { ClientStateStore } from "../client-state.js";
 import { isUnattendedClientId } from "../client-id-utils.js";
 import { compactionBanner } from "../conversation-delivery.js";
 import { conversationRowKind } from "../conversation-rows.js";
 import type { Conversation } from "../contracts/agent-contracts.js";
-import type { WorkspaceFilesHost } from "../domains/session-core/index.js";
 import { computeConversationCostBreakdown } from "../domains/model-pricing.js";
 import { DEFAULT_PI_CAPABILITIES } from "../engine-capabilities.js";
-import type { GoalService } from "../goal-service.js";
-import type { ServerLang } from "../i18n.js";
 import { createLogger } from "../logger.js";
-import type { MarkerService } from "../marker-service.js";
 import { classifyModelError, modelErrorReport } from "../model-error.js";
-import type { PlanManager } from "../plan-manager.js";
 import { DESKTOP_WIRE, HOME_WIRE, type ElsewhereClientRow } from "../pi-session-helpers.js";
-import type {
-	ConversationSummary,
-	ElsewhereRunning,
-	ServerMessage,
-	UiState,
-	UiTurnDiff,
-	WorktreeInfo,
-} from "../protocol.js";
+import type { ConversationSummary, ElsewhereRunning, UiState, UiTurnDiff } from "../protocol.js";
 import { toQueuedPromptItems } from "../queue-utils.js";
-import type { SandboxManager } from "../sandbox-service.js";
 import { serializeStreamingMessage } from "../serialize.js";
-import type { SettingsService } from "../settings-service.js";
-import type { SubagentHandoffRecord } from "../subagent-handoff.js";
 import { localizedName, PI_AGENT_PRESETS } from "../tool-manager.js";
-import type { WebUIContext } from "../webui-context.js";
-import type { PiHousekeeper } from "./pi-housekeeper.js";
+import type { PiSessionCore } from "./pi-session-core.js";
 
 const agentLog = createLogger("agent-service");
 
-/** 状态投影与会话切换依赖接口（由 ClientSession 组装注入，严禁反向依赖 ClientSession 类） */
-export interface PiStateProjectionDeps {
-	convs: Map<string, Conversation>;
-	activeId: string;
-	cwd: string;
-	roots: string[];
-	clientId: string;
-	disposed: boolean;
-	sandboxes: SandboxManager;
-	worktreeInfo: WorktreeInfo | null;
-	markerSvc: MarkerService;
-	planManager: PlanManager;
-	settingsSvc: SettingsService;
-	subagentHandoffs: SubagentHandoffRecord[];
-	piHousekeeper: PiHousekeeper;
-	stateStore: ClientStateStore;
-	webUi: WebUIContext;
-	files: WorkspaceFilesHost;
-	goalSvc: GoalService;
-	setActiveId: (id: string) => void;
-	setCwd: (cwd: string) => void;
-	setRoots: (roots: string[]) => void;
-	getConv: () => Conversation;
-	getLang: () => ServerLang;
+/** 状态投影与会话切换依赖接口（继承强类型 PiSessionCore，仅声明本域特有回调） */
+export interface PiStateProjectionDeps extends PiSessionCore {
 	sessionStats: (session: AgentSession) => ReturnType<AgentSession["getSessionStats"]>;
 	currentBaseTokens: (conv: Conversation) => number | null;
 	getEffectiveContextTokens: (conv: Conversation) => number;
@@ -100,22 +61,7 @@ export interface PiStateProjectionDeps {
 	setLastRunningSig: (sig: string) => void;
 	onRunningChanged?: () => void;
 	emitQuestionQueue: () => void;
-	emit: (msg: ServerMessage) => void;
-	isTranscriptStaleForConv: (conv: Conversation, targetPath: string) => boolean;
-	isConversationBusyForReload: (conv: Conversation) => boolean;
 	switchSession: (path: string) => Promise<void>;
-	refreshTranscriptSig: (conv: Conversation) => void;
-	displaceActive: () => Conversation | null;
-	removeConversation: (id: string, runtimeDisposed?: boolean) => void;
-	flushSnapshot: (forceFull?: boolean) => void;
-	emitConversations: () => void;
-	pushTerminals: () => void;
-	pushSlashCommands: () => void;
-	restoreProjectProviderKeysForCwd: (cwd: string) => Promise<void>;
-	restoreProjectModelForCwd: (cwd: string) => Promise<void>;
-	applyCwdSideEffects: (abs: string) => void;
-	notifyConversationChanged: () => void;
-	pushSettings: () => void;
 }
 
 /** 轻量快照投影（完整等价迁出 ClientSession.buildLightState） */

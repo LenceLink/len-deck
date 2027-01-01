@@ -97,6 +97,12 @@ import type {
 	TakeoverQuestion,
 } from "./pi-session-helpers.js";
 import { getOrCreatePiDeps, invalidatePiDepsCache } from "./pi/pi-core-context.js";
+import {
+	createPiSessionCore,
+	extendPiSessionCore,
+	type PiSessionCore,
+	type PiSessionCoreHost,
+} from "./pi/pi-session-core.js";
 export { clampThinkingLevelToAvailable, pinnedPathsOwnedBy, resolvePiAvailableThinkingLevels, sessionOwnerCwd };
 export { OFFLINE_ROW_TTL_MS, clipListText } from "./pi-session-helpers.js";
 export type {
@@ -898,10 +904,7 @@ const REFS_TAKEOVER = "convs pluginModelKeys turnEndWaiters pendingQuestions pen
 const REFS_SESSION_DISMISS = "agentDir convs stateStore drafts";
 const REFS_SESSION_CREATE = "agentDir convs stateStore planManager pendingBotChat settingsSvc goalSvc cwd activeId";
 const REFS_SESSION_LIFECYCLE = "agentDir convs stateStore schedulerStore";
-const REFS_SESSION_SWITCH = "agentDir convs stateStore openingSessions botExecution disposed";
 const REFS_WORKSPACE_CWD = "agentDir stateStore sandboxes modelAdmin convs";
-const REFS_STATE_PROJECTION =
-	"convs activeId cwd roots clientId disposed sandboxes worktreeInfo markerSvc planManager settingsSvc subagentHandoffs piHousekeeper stateStore webUi files goalSvc";
 const REFS_BACKGROUND_BRIDGE = "convs disposed activeId subagentLedger";
 
 export class ClientSession implements DispatchSession {
@@ -5061,80 +5064,57 @@ export class ClientSession implements DispatchSession {
 		this.piHousekeeper.pruneMessageCache(conv, live);
 	}
 
+	/** Layer 1 强类型核心状态袋（按宿主实例 WeakMap 惰性缓存，兼容 fakeClientSession） */
+	private getPiSessionCore(): PiSessionCore {
+		return getOrCreatePiDeps(this, "sessionCore", () => createPiSessionCore(this as unknown as PiSessionCoreHost));
+	}
+
 	private buildPiStateProjectionDeps(): PiStateProjectionDeps {
-		return cachedPiDeps<PiStateProjectionDeps>(
-			this,
-			"stateProjection",
-			REFS_STATE_PROJECTION,
-			() => ({
-				setActiveId: (id) => {
-					this.activeId = id;
+		return getOrCreatePiDeps(this, "stateProjection", () =>
+			extendPiSessionCore<PiStateProjectionDeps, Record<string, unknown>, Record<string, () => unknown>>(
+				this.getPiSessionCore(),
+				{
+					sessionStats: (session: AgentSession) => this.sessionStats(session),
+					currentBaseTokens: (conv: Conversation) => this.currentBaseTokens(conv),
+					getEffectiveContextTokens: (conv: Conversation) => this.getEffectiveContextTokens(conv),
+					hasSettledAssistantUsage: (conv: Conversation) => this.hasSettledAssistantUsage(conv),
+					isBlankConversation: (conv: Conversation) => this.isBlankConversation(conv),
+					activeSoftCap: (contextWindow: number) => this.activeSoftCap(contextWindow),
+					contextCategories: (conv: Conversation, tokens: number) => this.contextCategories(conv, tokens),
+					completionPending: (conv: Conversation) => this.completionPending(conv),
+					getTurnDiffs: (conv: Conversation) => this.getTurnDiffs(conv),
+					getAvailableThinkingLevels: (session: AgentSession) => this.getAvailableThinkingLevels(session),
+					parkedUserPrompts: (conv: Conversation) => this.parkedUserPrompts(conv),
+					pendingQuestionForSnapshot: (conv: Conversation) => this.pendingQuestionForSnapshot(conv),
+					pendingApprovalForSnapshot: (conv: Conversation) => this.pendingApprovalForSnapshot(conv),
+					pendingApprovalsForSnapshot: () => this.pendingApprovalsForSnapshot(),
+					draftForSnapshot: (conv: Conversation) => this.draftForSnapshot(conv),
+					nextVersion: () => ++this.version,
+					isPiConfigured: () => this.isPiConfigured(),
+					isPiCliInstalled: () => this.isPiCliInstalled(),
+					conversationStreaming: (conv: Conversation) => this.conversationStreaming(conv),
+					shownInRunningList: (conv: Conversation) => this.shownInRunningList(conv),
+					getPendingQuestionForConv: (convId: string) => this.getPendingQuestionForConv(convId),
+					localParentId: (conv: Conversation) => this.localParentId(conv),
+					notifyConversationCompletion: (conv: Conversation) => this.notifyConversationCompletion(conv),
+					drainDeliveries: (conv: Conversation) => this.drainDeliveries(conv),
+					subagentRunOutcome: (conv: Conversation) => this.subagentRunOutcome(conv),
+					isWaitingOnUser: (conversationId: string) => this.isWaitingOnUser(conversationId),
+					getLastRunningSig: () => this.lastRunningSig,
+					setLastRunningSig: (sig: string) => {
+						this.lastRunningSig = sig;
+					},
+					emitQuestionQueue: () => this.emitQuestionQueue(),
+					switchSession: (path: string) => this.switchSession(path),
 				},
-				setCwd: (cwd) => {
-					this.cwd = cwd;
+				{
+					// 四个回调由 daemon 在构造后注入，必须每次读取当前值（不能在建缓存时固化）。
+					listPeerStreamingConversations: () => this.listPeerStreamingConversations,
+					listExternalRunning: () => this.listExternalRunning,
+					onLocalConversations: () => this.onLocalConversations,
+					onRunningChanged: () => this.onRunningChanged,
 				},
-				setRoots: (roots) => {
-					this.roots = roots;
-				},
-				getConv: () => this.conv,
-				getLang: () => this.getLang(),
-				sessionStats: (session) => this.sessionStats(session),
-				currentBaseTokens: (conv) => this.currentBaseTokens(conv),
-				getEffectiveContextTokens: (conv) => this.getEffectiveContextTokens(conv),
-				hasSettledAssistantUsage: (conv) => this.hasSettledAssistantUsage(conv),
-				isBlankConversation: (conv) => this.isBlankConversation(conv),
-				activeSoftCap: (contextWindow) => this.activeSoftCap(contextWindow),
-				contextCategories: (conv, tokens) => this.contextCategories(conv, tokens),
-				completionPending: (conv) => this.completionPending(conv),
-				getTurnDiffs: (conv) => this.getTurnDiffs(conv),
-				getAvailableThinkingLevels: (session) => this.getAvailableThinkingLevels(session),
-				parkedUserPrompts: (conv) => this.parkedUserPrompts(conv),
-				pendingQuestionForSnapshot: (conv) => this.pendingQuestionForSnapshot(conv),
-				pendingApprovalForSnapshot: (conv) => this.pendingApprovalForSnapshot(conv),
-				pendingApprovalsForSnapshot: () => this.pendingApprovalsForSnapshot(),
-				draftForSnapshot: (conv) => this.draftForSnapshot(conv),
-				nextVersion: () => ++this.version,
-				isPiConfigured: () => this.isPiConfigured(),
-				isPiCliInstalled: () => this.isPiCliInstalled(),
-				conversationStreaming: (conv) => this.conversationStreaming(conv),
-				shownInRunningList: (conv) => this.shownInRunningList(conv),
-				getPendingQuestionForConv: (convId) => this.getPendingQuestionForConv(convId),
-				localParentId: (conv) => this.localParentId(conv),
-				notifyConversationCompletion: (conv) => this.notifyConversationCompletion(conv),
-				drainDeliveries: (conv) => this.drainDeliveries(conv),
-				subagentRunOutcome: (conv) => this.subagentRunOutcome(conv),
-				isWaitingOnUser: (conversationId) => this.isWaitingOnUser(conversationId),
-				getLastRunningSig: () => this.lastRunningSig,
-				setLastRunningSig: (sig) => {
-					this.lastRunningSig = sig;
-				},
-				emitQuestionQueue: () => this.emitQuestionQueue(),
-				emit: (msg) => this.emit(msg),
-				isTranscriptStaleForConv: (conv, targetPath) => this.isTranscriptStaleForConv(conv, targetPath),
-				isConversationBusyForReload: (conv) => this.isConversationBusyForReload(conv),
-				switchSession: (path) => this.switchSession(path),
-				refreshTranscriptSig: (conv) => this.refreshTranscriptSig(conv),
-				displaceActive: () => this.displaceActive(),
-				removeConversation: (id, runtimeDisposed) => this.removeConversation(id, runtimeDisposed),
-				flushSnapshot: (forceFull) => this.flushSnapshot(forceFull),
-				emitConversations: () => this.emitConversations(),
-				pushTerminals: () => this.pushTerminals(),
-				pushSlashCommands: () => {
-					void this.pushSlashCommands();
-				},
-				restoreProjectProviderKeysForCwd: (cwd) => this.restoreProjectProviderKeysForCwd(cwd),
-				restoreProjectModelForCwd: (cwd) => this.restoreProjectModelForCwd(cwd),
-				applyCwdSideEffects: (abs) => this.applyCwdSideEffects(abs),
-				notifyConversationChanged: () => this.notifyConversationChanged(),
-				pushSettings: () => this.pushSettings(),
-			}),
-			{
-				// 四个回调由 daemon 在构造后注入，必须每次读取当前值（不能在建缓存时固化）。
-				listPeerStreamingConversations: () => this.listPeerStreamingConversations,
-				listExternalRunning: () => this.listExternalRunning,
-				onLocalConversations: () => this.onLocalConversations,
-				onRunningChanged: () => this.onRunningChanged,
-			},
+			),
 		);
 	}
 
@@ -9068,75 +9048,55 @@ export class ClientSession implements DispatchSession {
 	}
 
 	private buildPiSessionSwitchDeps(): PiSessionSwitchDeps {
-		return cachedPiDeps<PiSessionSwitchDeps>(
-			this,
-			"sessionSwitch",
-			REFS_SESSION_SWITCH,
-			() => ({
-				getActiveId: () => this.activeId,
-				setActiveId: (id) => {
-					this.activeId = id;
+		return getOrCreatePiDeps(this, "sessionSwitch", () =>
+			extendPiSessionCore<PiSessionSwitchDeps, Record<string, unknown>, Record<string, () => unknown>>(
+				this.getPiSessionCore(),
+				{
+					quiesceBlocked: () => this.quiesceBlocked(),
+					refreshWebUi: () => this.webUi.refresh(),
+					emitGoalStatus: () => this.goalSvc.emitGoalStatus(),
+					unwatchGit: () => this.files.unwatchGit(),
+					switchConversation: (id: string) => this.switchConversation(id),
+					resolveSessionPathById: (sid: string) => this.resolveSessionPathById(sid),
+					applyToolGating: (session: AgentSession, preset?: string) => this.applyToolGating(session, preset),
+					setConversationIndependent: (convId: string, independent: boolean) =>
+						this.setConversationIndependent(convId, independent),
+					repairTranscriptFileBeforeOpen: (targetPath: string) => this.repairTranscriptFileBeforeOpen(targetPath),
+					findSessionOwner: (abs: string) => this.findSessionOwner?.(abs),
+					nextConversationId: () => this.nextConversationId(),
+					extractTranscriptPreview: (manager: SessionManager, maxPreview?: number) =>
+						this.extractTranscriptPreview(manager, maxPreview),
+					seedConversationIds: (conv: Conversation, seed: PreviewIdSeed | undefined) =>
+						this.seedConversationIds(conv, seed),
+					makeRoomForConversation: (cwd: string, needed: number, activeWillBeFreed?: boolean | (() => boolean)) =>
+						this.makeRoomForConversation(cwd, needed, activeWillBeFreed),
+					wouldDisplaceActive: () => this.wouldDisplaceActive(),
+					emitMaxOpenConversationsReached: (targetPath: string) => this.emitMaxOpenConversationsReached(targetPath),
+					makeTerminalManager: (conversationId: string, cwd: string) => this.makeTerminalManager(conversationId, cwd),
+					makeRuntimeFactory: (terminals: TerminalManager, _apply: unknown, ownerId: string) =>
+						this.makeRuntimeFactory(terminals, undefined, ownerId),
+					makeConversation: (runtime: AgentSessionRuntime, id: string, terminals: TerminalManager) =>
+						this.makeConversation(runtime, id, terminals),
+					projectedOpenSlots: (cwd: string, displaced?: Conversation | null) => this.projectedOpenSlots(cwd, displaced),
+					noticeInterruptedCompaction: (conv: Conversation) => this.noticeInterruptedCompaction(conv),
+					bindSession: (target?: Conversation) => this.bindSession(target),
 				},
-				getCwd: () => this.cwd,
-				setCwd: (cwd) => {
-					this.cwd = cwd;
+				{
+					// 三个回调由 daemon 在构造后注入，必须每次读取当前值（不能在建缓存时固化）。
+					takeOverConversationElsewhere: () =>
+						this.takeOverConversationElsewhere
+							? (ownerId: string, convId: string) => this.takeOverConversationElsewhere!(ownerId, convId)
+							: undefined,
+					releaseSchedulerConversation: () =>
+						this.releaseSchedulerConversation
+							? (ownerId: string, convId: string) => this.releaseSchedulerConversation!(ownerId, convId)
+							: undefined,
+					prepareBotSessionResume: () =>
+						this.prepareBotSessionResume
+							? (targetPath: string) => this.prepareBotSessionResume!(targetPath)
+							: undefined,
 				},
-				getConv: () => this.conv,
-				quiesceBlocked: () => this.quiesceBlocked(),
-				emit: (msg) => this.emit(msg),
-				flushSnapshot: (forceFull) => this.flushSnapshot(forceFull),
-				emitNotice: (level, text, textEn) => this.emitNotice(level, text, textEn),
-				emitConversations: () => this.emitConversations(),
-				pushTerminals: () => this.pushTerminals(),
-				pushSlashCommands: () => {
-					void this.pushSlashCommands();
-				},
-				pushSettings: () => this.pushSettings(),
-				notifyConversationChanged: () => this.notifyConversationChanged(),
-				refreshWebUi: () => this.webUi.refresh(),
-				emitGoalStatus: () => this.goalSvc.emitGoalStatus(),
-				unwatchGit: () => this.files.unwatchGit(),
-				switchConversation: (id) => this.switchConversation(id),
-				resolveSessionPathById: (sid) => this.resolveSessionPathById(sid),
-				applyToolGating: (session, preset) => this.applyToolGating(session, preset),
-				setConversationIndependent: (convId, independent) => this.setConversationIndependent(convId, independent),
-				isTranscriptStaleForConv: (conv, targetPath) => this.isTranscriptStaleForConv(conv, targetPath),
-				isConversationBusyForReload: (conv) => this.isConversationBusyForReload(conv),
-				removeConversation: (id, runtimeDisposed) => this.removeConversation(id, runtimeDisposed),
-				repairTranscriptFileBeforeOpen: (targetPath) => this.repairTranscriptFileBeforeOpen(targetPath),
-				findSessionOwner: (abs) => this.findSessionOwner?.(abs),
-				nextConversationId: () => this.nextConversationId(),
-				extractTranscriptPreview: (manager, maxPreview) => this.extractTranscriptPreview(manager, maxPreview),
-				seedConversationIds: (conv, seed) => this.seedConversationIds(conv, seed),
-				makeRoomForConversation: (cwd, needed, activeWillBeFreed) =>
-					this.makeRoomForConversation(cwd, needed, activeWillBeFreed),
-				wouldDisplaceActive: () => this.wouldDisplaceActive(),
-				emitMaxOpenConversationsReached: (targetPath) => this.emitMaxOpenConversationsReached(targetPath),
-				makeTerminalManager: (conversationId, cwd) => this.makeTerminalManager(conversationId, cwd),
-				makeRuntimeFactory: (terminals, _apply, ownerId) => this.makeRuntimeFactory(terminals, undefined, ownerId),
-				makeConversation: (runtime, id, terminals) => this.makeConversation(runtime, id, terminals),
-				displaceActive: () => this.displaceActive(),
-				projectedOpenSlots: (cwd, displaced) => this.projectedOpenSlots(cwd, displaced),
-				refreshTranscriptSig: (conv) => this.refreshTranscriptSig(conv),
-				noticeInterruptedCompaction: (conv) => this.noticeInterruptedCompaction(conv),
-				bindSession: (target) => this.bindSession(target),
-				restoreProjectProviderKeysForCwd: (cwd) => this.restoreProjectProviderKeysForCwd(cwd),
-				restoreProjectModelForCwd: (cwd) => this.restoreProjectModelForCwd(cwd),
-				applyCwdSideEffects: (abs) => this.applyCwdSideEffects(abs),
-			}),
-			{
-				// 三个回调由 daemon 在构造后注入，必须每次读取当前值（不能在建缓存时固化）。
-				takeOverConversationElsewhere: () =>
-					this.takeOverConversationElsewhere
-						? (ownerId: string, convId: string) => this.takeOverConversationElsewhere!(ownerId, convId)
-						: undefined,
-				releaseSchedulerConversation: () =>
-					this.releaseSchedulerConversation
-						? (ownerId: string, convId: string) => this.releaseSchedulerConversation!(ownerId, convId)
-						: undefined,
-				prepareBotSessionResume: () =>
-					this.prepareBotSessionResume ? (targetPath: string) => this.prepareBotSessionResume!(targetPath) : undefined,
-			},
+			),
 		);
 	}
 
