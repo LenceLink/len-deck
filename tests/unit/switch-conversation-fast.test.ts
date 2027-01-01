@@ -38,18 +38,16 @@ describe("switchConversation 性能与快速切换优化 (#switch-conv-perf)", (
 	});
 
 	it("静态保障：遇到不存在的对话发送 transition_progress error 提示且释放旧 Git watcher", () => {
-		const src = readFileSync(join(__dirname, "../../server/agent-service.ts"), "utf-8");
-		const switchConvStart = src.indexOf("async switchConversation(id: string): Promise<void> {");
+		const src = readFileSync(join(__dirname, "../../server/pi/pi-state-projection.ts"), "utf-8");
+		const switchConvStart = src.indexOf("export async function runPiSwitchConversation(");
 		expect(switchConvStart).toBeGreaterThan(0);
-		const switchConvEnd = src.indexOf("private shownInRunningList(conv: Conversation): boolean {", switchConvStart);
-		expect(switchConvEnd).toBeGreaterThan(switchConvStart);
 
-		const switchConvBody = src.slice(switchConvStart, switchConvEnd);
+		const switchConvBody = src.slice(switchConvStart);
 
 		expect(switchConvBody).toContain('type: "transition_progress"');
 		expect(switchConvBody).toContain('phase: "error"');
 
-		expect(switchConvBody).toContain("this.files.unwatchGit()");
+		expect(switchConvBody).toContain("deps.files.unwatchGit()");
 	});
 
 	it("refreshSessionsOnSwitch 复用统一 refreshSessions，不再用粗暴的 2 秒节流", () => {
@@ -66,14 +64,14 @@ describe("switchConversation 性能与快速切换优化 (#switch-conv-perf)", (
 	});
 
 	it("switchSession 在跨项目打开历史会话时也会调用 unwatchGit", () => {
-		const src = readFileSync(join(__dirname, "../../server/agent-service.ts"), "utf-8");
-		const switchSessionStart = src.indexOf("async switchSession(path: string,");
+		const src = readFileSync(join(__dirname, "../../server/pi/pi-session-switch.ts"), "utf-8");
+		const switchSessionStart = src.indexOf("export async function runPiSwitchSession(");
 		expect(switchSessionStart).toBeGreaterThan(0);
-		const targetCwdIdx = src.indexOf("this.cwd = targetCwd;", switchSessionStart);
+		const targetCwdIdx = src.indexOf("deps.setCwd(targetCwd);", switchSessionStart);
 		expect(targetCwdIdx).toBeGreaterThan(switchSessionStart);
 
 		const sliceAroundTargetCwd = src.slice(targetCwdIdx, targetCwdIdx + 200);
-		expect(sliceAroundTargetCwd).toContain("this.files.unwatchGit();");
+		expect(sliceAroundTargetCwd).toContain("deps.unwatchGit();");
 	});
 
 	it("UniversalSessionService.switchConversation 在入口取消旧会话快照调度", () => {

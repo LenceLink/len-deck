@@ -86,6 +86,7 @@ export interface PiStateProjectionDeps {
 	isPiConfigured: () => boolean;
 	isPiCliInstalled: () => boolean;
 	conversationStreaming: (conv: Conversation) => boolean;
+	shownInRunningList: (conv: Conversation) => boolean;
 	getPendingQuestionForConv: (convId: string) => { id: string; title?: string } | undefined;
 	localParentId: (conv: Conversation) => string | undefined;
 	notifyConversationCompletion: (conv: Conversation) => void;
@@ -280,18 +281,6 @@ export function runPiBuildLightState(
 	};
 }
 
-/** 会话是否应出现在运行中列表（完整等价迁出 ClientSession.shownInRunningList） */
-function shownInRunningList(deps: PiStateProjectionDeps, conv: Conversation): boolean {
-	if (conv.listed || conv.nativeCli) return true;
-	if (conv.id !== deps.activeId) return false;
-	if (conv.title !== DEFAULT_CONV_TITLE) return true;
-	try {
-		return conv.session.getSessionStats().totalMessages > 0;
-	} catch {
-		return false;
-	}
-}
-
 /** 别处运行摘要（完整等价迁出 ClientSession.streamingSummariesAll） */
 export function runPiStreamingSummariesAll(deps: PiStateProjectionDeps): ElsewhereClientRow[] {
 	if (deps.clientId?.startsWith("canvas:") || deps.clientId?.startsWith("canvas-")) {
@@ -308,7 +297,7 @@ export function runPiStreamingSummariesAll(deps: PiStateProjectionDeps): Elsewhe
 		// issue #964：浏览器持有方也要能看到「正在跑的子代理」，否则左栏只有计数没有行。
 		// 非流式的子代理仍不往别处列表推（不要让历史子代理刷屏）。
 		if (conv.isSubagent && !exposeSubagents && !streaming) continue;
-		if (!streaming && !shownInRunningList(deps, conv)) continue;
+		if (!streaming && !deps.shownInRunningList(conv)) continue;
 		const pq = deps.getPendingQuestionForConv(conv.id);
 		let sessionFile: string | undefined;
 		try {
@@ -370,7 +359,7 @@ export function runPiEmitConversations(deps: PiStateProjectionDeps): void {
 	const localCoveredFiles = new Set<string>();
 	const localCoveredSessionIds = new Set<string>();
 	for (const conv of deps.convs.values()) {
-		if (!shownInRunningList(deps, conv) && !visibleParents.has(conv.id)) continue;
+		if (!deps.shownInRunningList(conv) && !visibleParents.has(conv.id)) continue;
 		let messageCount = 0;
 		let isStreaming = false;
 		let sessionId: string | undefined;
@@ -478,7 +467,7 @@ export function runPiEmitConversations(deps: PiStateProjectionDeps): void {
 	try {
 		const sig = JSON.stringify(
 			[...deps.convs.values()]
-				.filter((c) => deps.conversationStreaming(c) || (!c.isSubagent && shownInRunningList(deps, c)))
+				.filter((c) => deps.conversationStreaming(c) || (!c.isSubagent && deps.shownInRunningList(c)))
 				.map((c) => {
 					let sf = "";
 					try {

@@ -49,7 +49,6 @@ import { loadTurnDiffs, saveTurnDiffs, upsertTurnDiff } from "./domains/turn-dif
 import type { McpEngineId, UiTurnDiff } from "./protocol.js";
 import { assertProviderEnabled, filterEnabledModels, isProviderDisabled, readModelsJson } from "./model-resolver.js";
 import { wrapModelRuntimeWithProviderGuard } from "./model-provider-guard.js";
-import { computeConversationCostBreakdown } from "./domains/model-pricing.js";
 
 import {
 	clampThinkingLevelToAvailable,
@@ -61,16 +60,13 @@ import {
 	communicationAddress,
 	consultWaitingParents,
 	DELTA_ACTIVE_WINDOW_MS,
-	DESKTOP_WIRE,
 	EVICT_MIN_IDLE_MS,
-	HOME_WIRE,
 	pinnedPathsOwnedBy,
 	settledApprovalRequests,
 	SPAWN_TOOLS_BARRED,
 	STATS_CACHE_MS,
 	STALL_NOTIFY_MS,
 	STREAMING_SNAPSHOT_INTERVAL_MS,
-	SUBAGENT_RECYCLE_IDLE_MS,
 	SUBAGENT_RECYCLE_INTERVAL_MS,
 	sessionOwnerCwd,
 	UI_MESSAGE_CACHE_CAP,
@@ -178,7 +174,7 @@ import {
 	healDanglingToolCallFile,
 	type DanglingCause,
 } from "./dangling-tools.js";
-import { rollbackQueuedEntry, reconcileQueuedEntries, createQueuedEntry, toQueuedPromptItems } from "./queue-utils.js";
+import { rollbackQueuedEntry, reconcileQueuedEntries, createQueuedEntry } from "./queue-utils.js";
 import type {
 	PluginAgentTool,
 	PluginCommandDef,
@@ -380,7 +376,6 @@ import {
 	effectiveDisabledAgentTools,
 	isAgentToolEnabled,
 	normalizeSessionAllowedTools,
-	localizedName,
 	PI_AGENT_PRESETS,
 	PI_PERMISSION_OPTIONS,
 	PRESENT_FILES_TOOL_NAME,
@@ -408,7 +403,6 @@ import {
 import { makePresentFilesTool } from "./present-files-tool.js";
 import {
 	ConversationDelivery,
-	compactionBanner,
 	compactionStartReason,
 	deliveryMode,
 	runningCompaction,
@@ -566,15 +560,8 @@ import {
 import { fetchRemoteMcpMarket, fetchRemoteSkillMarket, fetchRemoteSkillContent } from "./market-service.js";
 import type { McpProjectRuntimeRegistry } from "./mcp-project-runtime.js";
 import { McpOAuthUi } from "./mcp-oauth-ui.js";
-import {
-	serializeMessage,
-	serializeStreamingMessage,
-	stripTransientRetryErrors,
-	withRetrySummary,
-	type AgentMessage,
-} from "./serialize.js";
+import { serializeMessage, stripTransientRetryErrors, withRetrySummary, type AgentMessage } from "./serialize.js";
 
-import { classifyModelError, modelErrorReport } from "./model-error.js";
 import { loadCommands, saveCommandsFile, TerminalManager } from "./terminals.js";
 import {
 	createClientTerminalManager,
@@ -681,7 +668,6 @@ import {
 export { piSessionsRoot, isInsideSessionsDir };
 
 import { filterForkedParentSessions, findMostRecentSessionFileFast, parentSessionOfManager } from "./session-parser.js";
-import { conversationRowKind } from "./conversation-rows.js";
 
 import { pickAdoptableOrphan, sameCwd, type OrphanCandidate } from "./orphan-manager.js";
 export { pickAdoptableOrphan, sameCwd, type OrphanCandidate };
@@ -5127,6 +5113,7 @@ export class ClientSession implements DispatchSession {
 				isPiConfigured: () => this.isPiConfigured(),
 				isPiCliInstalled: () => this.isPiCliInstalled(),
 				conversationStreaming: (conv) => this.conversationStreaming(conv),
+				shownInRunningList: (conv) => this.shownInRunningList(conv),
 				getPendingQuestionForConv: (convId) => this.getPendingQuestionForConv(convId),
 				localParentId: (conv) => this.localParentId(conv),
 				notifyConversationCompletion: (conv) => this.notifyConversationCompletion(conv),
@@ -9916,5 +9903,5 @@ export class ClientSession implements DispatchSession {
 // 13 个文件/SCM 方法统一由 session-core 的 WorkspaceFilesHost 安装到原型上。
 installWorkspaceFilesMethods(ClientSession.prototype);
 
-import { checkPluginCwd, isPseudoClientId, isUnattendedClientId } from "./client-id-utils.js";
+import { checkPluginCwd, isPseudoClientId } from "./client-id-utils.js";
 export { checkPluginCwd, isPseudoClientId };
