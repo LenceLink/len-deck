@@ -17,6 +17,7 @@ import { useOverlayZIndex } from "../../overlay-stack";
 import { shouldUseScmDiffDrawer } from "../../scm-sidebar";
 import { useEscapeKey } from "../../shortcut-stack";
 import { extractFirstChangedLineRange, parseUnifiedPatch, splitDirAndBase, type DiffHunk } from "../turn-review-diff";
+import { DiffOmittedGapRow } from "../DiffOmittedGap";
 import type { ScmCommit, ScmFile, StatInfo } from "../scm-diff-utils";
 import type { ScmFileDiff } from "./ScmDiffPanel";
 import {
@@ -403,64 +404,19 @@ export function ScmDiffDrawer(props: ScmDiffDrawerProps) {
 		oldStart: number,
 		newStart: number,
 		count: number | null,
-	) => {
-		const isGapExpanded = !!expandedGaps[gapKey];
-		const isGapLoading = !!loadingGaps[gapKey];
-		const cachedLines = fileLinesCache[filePath];
-		let slice: string[] | null = null;
-		if (isGapExpanded && Array.isArray(cachedLines)) {
-			if (count !== null) {
-				slice = cachedLines.slice(Math.max(0, newStart - 1), Math.max(0, newStart - 1 + count));
-			} else {
-				const end =
-					cachedLines.length > 0 && cachedLines[cachedLines.length - 1] === ""
-						? cachedLines.length - 1
-						: cachedLines.length;
-				slice = end >= newStart ? cachedLines.slice(Math.max(0, newStart - 1), end) : [];
-			}
-		}
-		const label = isGapLoading
-			? t("turnReviewLoadingOmitted")
-			: isGapExpanded
-				? count === null && slice && slice.length === 0
-					? t("turnReviewEndOfFile")
-					: t("turnReviewCollapseUnchanged", { n: slice ? slice.length : (count ?? "") })
-				: count !== null
-					? t("turnReviewExpandUnchanged", { n: count })
-					: t("turnReviewExpandFollowing");
-		const gapHighlighted =
-			isGapExpanded && slice && slice.length > 0 && hljs
-				? highlightTextToLines(hljs, slice.join("\n"), filePath, slice.length)
-				: null;
-
-		return (
-			<>
-				<button
-					type="button"
-					className="turn-review-gap turn-review-gap-btn"
-					disabled={isGapLoading}
-					onClick={() => void handleToggleGap(gapKey, filePath)}
-				>
-					{label}
-				</button>
-				{isGapExpanded &&
-					(slice ? (
-						slice.map((text, idx) => (
-							<div key={`gap-${idx}`} className="turn-review-line line-ctx turn-review-line-expanded">
-								<span className="turn-review-ln">{oldStart + idx}</span>
-								<span className="turn-review-ln">{newStart + idx}</span>
-								<span className="turn-review-sign"> </span>
-								<code className={gapHighlighted ? "turn-review-code hljs" : "turn-review-code"}>
-									{gapHighlighted ? gapHighlighted[idx] : text}
-								</code>
-							</div>
-						))
-					) : (
-						<div className="turn-review-gap">{t("turnReviewFileUnreadable")}</div>
-					))}
-			</>
-		);
-	};
+	) => (
+		<DiffOmittedGapRow
+			filePath={filePath}
+			oldStart={oldStart}
+			newStart={newStart}
+			count={count}
+			expanded={!!expandedGaps[gapKey]}
+			loading={!!loadingGaps[gapKey]}
+			fileLines={fileLinesCache[filePath]}
+			hljs={hljs}
+			onToggle={() => void handleToggleGap(gapKey, filePath)}
+		/>
+	);
 
 	if (!open || typeof document === "undefined") return null;
 

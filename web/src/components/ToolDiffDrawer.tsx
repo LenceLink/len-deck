@@ -8,12 +8,8 @@ import { isFilePreviewOpen, openFilePreview } from "../file-preview-bridge";
 import { useI18n } from "../i18n";
 import { useOverlayZIndex } from "../overlay-stack";
 import { getClientId } from "../chat/chat-storage";
-import {
-	highlightDiffHunkLines,
-	highlightTextToLines,
-	renderHighlightedDiffLine,
-	useCodeHighlighter,
-} from "../code-highlight";
+import { highlightDiffHunkLines, renderHighlightedDiffLine, useCodeHighlighter } from "../code-highlight";
+import { DiffOmittedGapRow } from "./DiffOmittedGap";
 import {
 	CLOSE_TOOL_DIFF_EVENT,
 	dispatchCloseToolDiff,
@@ -436,65 +432,20 @@ export function ToolDiffDrawer() {
 		oldStart: number | undefined,
 		newStart: number | undefined,
 		count: number | null,
-	) => {
-		const canExpand = Boolean(filePath && newStart !== undefined);
-		if (!canExpand) {
-			if (count === null) return null;
-			return <div className="turn-review-gap">{t("turnReviewExpandUnchanged", { n: count })}</div>;
-		}
-		const isGapExpanded = !!expandedGaps[gapKey];
-		const isGapLoading = !!loadingGaps[gapKey];
-		let slice: string[] | null = null;
-		if (isGapExpanded && Array.isArray(fileLines)) {
-			if (count !== null) {
-				slice = fileLines.slice(Math.max(0, newStart! - 1), Math.max(0, newStart! - 1 + count));
-			} else {
-				const end =
-					fileLines.length > 0 && fileLines[fileLines.length - 1] === "" ? fileLines.length - 1 : fileLines.length;
-				slice = end >= newStart! ? fileLines.slice(Math.max(0, newStart! - 1), end) : [];
-			}
-		}
-		const label = isGapLoading
-			? t("turnReviewLoadingOmitted")
-			: isGapExpanded
-				? count === null && slice && slice.length === 0
-					? t("turnReviewEndOfFile")
-					: t("turnReviewCollapseUnchanged", { n: slice ? slice.length : (count ?? "") })
-				: count !== null
-					? t("turnReviewExpandUnchanged", { n: count })
-					: t("turnReviewExpandFollowing");
-		const gapHighlighted =
-			isGapExpanded && slice && slice.length > 0 && hljs
-				? highlightTextToLines(hljs, slice.join("\n"), filePath, slice.length)
-				: null;
-		return (
-			<>
-				<button
-					type="button"
-					className="turn-review-gap turn-review-gap-btn"
-					disabled={isGapLoading}
-					onClick={() => void handleToggleGap(gapKey)}
-				>
-					{label}
-				</button>
-				{isGapExpanded &&
-					(slice ? (
-						slice.map((text, idx) => (
-							<div key={`gap-${idx}`} className="turn-review-line line-ctx turn-review-line-expanded">
-								<span className="turn-review-ln">{oldStart !== undefined ? oldStart + idx : ""}</span>
-								<span className="turn-review-ln">{newStart! + idx}</span>
-								<span className="turn-review-sign"> </span>
-								<code className={gapHighlighted ? "turn-review-code hljs" : "turn-review-code"}>
-									{gapHighlighted ? gapHighlighted[idx] : text}
-								</code>
-							</div>
-						))
-					) : (
-						<div className="turn-review-gap">{t("turnReviewFileUnreadable")}</div>
-					))}
-			</>
-		);
-	};
+	) => (
+		<DiffOmittedGapRow
+			filePath={filePath}
+			oldStart={oldStart}
+			newStart={newStart}
+			count={count}
+			canExpand={Boolean(filePath && newStart !== undefined)}
+			expanded={!!expandedGaps[gapKey]}
+			loading={!!loadingGaps[gapKey]}
+			fileLines={fileLines}
+			hljs={hljs}
+			onToggle={() => void handleToggleGap(gapKey)}
+		/>
+	);
 
 	const { base, dir } = splitDirAndBase(filePath || "(unknown)");
 	const status = data.isWrite ? "added" : "modified";

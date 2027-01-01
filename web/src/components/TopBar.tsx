@@ -63,6 +63,7 @@ import { BarItem } from "./BarItem";
 import { EnginePicker } from "./EnginePicker";
 import { WindowControls } from "./WindowControls";
 import { useTopbarUpdate } from "./topbar/use-topbar-update";
+import { resolveUpdateDisplayVersion } from "./topbar/update-version";
 import { useTopbarDrag } from "./topbar/use-topbar-drag";
 import { useChatActions } from "../chat-actions-context";
 
@@ -801,7 +802,9 @@ export const TopBar = memo(function TopBar({
 		"host:update": managed ? (
 			<span className="chip" data-tip={t("updatesManaged")}>
 				<FiDownload />
-				<span className="chip-sub">v{appVersion ?? chat.update?.current ?? "…"}</span>
+				<span className="chip-sub">
+					v{resolveUpdateDisplayVersion({ managed: true, updateCurrent: chat.update?.current, appVersion }) ?? "…"}
+				</span>
 			</span>
 		) : (
 			<Dropdown

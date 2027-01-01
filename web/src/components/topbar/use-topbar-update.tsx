@@ -6,6 +6,7 @@ import { hasPendingUpdate, useDesktopUpdater } from "../../desktop-updater";
 import { DesktopUpdatePanel } from "../DesktopUpdatePanel";
 import { randomUuid } from "../../uuid";
 import { buildUpdateCommand } from "../../update-command";
+import { resolveUpdateDisplayVersion } from "./update-version";
 import type { ChatState, UpdateAllItem } from "../../chat/chat-state-types";
 import type { CommandDef } from "../../types";
 import type { ViewName } from "../BarItem.types";
@@ -58,9 +59,12 @@ export function useTopbarUpdate(
 	const desktopUpdater = useDesktopUpdater();
 	// 桌面版走应用内更新（desktop/updater.ts 的快照），网页/CLI 走 npm 那条：两者的「当前/最新」
 	// 不能混着显示，否则会出现「npm 说有新版、安装包其实已经是最新」的错位。
-	const shownVersion = inDesktopShell
-		? (desktopUpdater.state?.currentVersion ?? chat.update?.current ?? appVersion)
-		: (chat.update?.current ?? appVersion);
+	const shownVersion = resolveUpdateDisplayVersion({
+		inDesktopShell,
+		desktopCurrentVersion: desktopUpdater.state?.currentVersion,
+		updateCurrent: chat.update?.current,
+		appVersion,
+	});
 	const pendingDesktopUpdate = inDesktopShell && hasPendingUpdate(desktopUpdater.state);
 	const updateWaiting = inDesktopShell
 		? pendingDesktopUpdate
@@ -342,7 +346,7 @@ export function useTopbarUpdate(
 					<>
 						<div className="dd-row">
 							<span>{t("currentVersion")}</span>
-							<b>v{chat.update?.current ?? "…"}</b>
+							<b>v{resolveUpdateDisplayVersion({ updateCurrent: chat.update?.current, appVersion }) ?? "…"}</b>
 						</div>
 						<div className="dd-row">
 							<span>{t("latestVersion")}</span>

@@ -9,6 +9,7 @@ import {
 import { createPortal } from "react-dom";
 import { getServerNow } from "../server-clock";
 import { isEchoMessageId } from "../optimistic-queue";
+import { resolveUpdateDisplayVersion } from "./topbar/update-version";
 import {
 	FiActivity,
 	FiBox,
@@ -875,7 +876,15 @@ export function BarItem({
 			>
 				<FiDownload className="bar-item-icon" />
 				<span className="chip-sub bar-item-text">
-					{withName(`v${dropdownProps?.appVersion ?? chat.update?.current ?? "…"}`)}
+					{withName(
+						`v${
+							resolveUpdateDisplayVersion({
+								managed: true,
+								updateCurrent: chat.update?.current,
+								appVersion: dropdownProps?.appVersion,
+							}) ?? "…"
+						}`,
+					)}
 				</span>
 			</span>
 		) : (
@@ -901,7 +910,14 @@ export function BarItem({
 					<>
 						<FiDownload className="bar-item-icon" />
 						<span className="chip-sub bar-item-text">
-							{withName(`v${chat.update?.current ?? dropdownProps?.appVersion ?? "…"}`)}
+							{withName(
+								`v${
+									resolveUpdateDisplayVersion({
+										updateCurrent: chat.update?.current,
+										appVersion: dropdownProps?.appVersion,
+									}) ?? "…"
+								}`,
+							)}
 						</span>
 						{chat.update && !chat.update.upToDate && <span className="update-dot" />}
 						{updatesCount > 0 && <span className="update-badge">{updatesCount}</span>}

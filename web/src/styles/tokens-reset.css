@@ -26,6 +26,8 @@ html {
 	--muted: var(--text-dim);
 	--ui-font-scale: 1.15;
 	--chat-font-size: 16px;
+	/* 移动端底部安全区兜底令牌，供消息流与随手问等悬浮定位统一引用 */
+	--safe-bottom: env(safe-area-inset-bottom, 0px);
 	--font-mono: var(--mono);
 	--text-primary: var(--text);
 	--bg-surface: var(--bg-elev);

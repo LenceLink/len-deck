@@ -9,34 +9,53 @@ import { fileURLToPath } from "node:url";
 const root = dirname(fileURLToPath(import.meta.url));
 
 /**
- * 解析本机已安装的 Chromium 可执行路径：
+ * 解析本机已安装的 Chromium/Chrome 可执行路径：
  * 1. 优先读取环境变量 `PI_WEB_CHROME`；
- * 2. 兜底扫描 `~/.cache/ms-playwright/`（兼容已安装略旧 revision 的本机环境，避免重复下载数百 MB 浏览器）；
- * 3. 若均未命中则返回 `undefined`，交由 Playwright 默认路径解析（适配标准 CI）。
+ * 2. 扫描跨平台 Playwright 缓存目录（Linux `~/.cache/ms-playwright`、Windows `AppData/Local/ms-playwright`、macOS `Library/Caches/ms-playwright`）；
+ * 3. 兜底检测系统已安装的 Chrome/Chromium（与 `tests/lib/chrome.mjs` 对齐），避免本机未单独下载 playwright headless shell 时 `npm run test:browser` 启动失败；
+ * 4. 若均未命中则返回 `undefined`，交由 Playwright 默认路径解析（适配标准 CI）。
  */
 function resolveChromiumExecutable(): string | undefined {
 	const envChrome = process.env.PI_WEB_CHROME?.trim();
 	if (envChrome && existsSync(envChrome)) return envChrome;
 
-	const cacheRoot = join(homedir(), ".cache", "ms-playwright");
-	if (!existsSync(cacheRoot)) return undefined;
-
-	const entries = readdirSync(cacheRoot).sort().reverse();
-	for (const entry of entries) {
-		if (!/chromium|chrome/i.test(entry)) continue;
-		const entryDir = join(cacheRoot, entry);
-		let subs: string[];
-		try {
-			subs = readdirSync(entryDir);
-		} catch {
-			continue;
-		}
-		for (const sub of subs) {
-			for (const bin of ["chrome", "chrome-headless-shell", "chromium", "chrome.exe"]) {
-				const candidate = join(entryDir, sub, bin);
-				if (existsSync(candidate)) return candidate;
+	const cacheRoots = [
+		join(homedir(), ".cache", "ms-playwright"),
+		join(homedir(), "AppData", "Local", "ms-playwright"),
+		join(homedir(), "Library", "Caches", "ms-playwright"),
+	];
+	const bins = ["chrome", "chrome-headless-shell", "chromium", "chrome.exe", "chrome-headless-shell.exe"];
+	for (const cacheRoot of cacheRoots) {
+		if (!existsSync(cacheRoot)) continue;
+		const entries = readdirSync(cacheRoot).sort().reverse();
+		for (const entry of entries) {
+			if (!/chromium|chrome/i.test(entry)) continue;
+			const entryDir = join(cacheRoot, entry);
+			let subs: string[];
+			try {
+				subs = readdirSync(entryDir);
+			} catch {
+				continue;
+			}
+			for (const sub of subs) {
+				for (const bin of bins) {
+					const candidate = join(entryDir, sub, bin);
+					if (existsSync(candidate)) return candidate;
+				}
 			}
 		}
+	}
+
+	const systemCandidates = [
+		"C:/Program Files/Google/Chrome/Application/chrome.exe",
+		"C:/Program Files (x86)/Google/Chrome/Application/chrome.exe",
+		"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+		"/usr/bin/google-chrome",
+		"/usr/bin/chromium-browser",
+		"/usr/bin/chromium",
+	];
+	for (const candidate of systemCandidates) {
+		if (existsSync(candidate)) return candidate;
 	}
 	return undefined;
 }
