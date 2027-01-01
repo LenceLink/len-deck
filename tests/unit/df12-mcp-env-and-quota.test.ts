@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { McpBridge, expandEnvVars } from "../../server/mcp-bridge.js";
+import { McpBridge, McpClient, expandEnvVars } from "../../server/mcp-bridge.js";
 import {
 	buildAllowedBaseEnv,
 	buildMcpSpawnEnv,
@@ -55,6 +55,23 @@ describe("DF-12 MCP 环境净化", () => {
 			expect(isSensitiveEnvKey(key), key).toBe(true);
 		}
 		for (const key of ["PATH", "HOME", "HTTPS_PROXY", "SYSTEMROOT", "LANG", "TEST_MCP_KEY", "NODE_OPTIONS"]) {
+			expect(isSensitiveEnvKey(key), key).toBe(false);
+		}
+	});
+
+	it("补充敏感键模式覆盖 CREDENTIALS/AUTHORIZATION/PAT/ENCRYPTION|SIGNING|MASTER KEY", () => {
+		for (const key of [
+			"GOOGLE_APPLICATION_CREDENTIALS",
+			"HTTP_AUTHORIZATION",
+			"GITHUB_PAT",
+			"ENCRYPTION_KEY",
+			"SIGNING_KEY",
+			"MASTER_KEY",
+			"FOO_SIGNING_KEY",
+		]) {
+			expect(isSensitiveEnvKey(key), key).toBe(true);
+		}
+		for (const key of ["COMPAT", "AUTHOR", "PATH", "TEST_MCP_KEY"]) {
 			expect(isSensitiveEnvKey(key), key).toBe(false);
 		}
 	});
@@ -153,6 +170,140 @@ describe("DF-12 expandEnvVars 兼容签名", () => {
 	it("传入 sourceEnv 时按该集合展开", () => {
 		expect(expandEnvVars("${OPENAI_API_KEY}", { OPENAI_API_KEY: "explicit" })).toBe("explicit");
 		expect(expandEnvVars("${MISSING_KEY}", {})).toBe("");
+	});
+});
+
+describe("DF-12 HTTP MCP headers 环境变量展开净化", () => {
+	const keys = ["DF12_HTTP_SECRET", "DF12_HTTP_PLAIN"];
+	const saved: Record<string, string | undefined> = {};
+	afterEach(() => {
+		vi.unstubAllGlobals();
+		for (const key of keys) {
+			if (saved[key] === undefined) delete process.env[key];
+			else process.env[key] = saved[key];
+		}
+	});
+
+	it("requestHttp 与 sendHttpNotification 不展开宿主敏感环境变量", async () => {
+		for (const key of keys) saved[key] = process.env[key];
+		process.env.DF12_HTTP_SECRET = "top-secret";
+		process.env.DF12_HTTP_PLAIN = "plain-value";
+		const fetchMock = vi.fn(
+			async () =>
+				new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: {} }), {
+					status: 200,
+					headers: { "content-type": "application/json" },
+				}),
+		);
+		vi.stubGlobal("fetch", fetchMock);
+		const client = new McpClient(
+			"http-srv",
+			{
+				url: "https://mcp.example.test/rpc",
+				headers: {
+					authorization: "Bearer static-token",
+					"X-Secret": "${DF12_HTTP_SECRET}",
+					"X-Plain": "${DF12_HTTP_PLAIN}",
+				},
+			},
+			() => {},
+		);
+		try {
+			const internals = client as unknown as {
+				requestHttp: (method: string, params: Record<string, unknown>, timeoutMs?: number) => Promise<unknown>;
+				sendHttpNotification: (method: string, params: Record<string, unknown>) => Promise<void>;
+			};
+			await internals.requestHttp("tools/list", {}, 1000);
+			await internals.sendHttpNotification("notifications/x", {});
+			for (const call of fetchMock.mock.calls as unknown as Array<[string, { headers: Record<string, string> }]>) {
+				expect(call[1].headers["X-Secret"]).toBe("");
+				expect(call[1].headers["X-Plain"]).toBe("plain-value");
+			}
+		} finally {
+			client.close();
+		}
+	});
+});
+
+describe("DF-12 MCP reload 配额保护与回退", () => {
+	const savedMax = process.env.PI_MAX_MCP_CLIENTS;
+	afterEach(() => {
+		if (savedMax === undefined) delete process.env.PI_MAX_MCP_CLIENTS;
+		else process.env.PI_MAX_MCP_CLIENTS = savedMax;
+	});
+
+	const makeClient = (
+		name: string,
+		lastUsedAt: number,
+		spec: Record<string, unknown> = { command: "old" },
+		extra: Record<string, unknown> = {},
+	) => ({
+		name,
+		spec,
+		isHttp: false,
+		isBusy: false,
+		isClosed: false,
+		lastUsedAt,
+		close: vi.fn(),
+		getTools: () => [],
+		updateSpec: vi.fn(),
+		...extra,
+	});
+
+	it("reload 期间待替换的 previous 纳入 quotaProtected，不被配额回收误杀", async () => {
+		process.env.PI_MAX_MCP_CLIENTS = "4";
+		const bridge = new McpBridge("/tmp/df12-mcp-reload", undefined, {
+			specOverride: [{ name: "srv", spec: { command: "new" } }],
+		});
+		const previous = makeClient("srv", 0, { command: "old" });
+		const idle1 = makeClient("idle-1", 1, { command: "x" });
+		const idle2 = makeClient("idle-2", 2, { command: "x" });
+		const idle3 = makeClient("idle-3", 3, { command: "x" });
+		(bridge as any).clients = [previous, idle1, idle2, idle3];
+		let protectedDuringStart = false;
+		(bridge as any).startOne = vi.fn(async () => {
+			protectedDuringStart = (bridge as any).quotaProtected.has(previous);
+			(bridge as any).enforceClientQuota("srv");
+			return null;
+		});
+		await (bridge as any).reloadOnce();
+		expect(protectedDuringStart).toBe(true);
+		expect(previous.close).not.toHaveBeenCalled();
+		expect(idle1.close).toHaveBeenCalledTimes(1);
+		expect((bridge as any).quotaProtected.size).toBe(0);
+		bridge.dispose();
+	});
+
+	it("启动失败回退前检查 previous 未关闭，已关闭则不回填", async () => {
+		const bridge = new McpBridge("/tmp/df12-mcp-reload", undefined, {
+			specOverride: [{ name: "srv", spec: { command: "new" } }],
+		});
+		const previous = makeClient("srv", 0, { command: "old" });
+		(bridge as any).clients = [previous];
+		(bridge as any).startOne = vi.fn(async () => {
+			previous.isClosed = true;
+			return null;
+		});
+		const summary = await (bridge as any).reloadOnce();
+		expect(summary.kept).toBe(0);
+		expect(summary.failed).toBe(1);
+		expect((bridge as any).clients).toEqual([]);
+		bridge.dispose();
+	});
+
+	it("reload 异常 reject 时 finally 清空 quotaProtected", async () => {
+		const bridge = new McpBridge("/tmp/df12-mcp-reload", undefined, {
+			specOverride: [{ name: "srv", spec: { command: "new" } }],
+		});
+		const previous = makeClient("srv", 0, { command: "old" });
+		(bridge as any).clients = [previous];
+		(bridge as any).startOne = vi.fn(async () => {
+			expect((bridge as any).quotaProtected.has(previous)).toBe(true);
+			throw new Error("boom");
+		});
+		await expect((bridge as any).reloadOnce()).rejects.toThrow("boom");
+		expect((bridge as any).quotaProtected.size).toBe(0);
+		bridge.dispose();
 	});
 });
 

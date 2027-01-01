@@ -183,4 +183,46 @@ describe("DF-12 插件侧权限裁剪 SSH Proxy", () => {
 		await expect(proxy.sftpWriteFile("ssh://u@h:22/a", "/a", "x")).resolves.toBe("ok");
 		await expect(proxy.exec("echo hi")).resolves.toBe("echo hi");
 	});
+
+	it("门面不泄露非白名单属性、私有字段与 symbol", () => {
+		const secretSymbol = Symbol("secret");
+		const service = {
+			listHosts: () => [],
+			getHostStatus: (id: string) => ({ id }),
+			connections: new Map([["c1", {}]]),
+			credentialCache: new Map([["h1", {}]]),
+			secretKey: "top-secret",
+			inflightConnects: new Map(),
+			getOrConnectHost: () => ({}),
+			[secretSymbol]: () => "leak",
+		};
+		const proxy = createScopedPluginSshProxy(service) as unknown as Record<PropertyKey, unknown>;
+		expect(proxy.connections).toBeUndefined();
+		expect(proxy.credentialCache).toBeUndefined();
+		expect(proxy.secretKey).toBeUndefined();
+		expect(proxy.inflightConnects).toBeUndefined();
+		expect(proxy.getOrConnectHost).toBeUndefined();
+		expect(proxy[secretSymbol]).toBeUndefined();
+		expect(Object.getOwnPropertySymbols(proxy)).toEqual([]);
+		expect(Object.keys(proxy).sort()).toEqual(["getHostStatus", "listHosts"]);
+	});
+
+	it("allowedHostIds 校验对象参数里的全部非空候选字段，禁止夹带未授权主机", async () => {
+		const calls: string[] = [];
+		const service = {
+			saveProfile: async (name: string, params: { host: string; profileName?: string }) => {
+				calls.push(`${name}:${params.host}`);
+			},
+		};
+		const proxy = createScopedPluginSshProxy(service, { allowWrite: true, allowedHostIds: ["good.example"] });
+		// name 在白名单但 params.host 越权，必须拒绝
+		expect(() => proxy.saveProfile("good.example", { host: "bad.example" })).toThrow(PluginSshPermissionError);
+		// params.profileName 越权，同样拒绝
+		expect(() => proxy.saveProfile("good.example", { host: "good.example", profileName: "bad" })).toThrow(
+			PluginSshPermissionError,
+		);
+		// 全部候选字段都在白名单内才放行
+		await proxy.saveProfile("good.example", { host: "good.example" });
+		expect(calls).toEqual(["good.example:good.example"]);
+	});
 });

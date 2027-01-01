@@ -927,7 +927,7 @@ export class TerminalManager {
 			this.fail(id, valid.text, valid.textEn);
 			return null;
 		}
-		if (!this.ensureSpawnAllowed(id)) return null;
+		if (!this.ensureSpawnAllowed(id, opts?.agentBash === true)) return null;
 		const root = this.workspaceRoot;
 		const pending = { controller: new AbortController(), task: Promise.resolve<TerminalInfo | null>(null) };
 		this.pendingNativeCli.set(id, pending);
@@ -1048,7 +1048,7 @@ export class TerminalManager {
 					this.pendingNativeCli.get(id) !== pending ||
 					root !== this.workspaceRoot ||
 					pending.controller.signal.aborted ||
-					!this.ensureSpawnAllowed(id)
+					!this.ensureSpawnAllowed(id, opts?.agentBash === true)
 				) {
 					pty.kill();
 					return null;
@@ -1301,7 +1301,8 @@ export class TerminalManager {
 			return failed();
 		}
 		if (this.terms.has(id)) return this.info(this.terms.get(id)!);
-		const priorAgentBash = opts?.agentBash ?? this.history.get(id)?.agentBash ?? false;
+		// 仅显式 agentBash 才享受上限豁免，禁止继承历史同名终端的 agentBash 绕过配额
+		const priorAgentBash = opts?.agentBash === true;
 		if (!this.ensureSpawnAllowed(id, priorAgentBash)) return failed();
 		const safeCwd = this.safeCwd(cwd || fallbackCwd);
 		if (!safeCwd) {

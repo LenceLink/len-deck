@@ -611,8 +611,8 @@ export class McpClient {
 		}
 		if (this.spec.headers) {
 			for (const [k, v] of Object.entries(this.spec.headers)) {
-				// HTTP 头是用户显式配置的对外请求，保持原样展开；仅 stdio 子进程环境做敏感键剔除
-				headers[k] = expandEnvVars(v, process.env);
+				// HTTP 头也走净化后的允许集合展开，避免把宿主敏感环境变量外发到远端 MCP 服务
+				headers[k] = expandEnvVars(v);
 			}
 		}
 		let reqResolve!: (v: unknown) => void;
@@ -772,8 +772,8 @@ export class McpClient {
 		}
 		if (this.spec.headers) {
 			for (const [k, v] of Object.entries(this.spec.headers)) {
-				// HTTP 头是用户显式配置的对外请求，保持原样展开；仅 stdio 子进程环境做敏感键剔除
-				headers[k] = expandEnvVars(v, process.env);
+				// HTTP 头也走净化后的允许集合展开，避免把宿主敏感环境变量外发到远端 MCP 服务
+				headers[k] = expandEnvVars(v);
 			}
 		}
 		if (this.shuttingDown) return;
@@ -1356,25 +1356,30 @@ export class McpBridge {
 		this.quotaProtected = new Set(next.values());
 		let started = 0;
 		let failed = 0;
-		await Promise.all(
-			Object.entries(cfg.servers)
-				.filter(([name, s]) => s.enabled !== false && !next.has(name))
-				.map(async ([name, spec]) => {
-					const previous = this.clients.find((c) => c.name === name && !c.isClosed);
-					const fresh = await this.startOne(name, spec);
-					if (fresh) {
-						next.set(name, fresh);
-						started++;
-						return;
-					}
-					failed++;
-					if (previous) {
-						next.set(name, previous);
-						kept++;
-					}
-				}),
-		);
-		this.quotaProtected.clear();
+		try {
+			await Promise.all(
+				Object.entries(cfg.servers)
+					.filter(([name, s]) => s.enabled !== false && !next.has(name))
+					.map(async ([name, spec]) => {
+						const previous = this.clients.find((c) => c.name === name && !c.isClosed);
+						// 待替换的旧客户端在 reload 期间受保护，避免被新启动的客户端按配额回收误杀
+						if (previous) this.quotaProtected.add(previous);
+						const fresh = await this.startOne(name, spec);
+						if (fresh) {
+							next.set(name, fresh);
+							started++;
+							return;
+						}
+						failed++;
+						if (previous && !previous.isClosed) {
+							next.set(name, previous);
+							kept++;
+						}
+					}),
+			);
+		} finally {
+			this.quotaProtected.clear();
+		}
 		if (this.disposed) {
 			for (const client of next.values()) client.close();
 			return { kept: 0, started: 0, stopped: 0, failed: 0, servers: 0, tools: 0 };
