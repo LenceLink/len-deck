@@ -706,7 +706,7 @@ export class MultiEngineBroker {
 			cs.pushSettings?.();
 			cs.pushClaudePermission?.();
 			void cs.listModels?.();
-			void cs.listBgServers();
+			void cs.terminals.listBgServers();
 		}
 		this.emitMergedConversations();
 		if (opts?.fromNewChat && !opts?.handoff) this.options.onDefaultEngineSelected?.(targetEngine);

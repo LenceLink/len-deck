@@ -79,10 +79,12 @@ function config(): NativeCliConfig {
 }
 function session(tm: TerminalManager) {
 	return fakeClientSession({
-		getUserTerminalManager: vi.fn(() => tm),
-		getTerminalManager: vi.fn(() => tm),
-		findTerminalManager: vi.fn(() => tm),
-		getTerminalCwd: vi.fn(() => root),
+		terminals: {
+			getUserTerminalManager: vi.fn(() => tm),
+			getTerminalManager: vi.fn(() => tm),
+			findTerminalManager: vi.fn(() => tm),
+			getTerminalCwd: vi.fn(() => root),
+		},
 	}) as unknown as DispatchSession;
 }
 
@@ -453,7 +455,7 @@ describe("native CLI terminal lifecycle", () => {
 		const user = manager();
 		const conversation = manager("conversation");
 		const cs = session(user);
-		cs.getTerminalManager = vi.fn(() => conversation);
+		cs.terminals.getTerminalManager = vi.fn(() => conversation);
 		const create = {
 			type: "terminal_create",
 			terminalId: "cli",
@@ -464,16 +466,16 @@ describe("native CLI terminal lifecycle", () => {
 			conversationId: "conv",
 		} as const;
 		expect(handleTerminalMessage(create, cs)).toBe(true);
-		expect(cs.getUserTerminalManager).toHaveBeenCalledOnce();
+		expect(cs.terminals.getUserTerminalManager).toHaveBeenCalledOnce();
 		expect(user.list()[0]).toMatchObject({ nativeCli: config(), ownerKind: "client" });
 		handleTerminalMessage({ ...create, agentBash: true }, cs);
-		expect(cs.getTerminalManager).toHaveBeenCalledWith("conv");
+		expect(cs.terminals.getTerminalManager).toHaveBeenCalledWith("conv");
 		expect(conversation.list()[0]).toMatchObject({ nativeCli: config(), ownerKind: "conversation", agentBash: true });
 		handleTerminalMessage(
 			{ type: "terminal_attach", terminalId: "cli", cols: 90, rows: 30, ownerKind: "client", conversationId: "conv" },
 			cs,
 		);
-		expect(cs.findTerminalManager).toHaveBeenLastCalledWith("cli", "conv", "client");
+		expect(cs.terminals.findTerminalManager).toHaveBeenLastCalledWith("cli", "conv", "client");
 	});
 });
 
@@ -498,7 +500,7 @@ describe("native CLI prompt paste and attachments", () => {
 				ctx,
 			),
 		).toBe(true);
-		expect(cs.findTerminalManager).toHaveBeenCalledWith("cli", "conv", "client");
+		expect(cs.terminals.findTerminalManager).toHaveBeenCalledWith("cli", "conv", "client");
 		expect(pty.write).toHaveBeenCalledExactlyOnceWith("\x1b[200~hello\nworld[201~\x1b[201~");
 		expect(ctx.send).toHaveBeenCalledExactlyOnceWith({
 			type: "terminal_cli_paste_result",

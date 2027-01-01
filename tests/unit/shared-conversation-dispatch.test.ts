@@ -8,7 +8,7 @@ import { CLIENT_ROOM_ACCESS, classifyRoomAccess } from "../../server/domains/com
 function binding(overrides: Record<string, unknown> = {}) {
 	const owner = {
 		createConversationFiles: vi.fn(),
-		getTerminalManager: vi.fn(),
+		terminals: { getTerminalManager: vi.fn() },
 		prompt: vi.fn(),
 		abortConversation: vi.fn(),
 		setModel: vi.fn(),

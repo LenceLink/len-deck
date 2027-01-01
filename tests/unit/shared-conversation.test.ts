@@ -70,7 +70,7 @@ describe("shared conversation identity", () => {
 		const { service, owner, send } = fixture();
 		service.openSharedConversation("viewer", "owner", "c1", send, { readOnly: true });
 		owner.createConversationFiles = vi.fn();
-		owner.controlNativeCli = vi.fn();
+		owner.terminals.controlNativeCli = vi.fn();
 		for (const message of [
 			{ type: "prompt", text: "continue" },
 			{ type: "abort" },
@@ -90,7 +90,7 @@ describe("shared conversation identity", () => {
 		expect(owner.prompt).not.toHaveBeenCalled();
 		expect(owner.abortConversation).not.toHaveBeenCalled();
 		expect(owner.createConversationFiles).not.toHaveBeenCalled();
-		expect(owner.controlNativeCli).not.toHaveBeenCalled();
+		expect(owner.terminals.controlNativeCli).not.toHaveBeenCalled();
 		expect(send.mock.calls.filter(([message]: any) => message.type === "notice")).toHaveLength(6);
 		service.closeSharedConversation("viewer");
 	});

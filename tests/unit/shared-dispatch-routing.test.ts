@@ -52,7 +52,7 @@ describe("shared dispatch actual routes", () => {
 	it("runs terminal commands with captured target cwd and rejects foreign terminal identities", () => {
 		const { conv, owner, dispatch, send } = fixture();
 		const tm = { runCommand: vi.fn(), input: vi.fn(), has: (id: string) => id === "shared-term" };
-		owner.getTerminalManager = vi.fn(() => tm);
+		owner.terminals.getTerminalManager = vi.fn(() => tm);
 		dispatch({
 			type: "run_command",
 			terminalId: "new-term",
@@ -83,7 +83,7 @@ describe("shared dispatch actual routes", () => {
 	});
 	it("keeps client-owned native CLI operations on the viewer's dispatcher", () => {
 		const { owner, dispatch, send } = fixture();
-		owner.getTerminalManager = vi.fn();
+		owner.terminals.getTerminalManager = vi.fn();
 		const messages: ClientMessage[] = [
 			{
 				type: "terminal_create",
@@ -102,7 +102,7 @@ describe("shared dispatch actual routes", () => {
 			{ type: "terminal_kill", terminalId: "cli", ownerKind: "client" },
 		];
 		for (const message of messages) expect(dispatch(message)).toBe(false);
-		expect(owner.getTerminalManager).not.toHaveBeenCalled();
+		expect(owner.terminals.getTerminalManager).not.toHaveBeenCalled();
 		expect(send).not.toHaveBeenCalled();
 		expect(owner.activeId).toBe("other");
 	});

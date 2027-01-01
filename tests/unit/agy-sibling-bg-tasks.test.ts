@@ -76,7 +76,7 @@ describe("同底层 CLI 引擎组后台任务聚合", () => {
 			logPath: log2,
 		});
 
-		await quickSession.listBgServers();
+		await quickSession.terminals.listBgServers();
 		const lastQuickBg = [...quickMessages].reverse().find((m) => m.type === "bg_servers") as
 			Extract<ServerMessage, { type: "bg_servers" }> | undefined;
 		expect(lastQuickBg).toBeDefined();

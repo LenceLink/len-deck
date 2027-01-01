@@ -191,7 +191,7 @@ describe("native CLI conversations", () => {
 	it("persists the native session ID and consumes reliable events once across history reopening", async () => {
 		const cs = client();
 		cs.onNotificationEvent = vi.fn();
-		expect(await cs.newCliChat({ preset: "claude", executable: process.execPath })).toBe(true);
+		expect(await cs.terminals.newCliChat!({ preset: "claude", executable: process.execPath })).toBe(true);
 		const cli = cs.conv;
 		const sessionId = "12345678-1234-4123-8123-123456789abc";
 		const report = preparations[0].ctx.onEvent;
@@ -240,12 +240,12 @@ describe("native CLI conversations", () => {
 			};
 		});
 		const cs = client();
-		expect(await cs.newCliChat({ preset: "claude", keepAlive: true }, "ssh://tester@example.test:22/project")).toBe(
-			true,
-		);
+		expect(
+			await cs.terminals.newCliChat!({ preset: "claude", keepAlive: true }, "ssh://tester@example.test:22/project"),
+		).toBe(true);
 		const cli = cs.conv;
 		const key = cli.nativeCliBinding.key;
-		await cs.controlNativeCli(cli.id, cli.nativeCli.terminalId, "detach");
+		await cs.terminals.controlNativeCli!(cli.id, cli.nativeCli.terminalId, "detach");
 		cli.nativeCli.config.model = { provider: "removed-provider", id: "removed-model" };
 		cs.sharedModelRuntime = { getModel: vi.fn(() => undefined) };
 		vi.mocked(remoteCli.resolveRemoteNativeCliLaunch).mockRejectedValue(new Error("Old CLI executable was removed"));
@@ -263,7 +263,7 @@ describe("native CLI conversations", () => {
 				probe: vi.fn(async () => ({ alive: true })),
 			};
 		});
-		await cs.controlNativeCli(cli.id, cli.nativeCli.terminalId, "reconnect");
+		await cs.terminals.controlNativeCli!(cli.id, cli.nativeCli.terminalId, "reconnect");
 		expect(preparations.at(-1).ctx.observeOnly).toBe(true);
 		expect(preparations.at(-1).ref.key).toBe(key);
 		expect(cli.nativeCli.status.phase).toBe("running");
@@ -271,7 +271,7 @@ describe("native CLI conversations", () => {
 		expect(remoteCli.resolveRemoteNativeCliLaunch).toHaveBeenCalledTimes(1);
 		expect(stops[0]).not.toHaveBeenCalled();
 		expect(ptys[1].write).not.toHaveBeenCalled();
-		await cs.controlNativeCli(cli.id, cli.nativeCli.terminalId, "stop");
+		await cs.terminals.controlNativeCli!(cli.id, cli.nativeCli.terminalId, "stop");
 		expect(stops[1]).toHaveBeenCalledOnce();
 		expect(cli.nativeCli.status.phase).toBe("exited");
 	});
@@ -298,9 +298,9 @@ describe("native CLI conversations", () => {
 			cancelPendingApprovals: vi.fn(),
 			clearConversationToolStates: vi.fn(),
 		});
-		expect(await cs.newCliChat({ preset: "claude", keepAlive: true }, "ssh://tester@example.test:22/project")).toBe(
-			true,
-		);
+		expect(
+			await cs.terminals.newCliChat!({ preset: "claude", keepAlive: true }, "ssh://tester@example.test:22/project"),
+		).toBe(true);
 		const cli = cs.conv;
 		const reconnecting = cs.startNativeCliTerminal(cli);
 		expect(cs.pendingCliManagers.has(cli.terminals)).toBe(true);
@@ -320,15 +320,15 @@ describe("native CLI conversations", () => {
 			probe: vi.fn(async () => ({ alive: true })),
 		});
 		const cs = client();
-		expect(await cs.newCliChat({ preset: "claude", keepAlive: true }, "ssh://tester@example.test:22/project")).toBe(
-			true,
-		);
+		expect(
+			await cs.terminals.newCliChat!({ preset: "claude", keepAlive: true }, "ssh://tester@example.test:22/project"),
+		).toBe(true);
 		const cli = cs.conv;
 		await cs.dismissConversation(cli.id);
 		expect(cs.convs.get(cli.id)).toBe(cli);
 		expect(existsSync(cli.session.sessionFile)).toBe(true);
 		terminate.mockResolvedValue(undefined);
-		await cs.controlNativeCli(cli.id, cli.nativeCli.terminalId, "stop");
+		await cs.terminals.controlNativeCli!(cli.id, cli.nativeCli.terminalId, "stop");
 	});
 
 	it("waits for SSH startup before replacing the active chat and keeps SSH cwd in history", async () => {
@@ -342,7 +342,7 @@ describe("native CLI conversations", () => {
 				}),
 		);
 		const cs = client();
-		const creating = cs.newCliChat({ preset: "claude" }, uri);
+		const creating = cs.terminals.newCliChat!({ preset: "claude" }, uri);
 		await vi.waitFor(() => expect(service.createCommandPty).toHaveBeenCalledOnce());
 		expect(cs.activeId).toBe("normal");
 		expect(cs.convs.size).toBe(1);
@@ -379,7 +379,7 @@ describe("native CLI conversations", () => {
 					}),
 			);
 			const cs = client();
-			const creating = cs.newCliChat({ preset: "claude" }, "ssh://tester@example.test:22/project");
+			const creating = cs.terminals.newCliChat!({ preset: "claude" }, "ssh://tester@example.test:22/project");
 			await vi.waitFor(() => expect(service.createCommandPty).toHaveBeenCalledOnce());
 			const signal = service.createCommandPty.mock.calls[0][4].signal;
 			await vi.advanceTimersByTimeAsync(90_000);
@@ -399,7 +399,7 @@ describe("native CLI conversations", () => {
 		const service = remoteHost();
 		service.createCommandPty.mockRejectedValue(new Error("SSH channel closed"));
 		const cs = client();
-		expect(await cs.newCliChat({ preset: "claude" }, "ssh://tester@example.test:22/project")).toBe(false);
+		expect(await cs.terminals.newCliChat!({ preset: "claude" }, "ssh://tester@example.test:22/project")).toBe(false);
 		expect(cs.activeId).toBe("normal");
 		expect(cs.convs.size).toBe(1);
 		expect(runtimes[1].dispose).toHaveBeenCalledOnce();
@@ -424,7 +424,7 @@ describe("native CLI conversations", () => {
 			getAuth: vi.fn(async () => ({ auth: { apiKey: "host-connection-test-key" } })),
 			getCompatibilityRequestConfig: () => ({}),
 		};
-		expect(await cs.newCliChat({ preset, executable: process.execPath })).toBe(true);
+		expect(await cs.terminals.newCliChat!({ preset, executable: process.execPath })).toBe(true);
 		expect(cs.sharedModelRuntime.getModel).toHaveBeenCalledWith(model.provider, model.id);
 		const [, argv, options] = vi.mocked(spawn).mock.calls[0];
 		expect(argv).toEqual(expect.arrayContaining(["--model", model.id]));
@@ -448,7 +448,7 @@ describe("native CLI conversations", () => {
 			cs.convs.get("normal").session.model = { provider: "later-provider", id: "later-model" };
 			return runtimeFor(options.sessionManager!, options.cwd!);
 		});
-		expect(await cs.newCliChat({ preset: "pi", executable: process.execPath })).toBe(true);
+		expect(await cs.terminals.newCliChat!({ preset: "pi", executable: process.execPath })).toBe(true);
 		const cli = cs.conv;
 		expect(cli.nativeCli.config.model).toEqual(selected);
 		expect(readNativeCliConfig(cli.session.sessionManager)?.model).toEqual(selected);
@@ -475,7 +475,9 @@ describe("native CLI conversations", () => {
 		const cs = client();
 		cs.settingsSvc.current = { nativeCliInheritModel: { codex: enabled } };
 		if (!enabled) cs.convs.get("normal").session.model = { provider: "openai", id: "selected-model" };
-		expect(await cs.newCliChat({ preset: "codex", executable: process.execPath, args: ["--verbose"] })).toBe(true);
+		expect(await cs.terminals.newCliChat!({ preset: "codex", executable: process.execPath, args: ["--verbose"] })).toBe(
+			true,
+		);
 		expect(cs.conv.nativeCli.config.model).toBeUndefined();
 		expect(vi.mocked(spawn).mock.calls[0][1]).toEqual(["--verbose"]);
 	});
@@ -497,7 +499,7 @@ describe("native CLI conversations", () => {
 		const snapshotCwds: string[] = [];
 		cs.flushSnapshot.mockImplementation(() => snapshotCwds.push(cs.buildLightState(1, false).cwd));
 
-		expect(await cs.newCliChat(config, targetCwd)).toBe(true);
+		expect(await cs.terminals.newCliChat!(config, targetCwd)).toBe(true);
 		expect(cs.cwd).toBe(targetCwd);
 		expect(cs.conv.cwd).toBe(targetCwd);
 		expect(cs.roots).toBe(roots);
@@ -515,10 +517,10 @@ describe("native CLI conversations", () => {
 	it("creates distinct rows, keeps processes/output when switching, and replays only the active CLI", async () => {
 		const cs = client();
 		const ready = vi.fn();
-		expect(await cs.newCliChat(config, project, ready)).toBe(true);
+		expect(await cs.terminals.newCliChat!(config, project, ready)).toBe(true);
 		const first = cs.conv;
 		ptys[0].data("first output\r\n");
-		expect(await cs.newCliChat(config, project, ready)).toBe(true);
+		expect(await cs.terminals.newCliChat!(config, project, ready)).toBe(true);
 		const second = cs.conv;
 		ptys[1].data("second output\r\n");
 		expect(cs.cwd).toBe(project);
@@ -556,7 +558,7 @@ describe("native CLI conversations", () => {
 
 	it("publishes custom-only CLI history immediately and preserves type when no live conversation remains", async () => {
 		const cs = client();
-		expect(await cs.newCliChat(config)).toBe(true);
+		expect(await cs.terminals.newCliChat!(config)).toBe(true);
 		const cli = cs.conv;
 		await vi.waitFor(() =>
 			expect(cs.emit).toHaveBeenCalledWith(
@@ -599,7 +601,7 @@ describe("native CLI conversations", () => {
 			finish = resolve;
 		});
 		piSessionCatalog._inFlight.set(flightKey, pending);
-		expect(await cs.newCliChat(config)).toBe(true);
+		expect(await cs.terminals.newCliChat!(config)).toBe(true);
 		const cli = cs.conv;
 		expect(cs.emit.mock.calls.some(([message]: any[]) => message.type === "sessions")).toBe(false);
 		piSessionCatalog._inFlight.delete(flightKey);
@@ -619,7 +621,7 @@ describe("native CLI conversations", () => {
 
 	it("retains exited CLIs, excludes them from blank reuse and LRU, and rejects ordinary prompts", async () => {
 		const cs = client();
-		await cs.newCliChat(config);
+		await cs.terminals.newCliChat!(config);
 		const cli = cs.conv;
 		ptys[0].data("before exit");
 		ptys[0].exit({ exitCode: 7 });
@@ -644,10 +646,10 @@ describe("native CLI conversations", () => {
 
 	it("exposes the explicitly referenced CLI's readable output to reference materialization", async () => {
 		const cs = client();
-		await cs.newCliChat(config);
+		await cs.terminals.newCliChat!(config);
 		const first = cs.conv;
 		ptys[0].data("\u001b[32mfirst CLI content\u001b[0m\r\n");
-		await cs.newCliChat(config);
+		await cs.terminals.newCliChat!(config);
 		ptys[1].data("second CLI content");
 		const snapshot = await cs.readQuickAskConversation(
 			{ kind: "conversation", conversationId: first.id },
@@ -675,7 +677,7 @@ describe("native CLI conversations", () => {
 			throw new Error("fixture spawn failure");
 		});
 		const ready = vi.fn();
-		expect(await cs.newCliChat(config, targetCwd, ready)).toBe(false);
+		expect(await cs.terminals.newCliChat!(config, targetCwd, ready)).toBe(false);
 		expect(cs.activeId).toBe("normal");
 		expect(cs.cwd).toBe(project);
 		expect(cs.applyCwdSideEffects).not.toHaveBeenCalled();
@@ -684,12 +686,12 @@ describe("native CLI conversations", () => {
 		expect(ready).not.toHaveBeenCalled();
 		expect(runtimes[1].dispose).toHaveBeenCalledOnce();
 		expect(cs.creatingConversations.size).toBe(0);
-		expect(await cs.newCliChat(config)).toBe(true);
+		expect(await cs.terminals.newCliChat!(config)).toBe(true);
 	});
 
 	it("persists zero-message type metadata and restores history as CLI with a fresh terminal identity", async () => {
 		const cs = client();
-		await cs.newCliChat(config);
+		await cs.terminals.newCliChat!(config);
 		const original = cs.conv;
 		const path = original.session.sessionFile;
 		expect(existsSync(path)).toBe(true);
@@ -717,7 +719,7 @@ describe("native CLI conversations", () => {
 		{ active: false, exited: true },
 	])("deletes CLI history and releases its runtime (active=$active, exited=$exited)", async ({ active, exited }) => {
 		const cs = client();
-		await cs.newCliChat(config);
+		await cs.terminals.newCliChat!(config);
 		const cli = cs.conv;
 		const file = cli.session.sessionFile;
 		const runtime = runtimes.at(-1);
@@ -746,7 +748,7 @@ describe("native CLI conversations", () => {
 		"refreshes the deleted CLI's project while viewing another project (closed=%s)",
 		async (closed) => {
 			const cs = client();
-			await cs.newCliChat(config);
+			await cs.terminals.newCliChat!(config);
 			const cli = cs.conv;
 			const file = cli.session.sessionFile;
 			await cs.pushSessionsForCwd(project);
@@ -789,7 +791,7 @@ describe("native CLI conversations", () => {
 
 	it("opens a fresh chat when deleting the only CLI conversation", async () => {
 		const cs = client();
-		await cs.newCliChat(config);
+		await cs.terminals.newCliChat!(config);
 		const cli = cs.conv;
 		const file = cli.session.sessionFile;
 		cs.convs.delete("normal");
@@ -807,7 +809,7 @@ describe("native CLI conversations", () => {
 		"preserves CLI history and processes when a user terminal blocks deletion (active=%s)",
 		async (active) => {
 			const cs = client();
-			await cs.newCliChat(config);
+			await cs.terminals.newCliChat!(config);
 			const cli = cs.conv;
 			const file = cli.session.sessionFile;
 			cli.terminals.create("user-shell", project, 80, 24);
@@ -834,7 +836,7 @@ describe("native CLI conversations", () => {
 		"one dismiss message closes a running CLI with no SDK messages and preserves history (active=%s)",
 		async (active) => {
 			const cs = client();
-			await cs.newCliChat(config);
+			await cs.terminals.newCliChat!(config);
 			const cli = cs.conv;
 			const file = cli.session.sessionFile;
 			expect(cli.session.sessionManager.getEntries().some((entry: any) => entry.type === "message")).toBe(false);
@@ -879,11 +881,11 @@ describe("native CLI conversations", () => {
 
 	it("routes restart/input to the owning background conversation and keeps old output on restart failure", async () => {
 		const cs = client();
-		await cs.newCliChat(config);
+		await cs.terminals.newCliChat!(config);
 		const first = cs.conv;
 		ptys[0].data("retained after failure");
 		ptys[0].exit({ exitCode: 0 });
-		await cs.newCliChat(config);
+		await cs.terminals.newCliChat!(config);
 		const second = cs.conv;
 		const message = {
 			type: "terminal_create" as const,
@@ -922,12 +924,12 @@ describe("native CLI conversations", () => {
 		expect(ptys[2].write).toHaveBeenCalledWith("abc");
 		expect(ptys[1].write).not.toHaveBeenCalledWith("abc");
 		expect(cs.activeId).toBe(second.id);
-		expect(cs.findTerminalManager(first.nativeCli.terminalId, second.id, "conversation")).toBeUndefined();
+		expect(cs.terminals.findTerminalManager!(first.nativeCli.terminalId, second.id, "conversation")).toBeUndefined();
 	});
 
 	it("keeps asynchronous reference reads bound to the captured CLI across a conversation switch", async () => {
 		const cs = client();
-		await cs.newCliChat(config);
+		await cs.terminals.newCliChat!(config);
 		const first = cs.conv;
 		let release!: (attachments: any[]) => void;
 		const materializeAttachments = vi.fn(
@@ -950,7 +952,7 @@ describe("native CLI conversations", () => {
 			cs,
 			{ clientId: "cli-conversation-test", settings: {}, send, materializeAttachments },
 		);
-		await cs.newCliChat(config);
+		await cs.terminals.newCliChat!(config);
 		const active = cs.conv;
 		release([
 			{ path: "", mode: "quote", quote: { text: "actual reference contents", role: "user", messageId: "reference" } },
@@ -965,7 +967,7 @@ describe("native CLI conversations", () => {
 
 	it("rejects a delayed paste after the same terminal ID was restarted", async () => {
 		const cs = client();
-		await cs.newCliChat(config);
+		await cs.terminals.newCliChat!(config);
 		const cli = cs.conv;
 		let release!: (attachments: any[]) => void;
 		const materializeAttachments = () =>
@@ -1018,7 +1020,7 @@ describe("native CLI conversations", () => {
 			rt.session.bindExtensions.mockRejectedValueOnce(new Error("fixture bind failure"));
 			return rt;
 		});
-		expect(await cs.newCliChat(config)).toBe(false);
+		expect(await cs.terminals.newCliChat!(config)).toBe(false);
 		expect(cs.activeId).toBe("normal");
 		expect(cs.convs.size).toBe(1);
 		await vi.waitFor(() => expect(ptys[0].kill).toHaveBeenCalled());

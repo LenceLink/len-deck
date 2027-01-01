@@ -161,7 +161,7 @@ export function dispatchSharedConversationMessage(
 		case "run_command":
 			if (message.conversationId && message.conversationId !== conv.id) return reject();
 			return run(() => {
-				const tm = owner.getTerminalManager(conv.id);
+				const tm = owner.terminals.getTerminalManager(conv.id);
 				if (!tm) throw new Error("Conversation terminal unavailable");
 				return tm.runCommand(message.terminalId, message.command, message.cols, message.rows, conv.cwd);
 			});
@@ -230,7 +230,7 @@ export function dispatchSharedConversationMessage(
 				return reject();
 			return run(async () => {
 				try {
-					await owner.controlNativeCli(conv.id, message.terminalId, message.action);
+					await owner.terminals.controlNativeCli?.(conv.id, message.terminalId, message.action);
 					send({
 						type: "terminal_cli_control_result",
 						requestId: message.requestId,
@@ -257,7 +257,7 @@ export function dispatchSharedConversationMessage(
 		case "terminal_kill":
 		case "rename_terminal": {
 			if (message.conversationId && message.conversationId !== conv.id) return reject();
-			const tm = owner.getTerminalManager(conv.id);
+			const tm = owner.terminals.getTerminalManager(conv.id);
 			if (
 				!tm ||
 				(message.type !== "terminal_create" && (message.ownerKind === "client" || !tm.has(message.terminalId)))
@@ -267,7 +267,7 @@ export function dispatchSharedConversationMessage(
 				switch (message.type) {
 					case "terminal_create":
 						if (conv.nativeCli?.terminalId === message.terminalId)
-							return owner.controlNativeCli(conv.id, message.terminalId, "reconnect");
+							return owner.terminals.controlNativeCli?.(conv.id, message.terminalId, "reconnect");
 						return tm.create(message.terminalId, message.cwd, message.cols, message.rows, conv.cwd, message.title, {
 							locale: message.locale,
 							agentBash: message.agentBash,

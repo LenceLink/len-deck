@@ -491,7 +491,7 @@ export function createWsHelloDispatch(
 						void nextCs.refreshPermission?.();
 						void nextCs.refreshPermissionOptions?.();
 						nextCs.pushClaudePermission?.();
-						void nextCs.listBgServers();
+						void nextCs.terminals.listBgServers();
 					},
 				});
 			}

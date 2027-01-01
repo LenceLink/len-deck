@@ -224,17 +224,19 @@ describe("文件 / SCM / 后台域宿主命令迁移", () => {
 	it("后台服务域认领自身命令并转发参数", () => {
 		const session = {
 			emitNotice: vi.fn(),
-			killBackgroundServer: vi.fn(async () => true),
-			listBgServers: vi.fn(async () => {}),
-			setBackgroundKeep: vi.fn(() => true),
+			terminals: {
+				killBackgroundServer: vi.fn(async () => true),
+				listBgServers: vi.fn(async () => {}),
+				setBackgroundKeep: vi.fn(() => true),
+			},
 		};
 		const { ctx } = makeCtx(session);
 		expect(handleBgServerCommand({ type: "kill_background_server", port: 9000, taskId: "t-1" }, ctx)).toBe(true);
-		expect(session.killBackgroundServer).toHaveBeenCalledWith(9000, "t-1");
+		expect(session.terminals.killBackgroundServer).toHaveBeenCalledWith(9000, "t-1");
 		expect(handleBgServerCommand({ type: "list_bg_servers" }, ctx)).toBe(true);
-		expect(session.listBgServers).toHaveBeenCalledTimes(1);
+		expect(session.terminals.listBgServers).toHaveBeenCalledTimes(1);
 		expect(handleBgServerCommand({ type: "set_bg_keep", port: 9000, keep: false }, ctx)).toBe(true);
-		expect(session.setBackgroundKeep).toHaveBeenCalledWith(9000, false);
+		expect(session.terminals.setBackgroundKeep).toHaveBeenCalledWith(9000, false);
 		expect(dispatchHostCommand({ type: "list_files" }, ctx, BG_SERVER_HOST_COMMAND_HANDLERS)).toBe(false);
 	});
 
@@ -261,13 +263,15 @@ describe("终端 / 原生 CLI 域宿主命令迁移", () => {
 		const tm = { input, attach };
 		const session = {
 			emitNotice: vi.fn(),
-			findTerminalManager: vi.fn(() => tm),
-			getTerminalManager: vi.fn(() => tm),
-			getTerminalCwd: vi.fn(() => "/work"),
+			terminals: {
+				findTerminalManager: vi.fn(() => tm),
+				getTerminalManager: vi.fn(() => tm),
+				getTerminalCwd: vi.fn(() => "/work"),
+			},
 		};
 		const { ctx } = makeCtx(session);
 		expect(handleTerminalCommand({ type: "terminal_attach", terminalId: "t1", cols: 80, rows: 24 }, ctx)).toBe(true);
-		expect(session.findTerminalManager).toHaveBeenCalledWith("t1", undefined, undefined);
+		expect(session.terminals.findTerminalManager).toHaveBeenCalledWith("t1", undefined, undefined);
 		expect(attach).toHaveBeenCalledWith("t1", 80, 24);
 		expect(handleTerminalCommand({ type: "terminal_input", terminalId: "t1", data: "ls\r" }, ctx)).toBe(true);
 		expect(input).toHaveBeenCalledWith("t1", "ls\r");
@@ -285,10 +289,12 @@ describe("终端 / 原生 CLI 域宿主命令迁移", () => {
 		const send = vi.fn();
 		const session = {
 			emitNotice: vi.fn(),
-			getNativeCliConversation: vi.fn(() => undefined),
-			getTerminalManager: vi.fn(() => ({ create: vi.fn() })),
-			getUserTerminalManager: vi.fn(() => ({ create: vi.fn() })),
-			getTerminalCwd: vi.fn(() => "/work"),
+			terminals: {
+				getNativeCliConversation: vi.fn(() => undefined),
+				getTerminalManager: vi.fn(() => ({ create: vi.fn() })),
+				getUserTerminalManager: vi.fn(() => ({ create: vi.fn() })),
+				getTerminalCwd: vi.fn(() => "/work"),
+			},
 		};
 		const cs = session as unknown as DispatchSession;
 		expect(
@@ -319,8 +325,10 @@ describe("终端 / 原生 CLI 域宿主命令迁移", () => {
 		const controlNativeCli = vi.fn(async () => {});
 		const session = {
 			emitNotice: vi.fn(),
-			getNativeCliConversation: vi.fn(() => ({ terminalId: "cli-1" })),
-			controlNativeCli,
+			terminals: {
+				getNativeCliConversation: vi.fn(() => ({ terminalId: "cli-1" })),
+				controlNativeCli,
+			},
 		};
 		const cs = session as unknown as DispatchSession;
 		const context = { clientId: "cli-test", settings: {}, send };
@@ -380,9 +388,11 @@ describe("终端 / 原生 CLI 域宿主命令迁移", () => {
 		const send = vi.fn();
 		const session = {
 			emitNotice: vi.fn(),
-			findTerminalManager: vi.fn(() => undefined),
-			getTerminalManager: vi.fn(() => undefined),
-			getUserTerminalManager: vi.fn(() => undefined),
+			terminals: {
+				findTerminalManager: vi.fn(() => undefined),
+				getTerminalManager: vi.fn(() => undefined),
+				getUserTerminalManager: vi.fn(() => undefined),
+			},
 		};
 		const cs = session as unknown as DispatchSession;
 		expect(
@@ -605,8 +615,10 @@ describe("宿主命令总线上下文选项透传", () => {
 		const sent: unknown[] = [];
 		const session = {
 			emitNotice: vi.fn(),
-			getUserTerminalManager: vi.fn(() => userTm),
-			getTerminalManager: vi.fn(() => convTm),
+			terminals: {
+				getUserTerminalManager: vi.fn(() => userTm),
+				getTerminalManager: vi.fn(() => convTm),
+			},
 		};
 		const { ctx } = makeCtx(session, {
 			send: (m) => sent.push(m),
@@ -628,7 +640,7 @@ describe("宿主命令总线上下文选项透传", () => {
 		expect(convTm.input).not.toHaveBeenCalled();
 
 		// terminal_cli_paste 遇非 Error/null 拒绝不发生二次异常，正常回执 ok: false
-		(session as any).getTerminalManager = vi.fn(() => ({
+		(session.terminals as any).getTerminalManager = vi.fn(() => ({
 			captureNativeCliPasteTarget: vi.fn(() => ({
 				cwd: "/work",
 				signal: new AbortController().signal,

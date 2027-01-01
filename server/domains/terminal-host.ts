@@ -1,6 +1,8 @@
+import type { TerminalManagerLike, TerminalPort } from "../engine-service.js";
 import type { ServerLang } from "../i18n.js";
 import type { ServerMessage } from "../protocol.js";
 import { TerminalManager } from "../terminals.js";
+import type { BgTaskCoordinator } from "./bg-tasks.js";
 
 export interface TerminalReplayItem {
 	terminalId: string;
@@ -121,4 +123,72 @@ export function findTerminalManagerInHost<T extends TerminalManagerMinimal = Ter
 		if (tm.has(terminalId)) return tm;
 	}
 	return options.getConvTerminals(conversationId);
+}
+
+export interface StandardTerminalPortOptions {
+	getBg: () => Pick<
+		BgTaskCoordinator,
+		| "killBackgroundServer"
+		| "killAllBackgroundServers"
+		| "listBgServers"
+		| "setBackgroundKeep"
+		| "cleanBackgroundLeftovers"
+		| "listProjectScripts"
+		| "startBgScript"
+		| "restartBgJob"
+	>;
+	getTerminalManager(conversationId?: string): TerminalManagerLike | undefined;
+	getUserTerminalManager?(): TerminalManagerLike | undefined;
+	findTerminalManager?(
+		terminalId: string,
+		conversationId?: string,
+		ownerKind?: "client" | "conversation",
+	): TerminalManagerLike | undefined;
+	getTerminalCwd(conversationId?: string): string;
+	projectScripts?: {
+		getBaseCwd: (cwd?: string) => string;
+		getOrigin: () => string;
+	};
+	nativeCli?: {
+		newCliChat: NonNullable<TerminalPort["newCliChat"]>;
+		controlNativeCli: NonNullable<TerminalPort["controlNativeCli"]>;
+		getNativeCliConversation: NonNullable<TerminalPort["getNativeCliConversation"]>;
+	};
+}
+
+/**
+ * 供三套引擎共用的标准 `TerminalPort` 工厂：
+ * - 统一封装 `BgTaskCoordinator` 后台进程/服务转发，消除各引擎重复薄壳；
+ * - 按需挂载 `projectScripts` 与 `nativeCli` 可选能力。
+ */
+export function createStandardTerminalPort(options: StandardTerminalPortOptions): TerminalPort {
+	const port: TerminalPort = {
+		killBackgroundServer: (portNum, taskId) => options.getBg().killBackgroundServer(portNum, taskId),
+		killAllBackgroundServers: () => options.getBg().killAllBackgroundServers(),
+		listBgServers: () => options.getBg().listBgServers(),
+		setBackgroundKeep: (portNum, keep) => options.getBg().setBackgroundKeep(portNum, keep),
+		cleanBackgroundLeftovers: (minutesOverride) => options.getBg().cleanBackgroundLeftovers(minutesOverride),
+		getTerminalManager: (conversationId) => options.getTerminalManager(conversationId),
+		getTerminalCwd: (conversationId) => options.getTerminalCwd(conversationId),
+	};
+	if (options.getUserTerminalManager) {
+		port.getUserTerminalManager = () => options.getUserTerminalManager!();
+	}
+	if (options.findTerminalManager) {
+		port.findTerminalManager = (terminalId, conversationId, ownerKind) =>
+			options.findTerminalManager!(terminalId, conversationId, ownerKind);
+	}
+	if (options.projectScripts) {
+		const scripts = options.projectScripts;
+		port.listProjectScripts = (cwd) => options.getBg().listProjectScripts(scripts.getBaseCwd(cwd));
+		port.startBgScript = (script, cwd) =>
+			options.getBg().startBgScript(script, scripts.getBaseCwd(cwd), scripts.getOrigin());
+		port.restartBgJob = (taskId) => options.getBg().restartBgJob(taskId, scripts.getOrigin());
+	}
+	if (options.nativeCli) {
+		port.newCliChat = options.nativeCli.newCliChat;
+		port.controlNativeCli = options.nativeCli.controlNativeCli;
+		port.getNativeCliConversation = options.nativeCli.getNativeCliConversation;
+	}
+	return port;
 }

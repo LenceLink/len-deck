@@ -49,7 +49,7 @@ function start(tm: TerminalManager) {
 }
 function paste(tm: TerminalManager, materializeAttachments?: any, dataDir?: string) {
 	const send = vi.fn();
-	const cs = fakeClientSession({ findTerminalManager: () => tm }) as any;
+	const cs = fakeClientSession({ terminals: { findTerminalManager: () => tm } }) as any;
 	handleTerminalMessage(
 		{
 			type: "terminal_cli_paste",
@@ -138,10 +138,10 @@ describe("SSH CLI terminal lifecycle", () => {
 				userTerminals: tm,
 				activeId: "remote",
 				convs: new Map([["remote", conv]]),
-				getTerminalManager: () => tm,
-				getTerminalCwd: () => cwd,
-				getNativeCliConversation: () => ({ terminalId: "cli", config }),
 			}) as any;
+			cs.terminals.getTerminalManager = () => tm;
+			cs.terminals.getTerminalCwd = () => cwd;
+			cs.terminals.getNativeCliConversation = () => ({ terminalId: "cli", config });
 			handleTerminalMessage(
 				{
 					type: "terminal_create",

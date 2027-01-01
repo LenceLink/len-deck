@@ -30,7 +30,7 @@ function makeFakePiService(): { service: EngineService; cs: DispatchSession } {
 		flushSnapshot: () => {},
 		pushSettings: () => {},
 		listModels: async () => {},
-		listBgServers: async () => {},
+		terminals: { listBgServers: async () => {} },
 		pushProjects: async () => {},
 		pushClaudePermission: () => {},
 		refreshSessions: async () => {},

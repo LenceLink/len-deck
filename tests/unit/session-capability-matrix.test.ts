@@ -30,14 +30,10 @@ const REQUIRED_CORE_METHODS = [
 	"setThinking",
 	"savePreset",
 	"dispose",
-	"getTerminalManager",
-	"getTerminalCwd",
-	"killBackgroundServer",
-	"killAllBackgroundServers",
-	"listBgServers",
-	"setBackgroundKeep",
-	"cleanBackgroundLeftovers",
 ] as const;
+
+/** 三套引擎会话共同必须通过 getter 暴露的最小域端口集合（DF-A5）。 */
+const REQUIRED_CORE_PORTS = ["terminals"] as const;
 
 describe("ARCH-01 · 三套引擎会话 DispatchSession 契约与能力矩阵守卫", () => {
 	it("ClientSession / UniversalSession / DshClientSession 均显式声明 implements DispatchSession", () => {
@@ -67,6 +63,10 @@ describe("ARCH-01 · 三套引擎会话 DispatchSession 契约与能力矩阵守
 		for (const { name, proto } of engines) {
 			const missing = REQUIRED_CORE_METHODS.filter((method) => typeof proto[method] !== "function");
 			expect(missing, `${name} 缺失必需 DispatchSession 方法`).toEqual([]);
+			const missingPorts = REQUIRED_CORE_PORTS.filter(
+				(port) => typeof Object.getOwnPropertyDescriptor(proto, port)?.get !== "function",
+			);
+			expect(missingPorts, `${name} 缺失必需 DispatchSession 域端口 getter`).toEqual([]);
 		}
 	});
 });

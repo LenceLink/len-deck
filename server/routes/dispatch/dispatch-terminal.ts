@@ -27,16 +27,18 @@ function resolveTerminalManager(
 	cs: TerminalCommandContext["session"],
 	msg: { terminalId: string; conversationId?: string; ownerKind?: "client" | "conversation" },
 ) {
-	return cs.findTerminalManager
-		? cs.findTerminalManager(msg.terminalId, msg.conversationId, msg.ownerKind)
+	const t = cs.terminals;
+	return t.findTerminalManager
+		? t.findTerminalManager(msg.terminalId, msg.conversationId, msg.ownerKind)
 		: msg.ownerKind === "client"
-			? cs.getUserTerminalManager?.()
-			: cs.getTerminalManager(msg.conversationId);
+			? t.getUserTerminalManager?.()
+			: t.getTerminalManager(msg.conversationId);
 }
 
 /** 处理终端 / 原生 CLI 域命令：认领返回 `true`，与本域无关返回 `false`。 */
 export function handleTerminalCommand(msg: ClientMessage, ctx: TerminalCommandContext): boolean {
 	const cs = ctx.session;
+	const t = cs.terminals;
 	switch (msg.type) {
 		case "terminal_attach": {
 			const tm = resolveTerminalManager(cs, msg);
@@ -46,7 +48,7 @@ export function handleTerminalCommand(msg: ClientMessage, ctx: TerminalCommandCo
 		case "terminal_create": {
 			const isAgentBash = msg.agentBash === true;
 			const conversationOwned = msg.ownerKind === "conversation" || isAgentBash;
-			const cli = conversationOwned ? cs.getNativeCliConversation?.(msg.conversationId) : undefined;
+			const cli = conversationOwned ? t.getNativeCliConversation?.(msg.conversationId) : undefined;
 			if (
 				msg.ownerKind === "conversation" &&
 				!isAgentBash &&
@@ -63,8 +65,8 @@ export function handleTerminalCommand(msg: ClientMessage, ctx: TerminalCommandCo
 			}
 			const nativeCli = cli?.terminalId === msg.terminalId ? cli.config : msg.nativeCli;
 			const tm = conversationOwned
-				? cs.getTerminalManager(msg.conversationId)
-				: (cs.getUserTerminalManager?.() ?? cs.getTerminalManager(msg.conversationId));
+				? t.getTerminalManager(msg.conversationId)
+				: (t.getUserTerminalManager?.() ?? t.getTerminalManager(msg.conversationId));
 			if (tm) {
 				const createOpts =
 					msg.locale !== undefined || msg.agentBash !== undefined || nativeCli !== undefined
@@ -77,10 +79,10 @@ export function handleTerminalCommand(msg: ClientMessage, ctx: TerminalCommandCo
 				const create = nativeCli && tm.createNativeCli ? tm.createNativeCli.bind(tm) : tm.create.bind(tm);
 				void create(
 					msg.terminalId,
-					cli ? cs.getTerminalCwd(msg.conversationId) : msg.cwd,
+					cli ? t.getTerminalCwd(msg.conversationId) : msg.cwd,
 					msg.cols,
 					msg.rows,
-					cs.getTerminalCwd(msg.conversationId),
+					t.getTerminalCwd(msg.conversationId),
 					msg.title,
 					createOpts,
 				);
@@ -105,10 +107,10 @@ export function handleTerminalCommand(msg: ClientMessage, ctx: TerminalCommandCo
 						!["detach", "reconnect", "stop"].includes(msg.action)
 					)
 						throw new Error("Invalid CLI control target or action");
-					const cli = cs.getNativeCliConversation?.(msg.conversationId);
-					if (!cli || cli.terminalId !== msg.terminalId || !cs.controlNativeCli)
+					const cli = t.getNativeCliConversation?.(msg.conversationId);
+					if (!cli || cli.terminalId !== msg.terminalId || !t.controlNativeCli)
 						throw new Error("CLI terminal does not belong to this conversation");
-					await cs.controlNativeCli(msg.conversationId, msg.terminalId, msg.action);
+					await t.controlNativeCli(msg.conversationId, msg.terminalId, msg.action);
 					pasteCtx.send({
 						type: "terminal_cli_control_result",
 						requestId: msg.requestId,
@@ -241,8 +243,8 @@ export function handleTerminalCommand(msg: ClientMessage, ctx: TerminalCommandCo
 			return true;
 		}
 		case "run_command": {
-			const tm = cs.getUserTerminalManager?.() ?? cs.getTerminalManager(msg.conversationId);
-			tm?.runCommand(msg.terminalId, msg.command, msg.cols, msg.rows, cs.getTerminalCwd(msg.conversationId));
+			const tm = t.getUserTerminalManager?.() ?? t.getTerminalManager(msg.conversationId);
+			tm?.runCommand(msg.terminalId, msg.command, msg.cols, msg.rows, t.getTerminalCwd(msg.conversationId));
 			return true;
 		}
 		default:

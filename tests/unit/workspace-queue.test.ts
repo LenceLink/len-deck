@@ -30,9 +30,11 @@ function makeClient(initialCwd: string, opts: { delayMs?: number; fail?: boolean
 			createdIn.push(state.cwd);
 			return true;
 		},
-		async newCliChat(_config: unknown, cwd?: string) {
-			cliCreatedIn.push(cwd ?? state.cwd);
-			return true;
+		terminals: {
+			async newCliChat(_config: unknown, cwd?: string) {
+				cliCreatedIn.push(cwd ?? state.cwd);
+				return true;
+			},
 		},
 		async switchConversation(id: string) {
 			await delay(opts.delayMs ?? 15);

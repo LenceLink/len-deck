@@ -37,7 +37,7 @@ export function handleSessionLifecycleMessage(
 					...(conversationId ? { conversationId } : {}),
 				});
 			};
-			if (msg.type === "new_cli_chat" && !cs.newCliChat) {
+			if (msg.type === "new_cli_chat" && !cs.terminals?.newCliChat) {
 				send?.({
 					type: "notice",
 					level: "error",
@@ -74,7 +74,7 @@ export function handleSessionLifecycleMessage(
 				if (signal.aborted) return;
 				const pending =
 					msg.type === "new_cli_chat"
-						? cs.newCliChat?.(msg.config, msg.cwd, acknowledge)
+						? cs.terminals.newCliChat?.(msg.config, msg.cwd, acknowledge)
 						: cs.newChat(msg.preset, msg.ephemeral, acknowledge, msg.independent, msg.botId, msg.allowedTools);
 				await Promise.resolve(pending);
 			}).then(

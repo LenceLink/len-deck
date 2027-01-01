@@ -80,8 +80,8 @@ export interface TerminalManagerLike {
 
 // ===== DispatchSession 能力切片 =====
 
-/** 终端与后台任务能力：PTY 管理器、原生 CLI 与后台进程。 */
-export interface TerminalSession {
+/** 终端与后台任务域端口：PTY 管理器、原生 CLI 与后台进程。 */
+export interface TerminalPort {
 	killBackgroundServer(port?: number, taskId?: string): Promise<boolean>;
 	killAllBackgroundServers(): Promise<string[]>;
 	listBgServers(): Promise<void>;
@@ -101,6 +101,11 @@ export interface TerminalSession {
 		ownerKind?: "client" | "conversation",
 	): TerminalManagerLike | undefined;
 	getTerminalCwd(conversationId?: string): string;
+}
+
+/** 终端与后台任务能力切片：通过统一 `terminals` 端口暴露。 */
+export interface TerminalSession {
+	readonly terminals: TerminalPort;
 }
 
 /**

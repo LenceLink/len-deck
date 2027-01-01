@@ -547,6 +547,7 @@ import { serializeMessage, stripTransientRetryErrors, withRetrySummary, type Age
 import { TerminalManager } from "./terminals.js";
 import {
 	createClientTerminalManager,
+	createStandardTerminalPort,
 	findTerminalManagerInHost,
 	pushTerminalHostSnapshot,
 } from "./domains/terminal-host.js";
@@ -853,7 +854,7 @@ import {
 import { resolveCwdTarget } from "./process-utils.js";
 export { processTreeKillPlan, resolveCwdTarget } from "./process-utils.js";
 
-import type { DispatchSession } from "./engine-service.js";
+import type { DispatchSession, TerminalPort } from "./engine-service.js";
 /** 13 个文件/SCM 方法由 session-core 的 WorkspaceFilesHost 在原型上统一安装（见文件末尾）。 */
 export interface ClientSession extends WorkspaceFilesSessionApi {}
 /** 把空格分隔的宿主字段名安装成缓存 deps 对象上的实时 getter（避免持有旧引用）。 */
@@ -895,6 +896,8 @@ const REFS_SESSION_CREATE = "agentDir convs stateStore planManager pendingBotCha
 const REFS_SESSION_LIFECYCLE = "agentDir convs stateStore schedulerStore";
 const REFS_WORKSPACE_CWD = "agentDir stateStore sandboxes modelAdmin convs";
 const REFS_BACKGROUND_BRIDGE = "convs disposed activeId subagentLedger";
+
+const piTerminalPortCache = new WeakMap<ClientSession, TerminalPort>();
 
 export class ClientSession implements DispatchSession {
 	static get mcpProjects(): McpProjectRuntimeRegistry | null {
@@ -1216,42 +1219,49 @@ export class ClientSession implements DispatchSession {
 		return this.conv.session;
 	}
 
-	get terminals(): TerminalManager {
-		return this.conv.terminals;
-	}
-
-	getUserTerminalManager(): TerminalManager {
-		return this.userTerminals;
-	}
-
-	findTerminalManager(
-		terminalId: string,
-		conversationId?: string,
-		ownerKind?: "client" | "conversation",
-	): TerminalManager | undefined {
-		return findTerminalManagerInHost({
-			terminalId,
-			conversationId,
-			ownerKind,
-			userTerminals: this.userTerminals,
-			activeConvTerminals: this.peekActive()?.terminals,
-			getConvTerminals: (cid) => this.getTerminalManager(cid),
-			listConvTerminals: () => {
-				const out: TerminalManager[] = [];
-				for (const conv of this.convs.values()) {
-					if (conv.terminals) out.push(conv.terminals);
-				}
-				return out;
-			},
-		});
-	}
-
-	getTerminalManager(conversationId?: string): TerminalManager | undefined {
-		return (conversationId ? this.convs.get(conversationId) : this.convs.get(this.activeId))?.terminals;
-	}
-
-	getTerminalCwd(conversationId?: string): string {
-		return (conversationId ? this.convs.get(conversationId) : this.convs.get(this.activeId))?.cwd ?? this.cwd;
+	/** 终端与后台任务域端口（惰性缓存，兼容 `fakeClientSession` 原型继承与单测 spy）。 */
+	get terminals(): TerminalPort {
+		let port = piTerminalPortCache.get(this);
+		if (!port) {
+			const getConvTerminals = (conversationId?: string): TerminalManager | undefined =>
+				(conversationId ? this.convs.get(conversationId) : this.convs.get(this.activeId))?.terminals;
+			port = createStandardTerminalPort({
+				getBg: () => this.bg,
+				getTerminalManager: getConvTerminals,
+				getUserTerminalManager: () => this.userTerminals,
+				findTerminalManager: (terminalId, conversationId, ownerKind) =>
+					findTerminalManagerInHost({
+						terminalId,
+						conversationId,
+						ownerKind,
+						userTerminals: this.userTerminals,
+						activeConvTerminals: this.peekActive()?.terminals,
+						getConvTerminals,
+						listConvTerminals: () => {
+							const out: TerminalManager[] = [];
+							for (const conv of this.convs.values()) {
+								if (conv.terminals) out.push(conv.terminals);
+							}
+							return out;
+						},
+					}),
+				getTerminalCwd: (conversationId) =>
+					(conversationId ? this.convs.get(conversationId) : this.convs.get(this.activeId))?.cwd ?? this.cwd,
+				projectScripts: {
+					getBaseCwd: (cwd) =>
+						(typeof cwd === "string" && cwd.trim()) || this.convs.get(this.activeId)?.cwd || this.cwd,
+					getOrigin: () => this.activeId,
+				},
+				nativeCli: {
+					newCliChat: (config, cwd, onReady) => runPiNewCliChat(this.buildPiNativeCliDeps(), config, cwd, onReady),
+					controlNativeCli: (conversationId, terminalId, action) =>
+						runPiControlNativeCli(this.buildPiNativeCliDeps(), conversationId, terminalId, action),
+					getNativeCliConversation: (conversationId) => this.convs.get(conversationId ?? this.activeId)?.nativeCli,
+				},
+			});
+			piTerminalPortCache.set(this, port);
+		}
+		return port;
 	}
 
 	private makeUserTerminalManager(): TerminalManager {
@@ -1360,14 +1370,6 @@ export class ClientSession implements DispatchSession {
 
 	private async cleanupNativeCliResources(conv: Conversation): Promise<void> {
 		await cleanupNativeCliResources(this.buildPiNativeCliDeps(), conv);
-	}
-
-	async controlNativeCli(
-		conversationId: string,
-		terminalId: string,
-		action: "detach" | "reconnect" | "stop",
-	): Promise<void> {
-		await runPiControlNativeCli(this.buildPiNativeCliDeps(), conversationId, terminalId, action);
 	}
 
 	private async stopNativeCliConversation(conv: Conversation): Promise<void> {
@@ -7487,7 +7489,8 @@ export class ClientSession implements DispatchSession {
 				convTranscript: (conv) => this.convTranscript(conv),
 				emitConversations: () => this.emitConversations(),
 				notificationTurn: (conv) => this.notificationTurn(conv),
-				findTerminalManager: (terminalId) => this.findTerminalManager(terminalId),
+				findTerminalManager: (terminalId) =>
+					this.terminals.findTerminalManager?.(terminalId) as TerminalManager | undefined,
 				prepareCanvasReference: (session, conv) => this.prepareCanvasReference(session, conv),
 				triggerSoftCapCompactionIfExceeded: (conv) => this.triggerSoftCapCompactionIfExceeded(conv),
 				consumeCancelledInFlightQueue: (conv, kind, rawText, fullPromptText) =>
@@ -7621,46 +7624,12 @@ export class ClientSession implements DispatchSession {
 		return this.drafts.peek(conv.session.sessionId) ?? null;
 	}
 
-	async listBgServers(): Promise<void> {
-		await this.bg.listBgServers();
-	}
-
-	listProjectScripts(cwd?: string): void {
-		const base = (typeof cwd === "string" && cwd.trim()) || this.convs.get(this.activeId)?.cwd || this.cwd;
-		this.bg.listProjectScripts(base);
-	}
-
-	startBgScript(script: string, cwd?: string): void {
-		const dir = (typeof cwd === "string" && cwd.trim()) || this.convs.get(this.activeId)?.cwd || this.cwd;
-		this.bg.startBgScript(script, dir, this.activeId);
-	}
-
-	restartBgJob(taskId: string): void {
-		this.bg.restartBgJob(taskId, this.activeId);
-	}
-
 	refreshBgTasks(): void {
 		this.bg.refreshBgTasks();
 	}
 
 	emitNotice(level: "info" | "warning" | "error", text: string, textEn?: string): void {
 		this.piEvents.emitNotice(level, text, textEn);
-	}
-
-	async killBackgroundServer(port: number | undefined, taskId?: string): Promise<boolean> {
-		return this.bg.killBackgroundServer(port, taskId);
-	}
-
-	async killAllBackgroundServers(): Promise<string[]> {
-		return this.bg.killAllBackgroundServers();
-	}
-
-	setBackgroundKeep(port: number, keep: boolean): boolean {
-		return this.bg.setBackgroundKeep(port, keep);
-	}
-
-	async cleanBackgroundLeftovers(minutesOverride?: number): Promise<number[]> {
-		return this.bg.cleanBackgroundLeftovers(minutesOverride);
 	}
 
 	async abortBash(convId?: string): Promise<void> {
@@ -7845,16 +7814,8 @@ export class ClientSession implements DispatchSession {
 		return runPiPerformForceResetConversation(this.buildPiSessionCreateDeps(), conv, reason, expectedRuntime);
 	}
 
-	getNativeCliConversation(conversationId?: string): NativeCliConversation | undefined {
-		return this.convs.get(conversationId ?? this.activeId)?.nativeCli;
-	}
-
 	private async startNativeCliTerminal(conv: Conversation, cols = 100, rows = 30): Promise<void> {
 		await startNativeCliTerminal(this.buildPiNativeCliDeps(), conv, cols, rows);
-	}
-
-	async newCliChat(config: NativeCliConfig, cwd?: string, onReady?: (id: string) => void): Promise<boolean> {
-		return runPiNewCliChat(this.buildPiNativeCliDeps(), config, cwd, onReady);
 	}
 
 	private async publishNativeCliHistory(cwd: string): Promise<void> {

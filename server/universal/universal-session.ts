@@ -20,7 +20,7 @@ import { resolveDataDir } from "../data-dir.js";
 import { createLogger } from "../logger.js";
 
 const sessionLog = createLogger("universal-session");
-import type { DispatchSession, TerminalManagerLike } from "../engine-service.js";
+import type { DispatchSession, TerminalPort } from "../engine-service.js";
 import type {
 	BgServer,
 	ClientMessage,
@@ -46,7 +46,11 @@ import type {
 import { uploadLimitBytes } from "../payload-limits.js";
 import { TerminalManager, makePersistentTerminalTools } from "../terminals.js";
 import { handleListCommands } from "../domains/host-capabilities.js";
-import { createClientTerminalManager, pushTerminalHostSnapshot } from "../domains/terminal-host.js";
+import {
+	createClientTerminalManager,
+	createStandardTerminalPort,
+	pushTerminalHostSnapshot,
+} from "../domains/terminal-host.js";
 import { TERMINAL_TOOL_NAMES } from "../tool-manager.js";
 import { ApprovalCoordinator } from "../domains/approval-coordinator.js";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
@@ -268,6 +272,8 @@ export { readTranscriptTailCached } from "./agy-bg-tasks.js";
  */
 const UNIVERSAL_SNAPSHOT_INTERVAL_MS = 350;
 
+const universalTerminalPortCache = new WeakMap<UniversalSession, TerminalPort>();
+
 /** 13 个文件/SCM 方法由 session-core 的 WorkspaceFilesHost 在原型上统一安装（见文件末尾）。 */
 export interface UniversalSession extends WorkspaceFilesSessionApi {}
 export class UniversalSession implements DispatchSession, UniversalPromptRunnerHost {
@@ -284,7 +290,7 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 	readonly dataDir: string;
 
 	private readonly files: WorkspaceFilesHost;
-	private readonly terminals: TerminalManager;
+	private readonly terminalMgr: TerminalManager;
 	readonly bg: BgTaskCoordinator;
 	private readonly modelAdmin: ModelAdminService;
 	readonly agentDir: string;
@@ -1065,13 +1071,13 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 			getUploadMaxBytes: () => uploadLimitBytes(this.stateStore?.getSettings(this.clientId) ?? {}, "workspace"),
 		});
 
-		this.terminals = createClientTerminalManager({
+		this.terminalMgr = createClientTerminalManager({
 			emit: (msg) => this.send(msg),
 			onPushTerminals: () =>
 				this.send({
 					type: "terminal_list",
 					conversationId: this.activeConvId,
-					terminals: this.terminals.list(),
+					terminals: this.terminalMgr.list(),
 				}),
 			getCwd: () => this.cwd,
 			getLang: () => this.getLang(),
@@ -1240,7 +1246,7 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 		pushTerminalHostSnapshot({
 			emit: (msg) => this.send(msg),
 			conversationId: this.activeConvId,
-			userTerminals: this.terminals,
+			userTerminals: this.terminalMgr,
 		});
 		this.bg.push();
 		void this.refreshSessions();
@@ -3569,37 +3575,23 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 		return searchSessionsImpl(this.convOpsHost, query, reqId);
 	}
 
-	getTerminalManager(): TerminalManagerLike {
-		return this.terminals;
-	}
-
-	getUserTerminalManager(): TerminalManagerLike {
-		return this.terminals;
-	}
-
-	findTerminalManager(
-		terminalId: string,
-		_conversationId?: string,
-		ownerKind?: "client" | "conversation",
-	): TerminalManagerLike | undefined {
-		if (ownerKind === "conversation") return undefined;
-		return this.terminals.has(terminalId) ? this.terminals : undefined;
-	}
-
-	getTerminalCwd(): string {
-		return this.cwd;
-	}
-
-	async killBackgroundServer(port?: number, taskId?: string): Promise<boolean> {
-		return this.bg.killBackgroundServer(port, taskId);
-	}
-
-	async killAllBackgroundServers(): Promise<string[]> {
-		return this.bg.killAllBackgroundServers();
-	}
-
-	async listBgServers(): Promise<void> {
-		await this.bg.listBgServers();
+	/** 终端与后台任务域端口（惰性缓存）。 */
+	get terminals(): TerminalPort {
+		let port = universalTerminalPortCache.get(this);
+		if (!port) {
+			port = createStandardTerminalPort({
+				getBg: () => this.bg,
+				getTerminalManager: () => this.terminalMgr,
+				getUserTerminalManager: () => this.terminalMgr,
+				findTerminalManager: (terminalId, _conversationId, ownerKind) => {
+					if (ownerKind === "conversation") return undefined;
+					return this.terminalMgr.has(terminalId) ? this.terminalMgr : undefined;
+				},
+				getTerminalCwd: () => this.cwd,
+			});
+			universalTerminalPortCache.set(this, port);
+		}
+		return port;
 	}
 
 	/** 仅向本客户端推送最新后台任务列表（不反向触发兄弟引擎，避免循环推送） */
@@ -3734,14 +3726,6 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 				this.updatePlanInternal(nextSteps, nextActiveId, targetConvId);
 			},
 		});
-	}
-
-	setBackgroundKeep(port: number, keep: boolean): boolean {
-		return this.bg.setBackgroundKeep(port, keep);
-	}
-
-	async cleanBackgroundLeftovers(minutesOverride?: number): Promise<number[]> {
-		return this.bg.cleanBackgroundLeftovers(minutesOverride);
 	}
 
 	listModels(): Promise<void> {
@@ -3963,7 +3947,7 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 	}
 
 	getTerminalTools(): ToolDefinition[] {
-		return makePersistentTerminalTools(this.terminals, this.cwd, () => this.lang as ServerLang);
+		return makePersistentTerminalTools(this.terminalMgr, this.cwd, () => this.lang as ServerLang);
 	}
 
 	async execTerminalTool(
@@ -4811,7 +4795,7 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 		this.approvalConvIds.clear();
 		this.modelAdmin.dispose();
 		this.webUi.dispose();
-		this.terminals.killAll({ shutdown: true });
+		this.terminalMgr.killAll({ shutdown: true });
 		// 标签页销毁（刷新/断连重连/切引擎）时，将空闲且存活的常驻 driver 归还全局闲置池，
 		// 避免误杀 `agy-acp` 进程导致下次发消息冷启动重启与上下文回退。
 		for (const [slotKey, drv] of this.driverSlots) {

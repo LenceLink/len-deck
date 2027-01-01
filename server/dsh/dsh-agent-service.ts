@@ -80,13 +80,14 @@ import { discoverDiskSkills, readSkillInstruction } from "../skill-discovery.js"
 import { scanAtMentions, formatPromptWithSkills } from "../domains/attachments.js";
 import { SessionDraftCache, emitSessionSearchResults, persistSessionTitles } from "../domains/session-meta.js";
 import type { ProjectRunnerInfo, SessionOwnerInfo } from "../contracts/agent-contracts.js";
-import type { DispatchSession, EngineService } from "../engine-service.js";
+import type { DispatchSession, EngineService, TerminalPort } from "../engine-service.js";
 import { bilingual, pick, resolveServerLang, type ServerLang } from "../i18n.js";
 import { ModelAdminService } from "../model-admin.js";
 import { normalizeToolInfo, unsupportedToolInfo } from "../tool-info.js";
 import { TerminalManager } from "../terminals.js";
 import {
 	createClientTerminalManager,
+	createStandardTerminalPort,
 	findTerminalManagerInHost,
 	pushTerminalHostSnapshot,
 } from "../domains/terminal-host.js";
@@ -235,6 +236,8 @@ const DEFAULT_CONV_TITLE_EN = "New chat";
 
 /** 13 个文件/SCM 方法由 session-core 的 WorkspaceFilesHost 在原型上统一安装（见文件末尾）。 */
 export interface DshClientSession extends WorkspaceFilesSessionApi {}
+const dshTerminalPortCache = new WeakMap<DshClientSession, TerminalPort>();
+
 export class DshClientSession implements DispatchSession {
 	readonly clientId: string;
 	cwd: string;
@@ -1746,36 +1749,36 @@ export class DshClientSession implements DispatchSession {
 		});
 	}
 
-	getUserTerminalManager(): TerminalManager {
-		return this.userTerminals;
-	}
-
-	findTerminalManager(
-		terminalId: string,
-		conversationId?: string,
-		ownerKind?: "client" | "conversation",
-	): TerminalManager | undefined {
-		return findTerminalManagerInHost({
-			terminalId,
-			conversationId,
-			ownerKind,
-			userTerminals: this.userTerminals,
-			activeConvTerminals: this.conv?.terminals,
-			getConvTerminals: (cid) => this.getTerminalManager(cid),
-			listConvTerminals: () => {
-				const out: TerminalManager[] = [];
-				for (const conv of this.convs.values()) out.push(conv.terminals);
-				return out;
-			},
-		});
-	}
-
-	getTerminalManager(conversationId?: string): TerminalManager | undefined {
-		return (conversationId ? this.convs.get(conversationId) : this.conv)?.terminals;
-	}
-
-	getTerminalCwd(conversationId?: string): string {
-		return (conversationId ? this.convs.get(conversationId) : this.conv)?.cwd ?? this.cwd;
+	/** 终端与后台任务域端口（惰性缓存）。 */
+	get terminals(): TerminalPort {
+		let port = dshTerminalPortCache.get(this);
+		if (!port) {
+			const getConvTerminals = (conversationId?: string): TerminalManager | undefined =>
+				(conversationId ? this.convs.get(conversationId) : this.conv)?.terminals;
+			port = createStandardTerminalPort({
+				getBg: () => this.bg,
+				getTerminalManager: getConvTerminals,
+				getUserTerminalManager: () => this.userTerminals,
+				findTerminalManager: (terminalId, conversationId, ownerKind) =>
+					findTerminalManagerInHost({
+						terminalId,
+						conversationId,
+						ownerKind,
+						userTerminals: this.userTerminals,
+						activeConvTerminals: this.conv?.terminals,
+						getConvTerminals,
+						listConvTerminals: () => {
+							const out: TerminalManager[] = [];
+							for (const conv of this.convs.values()) out.push(conv.terminals);
+							return out;
+						},
+					}),
+				getTerminalCwd: (conversationId) =>
+					(conversationId ? this.convs.get(conversationId) : this.conv)?.cwd ?? this.cwd,
+			});
+			dshTerminalPortCache.set(this, port);
+		}
+		return port;
 	}
 
 	activeConversations(): number {
@@ -2596,28 +2599,8 @@ export class DshClientSession implements DispatchSession {
 		this.flushSnapshot();
 	}
 
-	async listBgServers(): Promise<void> {
-		await this.bg.listBgServers();
-	}
-
 	refreshBgTasks(): void {
 		this.bg.refreshBgTasks();
-	}
-
-	async killBackgroundServer(port?: number, taskId?: string): Promise<boolean> {
-		return this.bg.killBackgroundServer(port, taskId);
-	}
-
-	async killAllBackgroundServers(): Promise<string[]> {
-		return this.bg.killAllBackgroundServers();
-	}
-
-	setBackgroundKeep(port: number, keep: boolean): boolean {
-		return this.bg.setBackgroundKeep(port, keep);
-	}
-
-	async cleanBackgroundLeftovers(minutesOverride?: number): Promise<number[]> {
-		return this.bg.cleanBackgroundLeftovers(minutesOverride);
 	}
 
 	private sessionsTimer: ReturnType<typeof setTimeout> | null = null;

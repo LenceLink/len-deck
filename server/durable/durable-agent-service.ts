@@ -39,7 +39,7 @@ export class DurableAgentService extends UniversalAgentService implements Engine
 	/** 保留 Durable 原有行为：刷新后台任务时主动向各会话拉取一次列表 */
 	refreshBackgroundServers(): void {
 		for (const session of this.sessions.values()) {
-			session.listBgServers();
+			session.terminals.listBgServers();
 		}
 	}
 }

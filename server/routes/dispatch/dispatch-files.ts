@@ -186,31 +186,31 @@ export const SCM_HOST_COMMAND_HANDLERS: readonly HostCommandHandler<ScmCommandSe
 
 /** 处理后台服务域命令：认领返回 `true`，与本域无关返回 `false`。 */
 export function handleBgServerCommand(msg: ClientMessage, ctx: BgServerCommandContext): boolean {
-	const cs = ctx.session;
+	const t = ctx.session.terminals;
 	switch (msg.type) {
 		case "kill_background_server":
-			void cs.killBackgroundServer(msg.port, msg.taskId);
+			void t.killBackgroundServer(msg.port, msg.taskId);
 			return true;
 		case "kill_background_servers":
-			void cs.killAllBackgroundServers();
+			void t.killAllBackgroundServers();
 			return true;
 		case "list_bg_servers":
-			void cs.listBgServers();
+			void t.listBgServers();
 			return true;
 		case "project_scripts":
-			cs.listProjectScripts?.(msg.cwd);
+			t.listProjectScripts?.(msg.cwd);
 			return true;
 		case "start_bg_script":
-			cs.startBgScript?.(msg.script, msg.cwd);
+			t.startBgScript?.(msg.script, msg.cwd);
 			return true;
 		case "restart_bg_job":
-			cs.restartBgJob?.(msg.taskId);
+			t.restartBgJob?.(msg.taskId);
 			return true;
 		case "set_bg_keep":
-			cs.setBackgroundKeep(msg.port, msg.keep);
+			t.setBackgroundKeep(msg.port, msg.keep);
 			return true;
 		case "clean_bg_leftovers":
-			void cs.cleanBackgroundLeftovers((msg as { minutes?: number }).minutes);
+			void t.cleanBackgroundLeftovers((msg as { minutes?: number }).minutes);
 			return true;
 		default:
 			return false;

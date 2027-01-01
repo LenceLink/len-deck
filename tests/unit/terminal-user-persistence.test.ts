@@ -201,13 +201,15 @@ describe("用户直接创建的终端始终显示且不受对话影响和过滤"
 		};
 
 		const cs = {
-			getUserTerminalManager: vi.fn(() => userTm),
-			getTerminalManager: vi.fn(() => convTm),
-			findTerminalManager: vi.fn((terminalId: string) => {
-				if (terminalId === "user-term") return userTm;
-				return convTm;
-			}),
-			getTerminalCwd: vi.fn(() => "/test"),
+			terminals: {
+				getUserTerminalManager: vi.fn(() => userTm),
+				getTerminalManager: vi.fn(() => convTm),
+				findTerminalManager: vi.fn((terminalId: string) => {
+					if (terminalId === "user-term") return userTm;
+					return convTm;
+				}),
+				getTerminalCwd: vi.fn(() => "/test"),
+			},
 		} as unknown as DispatchSession;
 
 		handleTerminalMessage(

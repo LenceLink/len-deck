@@ -90,7 +90,7 @@ describe("terminal attachment and ownership", () => {
 			runCommand = vi.fn(),
 			input = vi.fn();
 		const findTerminalManager = vi.fn(() => ({ attach, create, runCommand, input }));
-		const cs = { findTerminalManager } as unknown as DispatchSession;
+		const cs = { terminals: { findTerminalManager } } as unknown as DispatchSession;
 		expect(
 			handleTerminalMessage(
 				{
