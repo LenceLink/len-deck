@@ -59,8 +59,8 @@ export function useTopbarUpdate(
 	// 桌面版走应用内更新（desktop/updater.ts 的快照），网页/CLI 走 npm 那条：两者的「当前/最新」
 	// 不能混着显示，否则会出现「npm 说有新版、安装包其实已经是最新」的错位。
 	const shownVersion = inDesktopShell
-		? (desktopUpdater.state?.currentVersion ?? chat.update?.current)
-		: chat.update?.current;
+		? (desktopUpdater.state?.currentVersion ?? chat.update?.current ?? appVersion)
+		: (chat.update?.current ?? appVersion);
 	const pendingDesktopUpdate = inDesktopShell && hasPendingUpdate(desktopUpdater.state);
 	const updateWaiting = inDesktopShell
 		? pendingDesktopUpdate

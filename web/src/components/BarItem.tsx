@@ -900,7 +900,9 @@ export function BarItem({
 				trigger={
 					<>
 						<FiDownload className="bar-item-icon" />
-						<span className="chip-sub bar-item-text">{withName(`v${chat.update?.current ?? "…"}`)}</span>
+						<span className="chip-sub bar-item-text">
+							{withName(`v${chat.update?.current ?? dropdownProps?.appVersion ?? "…"}`)}
+						</span>
 						{chat.update && !chat.update.upToDate && <span className="update-dot" />}
 						{updatesCount > 0 && <span className="update-badge">{updatesCount}</span>}
 					</>
