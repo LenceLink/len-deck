@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { CONPTY_DA1_REPLY, splitConptyDa1, stripTerminalQueryRequests } from "../../server/terminal-query.js";
-import { TerminalManager } from "../../server/terminals.js";
+import { formatRunCommandBanner, hasVisiblePromptChunk, TerminalManager } from "../../server/terminals.js";
 import type { ServerMessage } from "../../server/protocol.js";
 
 describe("stripTerminalQueryRequests（回放不含查询请求）", () => {
@@ -186,5 +186,25 @@ describe("历史回放不再让终端回话", () => {
 			reset: true,
 			ownerKind: "conversation",
 		});
+	});
+});
+
+describe("runCommand ConPTY 坐标对齐与提示符就绪判定", () => {
+	it("hasVisiblePromptChunk 过滤 ConPTY 启动期的纯控制序列与空白", () => {
+		expect(hasVisiblePromptChunk("")).toBe(false);
+		expect(hasVisiblePromptChunk("\x1b[1t")).toBe(false);
+		expect(hasVisiblePromptChunk("\x1b[c\x1b[?1004h\x1b[?9001h")).toBe(false);
+		expect(hasVisiblePromptChunk("\x1b]0;title\x07\r\n  \t")).toBe(false);
+		expect(hasVisiblePromptChunk("E:/Project/ts/len-deck $ ")).toBe(true);
+		expect(hasVisiblePromptChunk("\x1b[32m$\x1b[0m ")).toBe(true);
+	});
+
+	it("formatRunCommandBanner 在本地 ConPTY 下仅清屏不占行，POSIX/远程保留灰色 Banner", () => {
+		expect(formatRunCommandBanner("git fetch", "E:/repo", true)).toBe("\x1b[2J\x1b[3J\x1b[H");
+		const posix = formatRunCommandBanner("git fetch", "/repo", false);
+		expect(posix).toContain("\x1b[2J\x1b[3J\x1b[H");
+		expect(posix).toContain("> git fetch");
+		expect(posix).toContain("(/repo)");
+		expect(posix.endsWith("\r\n")).toBe(true);
 	});
 });

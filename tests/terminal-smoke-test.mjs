@@ -255,7 +255,10 @@ async function main() {
 	});
 	await sleep(1200);
 	const t2out = outputs.get(t2) ?? "";
-	check("re-run banner appears", t2out.includes("> echo WS_CMD_RERUN"));
+	check(
+		"re-run banner appears",
+		process.platform === "win32" ? t2out.includes("echo WS_CMD_RERUN") : t2out.includes("> echo WS_CMD_RERUN"),
+	);
 	check("re-run executed", t2out.includes("WS_CMD_RERUN"));
 	send({
 		type: "terminal_input",

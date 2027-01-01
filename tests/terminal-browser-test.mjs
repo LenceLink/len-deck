@@ -125,7 +125,12 @@ async function main() {
 	await sleep(2500);
 	const termText = await page.textContent(".term-main");
 	check("command ran in terminal", termText?.includes("BROWSER_PTY_OK"));
-	check("banner shows command", termText?.includes("> echo BROWSER_PTY_OK"));
+	check(
+		"banner shows command",
+		process.platform === "win32"
+			? termText?.includes("echo BROWSER_PTY_OK")
+			: termText?.includes("> echo BROWSER_PTY_OK"),
+	);
 	const termTextarea = page.locator(".term-xterm:not(.hidden) .xterm-helper-textarea").first();
 	await termTextarea.click();
 	await page.keyboard.type("echo SH1=$$");

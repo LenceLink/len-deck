@@ -840,6 +840,36 @@ export function parseTerminalLineStream(previousPending: string, inputChunk: str
 
 export { TERMINAL_QUERY_RESPONSE_RE, isTerminalQueryResponse } from "./terminal-query.js";
 
+/**
+ * 判断 PTY 刚吐出的分片是否包含可见字符（如 shell 提示符），用于过滤 ConPTY/终端启动期的纯控制序列
+ * （如 `\x1b[1t`、`\x1b[c\x1b[?1004h\x1b[?9001h`），避免在 shell 就绪前过早灌入命令。
+ */
+export function hasVisiblePromptChunk(chunk: string): boolean {
+	if (!chunk) return false;
+	const stripped = chunk
+		// eslint-disable-next-line no-control-regex
+		.replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, "")
+		// eslint-disable-next-line no-control-regex
+		.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "")
+		// eslint-disable-next-line no-control-regex
+		.replace(/\x1b[@-Z\\-_]/g, "")
+		// eslint-disable-next-line no-control-regex
+		.replace(/[\x00-\x1f\x7f]/g, "");
+	return stripped.trim().length > 0;
+}
+
+/**
+ * 构造 run_command 启动时的初始前置输出：
+ * Windows 本地 ConPTY 维护绝对行列虚拟画布，若服务端在 PTY 之外向前端写入占行 Banner，
+ * ConPTY 后续发出的 `\x1b[1;colH` 会覆写第 1 行并在 `\r\n` 后把光标压到第 2 行提示符行首。
+ * 因此本地 ConPTY 仅发清屏复位保持坐标 (1,1) 对齐；POSIX/远程流式 PTY 保留灰色 Banner。
+ */
+export function formatRunCommandBanner(command: string, dir: string, localConpty: boolean): string {
+	const clear = "\x1b[2J\x1b[3J\x1b[H";
+	if (localConpty) return clear;
+	return clear + `\x1b[90m> ${command}\x1b[0m  \x1b[90m(${dir})\x1b[0m\r\n`;
+}
+
 export class TerminalManager {
 	private terms = new Map<string, TermEntry>();
 	private history = new Map<string, TermEntry>();
@@ -1390,8 +1420,9 @@ export class TerminalManager {
 		const ok = this.spawnShell(id, dir, cols, rows, title, def, undefined, false, keepLocale);
 		if (!ok) return;
 		this.emitList();
-		const banner = "\x1b[2J\x1b[3J\x1b[H" + `\x1b[90m> ${command}\x1b[0m  \x1b[90m(${dir})\x1b[0m\r\n`;
 		const fresh = this.terms.get(id);
+		const isLocalConpty = fresh?.conptyHandshake !== undefined;
+		const banner = formatRunCommandBanner(command, dir, isLocalConpty);
 		if (fresh) this.appendOutput(fresh, banner);
 		this.writeOut(id, banner);
 		this.maybeEmitTccHint(id);
@@ -1417,7 +1448,12 @@ export class TerminalManager {
 		const timer = setTimeout(send, timeoutMs);
 		timer.unref?.();
 		try {
-			disp = entry.pty.onData(() => send());
+			disp = entry.pty.onData((chunk) => {
+				// Windows ConPTY 启动初期会先发窗口/DA1/模式控制序列；需等握手完成且出现可见提示符后再灌入命令
+				if (entry.conptyHandshake === false) return;
+				if (!hasVisiblePromptChunk(chunk)) return;
+				send();
+			});
 		} catch {}
 	}
 
