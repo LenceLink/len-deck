@@ -26,9 +26,11 @@ if (shouldUseHeavyLock()) {
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const tscBin = join(root, "node_modules/typescript/bin/tsc");
 const cacheDir = join(root, "dist/.typecheck-cache");
-const clean = process.argv.includes("--clean") || process.argv.includes("--no-cache");
+const cliArgs = process.argv.slice(2);
+const clean = cliArgs.includes("--clean") || cliArgs.includes("--no-cache");
+const requestedTargets = cliArgs.filter((arg) => arg && arg !== "--" && !arg.startsWith("-"));
 
-const projects = [
+const allProjects = [
 	{ name: "server", config: "tsconfig.server.json" },
 	{ name: "web", config: "web/tsconfig.json" },
 	{ name: "tests", config: "tsconfig.tests.json" },
@@ -37,8 +39,37 @@ const projects = [
 	{ name: "page-picker-ext", config: "plugins/page-picker/extension/tsconfig.json" },
 ];
 
+let projects = allProjects;
+if (requestedTargets.length > 0) {
+	const selected = [];
+	const seen = new Set();
+	const unknown = [];
+	for (const target of requestedTargets) {
+		const matched = allProjects.find((proj) => proj.name === target || proj.config === target);
+		if (!matched) {
+			unknown.push(target);
+			continue;
+		}
+		if (!seen.has(matched.name)) {
+			seen.add(matched.name);
+			selected.push(matched);
+		}
+	}
+	if (unknown.length > 0) {
+		process.stderr.write(
+			`[typecheck] 未知目标: ${unknown.join(", ")}；可选: ${allProjects.map((p) => p.name).join(", ")}\n`,
+		);
+		process.exit(2);
+	}
+	projects = selected;
+}
+
 if (clean) {
-	await rm(cacheDir, { recursive: true, force: true });
+	if (requestedTargets.length > 0) {
+		await Promise.all(projects.map((p) => rm(join(cacheDir, `${p.name}.tsbuildinfo`), { force: true })));
+	} else {
+		await rm(cacheDir, { recursive: true, force: true });
+	}
 } else {
 	await mkdir(cacheDir, { recursive: true });
 }

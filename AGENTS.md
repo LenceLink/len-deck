@@ -106,6 +106,6 @@ pi 编码智能体（`@earendil-works/pi-coding-agent` SDK）的 Web 聊天界�
 ## 4. 提交前三连验（CI 硬门禁）
 
 1. `npx prettier --write <改动文件>`
-2. `npm run typecheck`（6 个 tsconfig 零错误；单测 mock 用 `{} as any`）
+2. `npm run typecheck`（6 个 tsconfig 零错误；局部快检走 `npm run typecheck -- <server|web|tests|desktop|extensions|page-picker-ext>`，严禁裸跑 `npx tsc` / `npm exec tsc`，避免绕过 `scripts/typecheck.mjs` 的内存与串行限流；单测 mock 用 `{} as any`）
 3. `npx vitest run <相关单测>`（改 UI/样式同步跑 `test:browser`）
 <!-- prettier-ignore-end -->
