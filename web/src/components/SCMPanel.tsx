@@ -49,7 +49,7 @@ import type { ScmBlameLine, ScmStashEntry } from "./scm/scm-text-parsers";
 import { ScmChangesList } from "./scm/ScmChangesList";
 import { ScmCommandPalette } from "./scm/ScmCommandPalette";
 import { ScmDiffDrawer, useScmCompactLayout } from "./scm/ScmDiffDrawer";
-import { ScmDiffPanel } from "./scm/ScmDiffPanel";
+import { ScmDiffPanel, type ScmFileDiff } from "./scm/ScmDiffPanel";
 import { ScmHistoryView } from "./scm/ScmHistoryView";
 import {
 	clearBusyTimer,
@@ -117,13 +117,9 @@ export function ScmPanel({
 	const [selected, setSelected] = useState<ScmFile | null>(null);
 	// untracked：服务端确认「未跟踪且拿不到 diff」（目录 / 嵌套仓库）。普通未跟踪文件有整文件新增的 diff，这里为 false。
 	// missing：路径在工作区已不存在（已删除文件点了预览），与 untracked 分开提示。
-	const [fileDiff, setFileDiff] = useState<{
-		file: ScmFile;
-		staged: string;
-		worktree: string;
-		untracked: boolean;
-		missing: boolean;
-	} | null>(null);
+	const [fileDiff, setFileDiff] = useState<ScmFileDiff | null>(null);
+	const [fileDiffCache, setFileDiffCache] = useState<Record<string, ScmFileDiff>>({});
+	const [loadingDiffPaths, setLoadingDiffPaths] = useState<Record<string, boolean>>({});
 	const [diffLoading, setDiffLoading] = useState(false);
 	const [busy, setBusy] = useState(false);
 	// 写命令（git commit/push/stage...）在途标记：防止双击重复触发 terminal.restart 打断在途进程
@@ -153,6 +149,7 @@ export function ScmPanel({
 	const seqRef = useRef(0);
 	const statusReqRef = useRef(-1);
 	const diffReqRef = useRef(-1);
+	const extraDiffReqsRef = useRef<Map<number, ScmFile>>(new Map());
 	const commitReqRef = useRef(-1);
 	const historyReqRef = useRef(-1);
 	const genReqRef = useRef(-1);
@@ -291,6 +288,9 @@ export function ScmPanel({
 				setHistory([]);
 				setSelectedCommit(null);
 				setCommitDetail("");
+				setFileDiffCache({});
+				setLoadingDiffPaths({});
+				extraDiffReqsRef.current.clear();
 				clearFileSelection();
 				return;
 			}
@@ -315,6 +315,29 @@ export function ScmPanel({
 			setStatus(st);
 			setBranches(brs);
 			setStatMap(stats);
+			// 剔除已消失或状态/增删数变更的缓存条目，保证审查抽屉多文件按需缓存始终新鲜
+			setFileDiffCache((prev) => {
+				const byPath = new Map(st.files.map((f) => [f.path, f]));
+				let changed = false;
+				const next: Record<string, ScmFileDiff> = {};
+				for (const [p, entry] of Object.entries(prev)) {
+					const latest = byPath.get(p);
+					const prevStat = prevStatMap.get(p);
+					const nextStat = stats.get(p);
+					if (
+						!latest ||
+						latest.x !== entry.file.x ||
+						latest.y !== entry.file.y ||
+						prevStat?.add !== nextStat?.add ||
+						prevStat?.del !== nextStat?.del
+					) {
+						changed = true;
+						continue;
+					}
+					next[p] = entry;
+				}
+				return changed ? next : prev;
+			});
 			const curSel = selectedFileRef.current;
 			const updatedSel = curSel ? st.files.find((f) => f.path === curSel.path) : undefined;
 			if (!curSel || !updatedSel) {
@@ -354,13 +377,29 @@ export function ScmPanel({
 			}
 			const file = selectedFileRef.current;
 			if (!file) return;
-			setFileDiff({
+			const nextDiff: ScmFileDiff = {
 				file,
 				staged: data.stagedText ?? "",
 				worktree: data.worktreeText ?? "",
 				untracked: data.untracked === true,
 				missing: data.missing === true,
-			});
+			};
+			setFileDiff(nextDiff);
+			setFileDiffCache((prev) => ({ ...prev, [file.path]: nextDiff }));
+			setLoadingDiffPaths((prev) => (prev[file.path] ? { ...prev, [file.path]: false } : prev));
+		} else if (extraDiffReqsRef.current.has(data.reqId)) {
+			const extraFile = extraDiffReqsRef.current.get(data.reqId)!;
+			extraDiffReqsRef.current.delete(data.reqId);
+			setLoadingDiffPaths((prev) => (prev[extraFile.path] ? { ...prev, [extraFile.path]: false } : prev));
+			if (!data.ok) return;
+			const nextDiff: ScmFileDiff = {
+				file: extraFile,
+				staged: data.stagedText ?? "",
+				worktree: data.worktreeText ?? "",
+				untracked: data.untracked === true,
+				missing: data.missing === true,
+			};
+			setFileDiffCache((prev) => ({ ...prev, [extraFile.path]: nextDiff }));
 		} else if (data.reqId === historyReqRef.current) {
 			historyReqRef.current = -1;
 			if (historyTimerRef.current !== null) {
@@ -453,6 +492,9 @@ export function ScmPanel({
 				setSelectedCommit(null);
 				setCommitDetail("");
 				setFileDiff(null);
+				setFileDiffCache({});
+				setLoadingDiffPaths({});
+				extraDiffReqsRef.current.clear();
 				setSelected(null);
 				setGenError(null);
 				setGenLoading(false);
@@ -485,6 +527,18 @@ export function ScmPanel({
 		},
 		[sendScm],
 	);
+
+	/** 审查抽屉展开其他文件卡片时按需拉取该文件 diff，不干扰当前选中文件 */
+	const requestExtraFileDiff = useCallback((f: ScmFile) => {
+		const reqId = ++seqRef.current;
+		extraDiffReqsRef.current.set(reqId, f);
+		setLoadingDiffPaths((prev) => ({ ...prev, [f.path]: true }));
+		if (appSend({ type: "scm_filediff", path: f.path, reqId } as ClientMessage) === false) {
+			extraDiffReqsRef.current.delete(reqId);
+			seqRef.current -= 1;
+			setLoadingDiffPaths((prev) => ({ ...prev, [f.path]: false }));
+		}
+	}, []);
 
 	const showCommitDetail = useCallback(
 		(commit: ScmCommit) => {
@@ -1711,17 +1765,17 @@ export function ScmPanel({
 				escapeDisabled={paletteOpen}
 				repoRoot={repoRoot}
 				viewMode={viewMode}
+				files={allFiles}
+				statMap={statMap}
 				selected={selected}
 				selectedCommit={selectedCommit}
 				commitDetail={commitDetail}
 				commitLoading={commitLoading}
 				diffLoading={diffLoading}
 				fileDiff={fileDiff && selected && fileDiff.file.path === selected.path ? fileDiff : null}
-				fileAdd={fileAdd}
-				fileDel={fileDel}
-				prevFile={prevFile}
-				nextFile={nextFile}
-				onShowFileDiff={showFileDiff}
+				fileDiffCache={fileDiffCache}
+				loadingDiffPaths={loadingDiffPaths}
+				onRequestFileDiff={requestExtraFileDiff}
 				showBlame={showBlame}
 				onToggleBlame={handleBlameToggle}
 				error={error}

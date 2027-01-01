@@ -1,5 +1,5 @@
 import "../../styles/turn-review.css";
-import { type RefObject, useCallback, useEffect, useMemo, useState } from "react";
+import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { FiChevronDown, FiChevronRight } from "react-icons/fi";
 import { withToken } from "../../auth-token";
@@ -17,6 +17,8 @@ import { useOverlayZIndex } from "../../overlay-stack";
 import { shouldUseScmDiffDrawer } from "../../scm-sidebar";
 import { useEscapeKey } from "../../shortcut-stack";
 import { extractFirstChangedLineRange, parseUnifiedPatch, splitDirAndBase, type DiffHunk } from "../turn-review-diff";
+import type { ScmCommit, ScmFile, StatInfo } from "../scm-diff-utils";
+import type { ScmFileDiff } from "./ScmDiffPanel";
 import {
 	computePatchTrailingGap,
 	countUnifiedPatchStats,
@@ -26,7 +28,6 @@ import {
 	type ScmReviewStatus,
 } from "./scm-review-diff";
 import type { ScmBlameLine } from "./scm-text-parsers";
-import type { ScmCommit, ScmFile } from "../scm-diff-utils";
 
 /**
  * 监测 SCM 主体容器宽度：
@@ -67,23 +68,18 @@ export interface ScmDiffDrawerProps {
 	escapeDisabled?: boolean;
 	repoRoot?: string | null;
 	viewMode: "changes" | "history" | "stash";
+	/** 当前仓库全部变更文件（变更模式下全部平铺展示在抽屉里，默认只展开点开的那个） */
+	files: ScmFile[];
+	statMap: Map<string, StatInfo>;
 	selected: ScmFile | null;
 	selectedCommit: ScmCommit | null;
 	commitDetail: string;
 	commitLoading: boolean;
 	diffLoading: boolean;
-	fileDiff: {
-		file: ScmFile;
-		worktree: string;
-		staged: string;
-		untracked: boolean;
-		missing?: boolean;
-	} | null;
-	fileAdd: number;
-	fileDel: number;
-	prevFile: ScmFile | null;
-	nextFile: ScmFile | null;
-	onShowFileDiff: (file: ScmFile) => void;
+	fileDiff: ScmFileDiff | null;
+	fileDiffCache: Record<string, ScmFileDiff>;
+	loadingDiffPaths: Record<string, boolean>;
+	onRequestFileDiff: (file: ScmFile) => void;
 	showBlame: boolean;
 	onToggleBlame: () => void;
 	error: string | null;
@@ -93,17 +89,27 @@ export interface ScmDiffDrawerProps {
 	onClose: () => void;
 }
 
-interface ReviewCardItem {
+interface DiffSection {
 	key: string;
-	relPath: string;
-	fullPath: string;
-	status: ScmReviewStatus;
-	sectionTag?: string;
-	additions: number;
-	deletions: number;
+	label?: string;
 	patch?: string;
 	hunks: DiffHunk[];
 	canExpandOmitted: boolean;
+}
+
+interface FileCardModel {
+	key: string;
+	file?: ScmFile;
+	relPath: string;
+	fullPath: string;
+	status: ScmReviewStatus;
+	additions: number;
+	deletions: number;
+	loading: boolean;
+	missing: boolean;
+	untracked: boolean;
+	hasLoadedDiff: boolean;
+	sections: DiffSection[];
 }
 
 function statusLetter(status: ScmReviewStatus): string {
@@ -118,10 +124,10 @@ function statusDotClass(status: ScmReviewStatus): string {
 }
 
 /**
- * 与 ToolDiffDrawer / TurnReviewDrawer 视觉与交互完全统一的右侧「审查」抽屉：
- * - 复用 `.turn-review-backdrop` / `.turn-review-drawer` / `.turn-review-file-card` 样式体系；
- * - 支持词级行内高亮、语法高亮、段间与尾部省略行按需展开、右上角「打开」跳转到改动行；
- * - 保留代码管理常用的上下文件切换（↑/↓）与 Git 追溯开关。
+ * 与 TurnReviewDrawer / ToolDiffDrawer 完全统一的右侧「审查」抽屉：
+ * - 变更模式下将所有变更文件以折叠卡片平铺展示，自动展开点开的文件并滚入视野，其余默认收起；
+ * - 点击任意收起卡片时按需拉取 diff 并展开，支持同时展开多个文件；
+ * - 支持词级行内高亮、语法高亮、段间与尾部省略行展开、右上角「打开」跳转到改动行。
  */
 export function ScmDiffDrawer(props: ScmDiffDrawerProps) {
 	const {
@@ -129,17 +135,17 @@ export function ScmDiffDrawer(props: ScmDiffDrawerProps) {
 		escapeDisabled = false,
 		repoRoot,
 		viewMode,
+		files,
+		statMap,
 		selected,
 		selectedCommit,
 		commitDetail,
 		commitLoading,
 		diffLoading,
 		fileDiff,
-		fileAdd,
-		fileDel,
-		prevFile,
-		nextFile,
-		onShowFileDiff,
+		fileDiffCache,
+		loadingDiffPaths,
+		onRequestFileDiff,
 		showBlame,
 		onToggleBlame,
 		error,
@@ -154,32 +160,17 @@ export function ScmDiffDrawer(props: ScmDiffDrawerProps) {
 	const [expandedGaps, setExpandedGaps] = useState<Record<string, boolean>>({});
 	const [loadingGaps, setLoadingGaps] = useState<Record<string, boolean>>({});
 	const [fileLinesCache, setFileLinesCache] = useState<Record<string, string[] | null>>({});
-	const [collapsedCards, setCollapsedCards] = useState<Record<string, boolean>>({});
+	const [expandedKeys, setExpandedKeys] = useState<Set<string>>(() => new Set());
+	const cardRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
 	const hljs = useCodeHighlighter("", open);
 
 	const handleEscape = useCallback(() => {
-		// 若文件预览弹窗叠加在上层，优先让预览弹窗响应 Esc
 		if (isFilePreviewOpen()) return;
 		onClose();
 	}, [onClose]);
 
 	useEscapeKey(handleEscape, open && !escapeDisabled);
-
-	// 切换文件或提交时重置展开与折叠状态
-	const activeTargetKey =
-		viewMode === "history" ? `commit:${selectedCommit?.hash ?? ""}` : `file:${selected?.path ?? ""}`;
-	useEffect(() => {
-		setExpandedGaps({});
-		setLoadingGaps({});
-		setCollapsedCards({});
-	}, [activeTargetKey, open]);
-
-	// 单文件模式下预拉取文件内容，使尾部省略行直接显示精确剩余行数，同时支持未跟踪新文件预览
-	const singleFullPath = useMemo(
-		() => (viewMode !== "history" && selected ? resolveScmFilePath(repoRoot, selected.path) : ""),
-		[viewMode, selected, repoRoot],
-	);
 
 	const fetchFileLines = useCallback(async (filePath: string): Promise<string[] | null> => {
 		try {
@@ -195,18 +186,57 @@ export function ScmDiffDrawer(props: ScmDiffDrawerProps) {
 		}
 	}, []);
 
+	// 拆解历史提交多文件 patch
+	const commitParsed = useMemo(
+		() => (viewMode === "history" && commitDetail ? splitCommitPatchByFile(commitDetail) : null),
+		[viewMode, commitDetail],
+	);
+
+	// 打开抽屉或切换点开的目标时：仅自动展开目标卡片，其余默认收起，并将目标卡滚入视野
+	const selectedFileKey = selected ? `file:${selected.path}` : "";
+	const commitFirstKey =
+		viewMode === "history" && commitParsed && commitParsed.files.length > 0
+			? `commit:0:${commitParsed.files[0].path}`
+			: "";
+
 	useEffect(() => {
-		if (!open || !singleFullPath) return;
-		if (fileDiff?.missing) return;
+		if (!open) return;
+		setExpandedGaps({});
+		setLoadingGaps({});
+		if (viewMode === "history") {
+			setExpandedKeys(commitFirstKey ? new Set([commitFirstKey]) : new Set());
+			return;
+		}
+		if (selectedFileKey) {
+			setExpandedKeys(new Set([selectedFileKey]));
+			const timer = window.setTimeout(() => {
+				cardRefs.current[selectedFileKey]?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+			}, 40);
+			return () => window.clearTimeout(timer);
+		}
+		setExpandedKeys(new Set());
+	}, [open, viewMode, selectedFileKey, commitFirstKey]);
+
+	// 对当前所有展开中的变更文件卡片，按需预拉取文件内容以精确展示尾部省略行与未跟踪新文件
+	useEffect(() => {
+		if (!open || viewMode === "history") return;
 		let cancelled = false;
-		void fetchFileLines(singleFullPath).then((lines) => {
-			if (cancelled) return;
-			setFileLinesCache((prev) => ({ ...prev, [singleFullPath]: lines }));
-		});
+		for (const key of expandedKeys) {
+			if (!key.startsWith("file:")) continue;
+			const relPath = key.slice("file:".length);
+			const diffEntry = (fileDiff && fileDiff.file.path === relPath ? fileDiff : null) ?? fileDiffCache[relPath];
+			if (diffEntry?.missing) continue;
+			const fullPath = resolveScmFilePath(repoRoot, relPath);
+			if (!fullPath || fullPath in fileLinesCache) continue;
+			void fetchFileLines(fullPath).then((lines) => {
+				if (cancelled) return;
+				setFileLinesCache((prev) => (fullPath in prev ? prev : { ...prev, [fullPath]: lines }));
+			});
+		}
 		return () => {
 			cancelled = true;
 		};
-	}, [open, singleFullPath, fileDiff?.missing, fileDiff?.worktree, fileDiff?.staged, fetchFileLines]);
+	}, [open, viewMode, expandedKeys, fileDiff, fileDiffCache, repoRoot, fileLinesCache, fetchFileLines]);
 
 	const handleToggleGap = useCallback(
 		async (gapKey: string, filePath: string) => {
@@ -230,116 +260,152 @@ export function ScmDiffDrawer(props: ScmDiffDrawerProps) {
 		[expandedGaps, fileLinesCache, fetchFileLines],
 	);
 
-	// 组装历史提交 / 单文件对应的审查卡片列表
-	const commitParsed = useMemo(
-		() => (viewMode === "history" && commitDetail ? splitCommitPatchByFile(commitDetail) : null),
-		[viewMode, commitDetail],
-	);
-
-	const cards = useMemo<ReviewCardItem[]>(() => {
+	// 组装全部卡片模型（历史提交多文件 / 变更模式全部改动文件）
+	const cards = useMemo<FileCardModel[]>(() => {
 		if (viewMode === "history") {
 			if (!commitParsed) return [];
 			return commitParsed.files.map((f, idx) => ({
-				key: `commit-${idx}-${f.path}`,
+				key: `commit:${idx}:${f.path}`,
 				relPath: f.path,
 				fullPath: resolveScmFilePath(repoRoot, f.path),
 				status: f.status,
 				additions: f.additions,
 				deletions: f.deletions,
-				patch: f.patch,
-				hunks: parseUnifiedPatch(f.patch),
-				canExpandOmitted: false,
+				loading: false,
+				missing: false,
+				untracked: false,
+				hasLoadedDiff: true,
+				sections: [
+					{
+						key: `commit-sec-${idx}`,
+						patch: f.patch,
+						hunks: parseUnifiedPatch(f.patch),
+						canExpandOmitted: false,
+					},
+				],
 			}));
 		}
 
-		if (!selected || !fileDiff || fileDiff.missing) return [];
-		const fullPath = resolveScmFilePath(repoRoot, selected.path);
-		const status = inferScmFileStatus(selected);
+		// 若选中文件不在 files 中也兜底补上，保证不会空白
+		const list: ScmFile[] = selected && !files.some((f) => f.path === selected.path) ? [selected, ...files] : files;
 
-		// 未跟踪新文件：若已加载文件内容，直接按全量新增行渲染
-		if (fileDiff.untracked) {
-			const cached = fileLinesCache[fullPath];
-			if (!Array.isArray(cached)) return [];
-			const trimmed = cached.length > 0 && cached[cached.length - 1] === "" ? cached.slice(0, -1) : cached;
-			const hunk: DiffHunk = {
-				header: "",
-				oldStart: 1,
-				newStart: 1,
-				lines: trimmed.map((text, idx) => ({ type: "add", newNum: idx + 1, text })),
+		return list.map((f) => {
+			const fullPath = resolveScmFilePath(repoRoot, f.path);
+			const status = inferScmFileStatus(f);
+			const diffEntry = (fileDiff && fileDiff.file.path === f.path ? fileDiff : null) ?? fileDiffCache[f.path] ?? null;
+			const isSelected = selected?.path === f.path;
+			const loading = Boolean(loadingDiffPaths[f.path] || (isSelected && diffLoading && !diffEntry));
+			const stat = statMap.get(f.path);
+
+			const sections: DiffSection[] = [];
+			let computedAdd = 0;
+			let computedDel = 0;
+
+			if (diffEntry && !diffEntry.missing) {
+				if (diffEntry.untracked) {
+					const cached = fileLinesCache[fullPath];
+					if (Array.isArray(cached)) {
+						const trimmed = cached.length > 0 && cached[cached.length - 1] === "" ? cached.slice(0, -1) : cached;
+						computedAdd = trimmed.length;
+						sections.push({
+							key: `untracked-${f.path}`,
+							hunks: [
+								{
+									header: "",
+									oldStart: 1,
+									newStart: 1,
+									lines: trimmed.map((text, idx) => ({ type: "add", newNum: idx + 1, text })),
+								},
+							],
+							canExpandOmitted: false,
+						});
+					}
+				} else {
+					const both = Boolean(diffEntry.staged && diffEntry.worktree);
+					if (diffEntry.staged) {
+						const st = countUnifiedPatchStats(diffEntry.staged);
+						computedAdd += st.additions;
+						computedDel += st.deletions;
+						sections.push({
+							key: `staged-${f.path}`,
+							label: both ? t("scmStaged") : undefined,
+							patch: diffEntry.staged,
+							hunks: parseUnifiedPatch(diffEntry.staged),
+							canExpandOmitted: !both,
+						});
+					}
+					if (diffEntry.worktree) {
+						const st = countUnifiedPatchStats(diffEntry.worktree);
+						computedAdd += st.additions;
+						computedDel += st.deletions;
+						sections.push({
+							key: `worktree-${f.path}`,
+							label: both ? t("scmUnstaged") : undefined,
+							patch: diffEntry.worktree,
+							hunks: parseUnifiedPatch(diffEntry.worktree),
+							canExpandOmitted: true,
+						});
+					}
+				}
+			}
+
+			return {
+				key: `file:${f.path}`,
+				file: f,
+				relPath: f.path,
+				fullPath,
+				status,
+				additions: stat ? stat.add : computedAdd,
+				deletions: stat ? stat.del : computedDel,
+				loading,
+				missing: Boolean(diffEntry?.missing),
+				untracked: Boolean(diffEntry?.untracked),
+				hasLoadedDiff: Boolean(diffEntry),
+				sections,
 			};
-			return [
-				{
-					key: `untracked-${selected.path}`,
-					relPath: selected.path,
-					fullPath,
-					status: "added",
-					additions: trimmed.length,
-					deletions: 0,
-					hunks: [hunk],
-					canExpandOmitted: false,
-				},
-			];
-		}
-
-		const result: ReviewCardItem[] = [];
-		const both = Boolean(fileDiff.staged && fileDiff.worktree);
-		if (fileDiff.staged) {
-			const stats = countUnifiedPatchStats(fileDiff.staged);
-			result.push({
-				key: `staged-${selected.path}`,
-				relPath: selected.path,
-				fullPath,
-				status,
-				sectionTag: both ? t("scmStaged") : undefined,
-				additions: stats.additions,
-				deletions: stats.deletions,
-				patch: fileDiff.staged,
-				hunks: parseUnifiedPatch(fileDiff.staged),
-				canExpandOmitted: !both,
-			});
-		}
-		if (fileDiff.worktree) {
-			const stats = countUnifiedPatchStats(fileDiff.worktree);
-			result.push({
-				key: `worktree-${selected.path}`,
-				relPath: selected.path,
-				fullPath,
-				status,
-				sectionTag: both ? t("scmUnstaged") : undefined,
-				additions: stats.additions,
-				deletions: stats.deletions,
-				patch: fileDiff.worktree,
-				hunks: parseUnifiedPatch(fileDiff.worktree),
-				canExpandOmitted: true,
-			});
-		}
-		return result;
-	}, [viewMode, commitParsed, selected, fileDiff, repoRoot, fileLinesCache, t]);
+		});
+	}, [
+		viewMode,
+		commitParsed,
+		files,
+		selected,
+		repoRoot,
+		fileDiff,
+		fileDiffCache,
+		loadingDiffPaths,
+		diffLoading,
+		statMap,
+		fileLinesCache,
+		t,
+	]);
 
 	const headerStats = useMemo(() => {
-		if (viewMode === "history") {
-			let add = 0;
-			let del = 0;
-			for (const c of cards) {
-				add += c.additions;
-				del += c.deletions;
-			}
-			return { add, del };
+		let add = 0;
+		let del = 0;
+		for (const c of cards) {
+			add += c.additions;
+			del += c.deletions;
 		}
-		if (fileDiff?.untracked && cards.length > 0) {
-			return { add: cards[0].additions, del: 0 };
-		}
-		if (cards.length > 0) {
-			let add = 0;
-			let del = 0;
-			for (const c of cards) {
-				add += c.additions;
-				del += c.deletions;
-			}
-			return { add, del };
-		}
-		return { add: fileAdd, del: fileDel };
-	}, [viewMode, cards, fileDiff?.untracked, fileAdd, fileDel]);
+		return { add, del };
+	}, [cards]);
+
+	const toggleCard = useCallback(
+		(card: FileCardModel) => {
+			setExpandedKeys((prev) => {
+				const next = new Set(prev);
+				if (next.has(card.key)) {
+					next.delete(card.key);
+				} else {
+					next.add(card.key);
+					if (card.file && !card.hasLoadedDiff && !card.loading) {
+						onRequestFileDiff(card.file);
+					}
+				}
+				return next;
+			});
+		},
+		[onRequestFileDiff],
+	);
 
 	const renderOmittedGap = (
 		gapKey: string,
@@ -412,7 +478,7 @@ export function ScmDiffDrawer(props: ScmDiffDrawerProps) {
 		viewMode === "history" && selectedCommit
 			? `${selectedCommit.shortHash} ${selectedCommit.subject}`
 			: t("toolDiffReview");
-	const isLoading = viewMode === "history" ? commitLoading : diffLoading;
+	const isHeaderLoading = viewMode === "history" ? commitLoading : diffLoading && cards.length === 0;
 
 	return createPortal(
 		<div className="turn-review-backdrop" style={{ zIndex: drawerZIndex }} onClick={onClose}>
@@ -433,43 +499,19 @@ export function ScmDiffDrawer(props: ScmDiffDrawerProps) {
 						</span>
 						{headerStats.add > 0 && <span className="turn-diff-stat-add">+{headerStats.add}</span>}
 						{headerStats.del > 0 && <span className="turn-diff-stat-del">-{headerStats.del}</span>}
-						{isLoading && <span className="scm-diff-loading">{t("scmLoading")}</span>}
+						{isHeaderLoading && <span className="scm-diff-loading">{t("scmLoading")}</span>}
 					</div>
 					<div className="turn-review-header-actions">
-						{viewMode !== "history" && selected && (
-							<>
-								<button
-									type="button"
-									className="turn-diff-btn mini"
-									title={t("scmDiffPrevTip")}
-									aria-label={t("scmDiffPrev")}
-									disabled={!prevFile}
-									onClick={() => prevFile && onShowFileDiff(prevFile)}
-								>
-									↑
-								</button>
-								<button
-									type="button"
-									className="turn-diff-btn mini"
-									title={t("scmDiffNextTip")}
-									aria-label={t("scmDiffNext")}
-									disabled={!nextFile}
-									onClick={() => nextFile && onShowFileDiff(nextFile)}
-								>
-									↓
-								</button>
-								{!fileDiff?.untracked && !fileDiff?.missing && (
-									<button
-										type="button"
-										className="turn-diff-btn mini"
-										style={showBlame ? { borderColor: "var(--accent)", color: "var(--accent)" } : undefined}
-										title={t("scmBlameTip")}
-										onClick={onToggleBlame}
-									>
-										{showBlame ? t("scmBlameHide") : t("scmBlame")}
-									</button>
-								)}
-							</>
+						{viewMode !== "history" && selected && !fileDiff?.untracked && !fileDiff?.missing && (
+							<button
+								type="button"
+								className="turn-diff-btn mini"
+								style={showBlame ? { borderColor: "var(--accent)", color: "var(--accent)" } : undefined}
+								title={t("scmBlameTip")}
+								onClick={onToggleBlame}
+							>
+								{showBlame ? t("scmBlameHide") : t("scmBlame")}
+							</button>
 						)}
 						<button type="button" className="turn-review-close" onClick={onClose} aria-label={t("close")}>
 							✕
@@ -492,7 +534,9 @@ export function ScmDiffDrawer(props: ScmDiffDrawerProps) {
 					{viewMode !== "history" && showBlame && selected && !fileDiff?.untracked && !fileDiff?.missing && (
 						<div className="turn-review-file-card">
 							<div className="turn-review-file-head" style={{ cursor: "default" }}>
-								<span className="turn-review-file-base">{t("scmBlame")}</span>
+								<span className="turn-review-file-base">
+									{t("scmBlame")} · {selected.path}
+								</span>
 								{blameLoading && <span className="scm-diff-loading">{t("scmBlameLoading")}</span>}
 							</div>
 							<div className="turn-review-diff-box" style={{ maxHeight: 240, overflowY: "auto" }}>
@@ -545,45 +589,20 @@ export function ScmDiffDrawer(props: ScmDiffDrawerProps) {
 					{viewMode === "history" && selectedCommit && commitLoading && !error && (
 						<div className="turn-review-empty">{t("scmLoading")}</div>
 					)}
-
-					{viewMode !== "history" && !selected && !error && (
+					{viewMode !== "history" && cards.length === 0 && !error && (
 						<div className="turn-review-empty">{t("scmSelectFileHint")}</div>
 					)}
-					{viewMode !== "history" && selected && !fileDiff && !error && (
-						<div className="turn-review-empty">{t("scmLoading")}</div>
-					)}
-					{viewMode !== "history" && selected && fileDiff?.missing && (
-						<div className="turn-review-empty">{t("scmMissingNote")}</div>
-					)}
-					{viewMode !== "history" &&
-						selected &&
-						fileDiff?.untracked &&
-						cards.length === 0 &&
-						(singleFullPath in fileLinesCache ? (
-							<div className="turn-review-empty">{t("scmUntrackedNote")}</div>
-						) : (
-							<div className="turn-review-empty">{t("scmLoading")}</div>
-						))}
-					{viewMode !== "history" &&
-						selected &&
-						fileDiff &&
-						!fileDiff.untracked &&
-						!fileDiff.missing &&
-						cards.length === 0 && <div className="turn-review-empty">{t("scmNoDiff")}</div>}
 
 					{cards.map((card) => {
 						const { base, dir } = splitDirAndBase(card.fullPath || card.relPath);
-						const isCollapsed = !!collapsedCards[card.key];
+						const isExpanded = expandedKeys.has(card.key);
 						const cachedLines = fileLinesCache[card.fullPath];
-						const tailGap =
-							card.canExpandOmitted && card.status !== "added" && card.status !== "deleted"
-								? computePatchTrailingGap(card.hunks[card.hunks.length - 1], cachedLines)
-								: null;
 
 						const handleOpenFile = () => {
 							if (!card.fullPath || card.status === "deleted") return;
-							const range = card.patch
-								? extractFirstChangedLineRange(card.patch)
+							const firstPatch = card.sections.find((s) => s.patch)?.patch;
+							const range = firstPatch
+								? extractFirstChangedLineRange(firstPatch)
 								: card.status === "added"
 									? { startLine: 1, endLine: 1 }
 									: null;
@@ -596,33 +615,20 @@ export function ScmDiffDrawer(props: ScmDiffDrawerProps) {
 						};
 
 						return (
-							<div key={card.key} className="turn-review-file-card">
-								<div
-									className="turn-review-file-head"
-									onClick={() => {
-										setCollapsedCards((prev) => ({ ...prev, [card.key]: !prev[card.key] }));
-									}}
-								>
-									<span className="turn-review-caret">{isCollapsed ? <FiChevronRight /> : <FiChevronDown />}</span>
+							<div
+								key={card.key}
+								ref={(el) => {
+									cardRefs.current[card.key] = el;
+								}}
+								className="turn-review-file-card"
+							>
+								<div className="turn-review-file-head" onClick={() => toggleCard(card)}>
+									<span className="turn-review-caret">{isExpanded ? <FiChevronDown /> : <FiChevronRight />}</span>
 									<span className={`turn-diff-status-dot ${statusDotClass(card.status)}`}>
 										{statusLetter(card.status)}
 									</span>
 									<div className="turn-review-file-path-wrap" title={card.fullPath}>
-										<span className="turn-review-file-base">
-											{base}
-											{card.sectionTag && (
-												<span
-													style={{
-														marginLeft: 6,
-														fontSize: 11,
-														fontWeight: 500,
-														color: "var(--text-muted)",
-													}}
-												>
-													· {card.sectionTag}
-												</span>
-											)}
-										</span>
+										<span className="turn-review-file-base">{base}</span>
 										{dir && <span className="turn-review-file-dir">{dir}</span>}
 									</div>
 									{card.additions > 0 && <span className="turn-diff-stat-add">+{card.additions}</span>}
@@ -643,61 +649,88 @@ export function ScmDiffDrawer(props: ScmDiffDrawerProps) {
 									)}
 								</div>
 
-								{!isCollapsed && (
+								{isExpanded && (
 									<div className="turn-review-diff-box">
-										{card.hunks.length === 0 ? (
-											<div className="turn-review-diff-raw">{t("toolDiffNoTextDiff")}</div>
+										{card.loading ? (
+											<div className="turn-review-diff-raw">{t("scmLoading")}</div>
+										) : card.missing ? (
+											<div className="turn-review-diff-raw">{t("scmMissingNote")}</div>
+										) : card.untracked && card.sections.length === 0 ? (
+											<div className="turn-review-diff-raw">
+												{card.fullPath in fileLinesCache ? t("scmUntrackedNote") : t("scmLoading")}
+											</div>
+										) : !card.hasLoadedDiff ? (
+											<div className="turn-review-diff-raw">{t("scmLoading")}</div>
+										) : card.sections.length === 0 ? (
+											<div className="turn-review-diff-raw">{t("scmNoDiff")}</div>
 										) : (
-											<div className="turn-review-diff-inner">
-												{card.hunks.map((hunk, hi) => {
-													const highlighted = hljs ? highlightDiffHunkLines(hljs, card.fullPath, hunk.lines) : null;
-													const gapCount = typeof hunk.gapBefore === "number" ? hunk.gapBefore : 0;
-													return (
-														<div key={hi} className="turn-review-hunk">
-															{card.canExpandOmitted && gapCount > 0 && hunk.gapNewStart !== undefined
-																? renderOmittedGap(
-																		`${card.key}-hunk-${hi}`,
-																		card.fullPath,
-																		hunk.gapOldStart ?? hunk.gapNewStart,
-																		hunk.gapNewStart,
-																		gapCount,
-																	)
-																: hi > 0 && <div className="turn-review-gap">···</div>}
-															{hunk.lines.map((ln, li) => (
-																<div key={li} className={`turn-review-line line-${ln.type}`}>
-																	<span className="turn-review-ln">{ln.oldNum ?? ""}</span>
-																	<span className="turn-review-ln">{ln.newNum ?? ""}</span>
-																	<span className="turn-review-sign">
-																		{ln.type === "add" ? "+" : ln.type === "del" ? "-" : " "}
-																	</span>
-																	<code className={highlighted ? "turn-review-code hljs" : "turn-review-code"}>
-																		{renderHighlightedDiffLine(
-																			highlighted?.[li],
-																			ln.text,
-																			ln.inlineParts?.map((part) => ({
-																				text: part.text,
-																				changed: part.changed,
-																				markClassName: `turn-review-word-${ln.type === "del" ? "del" : "add"}`,
-																			})),
+											card.sections.map((sec) => {
+												const tailGap =
+													sec.canExpandOmitted && card.status !== "added" && card.status !== "deleted"
+														? computePatchTrailingGap(sec.hunks[sec.hunks.length - 1], cachedLines)
+														: null;
+												return (
+													<div key={sec.key}>
+														{sec.label && <div className="scm-diff-section">{sec.label}</div>}
+														{sec.hunks.length === 0 ? (
+															<div className="turn-review-diff-raw">{t("toolDiffNoTextDiff")}</div>
+														) : (
+															<div className="turn-review-diff-inner">
+																{sec.hunks.map((hunk, hi) => {
+																	const highlighted = hljs
+																		? highlightDiffHunkLines(hljs, card.fullPath, hunk.lines)
+																		: null;
+																	const gapCount = typeof hunk.gapBefore === "number" ? hunk.gapBefore : 0;
+																	return (
+																		<div key={hi} className="turn-review-hunk">
+																			{sec.canExpandOmitted && gapCount > 0 && hunk.gapNewStart !== undefined
+																				? renderOmittedGap(
+																						`${card.key}-${sec.key}-hunk-${hi}`,
+																						card.fullPath,
+																						hunk.gapOldStart ?? hunk.gapNewStart,
+																						hunk.gapNewStart,
+																						gapCount,
+																					)
+																				: hi > 0 && <div className="turn-review-gap">···</div>}
+																			{hunk.lines.map((ln, li) => (
+																				<div key={li} className={`turn-review-line line-${ln.type}`}>
+																					<span className="turn-review-ln">{ln.oldNum ?? ""}</span>
+																					<span className="turn-review-ln">{ln.newNum ?? ""}</span>
+																					<span className="turn-review-sign">
+																						{ln.type === "add" ? "+" : ln.type === "del" ? "-" : " "}
+																					</span>
+																					<code className={highlighted ? "turn-review-code hljs" : "turn-review-code"}>
+																						{renderHighlightedDiffLine(
+																							highlighted?.[li],
+																							ln.text,
+																							ln.inlineParts?.map((part) => ({
+																								text: part.text,
+																								changed: part.changed,
+																								markClassName: `turn-review-word-${ln.type === "del" ? "del" : "add"}`,
+																							})),
+																						)}
+																					</code>
+																				</div>
+																			))}
+																		</div>
+																	);
+																})}
+																{tailGap && (
+																	<div className="turn-review-hunk">
+																		{renderOmittedGap(
+																			`${card.key}-${sec.key}-hunk-tail`,
+																			card.fullPath,
+																			tailGap.oldStart,
+																			tailGap.newStart,
+																			tailGap.count,
 																		)}
-																	</code>
-																</div>
-															))}
-														</div>
-													);
-												})}
-												{tailGap && (
-													<div className="turn-review-hunk">
-														{renderOmittedGap(
-															`${card.key}-hunk-tail`,
-															card.fullPath,
-															tailGap.oldStart,
-															tailGap.newStart,
-															tailGap.count,
+																	</div>
+																)}
+															</div>
 														)}
 													</div>
-												)}
-											</div>
+												);
+											})
 										)}
 									</div>
 								)}
