@@ -1183,30 +1183,6 @@
 		opacity: 0.55;
 	}
 
-	.modal-close {
-		position: sticky;
-		top: 0px;
-		align-self: flex-end;
-		margin-bottom: -42px;
-		z-index: 3;
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		width: 28px;
-		height: 28px;
-		border: none;
-		border-radius: 6px;
-		background: transparent;
-		color: var(--text-dim);
-		cursor: pointer;
-	}
-	@media (hover: hover) and (pointer: fine) {
-		.modal-close:hover {
-			color: var(--text);
-			background: var(--hover-bg);
-		}
-	}
-
 	.modal-head {
 		display: flex;
 		align-items: center;

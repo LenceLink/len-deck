@@ -5,7 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import type { UiMessage, UiState } from "../../web/src/types";
 
 const renderCounts = new Map<string, number>();
-const lastPropsById = new Map<string, { isLast?: boolean; streaming?: boolean; hasRetry: boolean }>();
+const lastPropsById = new Map<string, { isLast?: boolean; streaming?: boolean; hasRetry: boolean; qnIndex?: number }>();
 
 vi.mock("../../web/src/components/Message", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("../../web/src/components/Message")>();
@@ -17,6 +17,7 @@ vi.mock("../../web/src/components/Message", async (importOriginal) => {
 			isLast: props.isLast,
 			streaming: props.streaming,
 			hasRetry: Boolean(props.onRetry),
+			qnIndex: props.qnIndex,
 		});
 		return React.createElement(
 			"div",
@@ -226,7 +227,10 @@ describe("DF-05 StreamingTurnIsland memo isolation", () => {
 			isLast: true,
 			streaming: false,
 			hasRetry: true,
+			qnIndex: undefined,
 		});
+		// 孤岛内的用户消息必须正确接收 qnIndex（避免漏传导致最后一轮问题编号徽章丢失）
+		expect(lastPropsById.get("user-current")?.qnIndex).toBe(100);
 
 		// P1-2 回归：定稿后再发送新一轮 user 消息，上一轮 assistant 回复保持同一 DOM 节点（零 remount）
 		const prevFinalNode = container.querySelector('[data-msg-id="assistant-final-101"]');
@@ -237,14 +241,37 @@ describe("DF-05 StreamingTurnIsland memo isolation", () => {
 			timestamp: 1_700_002_000_000,
 			content: [{ type: "text", text: "next turn question" }],
 		};
-		const nextTurnState = makeUiState([...initialMessages, finalizedAssistant, nextUser], {
-			isStreaming: true,
+		const nextAssistant: UiMessage = {
+			id: "a-turn-102",
+			role: "assistant",
+			timestamp: 1_700_002_001_000,
+			content: [{ type: "text", text: "next turn answer" }],
+		};
+		const nextTurnState = makeUiState([...initialMessages, finalizedAssistant, nextUser, nextAssistant], {
+			isStreaming: false,
 			streamingMessage: null,
+			turnDiffs: [
+				{
+					turnId: "diff-turn-101",
+					userMessageId: "user-current",
+					createdAt: 1_700_001_000_000,
+					files: [{ path: "a.ts", displayPath: "a.ts", status: "modified", additions: 1, deletions: 0, patch: "" }],
+				},
+				{
+					turnId: "diff-turn-102",
+					userMessageId: "u-turn-102",
+					createdAt: 1_700_002_001_000,
+					files: [{ path: "b.ts", displayPath: "b.ts", status: "added", additions: 2, deletions: 0, patch: "" }],
+				},
+			],
 		});
 		syncMessagesFromState(nextTurnState);
 		act(() => {
 			root.render(createElement(LanguageProvider, null, createElement(MessageList, { state: nextTurnState, onRetry })));
 		});
 		expect(container.querySelector('[data-msg-id="assistant-final-101"]')).toBe(prevFinalNode);
+		expect(lastPropsById.get("u-turn-102")?.qnIndex).toBe(101);
+		// 多轮驻留孤岛时，前序轮次与最新轮次的 TurnDiffSummaryCard 均须完整渲染
+		expect(container.querySelectorAll(".turn-diff-card").length).toBe(2);
 	});
 });

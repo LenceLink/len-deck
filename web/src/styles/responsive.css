@@ -53,20 +53,6 @@
 		text-align: center;
 	}
 
-	.fp-overlay {
-		padding: 0;
-	}
-	.fp {
-		width: 100vw;
-		height: 100%;
-		height: 100dvh;
-		max-width: none;
-		max-height: none;
-		border: none;
-		border-radius: 0;
-		box-shadow: none;
-	}
-
 	.modal.plugin-file-preview {
 		width: 100vw;
 		height: 100%;
@@ -75,36 +61,6 @@
 		max-height: none;
 		border: none;
 		border-radius: 0;
-	}
-	.fp-head {
-		padding: 12px 16px;
-		gap: 8px;
-	}
-	.fp-path {
-		display: none;
-	}
-	.fp-meta {
-		display: none;
-	}
-	.fp-close {
-		width: 30px;
-		height: 30px;
-		font-size: calc(16px * var(--ui-font-scale, 1));
-	}
-	.fp-attach {
-		width: 30px;
-		height: 30px;
-	}
-	.fp-html {
-		padding: 0;
-		gap: 0;
-	}
-	.fp-html-frame {
-		border: none;
-		border-radius: 0;
-	}
-	.fp-media-wrap {
-		padding: 4px;
 	}
 
 	.resize-handle {
@@ -329,9 +285,6 @@
 		max-width: 132px;
 	}
 
-	.sound-menu {
-		width: 100%;
-	}
 	.chip {
 		padding: 6px 9px;
 	}
@@ -453,13 +406,6 @@
 		max-width: min(320px, 78vw);
 	}
 
-	.fp-overlay {
-		padding: 8px 6px calc(8px + env(safe-area-inset-bottom, 0px));
-		align-items: flex-end;
-		background: rgba(4, 5, 8, 0.72);
-		pointer-events: auto;
-	}
-
 	.dialog-inline {
 		max-height: 55vh;
 		max-height: min(55dvh, calc(var(--vv-height, 100dvh) * 0.55));
@@ -467,38 +413,12 @@
 	.question-conv-title {
 		max-width: 140px;
 	}
-	.modal,
-	.fp {
+	.modal {
 		width: 100%;
 		max-width: 100%;
 		max-height: 94vh;
 		max-height: min(94dvh, calc(var(--vv-height, 100dvh) - 16px));
 		border-radius: 14px;
-	}
-	.fp {
-		height: 92vh;
-		height: min(92dvh, calc(var(--vv-height, 100dvh) - 16px));
-		max-height: min(94dvh, calc(var(--vv-height, 100dvh) - 16px));
-		display: flex;
-		flex-direction: column;
-		overflow: hidden;
-	}
-	.fp-markdown {
-		padding: 16px 16px calc(24px + env(safe-area-inset-bottom, 0px));
-		font-size: calc(14px * var(--ui-font-scale, 1));
-		line-height: 1.75;
-	}
-	.fp-markdown-zoom > .md {
-		padding: 0;
-		margin: 0;
-	}
-	.fp-markdown h1 {
-		margin-top: 4px;
-		font-size: calc(20px * var(--ui-font-scale, 1));
-		line-height: 1.35;
-	}
-	.fp-markdown img {
-		max-height: 50vh;
 	}
 
 	.project-picker {
@@ -539,11 +459,6 @@
 		height: 30px;
 		font-size: calc(15px * var(--ui-font-scale, 1));
 	}
-	.file-transfer-close {
-		width: 36px;
-		height: 36px;
-		font-size: calc(16px * var(--ui-font-scale, 1));
-	}
 	.template-modal-close {
 		width: 36px;
 		height: 36px;
@@ -559,58 +474,6 @@
 		color: var(--text);
 	}
 
-	.fp-head {
-		padding: 12px 16px;
-		gap: 8px;
-		flex-wrap: wrap;
-		align-items: flex-start;
-	}
-	.fp-name {
-		font-size: calc(13.5px * var(--ui-font-scale, 1));
-	}
-	.fp-head-actions {
-		order: 3;
-		flex: 0 0 100%;
-		width: 100%;
-		margin-left: 0;
-		gap: 6px;
-	}
-	.fp-meta,
-	.fp-zoom,
-	.fp-attach.ref {
-		display: none;
-	}
-	.fp-title-group {
-		order: 1;
-		display: flex;
-		flex-direction: column;
-		flex: 1;
-		min-width: 0;
-		gap: 2px;
-	}
-	.fp-path {
-		display: block;
-		white-space: normal;
-		word-break: break-all;
-		line-height: 1.25;
-		font-size: calc(11px * var(--ui-font-scale, 1));
-		flex: none;
-	}
-	.fp-close {
-		order: 2;
-		width: 32px;
-		height: 32px;
-		font-size: calc(16px * var(--ui-font-scale, 1));
-		background: var(--bg-elev);
-		border-color: var(--border-soft);
-		color: var(--text);
-		flex-shrink: 0;
-		margin-left: 2px;
-	}
-	/* 手机端保留最大化按钮；全屏时为头部让出顶部安全区（如刘海屏 / 灵动岛） */
-	.fp.fullscreen .fp-head {
-		padding-top: calc(12px + var(--safe-top));
-	}
 	.tool-info-head .btn,
 	.bg-task-head .btn {
 		min-width: 34px;

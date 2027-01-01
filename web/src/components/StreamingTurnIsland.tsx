@@ -2,6 +2,7 @@ import {
 	Fragment,
 	memo,
 	useCallback,
+	useEffect,
 	useLayoutEffect,
 	useMemo,
 	type ComponentProps,
@@ -31,6 +32,7 @@ import { TurnWorkCluster } from "./MessageListStatusCards";
 import { LazyToolCluster } from "./MessageListWidgets";
 import { TurnDiffSummaryCard } from "./TurnDiffSummaryCard";
 import { EMPTY_LIVE, EMPTY_TOOL_STATUSES, messageHasAnyToolId } from "./message-card-utils";
+import { findFinalReplyMessageId } from "./chat-scroll-helpers";
 import {
 	appendClusterMessage,
 	clusterMessages,
@@ -44,8 +46,10 @@ export interface StreamingTurnIslandProps {
 	convKey: string;
 	liveMessages: UiMessage[];
 	tailCommittedMessages: UiMessage[];
-	prevUserTs?: number;
-	tailTurnDiff?: NonNullable<UiState["turnDiffs"]>[number];
+	prevUserTsMap: ReadonlyMap<string, number>;
+	tailTurnDiffs: NonNullable<UiState["turnDiffs"]>;
+	qnIndex: ReadonlyMap<string, number>;
+	activeIdx: number;
 	streamKeyTrackerRef: MutableRefObject<StreamKeyTracker>;
 	state: Pick<
 		UiState,
@@ -82,6 +86,7 @@ export interface StreamingTurnIslandProps {
 	onWorkTouchLock: () => void;
 	attachEl: (el: HTMLDivElement | null) => void;
 	onStreamGrowth?: () => void;
+	syncStreamingFinalReply?: (active: boolean, rawId: string | null, stableKey: string | null) => void;
 	fallbackModelDisplay?: string | null;
 	toolsWrap?: boolean;
 	streamFoldTools?: boolean;
@@ -124,8 +129,10 @@ export const StreamingTurnIsland = memo(function StreamingTurnIsland({
 	convKey,
 	liveMessages,
 	tailCommittedMessages,
-	prevUserTs,
-	tailTurnDiff,
+	prevUserTsMap,
+	tailTurnDiffs,
+	qnIndex,
+	activeIdx,
 	streamKeyTrackerRef,
 	state,
 	preview,
@@ -153,6 +160,7 @@ export const StreamingTurnIsland = memo(function StreamingTurnIsland({
 	onWorkTouchLock,
 	attachEl,
 	onStreamGrowth,
+	syncStreamingFinalReply,
 	fallbackModelDisplay,
 	toolsWrap,
 	streamFoldTools,
@@ -193,12 +201,6 @@ export const StreamingTurnIsland = memo(function StreamingTurnIsland({
 			? liveStreamingMessage
 			: null;
 
-	// 流式输出更新时通知外层滚动控制器在贴底模式下即时对齐（兜底无 ResizeObserver 场景）
-	useLayoutEffect(() => {
-		if (!visibleStreamingMessage) return;
-		onStreamGrowth?.();
-	}, [visibleStreamingMessage, onStreamGrowth]);
-
 	const stableKeyMap = syncStreamRenderKeys(streamKeyTrackerRef.current, convKey, liveMessages, liveStreamingMessage);
 	const stableMessageRenderKey = useCallback(
 		(m: UiMessage): string => {
@@ -219,6 +221,25 @@ export const StreamingTurnIsland = memo(function StreamingTurnIsland({
 		if (tailCommittedMessages.some((m) => m.id === visibleStreamingMessage.id)) return tailCommittedMessages;
 		return [...tailCommittedMessages, visibleStreamingMessage];
 	}, [tailCommittedMessages, visibleStreamingMessage]);
+
+	// 渲染阶段同步流式最终回复 ID 与稳定键给外层 useChatScroll：
+	// 确保 ResizeObserver / useLayoutEffect(onStreamGrowth) / 用户滚轮在任意时刻都能读到正在流式输出的回复 ID，
+	// 从而在超出一屏时即时停靠在回复开头，且豁免记录在落盘换 ID 前后保持同一稳定键。
+	const streamingFinalRawId = visibleStreamingMessage ? findFinalReplyMessageId(tailMessages) : null;
+	const streamingFinalKey = streamingFinalRawId ? (stableKeyMap.get(streamingFinalRawId) ?? streamingFinalRawId) : null;
+	syncStreamingFinalReply?.(Boolean(visibleStreamingMessage), streamingFinalRawId, streamingFinalKey);
+
+	useEffect(() => {
+		return () => {
+			syncStreamingFinalReply?.(false, null, null);
+		};
+	}, [syncStreamingFinalReply]);
+
+	// 流式输出更新时通知外层滚动控制器在贴底模式下即时对齐（兜底无 ResizeObserver 场景）
+	useLayoutEffect(() => {
+		if (!visibleStreamingMessage) return;
+		onStreamGrowth?.();
+	}, [visibleStreamingMessage, onStreamGrowth]);
 
 	const tailLastId = useMemo(() => {
 		for (let i = tailMessages.length - 1; i >= 0; i--) {
@@ -314,102 +335,132 @@ export const StreamingTurnIsland = memo(function StreamingTurnIsland({
 		hiddenMessageIds: editingHiddenAttachmentIds,
 	});
 
-	if (tailClusteredItems.length === 0 && !tailTurnDiff) return null;
+	const tailTurnDiffAfterItemIndex = useMemo(() => {
+		const map = new Map<number, NonNullable<UiState["turnDiffs"]>[number]>();
+		if (tailTurnDiffs.length === 0 || tailClusteredItems.length === 0) return map;
+		const lastIdxByUserMsgId = new Map<string, number>();
+		let activeUserId: string | null = null;
+		for (let i = 0; i < tailClusteredItems.length; i++) {
+			const it = tailClusteredItems[i];
+			if (it.type === "single" && it.message.role === "user") {
+				activeUserId = it.message.id;
+				lastIdxByUserMsgId.set(activeUserId, i);
+			} else if (activeUserId) {
+				lastIdxByUserMsgId.set(activeUserId, i);
+			}
+		}
+		for (const d of tailTurnDiffs) {
+			const anchorId =
+				d.anchorUserMessageId && lastIdxByUserMsgId.has(d.anchorUserMessageId)
+					? d.anchorUserMessageId
+					: d.userMessageId;
+			if (anchorId && lastIdxByUserMsgId.has(anchorId)) {
+				map.set(lastIdxByUserMsgId.get(anchorId)!, d);
+			}
+		}
+		return map;
+	}, [tailTurnDiffs, tailClusteredItems]);
+
+	if (tailClusteredItems.length === 0) return null;
 
 	return (
 		<>
-			{tailClusteredItems.map((item) => {
+			{tailClusteredItems.map((item, itemIdx) => {
 				const itemWrapKey =
 					item.type === "quiet_fold"
 						? item.id
 						: item.type === "tool_cluster"
 							? `cluster-${stableKeyMap.get(item.messages[0].id) ?? item.messages[0].id}`
 							: stableMessageRenderKey(item.message);
-				if (item.type === "quiet_fold") {
-					return (
-						<QuietFoldItem
-							key={itemWrapKey}
-							id={item.id}
-							messages={item.messages}
-							open={quietExpanded.has(item.id)}
-							style={quietStyle}
-							onToggle={toggleQuietFold}
-							renderMessage={renderLiveMessageCard}
-						/>
-					);
-				}
-				if (item.type === "tool_cluster") {
-					const streamingId = liveStreamingMessage?.id;
-					const isStreamingCluster =
-						(streamingId ? item.messages.some((m) => m.id === streamingId) : false) ||
-						((state.isStreaming || Boolean(state.externalWorking)) &&
-							tailLastId !== null &&
-							item.messages.some((m) => m.id === tailLastId));
-					const isClusterPinned = item.messages.some((m) => pinned.has(m.id));
-					const transparent = !flowStream && !item.messages.every(isPureToolMessage);
-					const isDenseCluster = item.messages.filter(isPureToolMessage).length >= 4;
-					const isLatestTurn = tailLastId !== null && item.messages.some((m) => m.id === tailLastId);
-					const useWorkCluster = mergeWorkCluster && !flowStream;
-					const clusterHasLiveTool =
-						(liveOutputs.size > 0 || toolStatuses.size > 0) &&
-						item.messages.some((m) => messageHasAnyToolId(m, liveOutputs) || messageHasAnyToolId(m, toolStatuses));
-					const clusterRenderCard = clusterHasLiveTool ? renderLiveMessageCard : renderStaticMessageCard;
+				const afterDiff = tailTurnDiffAfterItemIndex.get(itemIdx);
+				const renderItemNode = () => {
+					if (item.type === "quiet_fold") {
+						return (
+							<QuietFoldItem
+								key={itemWrapKey}
+								id={item.id}
+								messages={item.messages}
+								open={quietExpanded.has(item.id)}
+								style={quietStyle}
+								onToggle={toggleQuietFold}
+								renderMessage={renderLiveMessageCard}
+							/>
+						);
+					}
+					if (item.type === "tool_cluster") {
+						const streamingId = liveStreamingMessage?.id;
+						const isStreamingCluster =
+							(streamingId ? item.messages.some((m) => m.id === streamingId) : false) ||
+							((state.isStreaming || Boolean(state.externalWorking)) &&
+								tailLastId !== null &&
+								item.messages.some((m) => m.id === tailLastId));
+						const isClusterPinned = item.messages.some((m) => pinned.has(m.id));
+						const transparent = !flowStream && !item.messages.every(isPureToolMessage);
+						const isDenseCluster = item.messages.filter(isPureToolMessage).length >= 4;
+						const isLatestTurn = tailLastId !== null && item.messages.some((m) => m.id === tailLastId);
+						const firstMsgId = item.messages[0]?.id;
+						const prevUserTs = firstMsgId ? prevUserTsMap.get(firstMsgId) : undefined;
+						const useWorkCluster = mergeWorkCluster && !flowStream;
+						const clusterHasLiveTool =
+							(liveOutputs.size > 0 || toolStatuses.size > 0) &&
+							item.messages.some((m) => messageHasAnyToolId(m, liveOutputs) || messageHasAnyToolId(m, toolStatuses));
+						const clusterRenderCard = clusterHasLiveTool ? renderLiveMessageCard : renderStaticMessageCard;
 
-					return (
-						<LazyToolCluster
-							key={itemWrapKey}
-							id={item.id}
-							attachEl={attachEl}
-							variant={flowStream ? "flow" : useWorkCluster || transparent ? "contents" : "trail"}
-						>
-							{useWorkCluster ? (
-								<TurnWorkCluster
-									clusterId={item.id}
-									msgs={item.messages}
-									isWorking={isStreamingCluster}
-									isLatestTurn={isLatestTurn}
-									turnTiming={isLatestTurn ? state.turnTiming : undefined}
-									prevUserTs={prevUserTs}
-									fallbackModel={fallbackModelDisplay}
-									forceOpen={isClusterPinned}
-									searchActive={hasSearchQuery && searchMatchedClusterIds.has(item.id)}
-									readAway={readAway}
-									scrollBottomNonce={scrollBottomNonce}
-									onWorkAwayChange={onWorkAwayChange}
-									onWorkTouchLock={onWorkTouchLock}
-									renderCard={clusterRenderCard}
-								/>
-							) : (
-								item.messages.map((m) => clusterRenderCard(m, isDenseCluster))
-							)}
-						</LazyToolCluster>
-					);
-				}
+						return (
+							<LazyToolCluster
+								key={itemWrapKey}
+								id={item.id}
+								attachEl={attachEl}
+								variant={flowStream ? "flow" : useWorkCluster || transparent ? "contents" : "trail"}
+							>
+								{useWorkCluster ? (
+									<TurnWorkCluster
+										clusterId={item.id}
+										msgs={item.messages}
+										isWorking={isStreamingCluster}
+										isLatestTurn={isLatestTurn}
+										turnTiming={isLatestTurn ? state.turnTiming : undefined}
+										prevUserTs={prevUserTs}
+										fallbackModel={fallbackModelDisplay}
+										forceOpen={isClusterPinned}
+										searchActive={hasSearchQuery && searchMatchedClusterIds.has(item.id)}
+										readAway={readAway}
+										scrollBottomNonce={scrollBottomNonce}
+										onWorkAwayChange={onWorkAwayChange}
+										onWorkTouchLock={onWorkTouchLock}
+										renderCard={clusterRenderCard}
+									/>
+								) : (
+									item.messages.map((m) => clusterRenderCard(m, isDenseCluster))
+								)}
+							</LazyToolCluster>
+						);
+					}
 
-				const m = item.message;
-				if (editingHiddenAttachmentIds.has(m.id)) return null;
-				const fold = reviewFoldKind(m);
-				if (fold && !expanded.has(m.id)) {
+					const m = item.message;
+					if (editingHiddenAttachmentIds.has(m.id)) return null;
+					const fold = reviewFoldKind(m);
+					if (fold && !expanded.has(m.id)) {
+						return (
+							<CollapsedMessage
+								key={m.id}
+								message={m}
+								onExpand={expand}
+								summary={
+									fold.kind === "prompt"
+										? t("goalBarReviewing")
+										: fold.verdict === "pass"
+											? t("goalBarPassed")
+											: t("goalBarFailed")
+								}
+							/>
+						);
+					}
+					const qIdx = m.role === "user" ? qnIndex.get(m.id) : undefined;
+					const isStreamingThis =
+						Boolean(liveStreamingMessage && m.id === liveStreamingMessage.id) && (m.role === "assistant" || !m.role);
+					const renderKey = stableMessageRenderKey(m);
 					return (
-						<CollapsedMessage
-							key={m.id}
-							message={m}
-							onExpand={expand}
-							summary={
-								fold.kind === "prompt"
-									? t("goalBarReviewing")
-									: fold.verdict === "pass"
-										? t("goalBarPassed")
-										: t("goalBarFailed")
-							}
-						/>
-					);
-				}
-				const isStreamingThis =
-					Boolean(liveStreamingMessage && m.id === liveStreamingMessage.id) && (m.role === "assistant" || !m.role);
-				const renderKey = stableMessageRenderKey(m);
-				return (
-					<Fragment key={itemWrapKey}>
 						<div key={renderKey} ref={attachEl} data-lazy-id={m.id}>
 							<Message
 								sessionId={state.sessionId}
@@ -421,6 +472,8 @@ export const StreamingTurnIsland = memo(function StreamingTurnIsland({
 								key={renderKey}
 								message={m}
 								beforeCompaction={beforeCompactionIds.has(m.id)}
+								qnIndex={qIdx}
+								qnActive={qIdx !== undefined ? qIdx === activeIdx : undefined}
 								onJump={jumpTo}
 								toolResults={toolResults}
 								liveOutputs={messageHasAnyToolId(m, liveOutputs) ? liveOutputs : EMPTY_LIVE}
@@ -459,12 +512,17 @@ export const StreamingTurnIsland = memo(function StreamingTurnIsland({
 								autoExpand={false}
 							/>
 						</div>
+					);
+				};
+				return (
+					<Fragment key={itemWrapKey}>
+						{renderItemNode()}
+						{afterDiff && (
+							<TurnDiffSummaryCard key={afterDiff.turnId} diff={afterDiff} isStreaming={state.isStreaming} />
+						)}
 					</Fragment>
 				);
 			})}
-			{tailTurnDiff && (
-				<TurnDiffSummaryCard key={tailTurnDiff.turnId} diff={tailTurnDiff} isStreaming={state.isStreaming} />
-			)}
 		</>
 	);
 });

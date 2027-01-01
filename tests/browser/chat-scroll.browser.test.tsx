@@ -2,7 +2,15 @@ import { useRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useChatScroll, type UseChatScrollReturn } from "../../web/src/components/use-chat-scroll";
-import type { UiMessage } from "../../web/src/types";
+import { MessageList } from "../../web/src/components/MessageList";
+import { LanguageProvider } from "../../web/src/i18n";
+import {
+	cancelPendingMessageDeltas,
+	pushMessageDelta,
+	setMessageDeltaBatchingForTest,
+	syncMessagesFromState,
+} from "../../web/src/messages-store";
+import type { UiMessage, UiState } from "../../web/src/types";
 
 /** 等待两帧，确保 React 提交与浏览器真实排版完成 */
 async function flushLayout(): Promise<void> {
@@ -653,5 +661,174 @@ describe("useChatScroll 真浏览器稳态回归（4A）", () => {
 		await flushLayout();
 		expect(latestApi.escapedRef.current).toBe(true);
 		expect(latestApi.stickBottom).toBe(false);
+	});
+
+	it("DF-05 流式孤岛回归：超长流式回复在吐字超出一屏时即时停靠回复开头，落盘后不从底部跳回顶部", async () => {
+		setMessageDeltaBatchingForTest(false);
+		cancelPendingMessageDeltas();
+		syncMessagesFromState(null);
+
+		const makeUiState = (messages: UiMessage[], overrides: Partial<UiState> = {}): UiState => ({
+			clientId: "c1",
+			cwd: "/tmp",
+			workspaceRoots: [],
+			homeDir: "/home/user",
+			desktopDir: "/home/user/Desktop",
+			sessionId: "s-stream-pin",
+			sessionFile: "/tmp/s-stream-pin.jsonl",
+			conversationId: "conv-stream-pin",
+			isEphemeral: false,
+			sandbox: null,
+			worktree: null,
+			rev: 1,
+			streamingMessage: null,
+			isStreaming: false,
+			model: { id: "m1", name: "Model 1", provider: "p1", vision: true },
+			thinkingLevel: "off",
+			availableThinkingLevels: ["off"],
+			queue: { steering: [], followUp: [] },
+			errorMessage: undefined,
+			retry: null,
+			compaction: null,
+			pendingQuestion: null,
+			actionSuggestions: null,
+			pendingApproval: null,
+			plan: null,
+			planMode: false,
+			delegateMode: false,
+			delegateConvId: null,
+			agentPreset: { id: "standard", name: "全功能", locked: true },
+			permission: "workspace-write-never",
+			tools: [],
+			version: 1,
+			piConfigured: true,
+			piAgentInstalled: true,
+			stats: {
+				totalMessages: messages.length,
+				tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+				cost: 0,
+				contextUsage: { tokens: 0, contextWindow: 128000, percent: 0 },
+			},
+			messages,
+			...overrides,
+		});
+
+		const baseMessages: UiMessage[] = [
+			{
+				id: "u-pin-1",
+				role: "user",
+				timestamp: 1_700_000_001_000,
+				content: [{ type: "text", text: "第一轮问题" }],
+			},
+			{
+				id: "a-pin-1",
+				role: "assistant",
+				timestamp: 1_700_000_002_000,
+				content: [
+					{ type: "text", text: Array.from({ length: 12 }, (_, i) => `历史回复第 ${i + 1} 行内容`).join("\n\n") },
+				],
+			},
+			{
+				id: "u-pin-2",
+				role: "user",
+				timestamp: 1_700_000_003_000,
+				content: [{ type: "text", text: "请输出一段超长回复" }],
+			},
+		];
+
+		activeHost = document.createElement("div");
+		activeHost.style.height = "320px";
+		activeHost.style.width = "420px";
+		activeHost.style.display = "flex";
+		activeHost.style.flexDirection = "column";
+		document.body.appendChild(activeHost);
+		activeRoot = createRoot(activeHost);
+
+		try {
+			const streamingState = makeUiState(baseMessages, { isStreaming: true, streamingMessage: null });
+			syncMessagesFromState(streamingState);
+			activeRoot.render(
+				<LanguageProvider>
+					<div style={{ height: "320px", display: "flex", flexDirection: "column", overflow: "hidden" }}>
+						<MessageList state={streamingState} />
+					</div>
+				</LanguageProvider>,
+			);
+			await flushLayout();
+
+			const scroller = activeHost.querySelector<HTMLElement>(".messages")!;
+			expect(scroller).not.toBeNull();
+			scroller.style.height = "320px";
+			scroller.style.overflowY = "auto";
+
+			// 通过 pushMessageDelta 持续流式追加，使单条流式回复远超 320px 视口高度（主 state.messages 仍不含该消息）
+			const chunkText = Array.from(
+				{ length: 18 },
+				(_, i) => `流式段落 A-${i + 1}：这是一段用于撑高单屏的回复正文。`,
+			).join("\n\n");
+			pushMessageDelta({
+				type: "message_delta",
+				conversationId: "conv-stream-pin",
+				seq: 1,
+				messageId: "stream-long-1",
+				usage: { input: 100, output: 50, total: 150 },
+				assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: chunkText },
+			});
+			await flushLayout();
+
+			const streamNode = scroller.querySelector<HTMLElement>('[data-msg-id="stream-long-1"]')!;
+			expect(streamNode).not.toBeNull();
+
+			let pinnedTop = 0;
+			await vi.waitFor(() => {
+				const distToBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
+				// 流式期间超出一屏必须立刻停靠在回复开头，而非一路滚到底部
+				expect(distToBottom).toBeGreaterThan(100);
+				const msgTop =
+					streamNode.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
+				expect(Math.abs(scroller.scrollTop - Math.max(0, Math.floor(msgTop - 3)))).toBeLessThanOrEqual(4);
+				pinnedTop = scroller.scrollTop;
+			});
+
+			// 继续流式追加更多段落，scrollTop 应稳定停靠在回复开头
+			const moreChunk =
+				"\n\n" + Array.from({ length: 18 }, (_, i) => `流式段落 B-${i + 1}：继续吐字撑高列表。`).join("\n\n");
+			pushMessageDelta({
+				type: "message_delta",
+				conversationId: "conv-stream-pin",
+				seq: 2,
+				messageId: "stream-long-1",
+				usage: { input: 100, output: 100, total: 200 },
+				assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: moreChunk },
+			});
+			await flushLayout();
+			expect(Math.abs(scroller.scrollTop - pinnedTop)).toBeLessThanOrEqual(4);
+
+			// 流式结束、消息落盘进入 state.messages：scrollTop 保持在回复开头，不发生跳变
+			const finalMessages: UiMessage[] = [
+				...baseMessages,
+				{
+					id: "a-pin-2-final",
+					role: "assistant",
+					timestamp: 1_700_000_004_000,
+					content: [{ type: "text", text: chunkText + moreChunk }],
+				},
+			];
+			const idleState = makeUiState(finalMessages, { isStreaming: false, streamingMessage: null });
+			syncMessagesFromState(idleState);
+			activeRoot.render(
+				<LanguageProvider>
+					<div style={{ height: "320px", display: "flex", flexDirection: "column", overflow: "hidden" }}>
+						<MessageList state={idleState} />
+					</div>
+				</LanguageProvider>,
+			);
+			await flushLayout();
+			expect(Math.abs(scroller.scrollTop - pinnedTop)).toBeLessThanOrEqual(6);
+		} finally {
+			setMessageDeltaBatchingForTest(null);
+			cancelPendingMessageDeltas();
+			syncMessagesFromState(null);
+		}
 	});
 });

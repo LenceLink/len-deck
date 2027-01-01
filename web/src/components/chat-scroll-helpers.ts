@@ -166,6 +166,8 @@ export interface UseChatScrollReturn {
 	dispatchFsm: (event: ChatScrollFsmEvent) => ChatScrollFsmState;
 	scrollToBottom: () => void;
 	pinToBottom: () => void;
+	/** 由流式孤岛同步当前流式最终回复的 DOM ID 与稳定键，确保超长流式回复在吐字期间即可顶部停靠 */
+	syncStreamingFinalReply: (active: boolean, rawId: string | null, stableKey: string | null) => void;
 	disengageStick: () => void;
 	/** 工作小窗挂起外层自动跟随：仅当外层当前自动跟随（贴底/超长回复停靠）时记录脱离前快照，供小窗回底后按原模式恢复 */
 	suspendStickForWork: () => void;

@@ -40,6 +40,31 @@
 	border-radius: 0;
 	border: none;
 }
+
+/* 全局弹窗关闭按钮基础样式（留在入口 base 层，确保 responsive.css 与各弹窗可稳定覆写） */
+.modal-close {
+	position: sticky;
+	top: 0px;
+	align-self: flex-end;
+	margin-bottom: -42px;
+	z-index: 3;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: 28px;
+	height: 28px;
+	border: none;
+	border-radius: 6px;
+	background: transparent;
+	color: var(--text-dim);
+	cursor: pointer;
+}
+@media (hover: hover) and (pointer: fine) {
+	.modal-close:hover {
+		color: var(--text);
+		background: var(--hover-bg);
+	}
+}
 .modal.has-fullscreen-toggle > .modal-fullscreen-btn {
 	position: absolute;
 	top: 8px;

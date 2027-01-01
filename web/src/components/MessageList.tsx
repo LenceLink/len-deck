@@ -208,7 +208,7 @@ export function MessageList({
 	if (islandAnchorRef.current.convKey !== convKey || liveMessages.length === 0) {
 		islandAnchorRef.current = { convKey, anchorUserId: null };
 	}
-	const { prefixMessages, tailCommittedMessages, tailPrevUserTs, lastUserMessageId, anchorUserId } = useMemo(
+	const { prefixMessages, tailCommittedMessages, anchorUserId } = useMemo(
 		() => splitTailTurnMessages(liveMessages, islandAnchorRef.current.anchorUserId),
 		[liveMessages],
 	);
@@ -611,6 +611,7 @@ export function MessageList({
 		dispatchFsm,
 		scrollToBottom: rawScrollToBottom,
 		pinToBottom,
+		syncStreamingFinalReply,
 		disengageStick,
 		suspendStickForWork,
 		resumeStickAfterWork,
@@ -949,12 +950,12 @@ export function MessageList({
 		pinnedMessageIds: virtualPinnedIds,
 	});
 
-	const { turnDiffAfterItemIndex, tailTurnDiff } = useMemo(() => {
+	const { turnDiffAfterItemIndex, tailTurnDiffs } = useMemo(() => {
 		const diffs = state.turnDiffs ?? [];
 		const map = new Map<number, (typeof diffs)[number]>();
-		let tailDiff: (typeof diffs)[number] | undefined;
+		const tailDiffs: (typeof diffs)[number][] = [];
 		if (diffs.length === 0 || (clusteredItems.length === 0 && tailCommittedMessages.length === 0)) {
-			return { turnDiffAfterItemIndex: map, tailTurnDiff: tailDiff };
+			return { turnDiffAfterItemIndex: map, tailTurnDiffs: tailDiffs };
 		}
 		const lastIdxByUserMsgId = new Map<string, number>();
 		let activeUserId: string | null = null;
@@ -967,27 +968,37 @@ export function MessageList({
 				lastIdxByUserMsgId.set(activeUserId, i);
 			}
 		}
+		const tailUserIds = new Set<string>();
+		for (const m of tailCommittedMessages) {
+			if (m.role === "user") tailUserIds.add(m.id);
+		}
 		for (const d of diffs) {
-			// 插话会让 anchorUserMessageId 指向后来的用户消息；编辑重发/回滚删掉该锚点后，回退到本轮原始 userMessageId，避免 diff 卡片丢失
+			// 插话会让 anchorUserMessageId 指向后来的用户消息（可能落在孤岛内）；编辑重发/回滚删掉该锚点后，再回退到本轮原始 userMessageId
+			if (d.anchorUserMessageId && tailUserIds.has(d.anchorUserMessageId)) {
+				tailDiffs.push(d);
+				continue;
+			}
 			const anchorId =
 				d.anchorUserMessageId && lastIdxByUserMsgId.has(d.anchorUserMessageId)
 					? d.anchorUserMessageId
 					: d.userMessageId;
-			if (anchorId && lastUserMessageId && anchorId === lastUserMessageId) {
-				tailDiff = d;
-			} else if (anchorId && lastIdxByUserMsgId.has(anchorId)) {
+			if (anchorId && lastIdxByUserMsgId.has(anchorId)) {
 				map.set(lastIdxByUserMsgId.get(anchorId)!, d);
+			} else {
+				tailDiffs.push(d);
 			}
 		}
-		return { turnDiffAfterItemIndex: map, tailTurnDiff: tailDiff };
-	}, [state.turnDiffs, clusteredItems, tailCommittedMessages.length, lastUserMessageId]);
+		return { turnDiffAfterItemIndex: map, tailTurnDiffs: tailDiffs };
+	}, [state.turnDiffs, clusteredItems, tailCommittedMessages]);
 
 	const islandShared = {
 		convKey,
 		liveMessages,
 		tailCommittedMessages,
-		prevUserTs: tailPrevUserTs,
-		tailTurnDiff,
+		prevUserTsMap,
+		tailTurnDiffs,
+		qnIndex,
+		activeIdx,
 		streamKeyTrackerRef,
 		state,
 		preview,
@@ -1015,6 +1026,7 @@ export function MessageList({
 		onWorkTouchLock: suspendStickForWork,
 		attachEl,
 		onStreamGrowth: pinToBottom,
+		syncStreamingFinalReply,
 		fallbackModelDisplay,
 		toolsWrap,
 		streamFoldTools,

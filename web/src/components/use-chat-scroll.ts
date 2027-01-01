@@ -112,15 +112,40 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 	// 工作小窗挂起外层跟随时的快照（原跟随模式 + 脱离时 scrollTop）：仅用于回收由工作小窗触发的脱离，
 	// 避免误拉回用户在外层主动上翻的自由浏览态；脱离前模式用于恢复 pinned-reply-top
 	const workSuspendRef = useRef<{ mode: ChatScrollMode; scrollTop: number } | null>(null);
-	const rawFinalReplyId = findFinalReplyMessageId(messages);
-	const rawFinalReplyIdRef = useRef<string | null>(rawFinalReplyId);
-	rawFinalReplyIdRef.current = rawFinalReplyId;
+	const committedFinalReplyId = findFinalReplyMessageId(messages);
+	const committedFinalReplyIdRef = useRef<string | null>(committedFinalReplyId);
+	committedFinalReplyIdRef.current = committedFinalReplyId;
 	const stableKeyMapRef = useRef<ReadonlyMap<string, string> | undefined>(opts.stableKeyMap);
 	stableKeyMapRef.current = opts.stableKeyMap;
 	const resolveReplyKey = (id: string | null): string | null => (id ? (stableKeyMapRef.current?.get(id) ?? id) : null);
+	// 流式孤岛覆盖层：主 MessageList 不订阅高频 streamingMessage，由 StreamingTurnIsland 在流式期间实时写入，
+	// 避免流式期间 rawFinalReplyIdRef / finalReplyKeyRef 退化为 null 导致超长回复无法顶部停靠。
+	const streamingFinalReplyRef = useRef<{ active: boolean; rawId: string | null; stableKey: string | null }>({
+		active: false,
+		rawId: null,
+		stableKey: null,
+	});
+	const rawFinalReplyIdRef = useRef<string | null>(committedFinalReplyId);
 	// 稳定回复身份键：流式消息落盘换 ID（stream-xxx -> 持久 ID）时保持与豁免记录一致
-	const finalReplyKeyRef = useRef<string | null>(resolveReplyKey(rawFinalReplyId));
-	finalReplyKeyRef.current = resolveReplyKey(rawFinalReplyId);
+	const finalReplyKeyRef = useRef<string | null>(resolveReplyKey(committedFinalReplyId));
+	const syncEffectiveFinalReplyRefs = () => {
+		const override = streamingFinalReplyRef.current;
+		if (override.active) {
+			rawFinalReplyIdRef.current = override.rawId;
+			finalReplyKeyRef.current = override.stableKey;
+		} else {
+			const rawId = committedFinalReplyIdRef.current;
+			rawFinalReplyIdRef.current = rawId;
+			finalReplyKeyRef.current = resolveReplyKey(rawId);
+		}
+	};
+	syncEffectiveFinalReplyRefs();
+	const syncStreamingFinalReply = useCallback((active: boolean, rawId: string | null, stableKey: string | null) => {
+		streamingFinalReplyRef.current = active
+			? { active: true, rawId, stableKey }
+			: { active: false, rawId: null, stableKey: null };
+		syncEffectiveFinalReplyRefs();
+	}, []);
 	const isStreamingRef = useRef<boolean>(Boolean(isStreaming));
 	isStreamingRef.current = Boolean(isStreaming);
 	// 流式未结束时，仅当最终回复已超出一屏（computeFinalReplyPinTop !== null）才允许用户主动豁免停靠；
@@ -459,6 +484,8 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 			pendingPromptRef.current = false;
 			prePromptReplyIdsRef.current.clear();
 			workSuspendRef.current = null;
+			streamingFinalReplyRef.current = { active: false, rawId: null, stableKey: null };
+			syncEffectiveFinalReplyRefs();
 			if (pendingPromptTimerRef.current) {
 				clearTimeout(pendingPromptTimerRef.current);
 				pendingPromptTimerRef.current = null;
@@ -720,6 +747,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 		dispatchFsm,
 		scrollToBottom,
 		pinToBottom,
+		syncStreamingFinalReply,
 		disengageStick,
 		suspendStickForWork,
 		resumeStickAfterWork,

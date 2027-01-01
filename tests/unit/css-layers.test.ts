@@ -138,13 +138,13 @@ function listCssFiles(dir: string): string[] {
 }
 
 describe("CSS 分层契约（@layer guard, base, theme）", () => {
-	it("styles.css 声明层序：guard < base < responsive < theme，可在末尾追加组件层", () => {
+	it("styles.css 声明层序：guard < base < theme，可在末尾追加组件层", () => {
 		const css = readText(STYLES_CSS);
-		// 前四个是契约层序（responsive 必须高于 base，防止懒加载 @layer base 样式后插入反压移动端适配，同时低于 theme）；`drawer`/`shell` 等组件层只能追加到最后。
-		const order = css.match(/@layer\s+guard\s*,\s*base\s*,\s*responsive\s*,\s*theme(?:\s*,\s*[a-z-]+)*\s*;/);
+		// 前三个是契约层序；`drawer`/`shell` 等组件层只能追加到最后。
+		const order = css.match(/@layer\s+guard\s*,\s*base\s*,\s*theme(?:\s*,\s*[a-z-]+)*\s*;/);
 		expect(
 			order,
-			"web/src/styles.css 必须显式声明层序 `@layer guard, base, responsive, theme[, <component>];`（顺序即优先级：普通声明后层 > 前层）",
+			"web/src/styles.css 必须显式声明层序 `@layer guard, base, theme[, <component>];`（顺序即优先级：普通声明后层 > 前层）",
 		).not.toBeNull();
 		const firstBaseImport = css.search(/@import\s+["']\.\/styles\/[^"']+\.css["']\s+layer\(base\)\s*;/);
 		expect(firstBaseImport, "styles.css 应以 layer(base) @import 引入 styles/*.css 域样式").toBeGreaterThan(-1);
@@ -176,12 +176,7 @@ describe("CSS 分层契约（@layer guard, base, theme）", () => {
 				if (qualifier) offenders.push(`${file}（应保持裸导入）`);
 				continue;
 			}
-			// responsive.css 必须归入高于 base 的 responsive 层，避免懒加载 @layer base 样式动态插入后反压移动端规则。
-			if (file === "responsive.css") {
-				if (!/\blayer\s*\(\s*responsive\s*\)/.test(qualifier)) {
-					offenders.push(`${file}（必须使用 layer(responsive) 归层）`);
-				}
-			} else if (!/\blayer\s*\(\s*base\s*\)/.test(qualifier)) {
+			if (!/\blayer\s*\(\s*base\s*\)/.test(qualifier)) {
 				offenders.push(`${file}（缺少 layer(base) 归层）`);
 			}
 			const content = readText(join(STYLES_DIR, file));
@@ -372,7 +367,7 @@ describe("CSS 分层契约（@layer guard, base, theme）", () => {
 		for (const keyword of ["guard", "base", "theme", "!important"]) {
 			expect(doc, `docs/architecture-core.md 的分层说明缺少关键字 \`${keyword}\``).toContain(keyword);
 		}
-		expect(doc).toMatch(/@layer guard, base, responsive, theme(?:, [a-z-]+)*;/);
+		expect(doc).toMatch(/@layer guard, base, theme(?:, [a-z-]+)*;/);
 	});
 
 	it("懒加载 @layer base 域样式不得在运行时反压首屏 @layer base 的 @media 响应规则", () => {
@@ -463,7 +458,7 @@ describe("CSS 分层契约（@layer guard, base, theme）", () => {
 		}
 		expect(
 			collisions,
-			"懒加载 @layer base 样式在运行时晚于首屏 index.css 插入，会反压首屏 @layer base 里的 @media 适配；请将对应 @media 规则迁入懒加载样式文件末尾或收口至 responsive.css",
+			"懒加载 @layer base 样式在运行时晚于首屏 index.css 插入，会反压首屏 @layer base（含 responsive.css）里的 @media 适配；请将对应 @media 规则迁入懒加载样式文件末尾",
 		).toEqual([]);
 	});
 });

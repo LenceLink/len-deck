@@ -1,4 +1,4 @@
-@layer guard, base, responsive, theme, drawer, shell;
+@layer guard, base, theme, drawer, shell;
 
 /* 全局令牌 / reset 与既有顶层样式（顺序不可调换） */
 @import "./styles/tokens-reset.css" layer(base);
@@ -20,7 +20,7 @@
 @import "./styles/question-queue.css" layer(base);
 @import "./styles/qcard-browser.css" layer(base);
 @import "./styles/modal-settings.css" layer(base);
-@import "./styles/responsive.css" layer(responsive);
+@import "./styles/responsive.css" layer(base);
 @import "./styles/updates-present-export.css" layer(base);
 @import "./styles/navigation-dock.css" layer(base);
 @import "./styles/editor-panels.css" layer(base);
