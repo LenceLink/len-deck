@@ -865,10 +865,7 @@ export class AgyConnectClient {
 	}
 
 	/** 并发探测存活的独立 TUI 嵌入式 server，定位正在承载指定 cascadeId 的宿主进程并缓存路由 */
-	private async probeEmbeddedHostForSession(
-		cascadeId: string,
-		signal?: AbortSignal,
-	): Promise<AgyServerMeta | null> {
+	private async probeEmbeddedHostForSession(cascadeId: string, signal?: AbortSignal): Promise<AgyServerMeta | null> {
 		if (signal?.aborted) return null;
 		const sharedMeta = await this.discoverServer();
 		const candidates = await this.discoverEmbeddedCliServers(sharedMeta?.pid);
@@ -879,18 +876,15 @@ export class AgyConnectClient {
 				const timeoutSignal = AbortSignal.timeout(EMBEDDED_PROBE_TIMEOUT_MS);
 				const effectiveSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
 				try {
-					const res = await this.fetchImpl(
-						`http://127.0.0.1:${meta.port}${SERVICE_PREFIX}/GetAllCascadeTrajectories`,
-						{
-							method: "POST",
-							headers: {
-								"Content-Type": "application/json",
-								"x-codeium-csrf-token": meta.csrfToken,
-							},
-							body: "{}",
-							signal: effectiveSignal,
+					const res = await this.fetchImpl(`http://127.0.0.1:${meta.port}${SERVICE_PREFIX}/GetAllCascadeTrajectories`, {
+						method: "POST",
+						headers: {
+							"Content-Type": "application/json",
+							"x-codeium-csrf-token": meta.csrfToken,
 						},
-					);
+						body: "{}",
+						signal: effectiveSignal,
+					});
 					if (!res.ok) return null;
 					const data = (await res.json()) as {
 						trajectorySummaries?: Record<string, { status?: string }>;
