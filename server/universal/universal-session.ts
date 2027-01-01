@@ -284,6 +284,13 @@ const universalModelsPortCache = new WeakMap<UniversalSession, ModelProviderPort
 const universalSettingsPortCache = new WeakMap<UniversalSession, SettingsPluginPort>();
 const universalInteractionPortCache = new WeakMap<UniversalSession, InteractionPort>();
 
+/**
+ * 单个 UniversalSession 内存常驻完整会话上限（LRU）。
+ * 列表展示由 session-store 的轻量 summaryCache 承担，这里仅保留最近访问的少量完整会话与受保护会话，
+ * 避免多工作区/长跑场景下数百个含完整 messages/turnDiffs 的会话对象常驻撑爆 V8 堆。
+ */
+export const MAX_RESIDENT_CONVERSATIONS = 8;
+
 export class UniversalSession implements DispatchSession, UniversalPromptRunnerHost {
 	public cwd: string;
 	readonly clientId: string;
@@ -539,7 +546,41 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 			const cloned = structuredClone(universalDelivery.stripRuntimeConversationFields(conv));
 			this.conversations.set(conv.id, cloned);
 			if (cloned.driverSessionId) this.driver.invalidateSession?.(cloned.driverSessionId);
+			this.evictColdConversations();
 		} catch {}
+	}
+
+	/** 将指定会话刷新至 LRU 队列尾部（最近访问）。 */
+	private touchResidentConversation(id: string): void {
+		const conv = this.conversations.get(id);
+		if (!conv) return;
+		this.conversations.delete(id);
+		this.conversations.set(id, conv);
+	}
+
+	/** 判断会话是否受保护、禁止从内存淘汰（激活、流式、后台轮次、未落盘草稿、子代理或待交互会话）。 */
+	private isConversationProtectedFromEviction(id: string, conv: UniversalConversation): boolean {
+		if (id === this.activeConvId) return true;
+		if (this.bgTurns.has(id) || this.turn?.conv.id === id) return true;
+		if (this.isConvStreamingLocal(id) || Boolean(conv.subagentStreaming)) return true;
+		if (this.unpersistedConvIds.has(id) || Boolean(conv.isEphemeral)) return true;
+		if (this.subagentDrivers.has(id)) return true;
+		if (this.pendingQuestions.has(id)) return true;
+		if ((this.followUpQueues.get(id)?.length ?? 0) > 0) return true;
+		if (conv.isSubagent && conv.subagentParentId && conv.subagentParentId === this.activeConvId) return true;
+		return false;
+	}
+
+	/** 按 LRU 淘汰超出常驻上限的冷会话，释放其完整 messages/turnDiffs 与关联 watcher。 */
+	private evictColdConversations(): void {
+		if (this.conversations.size <= MAX_RESIDENT_CONVERSATIONS) return;
+		for (const [id, conv] of this.conversations) {
+			if (this.conversations.size <= MAX_RESIDENT_CONVERSATIONS) break;
+			if (this.isConversationProtectedFromEviction(id, conv)) continue;
+			this.conversations.delete(id);
+			this.stopAgyWatcher(id);
+			this.markerOrigins.delete(id);
+		}
 	}
 
 	/** 通知外部（Room 中枢）当前激活会话已切换。 */
@@ -550,9 +591,11 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 		} catch {}
 	}
 
-	/** 统一收口激活会话切换：更新 activeConvId 并通知外部（Room 中枢据新会话退订旧 Room）。 */
+	/** 统一收口激活会话切换：更新 activeConvId、刷新 LRU 并通知外部（Room 中枢据新会话退订旧 Room）。 */
 	private setActiveConvId(id: string): void {
 		this.activeConvId = id;
+		this.touchResidentConversation(id);
+		this.evictColdConversations();
 		this.notifyConversationSwitched();
 	}
 
@@ -1100,20 +1143,25 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 			workspaceCwd: () => this.cwd,
 		});
 
-		const existing = this.store.listConversations(this.cwd);
-		if (existing.length > 0) {
-			for (const conv of existing) {
-				this.conversations.set(conv.id, conv);
-			}
-			let targetConv = opts.initialConvId ? existing.find((c) => c.id === opts.initialConvId) : undefined;
-			if (!targetConv && opts.initialConvId) {
-				const loaded = this.store.loadConversation(this.cwd, opts.initialConvId);
+		// 冷启动只按需加载当前激活的单个会话：避免把整个工作区数百个历史 JSON 全量解析进常驻堆
+		let targetConv: UniversalConversation | null = opts.initialConvId
+			? this.store.loadConversation(this.cwd, opts.initialConvId)
+			: null;
+		if (!targetConv) {
+			const summaries =
+				typeof this.store.listConversationSummaries === "function"
+					? this.store.listConversationSummaries(this.cwd)
+					: this.store.listConversations(this.cwd);
+			for (const summary of summaries) {
+				const loaded = this.store.loadConversation(this.cwd, summary.id);
 				if (loaded) {
-					this.conversations.set(loaded.id, loaded);
 					targetConv = loaded;
+					break;
 				}
 			}
-			targetConv ??= existing[0];
+		}
+		if (targetConv) {
+			this.conversations.set(targetConv.id, targetConv);
 			this.setActiveConvId(targetConv.id);
 			this.ensureAgyThinkingTimestamps(targetConv);
 			// 服务重启或新连接加载已有会话时，优先恢复该会话上次使用的模型（currentModel 在首个 await 前同步赋值，无需额外异步补发快照）
@@ -3955,14 +4003,29 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 				this.setActiveConvId(initialConv.id);
 				this.conversations.set(initialConv.id, initialConv);
 				this.unpersistedConvIds.add(initialConv.id);
-			} else {
-				const existing = await this.store.listConversationsAsync(this.cwd);
-				if (existing.length > 0) {
-					for (const conv of existing) {
-						this.conversations.set(conv.id, conv);
+			} else if (!resumedBgTurn) {
+				// 切工作区同样只按需加载最新一条完整会话，其余条目由侧栏摘要索引提供
+				const summaries =
+					typeof this.store.listConversationSummariesAsync === "function"
+						? await this.store.listConversationSummariesAsync(this.cwd)
+						: typeof this.store.listConversationSummaries === "function"
+							? this.store.listConversationSummaries(this.cwd)
+							: await this.store.listConversationsAsync(this.cwd);
+				let targetConv: UniversalConversation | null = null;
+				for (const summary of summaries) {
+					const loaded =
+						typeof this.store.loadConversationAsync === "function"
+							? await this.store.loadConversationAsync(this.cwd, summary.id)
+							: this.store.loadConversation(this.cwd, summary.id);
+					if (loaded) {
+						targetConv = loaded;
+						break;
 					}
-					this.setActiveConvId(existing[0].id);
-				} else if (!resumedBgTurn) {
+				}
+				if (targetConv) {
+					this.conversations.set(targetConv.id, targetConv);
+					this.setActiveConvId(targetConv.id);
+				} else {
 					const initialConv = this.createEmptyConversation("新对话");
 					this.setActiveConvId(initialConv.id);
 					this.conversations.set(initialConv.id, initialConv);

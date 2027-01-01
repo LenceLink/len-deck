@@ -82,7 +82,7 @@ export async function resolveConversationCwd(
 	return null;
 }
 
-/** 重命名内存会话并落盘、同步会话标题索引 */
+/** 重命名会话并落盘、同步会话标题索引（冷会话未常驻内存时直接改盘） */
 export async function renameConversation(host: UniversalConvOpsHost, id: string, name: string): Promise<void> {
 	const trimmed = (name ?? "").trim();
 	if (!trimmed) return;
@@ -99,7 +99,15 @@ export async function renameConversation(host: UniversalConvOpsHost, id: string,
 		}
 		host.flushSnapshot();
 		void host.refreshSessions();
+		return;
 	}
+	const saveCwd = (await resolveConversationCwd(host, id)) ?? host.cwd;
+	await host.store.renameConversation(saveCwd, id, trimmed);
+	if (host.stateStore) {
+		host.stateStore.saveSessionTitle(saveCwd, id, trimmed);
+	}
+	host.flushSnapshot();
+	void host.refreshSessions();
 }
 
 /** 重命名会话（支持内存未命中时按 id 反查所属项目并直接重命名磁盘会话） */
@@ -223,7 +231,7 @@ export async function pinSession(host: UniversalConvOpsHost, path: string, pinne
 	await setConversationPinned(host, targetId, pinned);
 }
 
-/** 设置指定会话置顶状态并同步磁盘与状态索引 */
+/** 设置指定会话置顶状态并同步磁盘与状态索引（冷会话未常驻内存时直接改盘） */
 export async function setConversationPinned(host: UniversalConvOpsHost, id: string, pinned: boolean): Promise<void> {
 	const conv = host.conversations.get(id);
 	if (conv) {
@@ -236,7 +244,15 @@ export async function setConversationPinned(host: UniversalConvOpsHost, id: stri
 		}
 		host.flushSnapshot();
 		void host.refreshSessions();
+		return;
 	}
+	const targetCwd = (await resolveConversationCwd(host, id)) ?? host.cwd;
+	await host.store.pinConversation(targetCwd, id, pinned);
+	if (host.stateStore) {
+		host.stateStore.setSessionPinned(targetCwd, id, pinned);
+	}
+	host.flushSnapshot();
+	void host.refreshSessions();
 }
 
 /** 保存会话输入草稿到内存缓存 */
