@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+	computeJumpRealignScrollTop,
 	deriveMessageWindowConfig,
 	getElementVisualRect,
 	writeProgrammaticScrollTop,
@@ -75,5 +76,31 @@ describe("scroll-viewport-controller (DOM 几何与程序化滚动单源)", () =
 		} finally {
 			(globalThis as any).HTMLElement = prevHtmlElement;
 		}
+	});
+
+	it("computeJumpRealignScrollTop 在离屏高度展开偏离时给出追平位置，已触底或误差内返回 null", () => {
+		const makeScroller = (scrollTop: number, scrollHeight: number, clientHeight: number, elTop: number) =>
+			({
+				scrollTop,
+				scrollHeight,
+				clientHeight,
+				getBoundingClientRect: () => ({ top: 100, bottom: 100 + clientHeight, width: 600, height: clientHeight }),
+				querySelector: (sel: string) =>
+					sel === '[data-msg-id="m33"]'
+						? {
+								children: [],
+								getBoundingClientRect: () => ({ top: elTop, bottom: elTop + 80, width: 600, height: 80 }),
+							}
+						: null,
+			}) as unknown as HTMLElement;
+
+		// 展开后目标被顶到视口顶部下方 260px，且下方还有可滚动空间 → 返回追平后的 scrollTop
+		expect(computeJumpRealignScrollTop(makeScroller(1000, 2000, 500, 360), "m33")).toBe(1260);
+		// 已经滚到底（maxScrollTop = 1500），目标因末尾不足一屏停在视口中下部 → 返回 null
+		expect(computeJumpRealignScrollTop(makeScroller(1500, 2000, 500, 360), "m33")).toBeNull();
+		// 误差在 4px 以内 → 返回 null
+		expect(computeJumpRealignScrollTop(makeScroller(1000, 2000, 500, 103), "m33")).toBeNull();
+		// 目标不存在 → 返回 null
+		expect(computeJumpRealignScrollTop(makeScroller(1000, 2000, 500, 360), "missing")).toBeNull();
 	});
 });

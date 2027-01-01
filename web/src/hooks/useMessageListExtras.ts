@@ -77,7 +77,9 @@ export function useQuestionNavActive({ questions, scrollRef, elsRef, stickRef, e
 			}
 			return;
 		}
-		const containerTop = el.getBoundingClientRect().top;
+		const containerRect = el.getBoundingClientRect();
+		const containerTop = containerRect.top;
+		const containerBottom = containerRect.bottom;
 		const margin = 140;
 		let best = -1;
 		for (let i = 0; i < qs.length; i++) {
@@ -92,6 +94,25 @@ export function useQuestionNavActive({ questions, scrollRef, elsRef, stickRef, e
 			if (!node) continue;
 			if (getElementVisualRect(node).top <= containerTop + margin) best = i;
 			else break;
+		}
+		// 已滚至最底部时，若最后一条问题已在视口内（因其下方不足一屏而无法顶到 containerTop + margin），高亮最后一条
+		if (best !== qs.length - 1 && el.scrollHeight - el.scrollTop - el.clientHeight <= 8) {
+			const lastId = qs[qs.length - 1].id;
+			const cachedLast = elsRef.current.get(lastId);
+			const escapedLast =
+				typeof CSS !== "undefined" && typeof CSS.escape === "function"
+					? CSS.escape(lastId)
+					: lastId.replace(/["\\]/g, "\\$&");
+			const lastNode =
+				cachedLast && cachedLast.isConnected
+					? cachedLast
+					: el.querySelector<HTMLElement>(`[data-msg-id="${escapedLast}"]`);
+			if (lastNode) {
+				const lastTop = getElementVisualRect(lastNode).top;
+				if (lastTop >= containerTop && lastTop < containerBottom) {
+					best = qs.length - 1;
+				}
+			}
 		}
 		if (best !== activeIdxRef.current) {
 			activeIdxRef.current = best;

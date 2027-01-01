@@ -112,6 +112,26 @@ export function getElementVisualRect(el: HTMLElement, maxDepth = 6): { top: numb
 	return { top: minTop, bottom: maxBottom, height: Math.max(0, maxBottom - minTop) };
 }
 
+/**
+ * 判断程序化跳转后是否需要因离屏元素（content-visibility: auto / 懒加载占位）真实排版导致的高度变化而二次对齐。
+ * 若目标仍在视口顶部下方但容器已滚到最底，说明已达最大可滚动位置，无需继续校正。
+ */
+export function computeJumpRealignScrollTop(
+	scroller: HTMLElement | null | undefined,
+	msgId: string | null | undefined,
+	tolerancePx = 4,
+): number | null {
+	if (!scroller || !msgId) return null;
+	const el = scroller.querySelector<HTMLElement>(`[data-msg-id="${msgId}"]`);
+	if (!el) return null;
+	const delta = getElementVisualRect(el).top - scroller.getBoundingClientRect().top;
+	if (Math.abs(delta) <= tolerancePx) return null;
+	const maxScrollTop = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+	const desired = Math.max(0, Math.min(maxScrollTop, scroller.scrollTop + delta));
+	if (Math.abs(desired - scroller.scrollTop) <= tolerancePx) return null;
+	return desired;
+}
+
 /** 将目标消息滚动到视口顶部、触发一次高亮闪烁，并经由 writeProgrammaticScrollTop 登记宽限时间；返回是否应脱离吸底 */
 export function jumpToMessageElement(
 	scroller: HTMLElement | null | undefined,

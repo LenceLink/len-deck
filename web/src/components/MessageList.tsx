@@ -39,7 +39,13 @@ import {
 	type ChatScrollFsmEvent,
 	type ChatScrollFsmState,
 } from "./chat-scroll-fsm";
-import { deriveMessageWindowConfig, jumpToMessageElement, noteUserLayoutChange } from "./scroll-viewport-controller";
+import {
+	computeJumpRealignScrollTop,
+	deriveMessageWindowConfig,
+	jumpToMessageElement,
+	noteUserLayoutChange,
+	writeProgrammaticScrollTop,
+} from "./scroll-viewport-controller";
 import { EmptyTemplateCards } from "./PromptTemplates";
 import { renderSlotToolbar } from "../slot-toolbar";
 import { useT } from "../i18n";
@@ -679,6 +685,7 @@ export function MessageList({
 
 	// 跳转目标先记录、由 useLayoutEffect 在目标节点挂载后同步定位，避免在 React 生命周期内 flushSync
 	const pendingJumpIdRef = useRef<string | null>(null);
+	const jumpSettleCleanupRef = useRef<(() => void) | null>(null);
 	const [jumpNonce, setJumpNonce] = useState(0);
 	const jumpTo = useCallback(
 		(id: string) => {
@@ -693,13 +700,51 @@ export function MessageList({
 		},
 		[expand],
 	);
+	useEffect(() => () => jumpSettleCleanupRef.current?.(), []);
 	useLayoutEffect(() => {
 		const id = pendingJumpIdRef.current;
-		if (!id || !scrollRef.current?.querySelector(`[data-msg-id="${id}"]`)) return;
+		const scroller = scrollRef.current;
+		if (!id || !scroller?.querySelector(`[data-msg-id="${id}"]`)) return;
 		pendingJumpIdRef.current = null;
-		if (jumpToMessageElement(scrollRef.current, contentRef.current, id, progUntilRef)) {
+		jumpSettleCleanupRef.current?.();
+		jumpSettleCleanupRef.current = null;
+		if (jumpToMessageElement(scroller, contentRef.current, id, progUntilRef)) {
 			dispatchScrollFsm({ type: "JUMP_TO_MESSAGE" });
 		}
+		// 跨越离屏 content-visibility: auto 消息时，首次滚动会让目标附近的估算高度展开为真实高度，
+		// 在短窗口内做一次追平校正，避免需要点击两次才能跳到位；用户手动滚动或超时即刻停止。
+		let active = true;
+		let raf1 = 0;
+		let raf2 = 0;
+		const stop = () => {
+			if (!active) return;
+			active = false;
+			cancelAnimationFrame(raf1);
+			cancelAnimationFrame(raf2);
+			clearTimeout(timer);
+			scroller.removeEventListener("wheel", stop);
+			scroller.removeEventListener("touchstart", stop);
+			scroller.removeEventListener("pointerdown", stop);
+			scroller.removeEventListener("contentvisibilityautostatechange", realign, true);
+			if (jumpSettleCleanupRef.current === stop) jumpSettleCleanupRef.current = null;
+		};
+		const realign = () => {
+			if (!active) return;
+			const nextTop = computeJumpRealignScrollTop(scroller, id);
+			if (nextTop !== null) {
+				writeProgrammaticScrollTop(scroller, progUntilRef, nextTop);
+			}
+		};
+		const timer = window.setTimeout(stop, 260);
+		scroller.addEventListener("wheel", stop, { passive: true });
+		scroller.addEventListener("touchstart", stop, { passive: true });
+		scroller.addEventListener("pointerdown", stop, { passive: true });
+		scroller.addEventListener("contentvisibilityautostatechange", realign, true);
+		raf1 = requestAnimationFrame(() => {
+			realign();
+			raf2 = requestAnimationFrame(realign);
+		});
+		jumpSettleCleanupRef.current = stop;
 	}, [jumpNonce, pinned, expanded, scrollRef, dispatchScrollFsm]);
 
 	const rollbackEdit = useCallback(
