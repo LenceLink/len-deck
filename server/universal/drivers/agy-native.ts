@@ -1010,6 +1010,11 @@ export class AgyNativeDriver extends BaseAgentDriver {
 		}
 	}
 
+	/** Magpie 路由的标题由 ACP session_info_update 主动推送，共享 cli-server 的 watch/fetch 不可用。 */
+	override supportsSessionTitleSync(): boolean {
+		return !this.isMagpieRoute();
+	}
+
 	/** 无状态单次查询共享 cli-server 的 GetAllCascadeTrajectories.trajectorySummaries[sessionId].summary。 不检查 this.disposed（共享 client 独立于 driver 生命周期），由会话层统一控制首轮触发、重试与落盘。 */
 	async fetchSessionTitle(sessionId: string): Promise<string | null> {
 		const cascadeId = sessionId.trim();

@@ -2491,6 +2491,7 @@ describe("AgyNativeDriver", () => {
 		});
 		expect(driver.capabilities.supportsTreeFork).toBe(true);
 		expect(driver.capabilities.systemPromptChannel).toBe("append-flag");
+		expect(driver.supportsSessionTitleSync()).toBe(true);
 
 		try {
 			setAgyMagpieDualRoute(true);
@@ -2500,6 +2501,7 @@ describe("AgyNativeDriver", () => {
 
 			// 选中 Magpie 网关模型（含 <provider>/）自动委托，不触碰官方 ConnectRPC
 			await driver.setModel("agy/wb2api/deepseek-v4.1-flash-merge");
+			expect(driver.supportsSessionTitleSync()).toBe(false);
 			expect(createMagpieDelegate).toHaveBeenCalledTimes(1);
 			expect(delegateMock.setPermissionMode).toHaveBeenCalledWith("plan");
 			expect(delegateMock.setThinkingLevel).toHaveBeenCalledWith("high");

@@ -1963,6 +1963,24 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 		this.bindDriverListeners(nextDriver);
 	}
 
+	/**
+	 * 查找标题推送对应的会话：先走常规当前工作区查找；若首轮运行中切走项目，
+	 * setCwd 会清空 conversations，此时目标会话只挂在 bgTurns（或当前 turn）里，需回退命中。
+	 */
+	private findTitleUpdateTarget(driverSessionId: string): { conv: UniversalConversation; cwd: string } | undefined {
+		const direct = this.findConversationByDriverSessionId(driverSessionId);
+		if (direct) return { conv: direct, cwd: direct.cwd || this.cwd };
+		if (this.turn && !this.turn.conv.isSubagent && this.turn.conv.driverSessionId === driverSessionId) {
+			return { conv: this.turn.conv, cwd: this.turn.cwd || this.turn.conv.cwd || this.cwd };
+		}
+		for (const bgTurn of this.bgTurns.values()) {
+			if (!bgTurn.conv.isSubagent && bgTurn.conv.driverSessionId === driverSessionId) {
+				return { conv: bgTurn.conv, cwd: bgTurn.cwd || bgTurn.conv.cwd || this.cwd };
+			}
+		}
+		return undefined;
+	}
+
 	/** 接收底层引擎异步推送的会话标题，回写未手动改名的 uconv-* 会话 */
 	private handleDriverSessionTitleUpdate(driverSessionId: string, rawTitle: string): void {
 		if (this.disposed) return;
@@ -1970,12 +1988,14 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 		const title = rawTitle.trim();
 		if (!sid || !title) return;
 
-		const target = this.findConversationByDriverSessionId(sid);
-		if (!target || target.titleManual || target.title === title) return;
+		const found = this.findTitleUpdateTarget(sid);
+		if (!found) return;
+		const target = found.conv;
+		if (target.titleManual || target.title === title) return;
 		if (!target.id.startsWith("uconv-")) return;
 
 		target.title = title;
-		const saveCwd = target.cwd || this.cwd;
+		const saveCwd = found.cwd || target.cwd || this.cwd;
 		if (!target.isEphemeral) {
 			void this.store.saveConversation(saveCwd, target);
 		}
@@ -1992,7 +2012,12 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 		if (target.id === this.activeConvId) {
 			this.flushSnapshot();
 		}
-		void this.refreshSessions();
+		if (normalizePathKey(saveCwd) === normalizePathKey(this.cwd)) {
+			void this.refreshSessions();
+		} else {
+			// 后台会话属于其他工作区：推送对应项目的会话列表，避免只刷新当前项目侧栏
+			void this.pushSessionsForCwd(saveCwd);
+		}
 	}
 
 	/** 创建并初始化指定工作区的新 driver 实例（继承权限模式、模型与思考等级） */

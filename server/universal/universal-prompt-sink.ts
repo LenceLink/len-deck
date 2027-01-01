@@ -68,7 +68,8 @@ export function buildPromptEventSink(host: UniversalPromptRunnerHost, ctx: Promp
 				turn.isFirstTurn &&
 				sessionId &&
 				!turn.titleSyncStarted &&
-				typeof turnDriver.watchSessionTitle === "function"
+				typeof turnDriver.watchSessionTitle === "function" &&
+				turnDriver.supportsSessionTitleSync?.() !== false
 			) {
 				turn.titleSyncStarted = true;
 				turn.cancelTitleWatch = scheduleAgySessionTitleSync(host as unknown as AgySessionAdapterHost, {

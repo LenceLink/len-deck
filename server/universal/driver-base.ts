@@ -517,6 +517,12 @@ export abstract class BaseAgentDriver {
 	/** 注册会话标题变更监听（由底层引擎异步推送，如 ACP session_info_update） */
 	onSessionTitleUpdate?(_listener: (sessionId: string, title: string) => void): void;
 
+	/**
+	 * 是否支持通过 watchSessionTitle / fetchSessionTitle 订阅或补查自动标题。
+	 * 返回 false 表示该路线仅依赖引擎主动推送（如 Magpie 路由走 ACP session_info_update），会话层跳过轮询调度。
+	 */
+	supportsSessionTitleSync?(): boolean;
+
 	/** 无状态单次查询底层会话自动标题（不依赖 driver 存活态，供会话层首轮收尾后异步补查） */
 	fetchSessionTitle?(_sessionId: string): Promise<string | null>;
 

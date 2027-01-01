@@ -730,4 +730,165 @@ describe("ACP session_info_update 异步标题回写", () => {
 
 		await session.dispose();
 	});
+
+	it("首轮运行中切走项目（conversations 已清空）后收到 driver 推送标题，仍按原 cwd 落盘", async () => {
+		const dataDir = mkdtempSync(join(tmpdir(), "len-title-bg-push-"));
+		tempDirs.push(dataDir);
+		const cwdA = "/tmp/proj-bg-title-a";
+		const cwdB = "/tmp/proj-bg-title-b";
+		const store = new UniversalSessionStore(dataDir, "agy");
+		const stateStore = new ClientStateStore(join(dataDir, "client-state.json"));
+
+		let titleListener: ((sid: string, title: string) => void) | undefined;
+		const driverA = new MockAgentDriver(cwdA);
+		(
+			driverA as unknown as { onSessionTitleUpdate: (fn: (sid: string, title: string) => void) => void }
+		).onSessionTitleUpdate = (fn) => {
+			titleListener = fn;
+		};
+
+		const session = new UniversalSession({
+			clientId: "c-bg-title",
+			cwd: cwdB,
+			dataDir,
+			send: () => {},
+			store,
+			stateStore,
+			driver: driverA,
+			driverFactory: (nextCwd) => new MockAgentDriver(nextCwd),
+			engine: "agy",
+		});
+
+		const convA: UniversalConversation = {
+			id: "uconv-bg-title-1",
+			title: "默认首句",
+			driverSessionId: "sid-bg-1",
+			cwd: cwdA,
+			createdAt: 1000,
+			updatedAt: 1000,
+			messages: [],
+			isEphemeral: false,
+		};
+		const bgTurn: UniversalTurn = {
+			conv: convA,
+			cwd: cwdA,
+			model: "agy-model",
+			thinking: "off",
+			driver: driverA,
+			driverSessionId: "sid-bg-1",
+			isFirstTurn: true,
+			contextWindow: 128000,
+			firstTokenAt: null,
+			segStartAt: null,
+			segLastAt: null,
+			activeGenMs: 0,
+			streamChunkCount: 0,
+			inToolWait: false,
+			streamingMessage: null,
+			streamingThinking: "",
+			streamingText: "",
+			pendingToolResults: [],
+			steeringQueue: [],
+			invocationAnchors: [],
+			awaitingInvocationAnchor: false,
+			pendingThinkingBlock: null,
+			activeThinkingBlock: null,
+		};
+		// 模拟 setCwd 切走项目后：conversations 已清空，运行中的会话只留在 bgTurns
+		(session as unknown as { bgTurns: Map<string, UniversalTurn> }).bgTurns.set(convA.id, bgTurn);
+		expect(
+			(session as unknown as { conversations: Map<string, UniversalConversation> }).conversations.has(convA.id),
+		).toBe(false);
+
+		titleListener!("sid-bg-1", "跨项目后台推送标题");
+		expect(convA.title).toBe("跨项目后台推送标题");
+		await vi.waitFor(() => {
+			expect(store.loadConversation(cwdA, convA.id)?.title).toBe("跨项目后台推送标题");
+		});
+		expect(stateStore.getSessionTitle(cwdA, convA.id)).toBe("跨项目后台推送标题");
+		expect(stateStore.getSessionTitle(cwdB, convA.id)).toBeUndefined();
+
+		await session.dispose();
+	});
+
+	it("driver 声明不支持标题订阅（如 Magpie 路由）时，首轮开始与结束兜底都不再注册无效 watch", async () => {
+		const dataDir = mkdtempSync(join(tmpdir(), "len-title-no-sync-"));
+		tempDirs.push(dataDir);
+		const cwd = "/tmp/proj-no-title-sync";
+		const store = new UniversalSessionStore(dataDir, "agy");
+
+		const watchSessionTitle = vi.fn(() => () => {});
+		const fetchSessionTitle = vi.fn().mockResolvedValue(null);
+		const driver = new MockAgentDriver(cwd);
+		(
+			driver as unknown as {
+				watchSessionTitle: typeof watchSessionTitle;
+				fetchSessionTitle: typeof fetchSessionTitle;
+				supportsSessionTitleSync: () => boolean;
+			}
+		).watchSessionTitle = watchSessionTitle;
+		(driver as unknown as { fetchSessionTitle: typeof fetchSessionTitle }).fetchSessionTitle = fetchSessionTitle;
+		(driver as unknown as { supportsSessionTitleSync: () => boolean }).supportsSessionTitleSync = () => false;
+
+		const session = new UniversalSession({
+			clientId: "c-no-sync",
+			cwd,
+			dataDir,
+			send: () => {},
+			store,
+			driver,
+			driverFactory: (nextCwd) => new MockAgentDriver(nextCwd),
+			engine: "agy",
+		});
+
+		const conv: UniversalConversation = {
+			id: "uconv-no-sync-1",
+			title: "首句截断",
+			createdAt: 1000,
+			updatedAt: 1000,
+			messages: [],
+			isEphemeral: false,
+		};
+		const turn: UniversalTurn = {
+			conv,
+			cwd,
+			model: "agy-model",
+			thinking: "off",
+			driver,
+			driverSessionId: null,
+			isFirstTurn: true,
+			contextWindow: 128000,
+			firstTokenAt: null,
+			segStartAt: null,
+			segLastAt: null,
+			activeGenMs: 0,
+			streamChunkCount: 0,
+			inToolWait: false,
+			streamingMessage: null,
+			streamingThinking: "",
+			streamingText: "",
+			pendingToolResults: [],
+			steeringQueue: [],
+			invocationAnchors: [],
+			awaitingInvocationAnchor: false,
+			pendingThinkingBlock: null,
+			activeThinkingBlock: null,
+		};
+
+		const sink = buildPromptEventSink(session as unknown as UniversalPromptRunnerHost, {
+			turn,
+			conv,
+			turnDriver: driver,
+			isForeground: () => true,
+		});
+		sink.onSessionStarted?.("cas-no-sync");
+		expect(watchSessionTitle).not.toHaveBeenCalled();
+		expect(turn.titleSyncStarted).toBeUndefined();
+
+		session.finalizeTurn({ sessionId: "cas-no-sync" }, turn);
+		expect(watchSessionTitle).not.toHaveBeenCalled();
+		expect(fetchSessionTitle).not.toHaveBeenCalled();
+
+		await session.dispose();
+	});
 });

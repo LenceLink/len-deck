@@ -351,6 +351,7 @@ export function runPostTurnSideEffects(host: PostTurnSideEffectsHost, params: Po
 	runSync("title_sync", () => {
 		if (opts?.aborted || opts?.errorMessage) return;
 		if (!turn.isFirstTurn || turn.titleSyncStarted) return;
+		if (turnDriver.supportsSessionTitleSync?.() === false) return;
 		const sid = turnSid;
 		if (!sid) return;
 		const watchTitle =
