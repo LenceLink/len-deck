@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { getOrCreatePiDeps, hasCachedPiDeps, invalidatePiDepsCache } from "../../server/pi/pi-core-context.js";
-import { ClientSession } from "../../server/agent-service.js";
+import { fakeClientSession } from "../helpers/fake-session.js";
 
 describe("DF-15.1 PiCoreContext 实例级依赖缓存", () => {
 	it("同一宿主实例重复获取返回严格同一对象引用，且 getter 实时反映宿主最新字段", () => {
@@ -61,12 +61,13 @@ describe("DF-15.1 PiCoreContext 实例级依赖缓存", () => {
 		expect(b.readFlag()).toBe(42);
 	});
 
-	it("ClientSession.buildPiEventDeps 按实例缓存同一引用，且宿主 convs 变更实时透传", () => {
-		const fake = Object.create(ClientSession.prototype) as any;
+	it("ClientSession.buildPiEventDeps / buildPiGoalPlanDeps 按实例缓存同一引用，且宿主 convs 变更实时透传", () => {
+		const fake = fakeClientSession() as any;
 		const initial = new Map();
 		fake.convs = initial;
-		const first = fake.buildPiEventDeps();
-		const second = fake.buildPiEventDeps();
+		expect(fake.buildPiEventDeps()).toBe(fake.buildPiEventDeps());
+		const first = fake.buildPiGoalPlanDeps();
+		const second = fake.buildPiGoalPlanDeps();
 		expect(first).toBe(second);
 		expect(first.convs).toBe(initial);
 

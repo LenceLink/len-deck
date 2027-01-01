@@ -900,7 +900,7 @@ const REFS_SUBAGENT_LIFECYCLE = "convs subagentSettle subagentNoticeTimers";
 const REFS_SUBAGENT_COMM = "convs";
 const REFS_BOT_CHAT = "agentDir stateStore convs pendingBotChat botMcpByConversation";
 const REFS_HISTORY_OPS = "convs stateStore";
-const REFS_EVENT = "bg markerSvc turnDiffCaptures goalSvc settingsSvc conversationSettingsTargets convs";
+const REFS_EVENT = "bg markerSvc turnDiffCaptures goalSvc settingsSvc conversationSettingsTargets";
 const REFS_INTERACTION_BRIDGE = "convs pendingQuestions pendingPageCalls pendingPhoneCalls";
 const REFS_APPROVAL = "convs auditLogger";
 const REFS_GOAL_PLAN = "convs planManager";
@@ -8073,7 +8073,8 @@ export class ClientSession implements DispatchSession {
 			}),
 			{
 				getClaimStore: () => (this.getClaimStore ? () => this.getClaimStore!() : undefined),
-				listProjectRunners: () => (this.listProjectRunners ? (cwd: string) => this.listProjectRunners!(cwd) : undefined),
+				listProjectRunners: () =>
+					this.listProjectRunners ? (cwd: string) => this.listProjectRunners!(cwd) : undefined,
 				notifyExternalClients: () =>
 					this.notifyExternalClients
 						? (msg: { type: "notice"; level: "info" | "warning" | "error"; text: string; textEn?: string }) =>
