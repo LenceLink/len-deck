@@ -143,24 +143,19 @@ export function ContextMenu({ onAction }: ContextMenuProps): JSX.Element | null 
 			if (inside(e.target)) return;
 			closeContextMenu();
 		};
-		const onScroll = (e: Event) => {
-			if (inside(e.target)) return;
-			closeContextMenu();
-		};
 		const onResize = () => closeContextMenu();
 		const vv = window.visualViewport;
 		document.addEventListener("mousedown", onDown, true);
 		document.addEventListener("touchstart", onDown, true);
+		// 仅监听用户主动输入（mousedown/touchstart/wheel），不监听全局 scroll：
+		// 流式输出时背景消息列表/终端的程序化自动贴底滚动也会触发 scroll，不能误关当前菜单。
 		window.addEventListener("wheel", onWheel, true);
-		// 捕获阶段监听滚动：滚动容器自身滚轮不冒泡，避免菜单挂在旧内容上
-		window.addEventListener("scroll", onScroll, true);
 		window.addEventListener("resize", onResize);
 		vv?.addEventListener("resize", onResize);
 		return () => {
 			document.removeEventListener("mousedown", onDown, true);
 			document.removeEventListener("touchstart", onDown, true);
 			window.removeEventListener("wheel", onWheel, true);
-			window.removeEventListener("scroll", onScroll, true);
 			window.removeEventListener("resize", onResize);
 			vv?.removeEventListener("resize", onResize);
 		};

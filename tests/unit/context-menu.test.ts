@@ -49,6 +49,14 @@ describe("全局菜单挂载", () => {
 		const providerChildren = source.slice(source.indexOf("<TemplateProvider "));
 		expect(providerChildren).toMatch(/^<TemplateProvider[^\n]*>\s*(?:\{\/\*[\s\S]*?\*\/\}\s*)?<ContextMenu\b/);
 	});
+
+	it("ContextMenu 不得监听全局 scroll 事件（避免后台消息流自动贴底滚动误关菜单），仅由主动输入关闭", () => {
+		const source = readFileSync(new URL("../../web/src/components/ContextMenu.tsx", import.meta.url), "utf8");
+		expect(source).not.toMatch(/addEventListener\(\s*["']scroll["']/);
+		expect(source).toMatch(/addEventListener\(\s*["']wheel["']/);
+		expect(source).toMatch(/addEventListener\(\s*["']mousedown["']/);
+		expect(source).toMatch(/addEventListener\(\s*["']touchstart["']/);
+	});
 });
 
 describe("clampMenuPosition", () => {
