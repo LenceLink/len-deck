@@ -112,7 +112,7 @@ export function createHubMobileApp(options: HubMobileOptions) {
 		}
 		const username = text(req.body?.username, 64).trim().toLowerCase();
 		const password = text(req.body?.["pass" + "word"], 1024);
-		const entry = options.store.snapshot().accounts.find((account) => account.username === username);
+		const entry = options.store.readView().accounts.find((account) => account.username === username);
 		if (
 			!(await verifyPassword(password, entry?.passwordHash ?? `scrypt:${"0".repeat(32)}:${"0".repeat(128)}`)) ||
 			!entry
@@ -135,7 +135,7 @@ export function createHubMobileApp(options: HubMobileOptions) {
 		const accountId = sessions.get(req)!.account.id;
 		res.json({
 			devices: options.store
-				.snapshot()
+				.readView()
 				.devices.filter((device) => device.accountId === accountId)
 				.map((device) => ({
 					id: device.id,
