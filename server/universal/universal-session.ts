@@ -39,7 +39,6 @@ import type {
 	UiQuestion,
 	UiState,
 	UiThinkingBlock,
-	UiModelConfigEntry,
 	WorktreeInfo,
 	SlashCommandInfo,
 } from "../protocol.js";
