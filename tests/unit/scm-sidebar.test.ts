@@ -9,6 +9,12 @@ import {
 	SCM_SPLIT_MIN_WIDTH,
 	shouldUseScmDiffDrawer,
 } from "../../web/src/scm-sidebar.js";
+import {
+	computePatchTrailingGap,
+	inferScmFileStatus,
+	resolveScmFilePath,
+	splitCommitPatchByFile,
+} from "../../web/src/components/scm/scm-review-diff.js";
 
 describe("clampScmSidebarWidth", () => {
 	it("区间内原样保留（四舍五入到整数像素）", () => {
@@ -76,5 +82,67 @@ describe("shouldUseScmDiffDrawer", () => {
 
 	it("手机视口沿用既有栏内二级下钻，不弹浮窗", () => {
 		expect(shouldUseScmDiffDrawer(380, true)).toBe(false);
+	});
+});
+
+describe("scm-review-diff", () => {
+	it("resolveScmFilePath 归一化斜杠并拼接 repoRoot", () => {
+		expect(resolveScmFilePath("E:\\Project\\ts\\len-deck\\", "web\\src\\App.tsx")).toBe(
+			"E:/Project/ts/len-deck/web/src/App.tsx",
+		);
+		expect(resolveScmFilePath(null, "web/src/App.tsx")).toBe("web/src/App.tsx");
+	});
+
+	it("inferScmFileStatus 推导新增/删除/重命名/修改", () => {
+		expect(inferScmFileStatus({ x: "?", y: "?" })).toBe("added");
+		expect(inferScmFileStatus({ x: "A", y: " " })).toBe("added");
+		expect(inferScmFileStatus({ x: " ", y: "D" })).toBe("deleted");
+		expect(inferScmFileStatus({ x: "R", y: " " })).toBe("renamed");
+		expect(inferScmFileStatus({ x: " ", y: "M" })).toBe("modified");
+	});
+
+	it("splitCommitPatchByFile 拆分提交头与多文件 patch 并统计增删", () => {
+		const raw = [
+			"commit abc1234",
+			"Author: Dev <dev@example.com>",
+			"",
+			"    feat: test",
+			"",
+			"diff --git a/a.ts b/a.ts",
+			"index 111..222 100644",
+			"--- a/a.ts",
+			"+++ b/a.ts",
+			"@@ -1,2 +1,3 @@",
+			" line1",
+			"-old",
+			"+new1",
+			"+new2",
+			"diff --git a/b.ts b/b.ts",
+			"new file mode 100644",
+			"--- /dev/null",
+			"+++ b/b.ts",
+			"@@ -0,0 +1,1 @@",
+			"+hello",
+		].join("\n");
+		const parsed = splitCommitPatchByFile(raw);
+		expect(parsed.headerText).toContain("commit abc1234");
+		expect(parsed.files).toHaveLength(2);
+		expect(parsed.files[0]).toMatchObject({ path: "a.ts", status: "modified", additions: 2, deletions: 1 });
+		expect(parsed.files[1]).toMatchObject({ path: "b.ts", status: "added", additions: 1, deletions: 0 });
+	});
+
+	it("computePatchTrailingGap 计算尾部省略行并在已到底时返回 null", () => {
+		const hunk = {
+			header: "@@ -1,2 +1,2 @@",
+			oldStart: 1,
+			newStart: 1,
+			lines: [
+				{ type: "ctx" as const, oldNum: 1, newNum: 1, text: "a" },
+				{ type: "add" as const, oldNum: undefined, newNum: 2, text: "b" },
+			],
+		};
+		expect(computePatchTrailingGap(hunk, ["a", "b", "c", "d", ""])).toEqual({ oldStart: 2, newStart: 3, count: 2 });
+		expect(computePatchTrailingGap(hunk, ["a", "b", ""])).toBeNull();
+		expect(computePatchTrailingGap(hunk, undefined)).toEqual({ oldStart: 2, newStart: 3, count: null });
 	});
 });

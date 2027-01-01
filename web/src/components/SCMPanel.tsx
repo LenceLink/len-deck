@@ -1709,6 +1709,7 @@ export function ScmPanel({
 			<ScmDiffDrawer
 				open={diffDrawerOpen}
 				escapeDisabled={paletteOpen}
+				repoRoot={repoRoot}
 				viewMode={viewMode}
 				selected={selected}
 				selectedCommit={selectedCommit}
@@ -1718,21 +1719,15 @@ export function ScmPanel({
 				fileDiff={fileDiff && selected && fileDiff.file.path === selected.path ? fileDiff : null}
 				fileAdd={fileAdd}
 				fileDel={fileDel}
-				fileHunks={fileHunks}
 				prevFile={prevFile}
 				nextFile={nextFile}
 				onShowFileDiff={showFileDiff}
-				effectiveDiffView={diffView}
-				onChangeDiffView={setDiffView}
-				showLineNos={showLineNos}
-				onChangeShowLineNos={setShowLineNos}
 				showBlame={showBlame}
 				onToggleBlame={handleBlameToggle}
 				error={error}
 				blameLoading={blameLoading}
 				blameLines={blameLines}
 				blameError={blameError}
-				onBack={closeDiffDetail}
 				onClose={closeDiffDetail}
 			/>
 
