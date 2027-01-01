@@ -43,3 +43,4 @@ export {
 	type StandardFilesPortOptions,
 	type WorkspaceFilesHostOptions,
 } from "./workspace-files-host.js";
+export { createStandardModelProviderPort, type StandardModelProviderPortOptions } from "./model-provider-port.js";

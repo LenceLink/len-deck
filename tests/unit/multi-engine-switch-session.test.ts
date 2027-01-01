@@ -42,7 +42,7 @@ function createFakeEngine(initialCwd: string, initialConvs: ConversationSummary[
 		switchSession: ReturnType<typeof vi.fn>;
 		flushSnapshot: ReturnType<typeof vi.fn>;
 		pushSettings: ReturnType<typeof vi.fn>;
-		listModels: ReturnType<typeof vi.fn>;
+		models: { listModels: ReturnType<typeof vi.fn> };
 		pushProjects: ReturnType<typeof vi.fn>;
 		pushClaudePermission: ReturnType<typeof vi.fn>;
 	} = {
@@ -55,7 +55,7 @@ function createFakeEngine(initialCwd: string, initialConvs: ConversationSummary[
 		switchSession: vi.fn(async (_path: string, _sid?: string) => {}),
 		flushSnapshot: vi.fn((_forceFull?: boolean) => {}),
 		pushSettings: vi.fn(() => {}),
-		listModels: vi.fn(async () => {}),
+		models: { listModels: vi.fn(async () => {}) } as any,
 		terminals: { listBgServers: vi.fn(async () => {}) } as any,
 		pushProjects: vi.fn(async () => {}),
 		refreshSessions: vi.fn(async () => {}),
@@ -272,7 +272,7 @@ describe("MultiEngineBroker 切换引擎行为", () => {
 				} as unknown as ServerMessage);
 			}),
 			pushSettings: vi.fn(),
-			listModels: vi.fn(async () => {}),
+			models: { listModels: vi.fn(async () => {}) } as any,
 			terminals: { listBgServers: vi.fn(async () => {}) } as any,
 			pushProjects: vi.fn(async () => {}),
 			pushClaudePermission: vi.fn(),
@@ -422,7 +422,7 @@ describe("MultiEngineBroker 新建会话全局默认引擎绑定", () => {
 		expect(routed.targetService).toBe(pi.service);
 		expect(sent.some((m) => m.type === "ready" && (m as any).engine === "pi")).toBe(true);
 		expect(pi.cs.pushSettings).toHaveBeenCalled();
-		expect(pi.cs.listModels).toHaveBeenCalled();
+		expect(pi.cs.models.listModels).toHaveBeenCalled();
 		expect(agy.cs.switchConversation).not.toHaveBeenCalled();
 
 		broker.dispose();

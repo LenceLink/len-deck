@@ -705,7 +705,7 @@ export class MultiEngineBroker {
 		} else {
 			cs.pushSettings?.();
 			cs.pushClaudePermission?.();
-			void cs.listModels?.();
+			void cs.models.listModels();
 			void cs.terminals.listBgServers();
 		}
 		this.emitMergedConversations();

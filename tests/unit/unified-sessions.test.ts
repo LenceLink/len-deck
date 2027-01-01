@@ -310,7 +310,7 @@ describe("UnifiedSessionIndex", () => {
 				newChat: vi.fn().mockResolvedValue(true),
 				setEngineActive: vi.fn(),
 				pushSettings: vi.fn(),
-				listModels: vi.fn().mockResolvedValue(undefined),
+				models: { listModels: vi.fn().mockResolvedValue(undefined) },
 				refreshSessions: vi.fn().mockResolvedValue(undefined),
 				pushProjects: vi.fn().mockResolvedValue(undefined),
 				flushSnapshot: vi.fn(),

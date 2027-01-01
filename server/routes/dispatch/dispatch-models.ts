@@ -17,100 +17,100 @@ export type ModelProviderCommandContext = HostCommandContext<ModelProviderComman
 
 /** 处理模型与 Provider 域命令：认领返回 `true`，与本域无关返回 `false`。 */
 export function handleModelProviderCommand(msg: ClientMessage, ctx: ModelProviderCommandContext): boolean {
-	const cs = ctx.session;
+	const m = ctx.session.models;
 	switch (msg.type) {
 		case "list_models":
-			void cs.listModels();
+			void m.listModels();
 			return true;
 		case "set_model":
-			void cs.setModel(msg.modelId);
+			void m.setModel(msg.modelId);
 			return true;
 		case "set_default_model":
-			void cs.setDefaultModel?.(msg.modelId);
+			void m.setDefaultModel?.(msg.modelId);
 			return true;
 		case "clear_default_model":
-			cs.clearDefaultModel?.();
+			m.clearDefaultModel?.();
 			return true;
 		case "set_thinking":
-			cs.setThinking(msg.level);
+			m.setThinking(msg.level);
 			return true;
 		case "install_pi_agent":
-			void cs.installPiAgent();
+			void m.installPiAgent();
 			return true;
 		case "set_provider_api_key":
-			void cs.setProviderApiKey(msg.provider, msg.apiKey);
+			void m.setProviderApiKey(msg.provider, msg.apiKey);
 			return true;
 		case "clear_provider_api_key":
-			void cs.clearProviderApiKey(msg.provider);
+			void m.clearProviderApiKey(msg.provider);
 			return true;
 		case "provider_oauth_start":
-			cs.startProviderOAuth(msg.provider);
+			m.startProviderOAuth(msg.provider);
 			return true;
 		case "provider_oauth_reply":
-			cs.replyProviderOAuth(msg.flowId, msg.promptId, msg.value);
+			m.replyProviderOAuth(msg.flowId, msg.promptId, msg.value);
 			return true;
 		case "provider_oauth_cancel":
-			cs.cancelProviderOAuth(msg.flowId);
+			m.cancelProviderOAuth(msg.flowId);
 			return true;
 		case "list_provider_oauth_flows":
-			cs.listProviderOAuthFlows();
+			m.listProviderOAuthFlows();
 			return true;
 		case "provider_oauth_logout":
-			void cs.logoutProviderOAuth(msg.provider);
+			void m.logoutProviderOAuth(msg.provider);
 			return true;
 		case "list_models_config":
-			void cs.listModelsConfig();
+			void m.listModelsConfig();
 			return true;
 		case "reload_models_config":
-			void cs.reloadModelsConfig();
+			void m.reloadModelsConfig();
 			return true;
 		case "save_model_config":
-			void cs.saveModelConfig(msg.providerId, msg.config);
+			void m.saveModelConfig(msg.providerId, msg.config);
 			return true;
 		case "set_model_provider_enabled":
-			void cs.setModelProviderEnabled(msg.providerId, msg.enabled);
+			void m.setModelProviderEnabled(msg.providerId, msg.enabled);
 			return true;
 		case "delete_model_config":
-			void cs.deleteModelConfig(msg.providerId);
+			void m.deleteModelConfig(msg.providerId);
 			return true;
 		case "list_providers":
-			void cs.listProviders();
+			void m.listProviders();
 			return true;
 		case "fetch_models":
-			void cs.fetchModelsList(msg.reqId, msg.baseUrl, msg.apiKey, msg.authHeader, msg.api, msg.providerId);
+			void m.fetchModelsList(msg.reqId, msg.baseUrl, msg.apiKey, msg.authHeader, msg.api, msg.providerId);
 			return true;
 		case "test_model_connection":
-			void cs.testModelConnection?.(msg.reqId, msg.baseUrl, msg.apiKey, msg.authHeader, msg.api, msg.providerId);
+			void m.testModelConnection?.(msg.reqId, msg.baseUrl, msg.apiKey, msg.authHeader, msg.api, msg.providerId);
 			return true;
 		case "refresh_provider_models":
-			void cs.refreshProviderModels(msg.providerId, msg.reqId);
+			void m.refreshProviderModels(msg.providerId, msg.reqId);
 			return true;
 		case "refresh_builtin_models":
-			void cs.refreshBuiltinModels(msg.reqId);
+			void m.refreshBuiltinModels(msg.reqId);
 			return true;
 		case "append_builtin_model":
-			void cs.appendBuiltinModel(msg.providerId, msg.model, msg.reqId);
+			void m.appendBuiltinModel(msg.providerId, msg.model, msg.reqId);
 			return true;
 		case "clone_provider":
-			void cs.cloneProvider(msg.provider, msg.reqId);
+			void m.cloneProvider(msg.provider, msg.reqId);
 			return true;
 		case "enrich_models":
-			void cs.enrichModels(msg.reqId, msg.ids, msg.hints);
+			void m.enrichModels(msg.reqId, msg.ids, msg.hints);
 			return true;
 		case "abort_enrich_models":
-			cs.abortEnrichModels(msg.reqId);
+			m.abortEnrichModels(msg.reqId);
 			return true;
 		case "list_provider_keys":
-			cs.listProviderKeys();
+			m.listProviderKeys();
 			return true;
 		case "add_provider_key":
-			void cs.addProviderKey(msg.provider, msg.apiKey, msg.name);
+			void m.addProviderKey(msg.provider, msg.apiKey, msg.name);
 			return true;
 		case "activate_provider_key":
-			void cs.activateProviderKey(msg.provider, msg.keyName);
+			void m.activateProviderKey(msg.provider, msg.keyName);
 			return true;
 		case "remove_provider_key":
-			void cs.removeProviderKey(msg.provider, msg.keyName);
+			void m.removeProviderKey(msg.provider, msg.keyName);
 			return true;
 		default:
 			return false;

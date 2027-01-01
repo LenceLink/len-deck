@@ -30,7 +30,7 @@ function createFakeEngine(initialConvs: ConversationSummary[], initialActiveId: 
 		switchSession: vi.fn(async () => {}),
 		flushSnapshot: vi.fn(),
 		pushSettings: vi.fn(),
-		listModels: vi.fn(async () => {}),
+		models: { listModels: vi.fn(async () => {}) },
 		pushProjects: vi.fn(async () => {}),
 		pushClaudePermission: vi.fn(),
 		refreshSessions: vi.fn(async () => {}),

@@ -107,6 +107,55 @@ describe("引擎接口一致性门禁 (DispatchSession Interface Conformance)", 
 		}
 	});
 
+	it("模型与供应商能力在三大引擎上通过 models 端口统一暴露（DF-A7）", () => {
+		const modelPortMethods = [
+			"listModels",
+			"setModel",
+			"setDefaultModel",
+			"clearDefaultModel",
+			"setThinking",
+			"installPiAgent",
+			"setProviderApiKey",
+			"clearProviderApiKey",
+			"startProviderOAuth",
+			"replyProviderOAuth",
+			"cancelProviderOAuth",
+			"listProviderOAuthFlows",
+			"logoutProviderOAuth",
+			"listModelsConfig",
+			"reloadModelsConfig",
+			"saveModelConfig",
+			"setModelProviderEnabled",
+			"deleteModelConfig",
+			"listProviders",
+			"listProviderKeys",
+			"addProviderKey",
+			"activateProviderKey",
+			"removeProviderKey",
+			"fetchModelsList",
+			"testModelConnection",
+			"refreshProviderModels",
+			"refreshBuiltinModels",
+			"appendBuiltinModel",
+			"cloneProvider",
+			"enrichModels",
+			"abortEnrichModels",
+		] as const;
+		for (const [name, proto] of [
+			["ClientSession", ClientSession.prototype],
+			["DshClientSession", DshClientSession.prototype],
+			["UniversalSession", UniversalSession.prototype],
+		] as const) {
+			const desc = Object.getOwnPropertyDescriptor(proto, "models");
+			expect(typeof desc?.get, `${name} 必须提供 models 端口 getter`).toBe("function");
+			const instance = Object.create(proto) as { models: Record<string, unknown> };
+			const port = instance.models;
+			for (const m of modelPortMethods) {
+				expect(typeof port[m], `${name}.models 必须实现 ${m}`).toBe("function");
+			}
+		}
+	});
+
 	it("目标、计划与审批能力在三大引擎上通过 goals 端口按真实能力暴露（零空壳）", () => {
 		const pi = Object.create(ClientSession.prototype) as { goals: Record<string, unknown> };
 		for (const m of [
@@ -346,6 +395,7 @@ describe("引擎接口能力切片分组 (Engine Interface Slices)", () => {
 		expect([...extended].sort(), "DispatchSession 不应遗漏或新增未登记的能力切片").toEqual(
 			[...DISPATCH_SESSION_SLICES].sort(),
 		);
+		expect(exported.has("ModelProviderPort"), "ModelProviderPort 必须由 server/engine-service.ts re-export").toBe(true);
 	});
 
 	it("EngineService 由全部引擎能力切片继承，切片均从 engine-service.ts 导出", () => {

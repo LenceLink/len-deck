@@ -484,7 +484,7 @@ export function createWsHelloDispatch(
 					onAfterActiveAttach: (_engine, nextCs) => {
 						nextCs.flushSnapshot(true); // 随全量快照原子携带 engineChrome（goalMode/presets/permission）
 						nextCs.pushSettings();
-						void nextCs.listModels();
+						void nextCs.models.listModels();
 						void nextCs.pushProjects();
 						void handleListCommands(nextCs.cwd, ctx.send);
 						void nextCs.refreshAgentPresets?.();

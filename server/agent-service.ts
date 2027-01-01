@@ -85,6 +85,7 @@ import {
 	SnapshotSchedulerHost,
 	WorkspaceFilesHost,
 	createStandardFilesPort,
+	createStandardModelProviderPort,
 } from "./domains/session-core/index.js";
 import type {
 	ElsewhereClientRow,
@@ -852,7 +853,7 @@ import {
 import { resolveCwdTarget } from "./process-utils.js";
 export { processTreeKillPlan, resolveCwdTarget } from "./process-utils.js";
 
-import type { DispatchSession, TerminalPort, WorkspaceFilesPort } from "./engine-service.js";
+import type { DispatchSession, ModelProviderPort, TerminalPort, WorkspaceFilesPort } from "./engine-service.js";
 /** 把空格分隔的宿主字段名安装成缓存 deps 对象上的实时 getter（避免持有旧引用）。 */
 function cachedPiDeps<T extends object>(
 	owner: object,
@@ -895,6 +896,7 @@ const REFS_BACKGROUND_BRIDGE = "convs disposed activeId subagentLedger";
 
 const piTerminalPortCache = new WeakMap<ClientSession, TerminalPort>();
 const filesPortCache = new WeakMap<ClientSession, WorkspaceFilesPort>();
+const modelsPortCache = new WeakMap<ClientSession, ModelProviderPort>();
 
 export class ClientSession implements DispatchSession {
 	static get mcpProjects(): McpProjectRuntimeRegistry | null {
@@ -1226,6 +1228,51 @@ export class ClientSession implements DispatchSession {
 				scmGenCommitMessage: (reqId) => this.generateConversationCommitMessage(reqId),
 			});
 			filesPortCache.set(this, port);
+		}
+		return port;
+	}
+
+	/** 模型与供应商域端口（DF-A7，惰性缓存，兼容 `fakeClientSession` 原型继承与单测 spy）。 */
+	get models(): ModelProviderPort {
+		let port = modelsPortCache.get(this);
+		if (!port) {
+			port = createStandardModelProviderPort({
+				getModelAdmin: () => this.modelAdmin,
+				getLang: () => this.getLang(),
+				enrichUseLang: true,
+				listModels: () => this.listModels(),
+				setModel: (modelId) => this.setModel(modelId),
+				setDefaultModel: (modelId) => this.setDefaultModel(modelId),
+				clearDefaultModel: () => this.clearDefaultModel(),
+				setThinking: (level) => this.setThinking(level),
+				installPiAgent: () => this.installPiAgentImpl(),
+				clearProviderApiKey: async (provider) => {
+					const usingOAuth = this.runtime.services.modelRuntime.isUsingOAuth(provider.trim());
+					await this.modelAdmin.clearProviderApiKey(provider);
+					if (!usingOAuth) {
+						this.stateStore.deleteProviderEverywhere(provider.trim());
+						const defKey = this.stateStore.getDefaultProviderKey(provider.trim());
+						if (defKey) this.stateStore.repointDeletedKeyInDefault(provider.trim(), defKey, null);
+					}
+				},
+				addProviderKey: async (provider, apiKey, name) => {
+					await this.modelAdmin.addProviderKey(provider, apiKey, name);
+					const active = this.modelAdmin.getActiveKeyName(provider);
+					if (active) this.stateStore.saveProjectProviderKey(this.clientId, this.cwd, provider, active);
+				},
+				activateProviderKey: async (provider, keyName) => {
+					const ok = await this.modelAdmin.activateProviderKey(provider, keyName);
+					if (ok) this.stateStore.saveProjectProviderKey(this.clientId, this.cwd, provider, keyName);
+					else this.stateStore.deleteProjectProviderKey(this.clientId, this.cwd, provider);
+				},
+				removeProviderKey: async (provider, keyName) => {
+					await this.modelAdmin.removeProviderKey(provider, keyName);
+					const active = this.modelAdmin.getActiveKeyName(provider);
+					this.stateStore.repointDeletedKeyEverywhere(provider, keyName, active);
+					this.stateStore.repointDeletedKeyInDefault(provider, keyName, active);
+				},
+			});
+			modelsPortCache.set(this, port);
 		}
 		return port;
 	}
@@ -5906,7 +5953,7 @@ export class ClientSession implements DispatchSession {
 		}
 	}
 
-	async installPiAgent(): Promise<void> {
+	private async installPiAgentImpl(): Promise<void> {
 		try {
 			mkdirSync(this.agentDir, { recursive: true });
 			this.emit({
@@ -6089,110 +6136,6 @@ export class ClientSession implements DispatchSession {
 	}
 
 	private readonly modelAdmin!: ModelAdminService;
-
-	setProviderApiKey(provider: string, apiKey: string): Promise<void> {
-		return this.modelAdmin.setProviderApiKey(provider, apiKey);
-	}
-	async clearProviderApiKey(provider: string): Promise<void> {
-		const usingOAuth = this.runtime.services.modelRuntime.isUsingOAuth(provider.trim());
-		await this.modelAdmin.clearProviderApiKey(provider);
-		if (!usingOAuth) {
-			this.stateStore.deleteProviderEverywhere(provider.trim());
-			const defKey = this.stateStore.getDefaultProviderKey(provider.trim());
-			if (defKey) this.stateStore.repointDeletedKeyInDefault(provider.trim(), defKey, null);
-		}
-	}
-	startProviderOAuth(provider: string): void {
-		this.modelAdmin.startProviderOAuth(provider);
-	}
-	replyProviderOAuth(flowId: string, promptId: string, value: string): void {
-		this.modelAdmin.replyProviderOAuth(flowId, promptId, value);
-	}
-	cancelProviderOAuth(flowId: string): void {
-		this.modelAdmin.cancelProviderOAuth(flowId);
-	}
-	listProviderOAuthFlows(): void {
-		this.modelAdmin.listProviderOAuthFlows();
-	}
-	logoutProviderOAuth(provider: string): Promise<void> {
-		return this.modelAdmin.logoutProviderOAuth(provider);
-	}
-	listProviders(): Promise<void> {
-		return this.modelAdmin.listProviders();
-	}
-	listModelsConfig(): Promise<void> {
-		return this.modelAdmin.listModelsConfig();
-	}
-	reloadModelsConfig(): Promise<void> {
-		return this.modelAdmin.reloadModelsConfig();
-	}
-	fetchModelsList(
-		reqId: number,
-		baseUrl: string,
-		apiKey?: string,
-		authHeader?: boolean,
-		api?: string,
-		providerId?: string,
-	): Promise<void> {
-		return this.modelAdmin.fetchModelsList(reqId, baseUrl, apiKey, authHeader, api, () => this.getLang(), providerId);
-	}
-
-	testModelConnection(
-		reqId: number,
-		baseUrl: string,
-		apiKey?: string,
-		authHeader?: boolean,
-		api?: string,
-		providerId?: string,
-	): Promise<void> {
-		return this.modelAdmin.testConnection(reqId, baseUrl, apiKey, authHeader, api, () => this.getLang(), providerId);
-	}
-	refreshProviderModels(providerId: string, reqId: number): Promise<void> {
-		return this.modelAdmin.refreshProviderModels(providerId, reqId, () => this.getLang());
-	}
-	refreshBuiltinModels(reqId: number): Promise<void> {
-		return this.modelAdmin.refreshBuiltinModels(reqId);
-	}
-	appendBuiltinModel(providerId: string, model: unknown, reqId: number): Promise<void> {
-		return this.modelAdmin.appendBuiltinModel(providerId, model as never, reqId);
-	}
-	cloneProvider(providerId: string, reqId: number): Promise<void> {
-		return this.modelAdmin.cloneProvider(providerId, reqId);
-	}
-	enrichModels(reqId: number, ids: string[], hints?: Record<string, string>): Promise<void> {
-		return this.modelAdmin.enrichModels(reqId, ids, hints, () => this.getLang());
-	}
-	abortEnrichModels(reqId?: number): void {
-		this.modelAdmin.abortEnrichModels(reqId);
-	}
-	saveModelConfig(providerId: string, config: unknown): Promise<void> {
-		return this.modelAdmin.saveModelConfig(providerId, config as never);
-	}
-	setModelProviderEnabled(providerId: string, enabled: boolean): Promise<void> {
-		return this.modelAdmin.setProviderEnabled(providerId, enabled);
-	}
-	deleteModelConfig(providerId: string): Promise<void> {
-		return this.modelAdmin.deleteModelConfig(providerId);
-	}
-	listProviderKeys(): void {
-		return this.modelAdmin.listProviderKeys();
-	}
-	async addProviderKey(provider: string, apiKey: string, name?: string): Promise<void> {
-		await this.modelAdmin.addProviderKey(provider, apiKey, name);
-		const active = this.modelAdmin.getActiveKeyName(provider);
-		if (active) this.stateStore.saveProjectProviderKey(this.clientId, this.cwd, provider, active);
-	}
-	async activateProviderKey(provider: string, keyName: string): Promise<void> {
-		const ok = await this.modelAdmin.activateProviderKey(provider, keyName);
-		if (ok) this.stateStore.saveProjectProviderKey(this.clientId, this.cwd, provider, keyName);
-		else this.stateStore.deleteProjectProviderKey(this.clientId, this.cwd, provider);
-	}
-	async removeProviderKey(provider: string, keyName: string): Promise<void> {
-		await this.modelAdmin.removeProviderKey(provider, keyName);
-		const active = this.modelAdmin.getActiveKeyName(provider);
-		this.stateStore.repointDeletedKeyEverywhere(provider, keyName, active);
-		this.stateStore.repointDeletedKeyInDefault(provider, keyName, active);
-	}
 
 	private async restoreProjectProviderKeysForCwd(cwd: string): Promise<void> {
 		return this.piModelSettings.restoreProjectProviderKeysForCwd(cwd);

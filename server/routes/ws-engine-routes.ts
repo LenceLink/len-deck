@@ -294,7 +294,7 @@ export function createWsEngineRoutes(deps: WsEngineRoutesDeps): WsEngineRoutes {
 				newCs.flushSnapshot(true);
 				void newCs.refreshSessions();
 				void newCs.pushProjects();
-				void newCs.listModels();
+				void newCs.models.listModels();
 				// 切换引擎后立即推送全局快捷命令列表（命令已改为全局持久化，不再依赖当前引擎/工作区）
 				void handleListCommands(newCs.cwd, send);
 				const pm = deps.pluginMgr();

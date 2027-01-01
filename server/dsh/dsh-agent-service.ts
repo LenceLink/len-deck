@@ -12,6 +12,7 @@ import {
 	SnapshotSchedulerHost,
 	WorkspaceFilesHost,
 	createStandardFilesPort,
+	createStandardModelProviderPort,
 } from "../domains/session-core/index.js";
 import { dshSessionRoot, resumeDshSdkSession, normalizeToolResult } from "./dsh-session-helpers.js";
 // 对外导出保持兼容：既有单测仍从本模块导入 resumeDshSdkSession。
@@ -79,7 +80,13 @@ import { discoverDiskSkills, readSkillInstruction } from "../skill-discovery.js"
 import { scanAtMentions, formatPromptWithSkills } from "../domains/attachments.js";
 import { SessionDraftCache, emitSessionSearchResults, persistSessionTitles } from "../domains/session-meta.js";
 import type { ProjectRunnerInfo, SessionOwnerInfo } from "../contracts/agent-contracts.js";
-import type { DispatchSession, EngineService, TerminalPort, WorkspaceFilesPort } from "../engine-service.js";
+import type {
+	DispatchSession,
+	EngineService,
+	ModelProviderPort,
+	TerminalPort,
+	WorkspaceFilesPort,
+} from "../engine-service.js";
 import { bilingual, pick, resolveServerLang, type ServerLang } from "../i18n.js";
 import { ModelAdminService } from "../model-admin.js";
 import { normalizeToolInfo, unsupportedToolInfo } from "../tool-info.js";
@@ -235,6 +242,7 @@ const DEFAULT_CONV_TITLE_EN = "New chat";
 
 const dshTerminalPortCache = new WeakMap<DshClientSession, TerminalPort>();
 const dshFilesPortCache = new WeakMap<DshClientSession, WorkspaceFilesPort>();
+const dshModelsPortCache = new WeakMap<DshClientSession, ModelProviderPort>();
 
 export class DshClientSession implements DispatchSession {
 	readonly clientId: string;
@@ -1756,6 +1764,64 @@ export class DshClientSession implements DispatchSession {
 				onMakeDirCreated: (created) => this.setCwd(created),
 			});
 			dshFilesPortCache.set(this, port);
+		}
+		return port;
+	}
+
+	/** 模型与供应商域端口（DF-A7，惰性缓存，兼容 `Object.create(原型)` 测试假体）。 */
+	get models(): ModelProviderPort {
+		let port = dshModelsPortCache.get(this);
+		if (!port) {
+			const restartDeepseekIfNeeded = async (providerId: string): Promise<void> => {
+				if (this.runtime.alive && (providerId === "deepseek" || providerId === "deepseek-official")) {
+					await this.runtime.restart(this.model);
+				}
+			};
+			port = createStandardModelProviderPort({
+				getModelAdmin: () => this.modelAdmin,
+				getLang: () => this.getLang(),
+				listModels: () => this.listModels(),
+				setModel: (modelId) => this.setModel(modelId),
+				setDefaultModel: (modelId) => this.setDefaultModel(modelId),
+				clearDefaultModel: () => this.clearDefaultModel(),
+				setThinking: (level) => this.setThinking(level),
+				installPiAgent: () => this.installPiAgentImpl(),
+				setProviderApiKey: async (provider, apiKey) => {
+					await this.modelAdmin.setProviderApiKey(provider, apiKey);
+					await restartDeepseekIfNeeded(provider);
+					this.flushSnapshot();
+				},
+				clearProviderApiKey: async (provider) => {
+					await this.modelAdmin.clearProviderApiKey(provider);
+					await restartDeepseekIfNeeded(provider);
+					this.flushSnapshot();
+				},
+				saveModelConfig: async (providerId, config) => {
+					await this.modelAdmin.saveModelConfig(providerId, config as never);
+					await restartDeepseekIfNeeded(providerId);
+				},
+				setModelProviderEnabled: async (providerId, enabled) => {
+					await this.modelAdmin.setProviderEnabled(providerId, enabled);
+					await restartDeepseekIfNeeded(providerId);
+				},
+				deleteModelConfig: async (providerId) => {
+					await this.modelAdmin.deleteModelConfig(providerId);
+					await restartDeepseekIfNeeded(providerId);
+				},
+				addProviderKey: async (provider, apiKey, name) => {
+					await this.modelAdmin.addProviderKey(provider, apiKey, name);
+					await restartDeepseekIfNeeded(provider);
+				},
+				activateProviderKey: async (provider, keyName) => {
+					await this.modelAdmin.activateProviderKey(provider, keyName);
+					await restartDeepseekIfNeeded(provider);
+				},
+				removeProviderKey: async (provider, keyName) => {
+					await this.modelAdmin.removeProviderKey(provider, keyName);
+					await restartDeepseekIfNeeded(provider);
+				},
+			});
+			dshModelsPortCache.set(this, port);
 		}
 		return port;
 	}
@@ -3984,7 +4050,7 @@ export class DshClientSession implements DispatchSession {
 		}
 	}
 
-	async installPiAgent(): Promise<void> {
+	private async installPiAgentImpl(): Promise<void> {
 		this.emit({
 			type: "install_result",
 			ok: true,
@@ -4019,146 +4085,6 @@ export class DshClientSession implements DispatchSession {
 	private normalizeDshProvider(provider: string): string {
 		const pid = provider.trim();
 		return pid === "deepseek-official" ? "deepseek" : pid;
-	}
-
-	async setProviderApiKey(provider: string, apiKey: string): Promise<void> {
-		await this.modelAdmin.setProviderApiKey(provider, apiKey);
-		if (this.runtime.alive && (provider === "deepseek" || provider === "deepseek-official")) {
-			await this.runtime.restart(this.model);
-		}
-		this.flushSnapshot();
-	}
-
-	async clearProviderApiKey(provider: string): Promise<void> {
-		await this.modelAdmin.clearProviderApiKey(provider);
-		if (this.runtime.alive && (provider === "deepseek" || provider === "deepseek-official")) {
-			await this.runtime.restart(this.model);
-		}
-		this.flushSnapshot();
-	}
-
-	startProviderOAuth(provider: string): void {
-		this.modelAdmin.startProviderOAuth(provider);
-	}
-
-	replyProviderOAuth(flowId: string, promptId: string, value: string): void {
-		this.modelAdmin.replyProviderOAuth(flowId, promptId, value);
-	}
-
-	cancelProviderOAuth(flowId: string): void {
-		this.modelAdmin.cancelProviderOAuth(flowId);
-	}
-
-	listProviderOAuthFlows(): void {
-		this.modelAdmin.listProviderOAuthFlows();
-	}
-
-	async logoutProviderOAuth(provider: string): Promise<void> {
-		return this.modelAdmin.logoutProviderOAuth(provider);
-	}
-
-	async listModelsConfig(): Promise<void> {
-		return this.modelAdmin.listModelsConfig();
-	}
-
-	async reloadModelsConfig(): Promise<void> {
-		return this.modelAdmin.reloadModelsConfig();
-	}
-
-	async saveModelConfig(providerId: string, config: unknown): Promise<void> {
-		await this.modelAdmin.saveModelConfig(providerId, config as any);
-		if (this.runtime.alive && (providerId === "deepseek" || providerId === "deepseek-official")) {
-			await this.runtime.restart(this.model);
-		}
-	}
-
-	async setModelProviderEnabled(providerId: string, enabled: boolean): Promise<void> {
-		await this.modelAdmin.setProviderEnabled(providerId, enabled);
-		if (this.runtime.alive && (providerId === "deepseek" || providerId === "deepseek-official"))
-			await this.runtime.restart(this.model);
-	}
-
-	deleteModelConfig(providerId: string): Promise<void> {
-		return this.modelAdmin.deleteModelConfig(providerId).then(async () => {
-			if (this.runtime.alive && (providerId === "deepseek" || providerId === "deepseek-official")) {
-				await this.runtime.restart(this.model);
-			}
-		});
-	}
-
-	async listProviders(): Promise<void> {
-		return this.modelAdmin.listProviders();
-	}
-
-	listProviderKeys(): void {
-		this.modelAdmin.listProviderKeys();
-	}
-
-	async addProviderKey(provider: string, apiKey: string, name?: string): Promise<void> {
-		await this.modelAdmin.addProviderKey(provider, apiKey, name);
-		if (this.runtime.alive && (provider === "deepseek" || provider === "deepseek-official")) {
-			await this.runtime.restart(this.model);
-		}
-	}
-
-	async activateProviderKey(provider: string, keyName: string): Promise<void> {
-		await this.modelAdmin.activateProviderKey(provider, keyName);
-		if (this.runtime.alive && (provider === "deepseek" || provider === "deepseek-official")) {
-			await this.runtime.restart(this.model);
-		}
-	}
-
-	async removeProviderKey(provider: string, keyName: string): Promise<void> {
-		await this.modelAdmin.removeProviderKey(provider, keyName);
-		if (this.runtime.alive && (provider === "deepseek" || provider === "deepseek-official")) {
-			await this.runtime.restart(this.model);
-		}
-	}
-
-	async fetchModelsList(
-		reqId: number,
-		baseUrl: string,
-		apiKey?: string,
-		authHeader?: boolean,
-		api?: string,
-		providerId?: string,
-	): Promise<void> {
-		return this.modelAdmin.fetchModelsList(reqId, baseUrl, apiKey, authHeader, api, () => this.getLang(), providerId);
-	}
-
-	async testModelConnection(
-		reqId: number,
-		baseUrl: string,
-		apiKey?: string,
-		authHeader?: boolean,
-		api?: string,
-		providerId?: string,
-	): Promise<void> {
-		return this.modelAdmin.testConnection(reqId, baseUrl, apiKey, authHeader, api, () => this.getLang(), providerId);
-	}
-
-	async refreshProviderModels(providerId: string, reqId: number): Promise<void> {
-		return this.modelAdmin.refreshProviderModels(providerId, reqId, () => this.getLang());
-	}
-
-	async refreshBuiltinModels(reqId: number): Promise<void> {
-		return this.modelAdmin.refreshBuiltinModels(reqId);
-	}
-
-	async appendBuiltinModel(providerId: string, model: unknown, reqId: number): Promise<void> {
-		return this.modelAdmin.appendBuiltinModel(providerId, model as any, reqId);
-	}
-
-	async cloneProvider(provider: string, reqId: number): Promise<void> {
-		return this.modelAdmin.cloneProvider(provider, reqId);
-	}
-
-	async enrichModels(reqId: number, ids: string[], hints?: Record<string, string>): Promise<void> {
-		return this.modelAdmin.enrichModels(reqId, ids, hints);
-	}
-
-	abortEnrichModels(reqId?: number): void {
-		this.modelAdmin.abortEnrichModels(reqId);
 	}
 
 	resolveDialog(_id: number, _value: string | boolean | null): void {}

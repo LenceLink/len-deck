@@ -126,7 +126,7 @@ describe("刷新失效与 pi-delegate 实时流观测修复", () => {
 			refreshExternalRunning,
 			flushSnapshot: vi.fn(),
 			pushSettings: vi.fn(),
-			listModels: vi.fn(async () => {}),
+			models: { listModels: vi.fn(async () => {}) },
 			pushProjects: vi.fn(),
 			pushClaudePermission: vi.fn(),
 		} as unknown as DispatchSession;

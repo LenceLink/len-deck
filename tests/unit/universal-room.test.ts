@@ -29,7 +29,7 @@ function makeFakePiService(): { service: EngineService; cs: DispatchSession } {
 		activeConversationId: () => "",
 		flushSnapshot: () => {},
 		pushSettings: () => {},
-		listModels: async () => {},
+		models: { listModels: async () => {} },
 		terminals: { listBgServers: async () => {} },
 		pushProjects: async () => {},
 		pushClaudePermission: () => {},

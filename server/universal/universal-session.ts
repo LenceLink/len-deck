@@ -5,6 +5,7 @@ import {
 	SnapshotSchedulerHost,
 	WorkspaceFilesHost,
 	createStandardFilesPort,
+	createStandardModelProviderPort,
 } from "../domains/session-core/index.js";
 import { buildIdleDriverPoolKey, checkoutIdleDriver, parkIdleDriver } from "./driver-pool.js";
 import { getEngineKeepCount } from "../domains/engine-idle-timeout.js";
@@ -19,7 +20,7 @@ import { resolveDataDir } from "../data-dir.js";
 import { createLogger } from "../logger.js";
 
 const sessionLog = createLogger("universal-session");
-import type { DispatchSession, TerminalPort, WorkspaceFilesPort } from "../engine-service.js";
+import type { DispatchSession, ModelProviderPort, TerminalPort, WorkspaceFilesPort } from "../engine-service.js";
 import type {
 	BgServer,
 	ClientMessage,
@@ -273,6 +274,7 @@ const UNIVERSAL_SNAPSHOT_INTERVAL_MS = 350;
 
 const universalTerminalPortCache = new WeakMap<UniversalSession, TerminalPort>();
 const universalFilesPortCache = new WeakMap<UniversalSession, WorkspaceFilesPort>();
+const universalModelsPortCache = new WeakMap<UniversalSession, ModelProviderPort>();
 
 export class UniversalSession implements DispatchSession, UniversalPromptRunnerHost {
 	public cwd: string;
@@ -3591,6 +3593,25 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 		return port;
 	}
 
+	/** 模型与供应商域端口（DF-A7，惰性缓存，兼容 `Object.create(原型)` 测试假体）。 */
+	get models(): ModelProviderPort {
+		let port = universalModelsPortCache.get(this);
+		if (!port) {
+			port = createStandardModelProviderPort({
+				getModelAdmin: () => this.modelAdmin,
+				getLang: () => this.getLang(),
+				listModels: () => this.listModels(),
+				setModel: (modelId) => this.setModel(modelId),
+				setDefaultModel: (modelId) => this.setDefaultModel(modelId),
+				clearDefaultModel: () => this.clearDefaultModel(),
+				setThinking: (level) => this.setThinking(level),
+				installPiAgent: () => Promise.resolve(),
+			});
+			universalModelsPortCache.set(this, port);
+		}
+		return port;
+	}
+
 	/** 终端与后台任务域端口（惰性缓存）。 */
 	get terminals(): TerminalPort {
 		let port = universalTerminalPortCache.get(this);
@@ -4378,124 +4399,6 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 
 	handleTuiOverlayCancel(id: number): void {
 		this.webUi.handleTuiOverlayCancel(id);
-	}
-
-	installPiAgent(): Promise<void> {
-		return Promise.resolve();
-	}
-
-	setProviderApiKey(provider: string, apiKey: string): Promise<void> {
-		return this.modelAdmin.setProviderApiKey(provider, apiKey);
-	}
-
-	clearProviderApiKey(provider: string): Promise<void> {
-		return this.modelAdmin.clearProviderApiKey(provider);
-	}
-
-	startProviderOAuth(provider: string): void {
-		this.modelAdmin.startProviderOAuth(provider);
-	}
-
-	replyProviderOAuth(flowId: string, promptId: string, value: string): void {
-		this.modelAdmin.replyProviderOAuth(flowId, promptId, value);
-	}
-
-	cancelProviderOAuth(flowId: string): void {
-		this.modelAdmin.cancelProviderOAuth(flowId);
-	}
-
-	listProviderOAuthFlows(): void {
-		this.modelAdmin.listProviderOAuthFlows();
-	}
-
-	logoutProviderOAuth(provider: string): Promise<void> {
-		return this.modelAdmin.logoutProviderOAuth(provider);
-	}
-
-	listModelsConfig(): Promise<void> {
-		return this.modelAdmin.listModelsConfig();
-	}
-
-	reloadModelsConfig(): Promise<void> {
-		return this.modelAdmin.reloadModelsConfig();
-	}
-
-	saveModelConfig(providerId: string, config: unknown): Promise<void> {
-		return this.modelAdmin.saveModelConfig(providerId, config as any);
-	}
-
-	setModelProviderEnabled(providerId: string, enabled: boolean): Promise<void> {
-		return this.modelAdmin.setProviderEnabled(providerId, enabled);
-	}
-
-	deleteModelConfig(providerId: string): Promise<void> {
-		return this.modelAdmin.deleteModelConfig(providerId);
-	}
-
-	listProviders(): Promise<void> {
-		return this.modelAdmin.listProviders();
-	}
-
-	listProviderKeys(): void {
-		this.modelAdmin.listProviderKeys();
-	}
-
-	addProviderKey(provider: string, apiKey: string, name?: string): Promise<void> {
-		return this.modelAdmin.addProviderKey(provider, apiKey, name);
-	}
-
-	async activateProviderKey(provider: string, keyName: string): Promise<void> {
-		await this.modelAdmin.activateProviderKey(provider, keyName);
-	}
-
-	removeProviderKey(provider: string, keyName: string): Promise<void> {
-		return this.modelAdmin.removeProviderKey(provider, keyName);
-	}
-
-	fetchModelsList(
-		reqId: number,
-		baseUrl: string,
-		apiKey?: string,
-		authHeader?: boolean,
-		api?: string,
-		providerId?: string,
-	): Promise<void> {
-		return this.modelAdmin.fetchModelsList(reqId, baseUrl, apiKey, authHeader, api, () => this.getLang(), providerId);
-	}
-
-	testModelConnection(
-		reqId: number,
-		baseUrl: string,
-		apiKey?: string,
-		authHeader?: boolean,
-		api?: string,
-		providerId?: string,
-	): Promise<void> {
-		return this.modelAdmin.testConnection(reqId, baseUrl, apiKey, authHeader, api, () => this.getLang(), providerId);
-	}
-
-	refreshProviderModels(providerId: string, reqId: number): Promise<void> {
-		return this.modelAdmin.refreshProviderModels(providerId, reqId, () => this.getLang());
-	}
-
-	refreshBuiltinModels(reqId: number): Promise<void> {
-		return this.modelAdmin.refreshBuiltinModels(reqId);
-	}
-
-	appendBuiltinModel(providerId: string, model: UiModelConfigEntry, reqId: number): Promise<void> {
-		return this.modelAdmin.appendBuiltinModel(providerId, model, reqId);
-	}
-
-	cloneProvider(provider: string, reqId: number): Promise<void> {
-		return this.modelAdmin.cloneProvider(provider, reqId);
-	}
-
-	enrichModels(reqId: number, ids: string[], hints?: Record<string, string>): Promise<void> {
-		return this.modelAdmin.enrichModels(reqId, ids, hints);
-	}
-
-	abortEnrichModels(reqId?: number): void {
-		this.modelAdmin.abortEnrichModels(reqId);
 	}
 
 	private presetHostCache: SettingsPresetHost | null = null;

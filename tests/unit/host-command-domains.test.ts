@@ -67,24 +67,26 @@ describe("模型 / Provider 域宿主命令迁移", () => {
 	it("认领模型与 Provider 命令，不认领其他域命令", () => {
 		const session = {
 			emitNotice: vi.fn(),
-			listModels: vi.fn(async () => {}),
-			setModel: vi.fn(async () => {}),
-			setThinking: vi.fn(),
-			listProviderKeys: vi.fn(),
+			models: {
+				listModels: vi.fn(async () => {}),
+				setModel: vi.fn(async () => {}),
+				setThinking: vi.fn(),
+				listProviderKeys: vi.fn(),
+			},
 		};
 		const { ctx } = makeCtx(session);
 		expect(dispatchHostCommand({ type: "list_models" }, ctx, MODEL_PROVIDER_HOST_COMMAND_HANDLERS)).toBe(true);
-		expect(session.listModels).toHaveBeenCalledTimes(1);
+		expect(session.models.listModels).toHaveBeenCalledTimes(1);
 		expect(dispatchHostCommand({ type: "set_model", modelId: "m-1" }, ctx, MODEL_PROVIDER_HOST_COMMAND_HANDLERS)).toBe(
 			true,
 		);
-		expect(session.setModel).toHaveBeenCalledWith("m-1");
+		expect(session.models.setModel).toHaveBeenCalledWith("m-1");
 		expect(
 			dispatchHostCommand({ type: "set_thinking", level: "high" }, ctx, MODEL_PROVIDER_HOST_COMMAND_HANDLERS),
 		).toBe(true);
-		expect(session.setThinking).toHaveBeenCalledWith("high");
+		expect(session.models.setThinking).toHaveBeenCalledWith("high");
 		expect(dispatchHostCommand({ type: "list_provider_keys" }, ctx, MODEL_PROVIDER_HOST_COMMAND_HANDLERS)).toBe(true);
-		expect(session.listProviderKeys).toHaveBeenCalledTimes(1);
+		expect(session.models.listProviderKeys).toHaveBeenCalledTimes(1);
 
 		for (const msg of [
 			{ type: "list_files", path: "/work" },
@@ -100,7 +102,7 @@ describe("模型 / Provider 域宿主命令迁移", () => {
 
 	it("兼容包装保留原签名并通过总线派发", () => {
 		const setModel = vi.fn(async () => {});
-		const cs = { emitNotice: vi.fn(), setModel } as unknown as DispatchSession;
+		const cs = { emitNotice: vi.fn(), models: { setModel } } as unknown as DispatchSession;
 		expect(handleModelAndProviderMessage({ type: "set_model", modelId: "m-2" }, cs)).toBe(true);
 		expect(setModel).toHaveBeenCalledWith("m-2");
 		expect(handleModelAndProviderMessage({ type: "list_files", path: "/work" }, cs)).toBe(false);

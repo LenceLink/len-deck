@@ -86,8 +86,8 @@ export interface FileSession {
 	readonly files: WorkspaceFilesPort;
 }
 
-/** 模型与供应商能力：模型切换、供应商密钥/OAuth 与模型配置。 */
-export interface ModelProviderSession {
+/** 模型与供应商端口（DF-A7）：三引擎统一由标准工厂装配，路由层只经 `session.models` 调用。 */
+export interface ModelProviderPort {
 	listModels(): Promise<void>;
 	setModel(modelId: string): Promise<void>;
 	setDefaultModel?(modelId: string): Promise<void>;
@@ -133,6 +133,11 @@ export interface ModelProviderSession {
 	cloneProvider(provider: string, reqId: number): Promise<void>;
 	enrichModels(reqId: number, ids: string[], hints?: Record<string, string>): Promise<void>;
 	abortEnrichModels(reqId?: number): void;
+}
+
+/** 模型与供应商能力：经 `models` 端口暴露（DF-A7）。 */
+export interface ModelProviderSession {
+	readonly models: ModelProviderPort;
 }
 
 /** 沙盒与工作树端口（整域全有或全无；三引擎共享标准实现工厂，工作树方法按引擎支持度可选）。 */

@@ -43,6 +43,7 @@ export type {
 	FileSession,
 	GoalPlanPort,
 	GoalPlanSession,
+	ModelProviderPort,
 	ModelProviderSession,
 	SandboxPort,
 	SandboxSession,
