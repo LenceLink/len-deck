@@ -1223,7 +1223,7 @@ export class ClientSession implements DispatchSession {
 			port = createStandardFilesPort({
 				getFiles: () => this.filesHost,
 				onMakeDirCreated: (created) => this.setCwd(created),
-				scmGenCommitMessage: (reqId) => this.scmGenCommitMessage(reqId),
+				scmGenCommitMessage: (reqId) => this.generateConversationCommitMessage(reqId),
 			});
 			filesPortCache.set(this, port);
 		}
@@ -9163,7 +9163,7 @@ export class ClientSession implements DispatchSession {
 		return runPiSearchSessions(this.buildPiHistoryOpsDeps(), query, reqId);
 	}
 
-	async scmGenCommitMessage(reqId: number, conv = this.conv, send = this.emit.bind(this)): Promise<void> {
+	async generateConversationCommitMessage(reqId: number, conv = this.conv, send = this.emit.bind(this)): Promise<void> {
 		return runPiScmGenCommitMessage(this.buildPiHistoryOpsDeps(), reqId, conv, send);
 	}
 

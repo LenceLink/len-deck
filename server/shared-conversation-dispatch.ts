@@ -215,7 +215,7 @@ export function dispatchSharedConversationMessage(
 		case "scm_commit":
 			return run(() => files().scmQuery("commit", message.reqId, { hash: message.hash }));
 		case "scm_commitmsg":
-			return run(() => owner.scmGenCommitMessage(message.reqId, conv, send));
+			return run(() => owner.generateConversationCommitMessage(message.reqId, conv, send));
 		case "terminal_cli_control": {
 			if (
 				message.conversationId !== conv.id ||

@@ -455,8 +455,10 @@ describe("ARCH-02 · 三套引擎接入 WorkspaceFilesHost 与差异点静态守
 			expect(src, `${file} 必须持有私有 filesHost 字段`).toContain("private readonly filesHost");
 			expect(src, `${file} 不应再调用 installWorkspaceFilesMethods`).not.toContain("installWorkspaceFilesMethods");
 			expect(src, `${file} 不应再合并 WorkspaceFilesSessionApi`).not.toContain("WorkspaceFilesSessionApi");
-			for (const name of PORT_METHOD_NAMES) {
-				expect(src, `${file} 不应再定义薄包装 ${name}`).not.toMatch(new RegExp(`\\basync\\s+${name}\\s*\\(`));
+			for (const name of [...PORT_METHOD_NAMES, "scmGenCommitMessage"]) {
+				expect(src, `${file} 不应再定义薄包装 ${name}`).not.toMatch(
+					new RegExp(`^\\t(?:async\\s+)?${name}\\s*\\(`, "m"),
+				);
 			}
 			expect(src, `${className} 不应再声明空接口合并`).not.toContain(`export interface ${className} extends`);
 			const filesServiceCtorCount = (src.match(/new FilesService\(/g) ?? []).length;

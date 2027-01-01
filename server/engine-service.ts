@@ -35,7 +35,6 @@ import type {
 	SandboxPort,
 	SandboxSession,
 	SettingsPluginSession,
-	WorkspaceFilesPort,
 } from "./contracts/session-slices.js";
 
 export type {
