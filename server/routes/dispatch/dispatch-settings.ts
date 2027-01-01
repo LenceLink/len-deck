@@ -15,8 +15,8 @@ export type PresetAndDshCommandSession = SettingsPluginSession & HostCommandSess
 /** 预设 / 审批 / DSH 域宿主命令上下文。 */
 export type PresetAndDshCommandContext = HostCommandContext<PresetAndDshCommandSession>;
 
-/** 设置域会话切片：设置与插件能力（commands 已下沉为纯宿主能力）。 */
-export type SettingsCommandSession = SettingsPluginSession & HostCommandSession;
+/** 设置域会话切片：设置与插件能力（commands 已下沉为纯宿主能力，仅需读取 cwd）。 */
+export type SettingsCommandSession = SettingsPluginSession & HostCommandSession & { readonly cwd: string };
 /** 设置域宿主命令上下文。 */
 export type SettingsCommandContext = HostCommandContext<SettingsCommandSession>;
 
