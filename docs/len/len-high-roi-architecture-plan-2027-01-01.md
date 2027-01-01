@@ -41,7 +41,7 @@
 
 ### 1.2 Hub 只读路由与鉴权中间件全库 `structuredClone`
 - **实证依据**：
-  - `server/device-center/store.ts:744-752` 已提供零拷贝 `readView()`，但 `server/device-center/hub.ts:293`（`authenticateAgent`）、`:326-327`（`/api/device-user/` 中间件一次请求克隆两次）、`:750` / `:863` / `:1030` / `:1472` / `:1693` / `:1719` / `:1814` / `:2195` / `:2238` 等约 50 处只读点，以及 `hub-task-queue.ts:84`，仍在调用全库 `structuredClone` 的 `store.snapshot()`。
+  - `server/device-center/store.ts:744-752` 已提供零拷贝 `readView()`，但 `server/device-center/hub.ts`（45 处，含 `:293` `authenticateAgent`、`:326-327` `/api/device-user/` 中间件一次请求克隆两次及各读路由）、`group-events.ts`（5 处）、`transfers.ts`（4 处）、`hub-integration.ts`（3 处）、`hub-mobile.ts` / `hub-room-message-route.ts` / `hub-task-lifecycle.ts` / `hub-task-queue.ts`（各 1 处），共 **61 处**仍在调用全库 `structuredClone` 的 `store.snapshot()`。
 - **渐进方案**：
   - 将只读鉴权、列表查询、详情查询逐批迁移为 `store.readView()`（严格只读不逃逸修改；确需变异的场景仅克隆目标单条/单个子集合）。
 - **收益实证门禁**：1,000 消息状态下压测鉴权 + 列表读接口，验证单请求内存分配与延迟大幅下降；现有 Hub 路由单测全绿。
@@ -57,7 +57,7 @@
   - `browser/renderer/shell.ts:569-648`：每次 `render()` 都 `tabs.replaceChildren()` 全量销毁重建所有标签 DOM 与事件监听。
 - **渐进方案**：
   1. 下载 `updated` 从 `changed()` 剥离，改为独立节流事件（150ms）；
-  2. `publish()` 增加轻量快照去重，仅当布局相关字段（`mode`、`splitRatio`、`overlay`、`agentReady`、`agentError`）变化时才触发 `layout()`；
+  2. `publish()` 增加轻量快照去重；`layout()` 缓存键包含窗口尺寸（`width×height`）与布局字段（`mode`、`splitRatio`、`overlay`、`agentReady`、`agentError`），仅布局键变化时才调用原生 `layout()`（确保窗口 resize 绝不漏布），并把 `attachShortcuts` 从每次 `publish()` 全标签遍历收口到标签创建/集合变化时；
   3. `shell.ts` 标签栏改为按 `tab.id` 复用 DOM 节点，仅原地更新标题/favicon/loading/active 属性。
 
 ### 2.2 TOTP 指示点每次 `render()` 解密全库 + 乱序覆盖 Bug

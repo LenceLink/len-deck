@@ -10,14 +10,14 @@
 
 ### 改动目标（仅保留净收益、零新增跨引擎税的两批）
 1. **DF-A1（跨 5 引擎净减负）**：
-   - 将 **100% 引擎无关、零反向钩子** 的 3 组宿主级能力（`commands`、`bg-servers`、`updates`）下沉为 `ws-dispatch` 旁的共享 Host 服务，从 Pi / DSH / Universal 同步删除重复实现与空壳；
+   - 将 **100% 引擎无关、零反向钩子** 的 2 组宿主级能力（`commands`、`updates`）下沉为 `ws-dispatch` 旁的共享 Host 服务，从 Pi / DSH / Universal 同步删除重复实现与空壳；
    - 将 `server/boot/ws-hello-dispatch.ts:314-400` 线性 8+10 路派发收敛为 `Map<ClientMessage["type"], Handler>` O(1) 路由表。
 2. **DF-A2（纯 Pi 内部去胶水）**：
    - 引入强类型 `PiSessionCore` 状态袋，先对 `buildPiStateProjectionDeps` 单域试点，验证净收益为正后再按域逐步淘汰 `REFS_*` 字符串反射与 20+ 个 `buildPi*Deps()` 装配胶水。
 
 ### 明确非目标（已裁剪：会增加维护成本的改造，不做）
 - **不做“域端口化”（原阶段 C，如 `session.goals` / `session.terminals` 嵌套子对象）**：双轨过渡期需同时维护新旧两套调用并迫使 DSH / Universal / Durable 跟随改接口与测试假体，会显著增加其他引擎维护成本，属于高成本低回报改造。
-- **不强行剥离半耦合能力（如 `setSettings`）**：`setSettings` 需要同步刷新各引擎内部 `session`/`model`/`permission` 状态，硬抽到共享层反而需要向各引擎反向注入回调钩子，净增复杂度。
+- **不强行剥离半耦合能力（如 `setSettings`、`bg-servers`）**：`setSettings` 需要同步刷新各引擎内部 `session`/`model`/`permission` 状态；`bg-servers`（`listBgServers`/`killBackgroundServer`）与会话私有的 `BackgroundServerManager`（`startBgScript`/`restartBgJob`/`activeId`）绑定，单独抽离会拆散同类职责并反向增加钩子，净增复杂度。
 - **不追求“压到 2,000 行”的虚荣指标**：保留 `DispatchSession` 现有稳定扁平契约，不为凑行数做破坏性重写。
 
 ---
@@ -25,18 +25,17 @@
 ## 1. DF-A1：剥离纯宿主能力 + WS O(1) 路由表（`dev-flow` 计划）
 
 ### 1.1 实证问题与目标范围
-当前 3 组纯宿主能力在多引擎里重复实现甚至被迫写空壳：
-- `commands`（`listCommands` / `saveCommands`）：重复分布在 `server/agent-service.ts:9763-9775`、`server/dsh/dsh-agent-service.ts:3827-3836`、`server/universal/universal-session.ts:4361-4375`；调用点在 `server/routes/dispatch/dispatch-settings.ts:127,130`、`server/routes/ws-engine-routes.ts:298`、`server/boot/ws-hello-dispatch.ts:544`。
-- `bg-servers`（`listBgServers` / `killBackgroundServer`）：重复分布在 `server/agent-service.ts:7892-7925`、`server/dsh/dsh-agent-service.ts:2607-2620`、`server/universal/universal-session.ts:3611-3625`；调用点在 `server/routes/dispatch/dispatch-files.ts:192,198`、`server/boot/ws-hello-dispatch.ts:549`。
+当前 2 组纯宿主能力在多引擎里重复实现甚至被迫写空壳（实读 `agent-service.ts:5989-6163,9763-9779` 确认仅依赖 `cwd`/`dataDir`/`agentDir`/`lang`/`emit`，零引擎内部状态耦合）：
+- `commands`（`listCommands` / `saveCommands`）：重复分布在 `server/agent-service.ts:9763-9779`、`server/dsh/dsh-agent-service.ts:3827-3836`、`server/universal/universal-session.ts:4361-4375`；调用点在 `server/routes/dispatch/dispatch-settings.ts:127,130`、`server/routes/ws-engine-routes.ts:298`、`server/boot/ws-hello-dispatch.ts:544`。
 - `updates`（`checkUpdatesAll` / `checkPluginUpdates`）：`server/agent-service.ts:5989-6163`、`server/dsh/dsh-agent-service.ts:4048`、`server/universal/universal-session.ts:4430`（空壳 `{}`）；调用点在 `server/routes/ws-dispatch-routes.ts:366,372-373`。
 - WS 派发主链：`server/boot/ws-hello-dispatch.ts:314-400` 每条消息构造 `baseCtx/sendCtx` 后线性穿透 8 次 `dispatchHostCommand` + 10 个 handler。
 
 ### 1.2 核心设计方案
-1. **新建共享宿主服务** `server/domains/host-capabilities.ts`（≤ 400 有效行，零引擎依赖）：
-   - 统一承载 `handleListCommands` / `handleSaveCommands`、`handleListBgServers` / `handleKillBackgroundServer`、`handleCheckUpdatesAll` / `handleCheckPluginUpdates`；
-   - 仅读取纯宿主依赖（`dataDir`、`cwd`、`pluginMgr`、`send`），**严禁反向回调引擎内部状态**。
+1. **新建共享宿主服务** `server/domains/host-capabilities.ts`（≤ 350 有效行，零引擎依赖）：
+   - 统一承载 `handleListCommands` / `handleSaveCommands`、`handleCheckUpdatesAll` / `handleCheckPluginUpdates`；
+   - 仅读取纯宿主依赖（`dataDir`、`agentDir`、`cwd`、`lang`、`send`），**严禁反向回调引擎内部状态**。
 2. **接线与清理**：
-   - 将上述 `dispatch-settings.ts`、`dispatch-files.ts`、`ws-dispatch-routes.ts`、`ws-engine-routes.ts`、`ws-hello-dispatch.ts` 全部切到共享宿主服务；
+   - 将上述 `dispatch-settings.ts`、`ws-dispatch-routes.ts`、`ws-engine-routes.ts`、`ws-hello-dispatch.ts` 全部切到共享宿主服务；
    - 从 `server/agent-service.ts`、`server/dsh/dsh-agent-service.ts`、`server/universal/universal-session.ts` 及 `server/engine-service.ts`（`TerminalSession` 等切片）同步移除对应重复方法与空壳（确保全仓无外部调用点后删除；若存在公开测试调用则先迁测试）。
 3. **WS O(1) 路由表**：
    - 在 `server/boot/ws-hello-dispatch.ts`（或拆出 `server/routes/dispatch/ws-dispatch-table.ts` ≤ 300 行）将 `dispatchToSession` 改为按 `msg.type` 的 `Map` O(1) 查找，保留原有全部消息处理顺序与未命中兜底语义。
