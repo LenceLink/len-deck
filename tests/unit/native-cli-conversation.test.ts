@@ -491,7 +491,6 @@ describe("native CLI conversations", () => {
 			onCwdChanged: vi.fn(),
 			refreshSessionsOnSwitch: vi.fn(),
 			listFiles: vi.fn(async () => {}),
-			listCommands: vi.fn(async () => {}),
 			pushSessionsForCwd: vi.fn(async () => {}),
 			pushProjects: vi.fn(async () => {}),
 		});
@@ -508,7 +507,7 @@ describe("native CLI conversations", () => {
 		expect(cs.refreshSessionsOnSwitch).toHaveBeenCalledOnce();
 		expect(cs.pushProjects).toHaveBeenCalledOnce();
 		expect(cs.listFiles).toHaveBeenCalledWith(undefined);
-		expect(cs.listCommands).toHaveBeenCalledOnce();
+		expect(cs.emit).toHaveBeenCalledWith(expect.objectContaining({ type: "commands" }));
 		expect(snapshotCwds).toEqual([targetCwd]);
 		expect(cs.convs.get("normal").cwd).toBe(project);
 	});

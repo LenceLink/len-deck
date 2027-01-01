@@ -24,7 +24,6 @@ import type { DispatchSession, TerminalManagerLike } from "../engine-service.js"
 import type {
 	BgServer,
 	ClientMessage,
-	CommandDef,
 	ConversationSummary,
 	McpEngineId,
 	McpScope,
@@ -45,7 +44,8 @@ import type {
 	SlashCommandInfo,
 } from "../protocol.js";
 import { uploadLimitBytes } from "../payload-limits.js";
-import { TerminalManager, loadCommands, makePersistentTerminalTools, saveCommandsFile } from "../terminals.js";
+import { TerminalManager, makePersistentTerminalTools } from "../terminals.js";
+import { handleListCommands } from "../domains/host-capabilities.js";
 import { createClientTerminalManager, pushTerminalHostSnapshot } from "../domains/terminal-host.js";
 import { TERMINAL_TOOL_NAMES } from "../tool-manager.js";
 import { ApprovalCoordinator } from "../domains/approval-coordinator.js";
@@ -1239,7 +1239,7 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 		this.pushClaudePermission();
 		this.pushSettings();
 		void this.pushSlashCommands();
-		void this.listCommands();
+		void handleListCommands(this.cwd, (m) => this.send(m));
 		const defModel = this.stateStore?.getDefaultModel(this.engine);
 		if (defModel) {
 			send({ type: "default_model", modelId: defModel });
@@ -3892,7 +3892,7 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 			}
 			this.rememberEngineSession();
 			void this.pushProjects();
-			void this.listCommands();
+			void handleListCommands(this.cwd, (m) => this.send(m));
 			// git worktree 探测异步执行，不阻塞首屏聊天画面上屏
 			void this.refreshWorktreeInfo().catch(() => {});
 
@@ -4358,24 +4358,6 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 		await this.pushSlashCommands();
 	}
 
-	async listCommands(): Promise<void> {
-		const { commands, path, warning, warningEn } = await loadCommands(this.cwd);
-		if (warning) {
-			this.send({ type: "notice", level: "warning", text: warning, textEn: warningEn });
-		}
-		this.send({ type: "commands", commands, path });
-	}
-
-	async saveCommands(commands: CommandDef[]): Promise<void> {
-		const { path, error, errorEn } = await saveCommandsFile(this.cwd, commands);
-		if (error) {
-			this.send({ type: "notice", level: "error", text: error, textEn: errorEn });
-			return;
-		}
-		this.send({ type: "commands", commands, path });
-		this.send({ type: "notice", level: "info", text: `命令已保存：${path}`, textEn: `Command saved: ${path}` });
-	}
-
 	refreshSettings(): void {
 		this.pushSettings();
 	}
@@ -4426,8 +4408,6 @@ export class UniversalSession implements DispatchSession, UniversalPromptRunnerH
 	async reloadExtensions(): Promise<void> {}
 
 	async checkUpdate(): Promise<void> {}
-
-	async checkUpdatesAll(): Promise<void> {}
 
 	resolveDialog(id: number, value: string | boolean | null): void {
 		this.webUi.resolveDialog(id, value);

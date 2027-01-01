@@ -92,21 +92,19 @@ import type { DispatchSession, EngineService } from "../engine-service.js";
 import { bilingual, pick, resolveServerLang, type ServerLang } from "../i18n.js";
 import { ModelAdminService } from "../model-admin.js";
 import { normalizeToolInfo, unsupportedToolInfo } from "../tool-info.js";
-import { TerminalManager, loadCommands, saveCommandsFile } from "../terminals.js";
+import { TerminalManager } from "../terminals.js";
 import {
 	createClientTerminalManager,
 	findTerminalManagerInHost,
 	pushTerminalHostSnapshot,
 } from "../domains/terminal-host.js";
 import type { PluginCommandDef } from "../plugins.js";
-import { checkAll as checkAllUpdates, collectTargets, resolveNpmRegistry } from "../update-check.js";
-import { collectInstalledEngineTargets } from "../engine-probe.js";
+import { checkAll as checkAllUpdates, resolveNpmRegistry } from "../update-check.js";
 import { removeQueuedByIndexOrText } from "../queue-utils.js";
 import { ensureCredentialFilePermissions } from "../model-admin.js";
 import type {
 	BgServer,
 	ClientMessage,
-	CommandDef,
 	ConversationSummary,
 	DshPermissionOption,
 	ElsewhereRunning,
@@ -3838,25 +3836,6 @@ export class DshClientSession implements DispatchSession {
 		return setGoalPrefsHost(this, opts);
 	}
 
-	async listCommands(): Promise<void> {
-		const { commands, path } = await loadCommands(this.cwd);
-		this.emit({ type: "commands", commands, path });
-	}
-
-	async saveCommands(commands: CommandDef[]): Promise<void> {
-		const { path, error } = await saveCommandsFile(this.cwd, commands);
-		if (error) {
-			this.emit({
-				type: "notice",
-				level: "error",
-				text: `保存命令失败：${error}`,
-				textEn: `Failed to save command: ${error}`,
-			});
-		} else {
-			this.emit({ type: "notice", level: "info", text: `命令已保存（${path}）`, textEn: `Command saved (${path})` });
-		}
-	}
-
 	async pushSlashCommands(): Promise<void> {
 		const commands: {
 			name: string;
@@ -4056,39 +4035,6 @@ export class DshClientSession implements DispatchSession {
 				upToDate: true,
 				error: (err as Error).message,
 			});
-		}
-	}
-
-	async checkUpdatesAll(force = false): Promise<void> {
-		try {
-			const targets = collectTargets(join(homedir(), ".pi", "agent"), DshClientSession.currentAppVersion(), undefined, {
-				projectCwd: this.cwd,
-				extraTargets: collectInstalledEngineTargets(),
-			});
-			const items = await checkAllUpdates(
-				targets,
-				undefined,
-				() => this.getLang(),
-				resolveNpmRegistry(join(homedir(), ".pi", "agent")),
-			);
-			if (force) {
-				void items;
-			}
-			this.emit({
-				type: "update_status_all",
-				items: items.map((i) => ({
-					name: i.name,
-					kind: i.kind,
-					current: i.current,
-					latest: i.latest,
-					latestPublishedAt: i.latestPublishedAt ?? null,
-					upToDate: i.upToDate,
-					error: i.error,
-					...(i.source ? { source: i.source } : {}),
-				})),
-			});
-		} catch {
-			this.emit({ type: "update_status_all", items: [] });
 		}
 	}
 

@@ -42,8 +42,6 @@ function makeCs() {
 		flushSnapshot: vi.fn(),
 		pushSlashCommands: vi.fn(),
 		checkUpdate: vi.fn(async () => {}),
-		checkUpdatesAll: vi.fn(async () => {}),
-		checkPluginUpdates: vi.fn(async () => {}),
 		getToolInfo: vi.fn(),
 		getToolPrompt: vi.fn(),
 	} as any;

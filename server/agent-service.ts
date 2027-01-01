@@ -117,7 +117,6 @@ import {
 	resolveModelScopeWithDiagnostics,
 	getAgentDir,
 	SessionManager,
-	VERSION,
 	type AgentSession,
 	type AgentSessionEvent,
 	type AgentSessionRuntime,
@@ -134,22 +133,12 @@ import {
 	setConversationSamplingOverrides,
 } from "./provider-payload-overrides.js";
 import { BgTaskCoordinator } from "./domains/bg-tasks.js";
+import { handleListCommands } from "./domains/host-capabilities.js";
 import { JobRegistry, JOB_TASK_PREFIX, type JobSnapshot } from "./job-runner.js";
-import {
-	checkAll as checkAllUpdates,
-	collectTargets,
-	compareVersions as compareSemver,
-	detectPiSdkSplit,
-	resolveNpmRegistry,
-	sortUpdateItems,
-	type UpdateItem,
-} from "./update-check.js";
-import { collectInstalledEngineTargets } from "./engine-probe.js";
+import { compareVersions as compareSemver, resolveNpmRegistry } from "./update-check.js";
 import { resolveQuickAskConversation } from "./domains/quick-ask.js";
-import { checkPluginUpdates } from "./plugin-updater.js";
 import { enablePluginAfterInstall } from "./plugin-installer.js";
 import { getAppVersion, getPkgRoot } from "./pkg-info.js";
-import { isBundledInUse, sdkCopies } from "./sdk-origin.js";
 import {
 	hasActiveSubagentRun,
 	hasPendingWaitSubscription,
@@ -521,7 +510,6 @@ import { remoteNativeCliCleanupQueue } from "./native-cli-remote-cleanup.js";
 import type {
 	BgServer,
 	ThinkingLevel,
-	CommandDef,
 	ConversationSummary,
 	NativeCliConfig,
 	NativeCliConversation,
@@ -538,7 +526,6 @@ import type {
 	UiApprovalPolicyState,
 	UiApprovalRule,
 	UiMessage,
-	UiPluginUpdateInfo,
 	PromptAttachment,
 	UiQuestion,
 	UiState,
@@ -562,7 +549,7 @@ import type { McpProjectRuntimeRegistry } from "./mcp-project-runtime.js";
 import { McpOAuthUi } from "./mcp-oauth-ui.js";
 import { serializeMessage, stripTransientRetryErrors, withRetrySummary, type AgentMessage } from "./serialize.js";
 
-import { loadCommands, saveCommandsFile, TerminalManager } from "./terminals.js";
+import { TerminalManager } from "./terminals.js";
 import {
 	createClientTerminalManager,
 	findTerminalManagerInHost,
@@ -2526,9 +2513,6 @@ export class ClientSession implements DispatchSession {
 			const conv = this.convs.get(conversationId);
 			if (conv) for (const send of this.sharedTerminalSinks?.get(conv) ?? []) send({ ...msg, conversationId });
 			return;
-		}
-		if (msg.type === "terminal_exit") {
-			this.updatesAllCache = null;
 		}
 		if (msg.type === "terminal_output" || msg.type === "terminal_exit") {
 			this.emit({ ...msg, conversationId } as ServerMessage);
@@ -5981,186 +5965,6 @@ export class ClientSession implements DispatchSession {
 		}
 	}
 
-	static UPDATE_ALL_CACHE_MS = 30 * 60_000;
-	private updatesAllCache: { at: number; items: UpdateItem[] } | null = null;
-	private notifiedPluginUpdates = new Set<string>();
-	private lastPluginUpdates: UiPluginUpdateInfo[] = [];
-
-	async checkPluginUpdates(manual = false): Promise<void> {
-		this.updatesAllCache = null;
-		const lang = () => this.getLang();
-		try {
-			const updates = await checkPluginUpdates(this.stateStore.dataDir, undefined, lang);
-			const list: UiPluginUpdateInfo[] = updates.map((p) => ({
-				id: p.id,
-				name: p.name,
-				version: p.version,
-				latestVersion: p.latestVersion ?? null,
-				source: p.source,
-				localSha: p.localSha,
-				remoteSha: p.remoteSha,
-				updatable: p.updatable,
-				builtin: p.builtin,
-				error: p.error,
-			}));
-			this.lastPluginUpdates = list;
-			this.emit({ type: "plugin_updates", updates: list });
-
-			const updatableBuiltins = list.filter((p) => p.builtin && p.updatable);
-			if (manual) {
-				if (updatableBuiltins.length > 0) {
-					const names = updatableBuiltins.map((p) => p.name || p.id).join(", ");
-					this.emit({
-						type: "notice",
-						level: "info",
-						text: `发现 ${updatableBuiltins.length} 个内置插件有更新：${names}`,
-						textEn: `Update available for ${updatableBuiltins.length} built-in plugin(s): ${names}`,
-					});
-				} else {
-					const allUpdatable = list.filter((p) => p.updatable);
-					if (allUpdatable.length > 0) {
-						const names = allUpdatable.map((p) => p.name || p.id).join(", ");
-						this.emit({
-							type: "notice",
-							level: "info",
-							text: `发现 ${allUpdatable.length} 个插件有更新：${names}`,
-							textEn: `Update available for ${allUpdatable.length} plugin(s): ${names}`,
-						});
-					} else {
-						this.emit({
-							type: "notice",
-							level: "info",
-							text: "所有插件均为最新版本。",
-							textEn: "All plugins are up to date.",
-						});
-					}
-				}
-			} else {
-				const newUpdatables = updatableBuiltins.filter((p) => {
-					const key = `${p.id}@${p.latestVersion || p.remoteSha || "upd"}`;
-					if (this.notifiedPluginUpdates.has(key)) return false;
-					this.notifiedPluginUpdates.add(key);
-					return true;
-				});
-				if (newUpdatables.length > 0) {
-					const names = newUpdatables.map((p) => p.name || p.id).join(", ");
-					this.emit({
-						type: "notice",
-						level: "info",
-						text: `发现 ${newUpdatables.length} 个内置插件有更新可用：${names}，可前往设置或更新面板中更新。`,
-						textEn: `Update available for ${newUpdatables.length} built-in plugin(s): ${names}. You can update in Settings or the Updates panel.`,
-					});
-				}
-			}
-		} catch (err) {
-			if (manual) {
-				this.emit({
-					type: "notice",
-					level: "error",
-					text: `检查插件更新失败：${(err as Error).message}`,
-					textEn: `Failed to check plugin updates: ${(err as Error).message}`,
-				});
-			}
-		}
-	}
-
-	async checkUpdatesAll(force = false): Promise<void> {
-		const piSdk = {
-			running: VERSION,
-			bundledInUse: isBundledInUse(sdkCopies(), VERSION),
-			newerInstalled: detectPiSdkSplit(VERSION)?.installed ?? null,
-		};
-		if (!force && this.updatesAllCache && Date.now() - this.updatesAllCache.at < ClientSession.UPDATE_ALL_CACHE_MS) {
-			this.emit({
-				type: "update_status_all",
-				items: this.updatesAllCache.items,
-				piSdk,
-			});
-			if (this.lastPluginUpdates.length > 0) {
-				this.emit({ type: "plugin_updates", updates: this.lastPluginUpdates });
-			}
-			return;
-		}
-		try {
-			const targets = collectTargets(this.agentDir, ClientSession.currentAppVersion(), undefined, {
-				projectCwd: this.convs.get(this.activeId)?.cwd ?? this.cwd,
-				extraTargets: collectInstalledEngineTargets(),
-			});
-			const items = await checkAllUpdates(targets, undefined, () => this.getLang(), resolveNpmRegistry(this.agentDir));
-
-			let pluginItems: UpdateItem[] = [];
-			try {
-				const pluginUpdates = await checkPluginUpdates(this.stateStore.dataDir, undefined, () => this.getLang());
-				const list: UiPluginUpdateInfo[] = pluginUpdates.map((p) => ({
-					id: p.id,
-					name: p.name,
-					version: p.version,
-					latestVersion: p.latestVersion ?? null,
-					source: p.source,
-					localSha: p.localSha,
-					remoteSha: p.remoteSha,
-					updatable: p.updatable,
-					builtin: p.builtin,
-					error: p.error,
-				}));
-				this.lastPluginUpdates = list;
-				this.emit({ type: "plugin_updates", updates: list });
-
-				const fmtVer = (v?: string | null) => (v ? (/^[vV]/.test(v) ? v : `v${v}`) : null);
-
-				pluginItems = pluginUpdates.map((p) => ({
-					name: p.name ? `${p.name} (${p.id})` : p.id,
-					kind: "plugin" as const,
-					current: fmtVer(p.version) ?? p.localSha ?? "unknown",
-					latest: fmtVer(p.latestVersion) ?? p.remoteSha ?? null,
-					latestPublishedAt: null,
-					upToDate: !p.updatable,
-					error: p.error,
-					source: p.source,
-					pluginId: p.id,
-					builtin: p.builtin,
-				}));
-
-				const newUpdatables = pluginUpdates
-					.filter((p) => p.builtin && p.updatable)
-					.filter((p) => {
-						const key = `${p.id}@${p.latestVersion || p.remoteSha || "upd"}`;
-						if (this.notifiedPluginUpdates.has(key)) return false;
-						this.notifiedPluginUpdates.add(key);
-						return true;
-					});
-				if (newUpdatables.length > 0) {
-					const names = newUpdatables.map((p) => p.name || p.id).join(", ");
-					this.emit({
-						type: "notice",
-						level: "info",
-						text: `发现 ${newUpdatables.length} 个内置插件有更新可用：${names}，可前往设置或更新面板中更新。`,
-						textEn: `Update available for ${newUpdatables.length} built-in plugin(s): ${names}. You can update in Settings or the Updates panel.`,
-					});
-				}
-			} catch (err) {
-				console.warn("[agent-service] 检查插件更新失败:", err);
-			}
-
-			const allItems = sortUpdateItems([...items, ...pluginItems]);
-			this.updatesAllCache = { at: Date.now(), items: allItems };
-			this.emit({ type: "update_status_all", items: allItems, piSdk });
-		} catch (err) {
-			const items: UpdateItem[] = [
-				{
-					name: "pi-web-ui",
-					kind: "webui",
-					current: ClientSession.currentAppVersion(),
-					latest: null,
-					latestPublishedAt: null,
-					upToDate: false,
-					error: `检查更新失败：${(err as Error).message}`,
-				},
-			];
-			this.emit({ type: "update_status_all", items });
-		}
-	}
-
 	async installPiAgent(): Promise<void> {
 		try {
 			mkdirSync(this.agentDir, { recursive: true });
@@ -8769,7 +8573,7 @@ export class ClientSession implements DispatchSession {
 		void this.pushProjects();
 		this.refreshSessionsOnSwitch();
 		void this.listFiles(undefined);
-		void this.listCommands();
+		void handleListCommands(this.cwd, (m) => this.emit(m));
 	}
 
 	async switchConversation(id: string): Promise<void> {
@@ -9758,24 +9562,6 @@ export class ClientSession implements DispatchSession {
 
 	setThinking(level: string, conv = this.conv): void {
 		this.piModelSettings.setThinking(level, conv);
-	}
-
-	async listCommands(): Promise<void> {
-		const { commands, path, warning, warningEn } = await loadCommands(this.cwd);
-		if (warning) {
-			this.emit({ type: "notice", level: "warning", text: warning, textEn: warningEn });
-		}
-		this.emit({ type: "commands", commands, path });
-	}
-
-	async saveCommands(commands: CommandDef[]): Promise<void> {
-		const { path, error, errorEn } = await saveCommandsFile(this.cwd, commands);
-		if (error) {
-			this.emit({ type: "notice", level: "error", text: error, textEn: errorEn });
-			return;
-		}
-		this.emit({ type: "commands", commands, path });
-		this.emit({ type: "notice", level: "info", text: `命令已保存：${path}`, textEn: `Command saved: ${path}` });
 	}
 
 	onDisposed: (() => void) | undefined;

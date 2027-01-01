@@ -147,8 +147,6 @@ export interface SandboxSession {
 /** 设置与插件能力：设置、插件/扩展、MCP、技能、预设与审批规则。 */
 export interface SettingsPluginSession {
 	checkUpdate(): Promise<void>;
-	checkUpdatesAll(force?: boolean): Promise<void>;
-	checkPluginUpdates?(manual?: boolean): Promise<void>;
 	/** 安装成功即启用：把插件从 disabledPlugins 摘掉（返回是否真的改了设置）。 */
 	enableInstalledPlugin?(pluginId: string): Promise<boolean>;
 	pushSettings(): void;

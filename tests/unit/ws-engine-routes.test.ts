@@ -36,7 +36,6 @@ function makeDeps(overrides: Partial<WsEngineRoutesDeps> = {}) {
 			refreshSessions: vi.fn(async () => {}),
 			pushProjects: vi.fn(async () => {}),
 			listModels: vi.fn(async () => {}),
-			listCommands: vi.fn(async () => {}),
 			emitNotice: vi.fn(),
 			getLang: () => "zh",
 		};

@@ -10,9 +10,9 @@
  */
 import { getAgentDir, VERSION } from "@earendil-works/pi-coding-agent";
 import { collectInstalledEngineTargets } from "../engine-probe.js";
-import type { Lang } from "../i18n.js";
+import type { ServerLang } from "../i18n.js";
 import { checkPluginUpdates as runCheckPluginUpdates } from "../plugin-updater.js";
-import type { CommandDef, ServerMessage, UiPluginUpdateInfo, UpdateItem } from "../protocol.js";
+import type { CommandDef, ServerMessage, UiPluginUpdateInfo } from "../protocol.js";
 import { isBundledInUse, sdkCopies } from "../sdk-origin.js";
 import { loadCommands, saveCommandsFile } from "../terminals.js";
 import {
@@ -21,7 +21,8 @@ import {
 	detectPiSdkSplit,
 	resolveNpmRegistry,
 	sortUpdateItems,
-} from "../updater.js";
+	type UpdateItem,
+} from "../update-check.js";
 
 export type HostSend = (msg: ServerMessage) => void;
 
@@ -52,14 +53,14 @@ export interface HostUpdatesServiceOptions {
 }
 
 export interface HostCheckPluginUpdatesParams {
-	getLang: () => Lang;
+	getLang: () => ServerLang;
 	send: HostSend;
 	manual?: boolean;
 }
 
 export interface HostCheckUpdatesAllParams {
 	cwd: string;
-	getLang: () => Lang;
+	getLang: () => ServerLang;
 	send: HostSend;
 	force?: boolean;
 }

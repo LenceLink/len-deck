@@ -97,8 +97,6 @@ export interface TerminalSession {
 		ownerKind?: "client" | "conversation",
 	): TerminalManagerLike | undefined;
 	getTerminalCwd(conversationId?: string): string;
-	listCommands(): Promise<void>;
-	saveCommands(commands: CommandDef[]): Promise<void>;
 }
 
 /**

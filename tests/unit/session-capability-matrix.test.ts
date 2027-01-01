@@ -32,8 +32,6 @@ const REQUIRED_CORE_METHODS = [
 	"dispose",
 	"getTerminalManager",
 	"getTerminalCwd",
-	"listCommands",
-	"saveCommands",
 	"killBackgroundServer",
 	"killAllBackgroundServers",
 	"listBgServers",
