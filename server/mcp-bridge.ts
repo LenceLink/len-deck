@@ -491,6 +491,7 @@ export class McpClient {
 			void fetch(url, {
 				method: "DELETE",
 				headers: { "Mcp-Session-Id": sid },
+				redirect: "manual",
 			}).catch(() => {});
 		}
 	}

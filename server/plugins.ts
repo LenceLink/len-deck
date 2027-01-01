@@ -802,10 +802,12 @@ export class PluginManager {
 	reload(lang?: () => ServerLang): Promise<UiPluginInfo[]> {
 		if (this.reloading) return this.reloading;
 		const prevDispose = this.dispose().catch(() => {});
+		// dispose() 同步段已递增 lifecycleGeneration，立即捕获以防等待期间外部再次 dispose() 被忽略
+		const generation = this.lifecycleGeneration;
 		this.epochCounter += 1;
 		const pending = prevDispose
 			.then(() => {
-				const generation = this.lifecycleGeneration;
+				if (generation !== this.lifecycleGeneration) return [];
 				return this.ensureLoaded(lang).then((list) => {
 					if (generation !== this.lifecycleGeneration) return [];
 					for (const s of this.senders) {
@@ -3870,20 +3872,11 @@ export class PluginManager {
 			resolveInWorkspace: (relOrAbsPath: string) => {
 				const target = resolve(self.cwdValue, String(relOrAbsPath ?? ""));
 				// 用户在权限弹窗里授权过的目录与工作区同权（见 host.fs.requestAccess）：
-				// 否则「双击下载目录里的 Word」永远只能预览不能保存。
+				// 统一复用 path-boundary.ts 单源 isInsideRoots（realPathOrNearest 处理软链与不存在路径），
+				// 既防悬空/父目录软链逃逸，也不误拒授权根本身为软链的合法文件。
 				const inWorkspace = self.isInsideWorkspace(target);
-				let inGranted = !inWorkspace && self.grants.has(info.id, target);
-				if (inGranted && existsSync(target)) {
-					try {
-						// 对已存在的授权目录内路径再做一次 realpath 复核，防止符号链接越出授权范围
-						const real = realpathSync(target);
-						if (!self.isInsideWorkspace(real) && !self.grants.has(info.id, real)) {
-							inGranted = false;
-						}
-					} catch {
-						inGranted = false;
-					}
-				}
+				const grantedRoots = inWorkspace ? [] : self.grants.get(info.id);
+				const inGranted = !inWorkspace && grantedRoots.length > 0 && isInsideRoots(target, grantedRoots);
 				if (!inWorkspace && !inGranted) {
 					const err: any = new Error("路径超出工作区范围");
 					err.statusCode = 403;

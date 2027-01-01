@@ -489,15 +489,25 @@ export class FilesService {
 			}
 		} catch {}
 
-		const walkRootReal = await fsp.realpath(walkAbs).catch(() => walkAbs);
-		const isInsideWalkRoot = (candidateReal: string): boolean => {
+		const workspaceRootReal = await fsp.realpath(root).catch(() => root);
+		const walkRootReal = walkAbs === root ? workspaceRootReal : await fsp.realpath(walkAbs).catch(() => walkAbs);
+		const isInsideRealRoot = (candidateReal: string, baseReal: string): boolean => {
 			if (process.platform === "win32") {
-				const rootLower = walkRootReal.toLowerCase();
+				const baseLower = baseReal.toLowerCase();
 				const candLower = candidateReal.toLowerCase();
-				return candLower === rootLower || candLower.startsWith(rootLower + sep);
+				const prefix = baseLower.endsWith(sep) ? baseLower : baseLower + sep;
+				return candLower === baseLower || candLower.startsWith(prefix);
 			}
-			return candidateReal === walkRootReal || candidateReal.startsWith(walkRootReal + sep);
+			const prefix = baseReal.endsWith(sep) ? baseReal : baseReal + sep;
+			return candidateReal === baseReal || candidateReal.startsWith(prefix);
 		};
+		// scope 根目录本身为指向工作区外部的软链时直接拒绝遍历，防止越界枚举宿主机目录
+		if (walkAbs !== root && !isInsideRealRoot(walkRootReal, workspaceRootReal)) {
+			this.host.emit({ type: "search_files_result", reqId, ok: true, results: [], truncated: false });
+			return;
+		}
+		const isInsideWalkRoot = (candidateReal: string): boolean =>
+			isInsideRealRoot(candidateReal, workspaceRootReal) && isInsideRealRoot(candidateReal, walkRootReal);
 		const budgetLeft = () => results.length < MAX_RESULTS && visited < MAX_VISITED && Date.now() - start < MAX_MS;
 		const walk = async (abs: string, rel: string, depth: number): Promise<void> => {
 			if (!budgetLeft() || depth > 24) {

@@ -2,6 +2,7 @@ import { runProcess } from "./run-process.js";
 import { createHash } from "node:crypto";
 import { createWriteStream, existsSync, mkdirSync, renameSync, rmSync, unlinkSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { isInsideRoots } from "./path-boundary.js";
 
 export interface PluginAssetSpec {
 	id: string;
@@ -95,7 +96,8 @@ export function resolveTargetDir(pluginDir: string, targetDir: string): string {
 	if (
 		!resolved.startsWith(root) ||
 		(rel !== "" && !rel.startsWith("/") && !rel.startsWith("\\")) ||
-		resolved === root
+		resolved === root ||
+		!isInsideRoots(resolved, [root])
 	) {
 		throw new Error(`Plugin asset targetDir escapes plugin directory: ${JSON.stringify(targetDir)}`);
 	}

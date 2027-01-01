@@ -90,9 +90,14 @@ const cardsWriteChains = new Map<string, Promise<unknown>>();
 function withCardsLock<T>(dataDir: string, fn: () => Promise<T>): Promise<T> {
 	const prev = cardsWriteChains.get(dataDir) ?? Promise.resolve();
 	const next = prev.catch(() => {}).then(fn);
-	const settled = next.finally(() => {
-		if (cardsWriteChains.get(dataDir) === settled) cardsWriteChains.delete(dataDir);
-	});
+	const settled = next
+		.then(
+			() => undefined,
+			() => undefined,
+		)
+		.finally(() => {
+			if (cardsWriteChains.get(dataDir) === settled) cardsWriteChains.delete(dataDir);
+		});
 	cardsWriteChains.set(dataDir, settled);
 	return next;
 }
