@@ -71,17 +71,39 @@ export function deviceGroupErrorKind(error: unknown): "bind" | "running" | "tunn
 	return "failed";
 }
 
+export interface DeviceGroupRefreshOptions {
+	/** 瞬态失败后静默快速重试次数；默认 0（不重试），仅对 `isTransient` 命中的错误生效。 */
+	transientRetries?: number;
+	/** 瞬态失败静默重试延迟毫秒数，默认 1500ms。 */
+	retryDelayMs?: number;
+	/** 判定错误是否属于可静默重试的瞬态失败（默认仅 `deviceGroupErrorKind(err) === "failed"`）。 */
+	isTransient?: (error: unknown) => boolean;
+}
+
 export function createDeviceGroupRefresh(
 	load: (signal: AbortSignal) => Promise<SidebarDeviceGroup[]>,
 	onResult: (rooms: SidebarDeviceGroup[]) => void,
 	onError: (error: unknown) => void,
+	options?: DeviceGroupRefreshOptions,
 ) {
+	const transientRetries = Math.max(0, Math.floor(options?.transientRetries ?? 0));
+	const retryDelayMs = Math.max(0, options?.retryDelayMs ?? 1_500);
+	const isTransient = options?.isTransient ?? ((error: unknown) => deviceGroupErrorKind(error) === "failed");
 	let controller: AbortController | undefined;
+	let retryTimer: ReturnType<typeof setTimeout> | undefined;
 	let generation = 0;
 	let queued = false;
 	let stopped = false;
+	let consecutiveTransientFailures = 0;
+	const clearRetry = () => {
+		if (retryTimer !== undefined) {
+			clearTimeout(retryTimer);
+			retryTimer = undefined;
+		}
+	};
 	const refresh = () => {
 		if (stopped) return;
+		clearRetry();
 		const current = ++generation;
 		if (controller) {
 			queued = true;
@@ -92,10 +114,23 @@ export function createDeviceGroupRefresh(
 		void load(request.signal)
 			.then(
 				(rooms) => {
-					if (!stopped && current === generation) onResult(rooms);
+					if (!stopped && current === generation) {
+						consecutiveTransientFailures = 0;
+						onResult(rooms);
+					}
 				},
 				(error) => {
-					if (!stopped && current === generation && !request.signal.aborted) onError(error);
+					if (stopped || current !== generation || request.signal.aborted) return;
+					if (transientRetries > 0 && isTransient(error) && consecutiveTransientFailures < transientRetries) {
+						consecutiveTransientFailures++;
+						clearRetry();
+						retryTimer = setTimeout(() => {
+							retryTimer = undefined;
+							refresh();
+						}, retryDelayMs);
+						return;
+					}
+					onError(error);
 				},
 			)
 			.finally(() => {
@@ -111,12 +146,14 @@ export function createDeviceGroupRefresh(
 		pause: () => {
 			generation++;
 			queued = false;
+			clearRetry();
 			controller?.abort();
 		},
 		stop: () => {
 			stopped = true;
 			generation++;
 			queued = false;
+			clearRetry();
 			controller?.abort();
 		},
 	};

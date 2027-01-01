@@ -83,6 +83,93 @@ describe("device group sidebar refresh ownership", () => {
 		expect(load).toHaveBeenCalledTimes(1);
 		expect(result).not.toHaveBeenCalled();
 	});
+
+	it("silently retries once on transient failure before surfacing an error", async () => {
+		vi.useFakeTimers();
+		try {
+			const load = vi
+				.fn<() => Promise<SidebarDeviceGroup[]>>()
+				.mockRejectedValueOnce(new TypeError("Failed to fetch"))
+				.mockResolvedValueOnce([room]);
+			const result = vi.fn();
+			const error = vi.fn();
+			const poll = createDeviceGroupRefresh(load, result, error, { transientRetries: 1, retryDelayMs: 1_500 });
+			poll.refresh();
+			await drain();
+			expect(load).toHaveBeenCalledTimes(1);
+			expect(error).not.toHaveBeenCalled();
+
+			await vi.advanceTimersByTimeAsync(1_500);
+			await drain();
+			expect(load).toHaveBeenCalledTimes(2);
+			expect(result).toHaveBeenCalledWith([room]);
+			expect(error).not.toHaveBeenCalled();
+			poll.stop();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("surfaces error after consecutive transient failures exceed retry budget", async () => {
+		vi.useFakeTimers();
+		try {
+			const first = new TypeError("network blip 1");
+			const second = new TypeError("network blip 2");
+			const load = vi
+				.fn<() => Promise<SidebarDeviceGroup[]>>()
+				.mockRejectedValueOnce(first)
+				.mockRejectedValueOnce(second);
+			const result = vi.fn();
+			const error = vi.fn();
+			const poll = createDeviceGroupRefresh(load, result, error, { transientRetries: 1, retryDelayMs: 1_500 });
+			poll.refresh();
+			await drain();
+			expect(error).not.toHaveBeenCalled();
+
+			await vi.advanceTimersByTimeAsync(1_500);
+			await drain();
+			expect(load).toHaveBeenCalledTimes(2);
+			expect(error).toHaveBeenCalledWith(second);
+			poll.stop();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("does not delay non-transient errors and cancels pending retry on pause/stop", async () => {
+		vi.useFakeTimers();
+		try {
+			const restricted = new DeviceGroupRequestError(403, "tunnel_path_forbidden");
+			const loadRestricted = vi.fn<() => Promise<SidebarDeviceGroup[]>>().mockRejectedValueOnce(restricted);
+			const errRestricted = vi.fn();
+			const poll1 = createDeviceGroupRefresh(loadRestricted, vi.fn(), errRestricted, {
+				transientRetries: 1,
+				retryDelayMs: 1_500,
+			});
+			poll1.refresh();
+			await drain();
+			expect(errRestricted).toHaveBeenCalledWith(restricted);
+			expect(loadRestricted).toHaveBeenCalledTimes(1);
+			poll1.stop();
+
+			const loadTransient = vi.fn<() => Promise<SidebarDeviceGroup[]>>().mockRejectedValue(new TypeError("blip"));
+			const errTransient = vi.fn();
+			const poll2 = createDeviceGroupRefresh(loadTransient, vi.fn(), errTransient, {
+				transientRetries: 1,
+				retryDelayMs: 1_500,
+			});
+			poll2.refresh();
+			await drain();
+			poll2.pause();
+			await vi.advanceTimersByTimeAsync(5_000);
+			await drain();
+			expect(loadTransient).toHaveBeenCalledTimes(1);
+			expect(errTransient).not.toHaveBeenCalled();
+			poll2.stop();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
 });
 
 describe("device group sidebar errors", () => {

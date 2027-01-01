@@ -138,6 +138,8 @@ export function DeviceGroupSection({
 					poll.stop();
 				}
 			},
+			// 移动端外链切回前台或 P2P 热切/重连瞬间易出现单次瞬断：先静默快速重试 1 次，连败 2 次再展示红字。
+			{ transientRetries: 1, retryDelayMs: 1_500 },
 		);
 		refreshRef.current = poll;
 		const refresh = () => {
