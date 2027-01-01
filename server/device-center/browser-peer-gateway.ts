@@ -3,7 +3,13 @@ import https from "node:https";
 import type { ClientRequest } from "node:http";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { once } from "node:events";
+import { promisify } from "node:util";
+import { gzip } from "node:zlib";
 import { WebSocket } from "ws";
+
+const gzipAsync = promisify(gzip);
+/** P2P WebSocket 下行文本消息启用 gzip 压缩的体积阈值（与主 WS 16KB 阈值一致）。 */
+const WS_GZIP_THRESHOLD_BYTES = 16 * 1024;
 import { RELAY_LIMITS, WS_MESSAGE_BYTES } from "./relay.js";
 import { cleanHeaders, isTunnelScope, safePath, type RelayAccessScope } from "./relay-path.js";
 import {
@@ -188,6 +194,7 @@ export async function createBrowserPeerGateway(
 				request.on("error", stop);
 			} else {
 				if (value.method !== "GET") throw new Error("Invalid WebSocket method");
+				const wsGzipEnabled = value.wsCompress === "gzip";
 				inputLimit = url.pathname === "/desktop-ws" ? 16384 : WS_MESSAGE_BYTES;
 				const maxPayload = url.pathname === "/desktop-ws" ? 4 * 1024 * 1024 : WS_MESSAGE_BYTES;
 				url.protocol = "wss:";
@@ -211,9 +218,19 @@ export async function createBrowserPeerGateway(
 					ws!.pause();
 					wsSending = wsSending
 						.then(async () => {
-							for (let offset = 0; offset < data.length; offset += 32768)
-								await write(2, data.subarray(offset, offset + 32768));
-							await write(4, Buffer.from(binary ? "1" : "0"));
+							let wire = data;
+							let flag = binary ? "1" : "0";
+							// 大文本快照（如会话切换全量 JSON）启用 level=1 gzip，兼顾压缩率（~85%）与低 CPU 延迟
+							if (wsGzipEnabled && !binary && data.length >= WS_GZIP_THRESHOLD_BYTES) {
+								const compressed = await gzipAsync(data, { level: 1 });
+								if (compressed.length < data.length) {
+									wire = compressed;
+									flag = "g";
+								}
+							}
+							for (let offset = 0; offset < wire.length; offset += 32768)
+								await write(2, wire.subarray(offset, offset + 32768));
+							await write(4, Buffer.from(flag));
 							queued -= data.length;
 							if (!queued && ws?.readyState === WebSocket.OPEN) ws.resume();
 						})

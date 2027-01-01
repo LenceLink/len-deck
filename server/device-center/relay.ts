@@ -734,7 +734,11 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 		return owns && grant.expiresAt > Date.now() && grant.isSessionActive() && capabilities.get(path.token!) === grant;
 	}
 	const wss = new WebSocketServer({ noServer: true, maxPayload: RELAY_LIMITS.frame, perMessageDeflate: false });
-	const browserWss = new WebSocketServer({ noServer: true, maxPayload: WS_MESSAGE_BYTES, perMessageDeflate: false });
+	const browserWss = new WebSocketServer({
+		noServer: true,
+		maxPayload: WS_MESSAGE_BYTES,
+		perMessageDeflate: { threshold: 16 * 1024 },
+	});
 	let closed = false;
 	let revision = 0;
 	let authenticating = 0;

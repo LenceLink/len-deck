@@ -593,11 +593,70 @@ function peerParent(
 	};
 	const openSocket = async (url: string, protocols: any, event: any) => {
 		if (protocols?.length) throw new Error("P2P WebSocket subprotocol unsupported");
+		const supportsGzip = typeof win.DecompressionStream === "function";
+		const gunzipText = async (compressed: Uint8Array) => {
+			const ds = new win.DecompressionStream("gzip");
+			const writer = ds.writable.getWriter();
+			void writer.write(compressed).then(
+				() => writer.close(),
+				() => {},
+			);
+			const reader = ds.readable.getReader();
+			const out: Uint8Array[] = [];
+			let total = 0;
+			for (;;) {
+				const { value, done } = await reader.read();
+				if (done) break;
+				total += value.byteLength;
+				if (total > 16 * 1024 * 1024) {
+					await reader.cancel().catch(() => {});
+					throw new Error("P2P decompressed message too large");
+				}
+				out.push(value);
+			}
+			const merged = out.length === 1 ? out[0] : new Uint8Array(total);
+			if (out.length > 1) {
+				let offset = 0;
+				for (const chunk of out) {
+					merged.set(chunk, offset);
+					offset += chunk.byteLength;
+				}
+			}
+			return decoder.decode(merged);
+		};
 		let parts: Uint8Array[] = [],
 			bytes = 0,
-			ended = false;
+			ended = false,
+			pendingAsync = 0,
+			dispatch = Promise.resolve();
+		const enqueueEvent = (run: () => void | Promise<void>) => {
+			if (!pendingAsync) {
+				const result = run();
+				if (!result) return;
+				pendingAsync++;
+				dispatch = Promise.resolve(result)
+					.catch(() => stream.close())
+					.finally(() => {
+						pendingAsync--;
+					});
+				return;
+			}
+			pendingAsync++;
+			dispatch = dispatch
+				.then(run)
+				.catch(() => stream.close())
+				.finally(() => {
+					pendingAsync--;
+				});
+		};
 		const stream = channel(
-			{ kind: "ws", path: route(url), method: "GET", headers: {} },
+			{
+				kind: "ws",
+				path: route(url),
+				method: "GET",
+				headers: {},
+				...(supportsGzip ? { wsCompress: "gzip" } : {}),
+			},
 			(type, data) => {
 				if (type === 1) {
 					const value = JSON.parse(decoder.decode(data));
@@ -605,7 +664,7 @@ function peerParent(
 						ended = true;
 						stream.finish();
 					}
-					event(value.kind, value);
+					enqueueEvent(() => event(value.kind, value));
 				} else if (type === 2) {
 					bytes += data.length;
 					if (bytes > 16 * 1024 * 1024) throw new Error("P2P message too large");
@@ -621,14 +680,26 @@ function peerParent(
 					}
 					parts = [];
 					bytes = 0;
-					event("message", data[0] === 49 ? message.buffer : decoder.decode(message));
+					const flag = data[0];
+					if (flag === 103) {
+						if (!supportsGzip) throw new Error("P2P gzip unsupported");
+						// 异步解压大消息并通过串行队列严格保序，防止后续小消息插队
+						enqueueEvent(async () => {
+							const text = await gunzipText(message);
+							event("message", text);
+						});
+					} else {
+						enqueueEvent(() => event("message", flag === 49 ? message.buffer : decoder.decode(message)));
+					}
 				} else throw new Error("Invalid P2P socket frame");
 			},
 			() => {
 				if (!ended) {
 					ended = true;
-					event("close", { code: 1006 });
-					void checkPeer();
+					enqueueEvent(() => {
+						event("close", { code: 1006 });
+						void checkPeer();
+					});
 				}
 			},
 		);
