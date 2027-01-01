@@ -868,6 +868,13 @@ import {
 	runPiSearchSessions,
 	type PiHistoryOpsDeps,
 } from "./pi/pi-history-ops.js";
+import {
+	runPiBuildLightState,
+	runPiEmitConversations,
+	runPiStreamingSummariesAll,
+	runPiSwitchConversation,
+	type PiStateProjectionDeps,
+} from "./pi/pi-state-projection.js";
 import { resolveCwdTarget } from "./process-utils.js";
 export { processTreeKillPlan, resolveCwdTarget } from "./process-utils.js";
 
@@ -913,6 +920,8 @@ const REFS_SESSION_CREATE = "agentDir convs stateStore planManager pendingBotCha
 const REFS_SESSION_LIFECYCLE = "agentDir convs stateStore schedulerStore";
 const REFS_SESSION_SWITCH = "agentDir convs stateStore openingSessions botExecution disposed";
 const REFS_WORKSPACE_CWD = "agentDir stateStore sandboxes modelAdmin convs";
+const REFS_STATE_PROJECTION =
+	"convs activeId cwd roots clientId disposed sandboxes worktreeInfo markerSvc planManager settingsSvc subagentHandoffs piHousekeeper stateStore webUi files goalSvc";
 
 export class ClientSession implements DispatchSession {
 	static get mcpProjects(): McpProjectRuntimeRegistry | null {
@@ -5264,167 +5273,89 @@ export class ClientSession implements DispatchSession {
 		this.piHousekeeper.pruneMessageCache(conv, live);
 	}
 
+	private buildPiStateProjectionDeps(): PiStateProjectionDeps {
+		return cachedPiDeps<PiStateProjectionDeps>(
+			this,
+			"stateProjection",
+			REFS_STATE_PROJECTION,
+			() => ({
+				setActiveId: (id) => {
+					this.activeId = id;
+				},
+				setCwd: (cwd) => {
+					this.cwd = cwd;
+				},
+				setRoots: (roots) => {
+					this.roots = roots;
+				},
+				getConv: () => this.conv,
+				getLang: () => this.getLang(),
+				sessionStats: (session) => this.sessionStats(session),
+				currentBaseTokens: (conv) => this.currentBaseTokens(conv),
+				getEffectiveContextTokens: (conv) => this.getEffectiveContextTokens(conv),
+				hasSettledAssistantUsage: (conv) => this.hasSettledAssistantUsage(conv),
+				isBlankConversation: (conv) => this.isBlankConversation(conv),
+				activeSoftCap: (contextWindow) => this.activeSoftCap(contextWindow),
+				contextCategories: (conv, tokens) => this.contextCategories(conv, tokens),
+				completionPending: (conv) => this.completionPending(conv),
+				getTurnDiffs: (conv) => this.getTurnDiffs(conv),
+				getAvailableThinkingLevels: (session) => this.getAvailableThinkingLevels(session),
+				parkedUserPrompts: (conv) => this.parkedUserPrompts(conv),
+				pendingQuestionForSnapshot: (conv) => this.pendingQuestionForSnapshot(conv),
+				pendingApprovalForSnapshot: (conv) => this.pendingApprovalForSnapshot(conv),
+				pendingApprovalsForSnapshot: () => this.pendingApprovalsForSnapshot(),
+				draftForSnapshot: (conv) => this.draftForSnapshot(conv),
+				nextVersion: () => ++this.version,
+				isPiConfigured: () => this.isPiConfigured(),
+				isPiCliInstalled: () => this.isPiCliInstalled(),
+				conversationStreaming: (conv) => this.conversationStreaming(conv),
+				getPendingQuestionForConv: (convId) => this.getPendingQuestionForConv(convId),
+				localParentId: (conv) => this.localParentId(conv),
+				notifyConversationCompletion: (conv) => this.notifyConversationCompletion(conv),
+				drainDeliveries: (conv) => this.drainDeliveries(conv),
+				subagentRunOutcome: (conv) => this.subagentRunOutcome(conv),
+				isWaitingOnUser: (conversationId) => this.isWaitingOnUser(conversationId),
+				getLastRunningSig: () => this.lastRunningSig,
+				setLastRunningSig: (sig) => {
+					this.lastRunningSig = sig;
+				},
+				emitQuestionQueue: () => this.emitQuestionQueue(),
+				emit: (msg) => this.emit(msg),
+				isTranscriptStaleForConv: (conv, targetPath) => this.isTranscriptStaleForConv(conv, targetPath),
+				isConversationBusyForReload: (conv) => this.isConversationBusyForReload(conv),
+				switchSession: (path) => this.switchSession(path),
+				refreshTranscriptSig: (conv) => this.refreshTranscriptSig(conv),
+				displaceActive: () => this.displaceActive(),
+				removeConversation: (id, runtimeDisposed) => this.removeConversation(id, runtimeDisposed),
+				flushSnapshot: (forceFull) => this.flushSnapshot(forceFull),
+				emitConversations: () => this.emitConversations(),
+				pushTerminals: () => this.pushTerminals(),
+				pushSlashCommands: () => {
+					void this.pushSlashCommands();
+				},
+				restoreProjectProviderKeysForCwd: (cwd) => this.restoreProjectProviderKeysForCwd(cwd),
+				restoreProjectModelForCwd: (cwd) => this.restoreProjectModelForCwd(cwd),
+				applyCwdSideEffects: (abs) => this.applyCwdSideEffects(abs),
+				notifyConversationChanged: () => this.notifyConversationChanged(),
+				pushSettings: () => this.pushSettings(),
+			}),
+			{
+				// 四个回调由 daemon 在构造后注入，必须每次读取当前值（不能在建缓存时固化）。
+				listPeerStreamingConversations: () => this.listPeerStreamingConversations,
+				listExternalRunning: () => this.listExternalRunning,
+				onLocalConversations: () => this.onLocalConversations,
+				onRunningChanged: () => this.onRunningChanged,
+			},
+		);
+	}
+
 	private buildLightState(
 		rev: number,
 		withDraft = false,
 		conv = this.conv,
 	): Omit<UiState, "messages" | "rev"> & { rev: number } {
-		const state = conv.session.agent.state;
-		const model = state.model;
-		let stats: UiState["stats"] = {
-			totalMessages: 0,
-			tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-			cost: 0,
-			contextUsage: { tokens: null, contextWindow: 0, percent: null },
-		};
-		try {
-			const s = this.sessionStats(conv.session);
-			// 统一按 API 价格表计算费用，忽略 Pi SDK 基于 models.json cost 字段算出的驱动值
-			const pricingMessages: Array<{
-				role: "assistant";
-				model?: string;
-				usage: { inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number };
-			}> = [];
-			for (const m of state.messages) {
-				if (m.role !== "assistant" || !m.usage) continue;
-				pricingMessages.push({
-					role: "assistant",
-					model: m.model ?? model?.id,
-					usage: {
-						inputTokens: m.usage.input ?? 0,
-						outputTokens: m.usage.output ?? 0,
-						cacheReadTokens: m.usage.cacheRead ?? 0,
-						cacheWriteTokens: m.usage.cacheWrite ?? 0,
-					},
-				});
-			}
-			const costInfo = computeConversationCostBreakdown(
-				{ lastModel: model?.id, messages: pricingMessages, stats: { cost: s.cost, tokens: s.tokens } },
-				model?.id,
-				model?.provider,
-			);
-			stats = {
-				totalMessages: s.totalMessages,
-				tokens: s.tokens,
-				cost: costInfo.total,
-				costBreakdown: costInfo.breakdown
-					? {
-							input: costInfo.breakdown.input,
-							output: costInfo.breakdown.output,
-							cacheRead: costInfo.breakdown.cacheRead,
-							cacheWrite: costInfo.breakdown.cacheWrite,
-						}
-					: null,
-				contextUsage: (() => {
-					const cu = s.contextUsage;
-					if (!cu || cu.contextWindow <= 0) return stats.contextUsage;
-					this.currentBaseTokens(conv);
-					const effectiveTokens = this.getEffectiveContextTokens(conv);
-					const isEstimated =
-						cu.tokens != null && !this.hasSettledAssistantUsage(conv) && !this.isBlankConversation(conv);
-					return {
-						tokens: effectiveTokens,
-						contextWindow: cu.contextWindow,
-						percent: (effectiveTokens / cu.contextWindow) * 100,
-						estimated: isEstimated,
-						softCap: this.activeSoftCap(cu.contextWindow),
-						categories: this.contextCategories(conv, effectiveTokens),
-					};
-				})(),
-			};
-		} catch {}
-		let streamingMessage = state.streamingMessage ? serializeStreamingMessage(state.streamingMessage) : null;
-		if (streamingMessage?.stopReason === "error") {
-			// 重试窗口里的流式错误不出错气泡（等重试结果）：原文与它的分类投影一起收起来，不留半状态。
-			streamingMessage = { ...streamingMessage, errorMessage: undefined, errorInfo: undefined };
-		}
-		return {
-			clientId: this.clientId,
-			...(conv.lastTurnClientId ? { lastTurnClientId: conv.lastTurnClientId } : {}),
-			cwd: this.cwd,
-			workspaceRoots: this.roots,
-			homeDir: HOME_WIRE,
-			desktopDir: DESKTOP_WIRE,
-			sessionId: conv.session.sessionId,
-			sessionFile: conv.session.sessionFile,
-			conversationId: conv.id,
-			sharedConversation: null,
-			isEphemeral: !!conv.isEphemeral,
-			...(conv.nativeCli ? { nativeCli: conv.nativeCli } : {}),
-			sandbox: this.sandboxes?.getByCwd(conv.cwd) ?? null,
-			worktree: conv.cwd === this.cwd ? (this.worktreeInfo ?? null) : null,
-			rev,
-			streamingMessage,
-			isStreaming: conv.session.isStreaming,
-			completionPending: this.completionPending(conv),
-			turnTiming: conv.turnTiming ?? null,
-			turnDiffs: this.getTurnDiffs(conv),
-			model: model
-				? {
-						id: model.id,
-						name: model.name,
-						provider: model.provider,
-						vision: model.input?.includes("image") ?? false,
-					}
-				: null,
-			thinkingLevel: state.thinkingLevel,
-			availableThinkingLevels: this.getAvailableThinkingLevels(conv.session),
-			queue: (() => {
-				const parked = this.parkedUserPrompts(conv);
-				const followUp = parked.length > 0 ? [...conv.queueFollowUp, ...parked] : conv.queueFollowUp;
-				const followUpEntries =
-					parked.length > 0
-						? [
-								...toQueuedPromptItems(conv.queuedFollowUpEntries ?? []),
-								...parked.map((text, idx) => ({ id: `parked:${idx}:${text.slice(0, 24)}`, text })),
-							]
-						: toQueuedPromptItems(conv.queuedFollowUpEntries ?? []);
-				return {
-					steering: conv.queueSteering,
-					followUp,
-					entries: {
-						steering: toQueuedPromptItems(conv.queuedSteeringEntries ?? []),
-						followUp: followUpEntries,
-					},
-				};
-			})(),
-			errorMessage: state.errorMessage,
-			retry: conv.retryState ?? null,
-			compaction: compactionBanner(conv.compaction),
-			pendingQuestion: this.pendingQuestionForSnapshot(conv),
-			actionSuggestions: this.markerSvc.getActionSuggestions(conv.id) ?? null,
-			pendingApproval: this.pendingApprovalForSnapshot(conv),
-			pendingApprovals: this.pendingApprovalsForSnapshot(),
-			plan: this.planManager.getPlan(conv.id) ?? null,
-			planMode: conv?.planMode === true,
-			delegateMode: conv?.delegateMode === true,
-			delegateConvId: conv?.delegateConvId ?? null,
-			subagentHandoffs: this.subagentHandoffs.length > 0 ? [...this.subagentHandoffs] : undefined,
-			agentPreset: conv
-				? {
-						id: conv.agentPreset ?? "standard",
-						name: localizedName(
-							PI_AGENT_PRESETS.find((p) => p.id === conv.agentPreset),
-							this.getLang(),
-							"全功能",
-						),
-						locked: conv.presetLocked || !this.isBlankConversation(conv),
-					}
-				: null,
-			bot: conv?.botId ? { id: conv.botId, name: conv.botName ?? conv.botId } : null,
-			permission: conv
-				? (conv.permissionPreset ?? this.settingsSvc.current.defaultPermissionPreset ?? "workspace-write-never")
-				: null,
-			...(withDraft ? { draft: this.draftForSnapshot(conv) } : {}),
-			engineCapabilities: DEFAULT_PI_CAPABILITIES,
-			tools: state.tools.map((t) => t.name),
-			version: ++this.version,
-			piConfigured: this.isPiConfigured(),
-			piAgentInstalled: this.isPiCliInstalled(),
-			stats,
-		};
+		return runPiBuildLightState(this.buildPiStateProjectionDeps(), rev, withDraft, conv);
 	}
-
 	getCapabilities(): AgentEngineCapabilities {
 		return DEFAULT_PI_CAPABILITIES;
 	}
@@ -7921,51 +7852,8 @@ export class ClientSession implements DispatchSession {
 	}
 
 	streamingSummariesAll(): ElsewhereClientRow[] {
-		if (this.clientId?.startsWith("canvas:") || this.clientId?.startsWith("canvas-")) {
-			return [];
-		}
-		// 无人值守持有方（定时任务 / 插件 / 设备任务）没人给它开浏览器，子代理行只能靠
-		// 「别处运行中」列表透出去；普通浏览器持有方的子代理仍由自己的对话列表负责，
-		// 不往别处列表重复推。
-		const exposeSubagents = isUnattendedClientId(this.clientId ?? "");
-		const out: ElsewhereClientRow[] = [];
-		const seenFiles = new Set<string>();
-		for (const conv of this.convs.values()) {
-			const streaming = this.conversationStreaming(conv);
-			// issue #964：浏览器持有方也要能看到「正在跑的子代理」，否则左栏只有计数没有行。
-			// 非流式的子代理仍不往别处列表推（不要让历史子代理刷屏）。
-			if (conv.isSubagent && !exposeSubagents && !streaming) continue;
-			if (!streaming && !this.shownInRunningList(conv)) continue;
-			const pq = this.getPendingQuestionForConv(conv.id);
-			let sessionFile: string | undefined;
-			try {
-				sessionFile = conv.session.sessionFile ? resolve(conv.session.sessionFile) : undefined;
-			} catch {
-				sessionFile = undefined;
-			}
-			if (sessionFile) {
-				if (seenFiles.has(sessionFile)) continue;
-				seenFiles.add(sessionFile);
-			}
-			const parentId = conv.isSubagent ? this.localParentId(conv) : undefined;
-			out.push({
-				title: conv.title,
-				cwd: conv.cwd,
-				isStreaming: streaming,
-				convId: conv.id,
-				independent: conv.independent !== false,
-				forked: Boolean(conv.forkFrom || conv.forkedFromSessionPath),
-				hasQuestion: !!pq,
-				isSubagent: !!conv.isSubagent,
-				...(parentId ? { parentId } : {}),
-				...(pq?.title ? { questionTitle: pq.title } : {}),
-				...(sessionFile ? { sessionFile } : {}),
-				activity: Math.max(conv.lastActiveAt || 0, conv.lastSdkEventAt || 0),
-			});
-		}
-		return out;
+		return runPiStreamingSummariesAll(this.buildPiStateProjectionDeps());
 	}
-
 	hasAdoptableContent(): boolean {
 		for (const c of this.convs.values()) {
 			try {
@@ -9080,103 +8968,8 @@ export class ClientSession implements DispatchSession {
 	}
 
 	async switchConversation(id: string): Promise<void> {
-		const existing = this.convs.get(id);
-		if (existing) {
-			let sessionFile = "";
-			try {
-				sessionFile = existing.session.sessionFile ?? "";
-			} catch {}
-			// 文件被外部追加（如 pi-delegate 恢复写入）后，内存会话已陈旧：重载磁盘再切换。
-			if (
-				sessionFile &&
-				this.isTranscriptStaleForConv(existing, resolve(sessionFile)) &&
-				!this.isConversationBusyForReload(existing)
-			) {
-				await this.switchSession(sessionFile);
-				return;
-			}
-		}
-		if (id === this.activeId) {
-			this.flushSnapshot(true);
-			this.emit({
-				type: "transition_progress",
-				kind: "conversation",
-				target: id,
-				phase: "done",
-				progress: 100,
-				text: "对话切换完成",
-				textEn: "Conversation switched",
-			});
-			return;
-		}
-		if (!this.convs.has(id)) {
-			agentLog.warn("conversation_switch_missing", { convId: id });
-			this.emit({
-				type: "transition_progress",
-				kind: "conversation",
-				target: id,
-				phase: "error",
-				progress: 100,
-				text: "对话已不存在或已结束",
-				textEn: "Conversation no longer exists or has finished",
-			});
-			this.flushSnapshot();
-			return;
-		}
-		// 离开当前会话前记录其自身写入后的磁盘指纹，避免把本端写入误判为外部变化。
-		if (this.activeId && this.activeId !== id) this.refreshTranscriptSig(this.conv);
-		const displaced = this.displaceActive();
-		this.activeId = id;
-		const newCwd = this.conv.cwd;
-		const cwdChanged = newCwd !== this.cwd;
-		if (displaced) this.removeConversation(displaced.id);
-		this.conv.promptedSinceActive = false;
-		this.conv.lastActiveAt = Date.now();
-		this.webUi.refresh();
-		this.emitConversations();
-		this.goalSvc.emitGoalStatus();
-		this.pushTerminals();
-
-		if (cwdChanged) {
-			this.cwd = newCwd;
-			this.files.unwatchGit();
-			this.roots = this.stateStore.getWorkspaceRoots(this.clientId, newCwd);
-		}
-
-		this.flushSnapshot();
-		this.emit({
-			type: "transition_progress",
-			kind: "conversation",
-			target: id,
-			phase: "done",
-			progress: 100,
-			text: "对话切换完成",
-			textEn: "Conversation switched",
-		});
-
-		void this.pushSlashCommands();
-		if (cwdChanged) {
-			{
-				const convId = id;
-				void (async () => {
-					try {
-						await this.restoreProjectProviderKeysForCwd(newCwd);
-						if (this.disposed || this.activeId !== convId || this.cwd !== newCwd) return;
-						await this.restoreProjectModelForCwd(newCwd);
-						if (this.disposed || this.activeId !== convId || this.cwd !== newCwd) return;
-						this.flushSnapshot();
-					} catch (err) {
-						agentLog.warn("project_restore_failed", { convId, cwd: newCwd, err });
-					}
-				})();
-			}
-			this.applyCwdSideEffects(newCwd);
-		}
-		agentLog.info("conversation_switch", { convId: id, cwd: newCwd, cwdChanged });
-		this.notifyConversationChanged();
-		this.pushSettings();
+		return runPiSwitchConversation(this.buildPiStateProjectionDeps(), id);
 	}
-
 	private shownInRunningList(conv: Conversation): boolean {
 		if (conv.listed || conv.nativeCli) return true;
 		if (conv.id !== this.activeId) return false;
@@ -9189,168 +8982,8 @@ export class ClientSession implements DispatchSession {
 	}
 
 	private emitConversations(): void {
-		for (const conv of this.convs.values()) {
-			this.notifyConversationCompletion(conv);
-			// 对账兜底：门开着的对话，把排队中的意图推一把（drain 幂等且自带重入保护）。
-			if (conv.delivery?.size) void this.drainDeliveries(conv);
-		}
-		const conversations: ConversationSummary[] = [];
-		const visibleParents = new Set(
-			[...this.convs.values()]
-				.filter((conv) => conv.listed)
-				.map((conv) => this.localParentId(conv))
-				.filter(Boolean),
-		);
-		const peerStreaming = this.listPeerStreamingConversations?.() ?? [];
-		const peerStreamingFiles = new Set<string>();
-		const peerStreamingSessionIds = new Set<string>();
-		for (const p of peerStreaming) {
-			if (p.sessionFile) {
-				try {
-					peerStreamingFiles.add(resolve(p.sessionFile));
-				} catch {
-					peerStreamingFiles.add(p.sessionFile);
-				}
-			}
-			if (p.sessionId) peerStreamingSessionIds.add(p.sessionId);
-		}
-		const localCoveredIds = new Set<string>();
-		const localCoveredFiles = new Set<string>();
-		const localCoveredSessionIds = new Set<string>();
-		for (const conv of this.convs.values()) {
-			if (!this.shownInRunningList(conv) && !visibleParents.has(conv.id)) continue;
-			let messageCount = 0;
-			let isStreaming = false;
-			let sessionId: string | undefined;
-			let sessionFile: string | undefined;
-			try {
-				messageCount = conv.session.getSessionStats().totalMessages;
-				isStreaming = conv.session.isStreaming;
-				sessionId = conv.session.sessionId;
-				sessionFile = conv.session.sessionFile;
-			} catch {}
-			const normFile = sessionFile
-				? (() => {
-						try {
-							return resolve(sessionFile);
-						} catch {
-							return sessionFile;
-						}
-					})()
-				: undefined;
-			if (!isStreaming) {
-				if ((normFile && peerStreamingFiles.has(normFile)) || (sessionId && peerStreamingSessionIds.has(sessionId))) {
-					isStreaming = true;
-				}
-			}
-			localCoveredIds.add(conv.id);
-			if (normFile) localCoveredFiles.add(normFile);
-			if (sessionId) localCoveredSessionIds.add(sessionId);
-			const completionPending = this.completionPending(conv);
-			const parentId = this.localParentId(conv);
-			const pendingQuestion = this.getPendingQuestionForConv(conv.id);
-			const subagentOutcome = conv.isSubagent ? this.subagentRunOutcome(conv) : {};
-			let modified = sessionFile ? this.piHousekeeper.conversationFileMtime(sessionFile) : undefined;
-			const headerTs = Date.parse(conv.session?.sessionManager?.getHeader?.()?.timestamp ?? "");
-			const createdAt = Number.isFinite(headerTs) ? headerTs : undefined;
-			if (conv.nativeCli) {
-				const cliTime = Math.max(conv.nativeCli.status?.lastActivityAt ?? 0, conv.nativeCli.status?.updatedAt ?? 0);
-				if (cliTime > 0) modified = Math.max(modified ?? 0, cliTime);
-			}
-			conversations.push({
-				id: conv.id,
-				rowKind: conversationRowKind({
-					isStreaming,
-					completionPending,
-					hasQuestion: Boolean(pendingQuestion),
-					isSubagent: !!conv.isSubagent,
-					parentId,
-					pinned: conv.pinned,
-					isEphemeral: conv.isEphemeral,
-					nativeCli: conv.nativeCli,
-					hasHistoryRow: Boolean(sessionFile),
-					forceOpen: visibleParents.has(conv.id),
-				}),
-				...(conv.nativeCli ? { nativeCli: conv.nativeCli } : {}),
-				independent: conv.independent !== false,
-				title: conv.title,
-				cwd: conv.cwd,
-				messageCount,
-				isStreaming,
-				completionPending,
-				...(conv.lastTurnClientId ? { lastTurnClientId: conv.lastTurnClientId } : {}),
-				isSubagent: !!conv.isSubagent,
-				...(conv.isEphemeral ? { isEphemeral: true as const } : {}),
-				...(sessionId ? { sessionId } : {}),
-				...(sessionFile ? { sessionFile } : {}),
-				...(createdAt ? { createdAt } : {}),
-				...(modified ? { modified } : {}),
-				...(conv.isSubagent ? subagentOutcome : {}),
-				...(subagentOutcome.error ? { errorInfo: modelErrorReport(classifyModelError(subagentOutcome.error)) } : {}),
-				...(conv.subagentEvidence ? { subagentVerdict: conv.subagentEvidence.verdict } : {}),
-				...(pendingQuestion
-					? { hasQuestion: true as const, questionId: pendingQuestion.id, questionTitle: pendingQuestion.title }
-					: {}),
-				parentId,
-				model: conv.session.model
-					? `${conv.session.model.provider}/${conv.session.model.id}`
-					: (conv.subagentTemplate?.model ?? undefined),
-				thinkingLevel: conv.session.thinkingLevel ?? conv.subagentThinking ?? undefined,
-				...(conv.pinned ? { pinned: true as const } : {}),
-				...(conv.terminals.countUserBlockingLive() > 0 ? { hasUserTerminals: true as const } : {}),
-				...(conv.forkFrom ? { forkFrom: conv.forkFrom } : {}),
-				...(conv.forkFrom || conv.forkedFromSessionPath ? { forked: true as const } : {}),
-				// 私聊 = 普通对话 + Bot 身份：左栏/头部据此显示是谁，并高亮「智能体」区那一行。
-				...(conv.botId ? { botId: conv.botId } : {}),
-				...(conv.botName ? { botName: conv.botName } : {}),
-			});
-		}
-		// 直报纯本地会话列表（不含对端流式会话），供服务端全局运行态注册表使用
-		this.onLocalConversations?.(conversations.slice());
-		// 补充其他客户端正在流式运行的普通 Pi 会话（piElsewhereEnabled 关闭时启用，不与本端已有条目重复）
-		for (const p of peerStreaming) {
-			const normFile = p.sessionFile
-				? (() => {
-						try {
-							return resolve(p.sessionFile);
-						} catch {
-							return p.sessionFile;
-						}
-					})()
-				: undefined;
-			if (localCoveredIds.has(p.id)) continue;
-			if (normFile && localCoveredFiles.has(normFile)) continue;
-			if (p.sessionId && localCoveredSessionIds.has(p.sessionId)) continue;
-			conversations.push(p);
-		}
-		try {
-			const sig = JSON.stringify(
-				[...this.convs.values()]
-					.filter((c) => this.conversationStreaming(c) || (!c.isSubagent && this.shownInRunningList(c)))
-					.map((c) => {
-						let sf = "";
-						try {
-							sf = c.session.sessionFile ?? "";
-						} catch {}
-						return `${c.id}:${this.conversationStreaming(c) ? 1 : 0}:${this.isWaitingOnUser(c.id) ? 1 : 0}:${c.title || ""}:${sf}`;
-					})
-					.sort(),
-			);
-			if (sig !== this.lastRunningSig) {
-				this.lastRunningSig = sig;
-				this.onRunningChanged?.();
-			}
-		} catch {}
-		this.emitQuestionQueue();
-		const elsewhere = this.listExternalRunning?.() ?? [];
-		this.emit({
-			type: "conversations",
-			conversations,
-			activeId: this.activeId,
-			...(elsewhere.length > 0 ? { elsewhere } : {}),
-		});
+		runPiEmitConversations(this.buildPiStateProjectionDeps());
 	}
-
 	private lastRunningSig = "";
 
 	private sessionsRequested = false;
