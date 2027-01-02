@@ -45,7 +45,10 @@
 		<script>
 			(() => {
 				try {
-					const saved = localStorage.getItem("pi-web-ui:theme");
+					let saved = null;
+					try {
+						saved = localStorage.getItem("pi-web-ui:theme");
+					} catch {}
 					const root = document.documentElement;
 					if (saved === "none") {
 						root.style.setProperty("--pi-boot-bg", "#1e1e2e");
@@ -118,7 +121,11 @@
 					if (location.protocol !== "http:" && location.protocol !== "https:") return;
 					if (window.__MOBILE_SHELL__ || window.__PI_WEB_MOBILE__) return;
 					const sp = new URLSearchParams(location.search);
-					const tok = (sp.get("token") || localStorage.getItem("pi-web-ui:token") || "").trim();
+					let savedToken = "";
+					try {
+						savedToken = localStorage.getItem("pi-web-ui:token") || "";
+					} catch {}
+					const tok = (sp.get("token") || savedToken).trim();
 					const u = new URL("./ws", location.href);
 					u.protocol = u.protocol === "https:" ? "wss:" : "ws:";
 					if (tok) u.searchParams.set("token", tok);

@@ -66,7 +66,11 @@ export function createDeviceLanAccess(options: { allowLoopback?: boolean } = {})
 	async function dial(grant: unknown, accessOptions: DeviceLanAccessOptions): Promise<DeviceDirectConnection | null> {
 		if (accessOptions.connect) return accessOptions.connect(grant);
 		const connection = await probeDeviceLan(grant, { allowLoopback: options.allowLoopback });
-		return connection ? { connection, expiresAt: connection.expiresAt, transport: "lan" } : null;
+		if (!connection) return null;
+		// 提升 LAN 直连代理连接池并发，避免首屏并行加载 JS/CSS/API 时被默认 4 并发阻塞并频繁重建 TLS 握手
+		connection.agent.maxSockets = 32;
+		connection.agent.maxFreeSockets = 8;
+		return { connection, expiresAt: connection.expiresAt, transport: "lan" };
 	}
 	const sessions = new Map<string, Access>();
 	const browsers = new WebSocketServer({ noServer: true, maxPayload: WS_MESSAGE_BYTES, perMessageDeflate: false });

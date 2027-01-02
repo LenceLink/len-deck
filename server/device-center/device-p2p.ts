@@ -100,6 +100,8 @@ async function binaryPath(): Promise<string | undefined> {
 			);
 		const found = await verified.get(path);
 		if (found) return found;
+		// 校验失败不永久缓存，允许后续补齐/升级 helper 二进制后无需重启进程即可恢复 P2P
+		verified.delete(path);
 	}
 	return undefined;
 }

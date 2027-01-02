@@ -87,6 +87,13 @@ describe("Road 2C：单源只读权限判定与路径防绕过", () => {
 		expect(isTunnelHttpAllowed("/api/preview/__abs__/root/.pi/agent/auth.json", "GET", "readonly")).toBe(false);
 		expect(isTunnelHttpAllowed("/api/preview/docs/demo.html?clientId=owner-1", "GET", "readonly")).toBe(false);
 		expect(isTunnelHttpAllowed("/api/bg-task-log?taskId=a/task-1", "GET", "readonly")).toBe(false);
+		expect(isTunnelHttpAllowed("/api/native-cli/discovery?cwd=/", "GET", "readonly")).toBe(false);
+		expect(isTunnelHttpAllowed("/api/native-cli/discovery?cwd=ssh://attacker@1.2.3.4/tmp", "GET", "readonly")).toBe(
+			false,
+		);
+		expect(isTunnelHttpAllowed("/api/prompt-templates", "GET", "readonly")).toBe(false);
+		expect(isTunnelHttpAllowed("/api/quick-ask/models", "GET", "readonly")).toBe(false);
+		expect(isTunnelHttpAllowed("/api/engine/status", "GET", "readonly")).toBe(false);
 
 		// full 允许普通业务写接口，但仍屏蔽管理接口
 		expect(isTunnelHttpAllowed("/api/upload", "POST", "full")).toBe(true);

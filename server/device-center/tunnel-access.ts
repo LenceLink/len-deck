@@ -13,7 +13,7 @@ export type TunnelAccessMode = "full" | "readonly";
 /** HTTP 只读允许方法集合（严禁 POST/PUT/PATCH/DELETE）。 */
 const READONLY_HTTP_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
-/** 只读模式下额外禁止的远程桌面、宿主机日志与交互类路径前缀。 */
+/** 只读模式下额外禁止的远程桌面、宿主机日志、凭据/环境探测与写副作用路径前缀。 */
 const READONLY_BLOCKED_PREFIXES = [
 	"/desktop",
 	"/desktop-preview",
@@ -22,6 +22,20 @@ const READONLY_BLOCKED_PREFIXES = [
 	"/api/device-desktop",
 	"/api/bg-task-log",
 	"/api/logs",
+	"/api/native-cli",
+	"/api/prompt-templates",
+	"/api/quick-ask",
+	"/api/engine",
+	"/api/remote-ssh",
+	"/api/settings",
+	"/api/models",
+	"/api/providers",
+	"/api/plugins",
+	"/api/mcp",
+	"/api/schedules",
+	"/api/tts",
+	"/api/terminals",
+	"/api/workspace",
 ];
 
 /** 只读模式下禁止读取的敏感目录名（任意路径层级命中即拒绝，不区分大小写）。 */

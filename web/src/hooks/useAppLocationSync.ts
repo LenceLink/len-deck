@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { getClientId } from "../chat/chat-storage";
 import { subscribeNotificationClicks } from "../notify";
+import { opaquePortalEnvironment } from "../portal-environment";
 import { formatSessionHash, parseSessionHash } from "../session-url";
 import {
 	consumeMobileNotificationTarget,
@@ -11,6 +12,28 @@ import {
 	type MobileNotificationTarget,
 } from "../mobile-runtime";
 import type { ClientMessage } from "../types";
+
+/**
+ * 安全更新地址栏 URL/hash：
+ * 在无 `allow-same-origin` 的沙箱门户（opaque origin）内调用 `history.replaceState`
+ * 会抛出 SecurityError 触发全局错误边界；改为通过父 wrapper 的 `device-session-hash`
+ * postMessage 通道同步会话 hash，普通环境也做 try/catch 兜底。
+ */
+function safeReplaceHistoryUrl(url: string): void {
+	if (opaquePortalEnvironment || window.location.origin === "null") {
+		const hashIdx = url.indexOf("#");
+		const hash = hashIdx >= 0 ? url.slice(hashIdx) : "";
+		if (/^#s=[a-zA-Z0-9_-]{1,256}$/.test(hash)) {
+			try {
+				window.parent.postMessage({ type: "device-session-hash", hash }, "*");
+			} catch {}
+		}
+		return;
+	}
+	try {
+		window.history.replaceState(null, "", url);
+	} catch {}
+}
 
 /**
  * 服务端「未找到会话」通知的两种语言前缀：用来识别回滚时机，属数据而非界面文案，
@@ -145,7 +168,7 @@ export function useAppLocationSync({
 		window.addEventListener("hashchange", applyFromLocation);
 		window.addEventListener("popstate", applyFromLocation);
 		const unsubscribeNotifications = subscribeNotificationClicks((url) => {
-			window.history.replaceState(null, "", url);
+			safeReplaceHistoryUrl(url);
 			setActiveGroupId(null);
 			setView("chat");
 			applyFromLocation();
@@ -180,7 +203,7 @@ export function useAppLocationSync({
 			localUrl.searchParams.delete("token");
 			localUrl.searchParams.delete("view");
 			localUrl.hash = "";
-			window.history.replaceState(null, "", localUrl.href);
+			safeReplaceHistoryUrl(localUrl.href);
 			send(request);
 		};
 		window.addEventListener(MOBILE_NOTIFICATION_OPEN, open);
@@ -198,7 +221,7 @@ export function useAppLocationSync({
 			if (activeSessionId) {
 				const nextHash = formatSessionHash({ sessionId: activeSessionId });
 				if (window.location.hash !== nextHash) {
-					window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}${nextHash}`);
+					safeReplaceHistoryUrl(`${window.location.pathname}${window.location.search}${nextHash}`);
 				}
 			}
 		}
@@ -233,7 +256,7 @@ export function useAppLocationSync({
 			...(keepMsgId ? { messageId: keepMsgId } : {}),
 		});
 		if (window.location.hash !== nextHash) {
-			window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}${nextHash}`);
+			safeReplaceHistoryUrl(`${window.location.pathname}${window.location.search}${nextHash}`);
 		}
 	}, [ready, activeSessionId, send]);
 

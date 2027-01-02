@@ -336,7 +336,6 @@ function peerParent(
 					routeReportTimer = win.setTimeout(sendRouteReport, waitMs + 20);
 					return;
 				}
-				lastReportedRoute = current;
 				lastRouteReportAt = now;
 				void nativeFetch(routeReportUrl, {
 					method: "POST",
@@ -344,7 +343,19 @@ function peerParent(
 					cache: "no-store",
 					headers: { "content-type": "application/json" },
 					body: JSON.stringify({ route: current }),
-				}).catch(() => {});
+				})
+					.then((res: any) => {
+						if (res?.ok) {
+							lastReportedRoute = current;
+						} else if (routeReportTimer === undefined) {
+							routeReportTimer = win.setTimeout(sendRouteReport, 5020);
+						}
+					})
+					.catch(() => {
+						if (routeReportTimer === undefined) {
+							routeReportTimer = win.setTimeout(sendRouteReport, 5020);
+						}
+					});
 			};
 			if (routeReportTimer !== undefined) {
 				win.clearTimeout(routeReportTimer);
@@ -352,6 +363,18 @@ function peerParent(
 			}
 			sendRouteReport();
 		}
+	};
+	let closeSent = false;
+	const sendSessionClose = () => {
+		if (!key || closeSent) return;
+		closeSent = true;
+		void nativeFetch(signalUrl, {
+			method: "POST",
+			credentials: "omit",
+			keepalive: true,
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ close: true, session: key }),
+		}).catch(() => {});
 	};
 	const fallback = () => {
 		if (closing) return;
@@ -367,6 +390,7 @@ function peerParent(
 		active = false;
 		mode = "hub";
 		announce();
+		sendSessionClose();
 		if (wasActive) frame?.contentWindow?.postMessage({ type: "device-p2p-lost" }, "*");
 		for (const stream of streams) stream.close();
 		streams.clear();
@@ -379,7 +403,7 @@ function peerParent(
 		if (!active || closing || checkingPeer) return;
 		checkingPeer = true;
 		try {
-			const response = await directFetch(new URL("api/health", base).href, { signal: win.AbortSignal.timeout(8000) });
+			const response = await directFetch(new URL("api/health", base).href, { signal: win.AbortSignal.timeout(4000) });
 			if (!response.ok) throw new Error("Peer unavailable");
 			await response.arrayBuffer();
 		} catch {
@@ -810,11 +834,18 @@ function peerParent(
 	});
 	const waitState = (test: () => boolean, ms: number) =>
 		new Promise<void>((resolve, reject) => {
+			if (test()) {
+				resolve();
+				return;
+			}
 			const start = Date.now();
 			const timer = win.setInterval(() => {
 				if (test()) {
 					win.clearInterval(timer);
 					resolve();
+				} else if (failed || closing || bootstrap?.readyState === "closed") {
+					win.clearInterval(timer);
+					reject(new Error("P2P connection closed"));
 				} else if (Date.now() - start > ms) {
 					win.clearInterval(timer);
 					reject(new Error("P2P connection timeout"));
@@ -827,7 +858,9 @@ function peerParent(
 			return;
 		}
 		pc = new win.RTCPeerConnection({
-			iceServers: ["stun:stun.miwifi.com:3478", "stun:stun.cloudflare.com:3478"].map((urls) => ({ urls })),
+			iceServers: ["stun:stun.l.google.com:19302", "stun:stun.miwifi.com:3478", "stun:stun.cloudflare.com:3478"].map(
+				(urls) => ({ urls }),
+			),
 		});
 		bootstrap = pc.createDataChannel("bootstrap", { ordered: true });
 		bootstrap.onclose = fallback;
@@ -837,10 +870,12 @@ function peerParent(
 			else if (pc.connectionState === "disconnected")
 				disconnectTimer = win.setTimeout(() => {
 					void checkPeer();
-				}, 8000);
+				}, 3000);
 		};
 		await pc.setLocalDescription(await pc.createOffer());
+		if (failed || closing) return;
 		await gatherIce(pc, win);
+		if (failed || closing) return;
 		const response = await nativeFetch(signalUrl, {
 			method: "POST",
 			credentials: "omit",
@@ -853,12 +888,18 @@ function peerParent(
 		if (answer.version !== 1 || !/^[a-f0-9]{64}$/.test(answer.key) || typeof answer.signal?.sdp !== "string")
 			throw new Error("Invalid browser P2P answer");
 		key = answer.key;
+		if (failed || closing) {
+			sendSessionClose();
+			return;
+		}
 		await pc.setRemoteDescription({ type: "answer", sdp: answer.signal.sdp });
+		if (failed || closing) return;
 		await waitState(() => bootstrap.readyState === "open", 12000);
+		if (failed || closing) return;
 		const health = await directFetch(new URL("api/health", base).href, { signal: win.AbortSignal.timeout(8000) });
 		if (!health.ok) throw new Error("P2P health failed");
 		await health.arrayBuffer();
-		if (failed) return;
+		if (failed || closing) return;
 		mode = "peer";
 		active = true;
 		announce();
@@ -889,13 +930,7 @@ function peerParent(
 	});
 	win.addEventListener("pagehide", () => {
 		fallback();
-		void nativeFetch(signalUrl, {
-			method: "POST",
-			credentials: "omit",
-			keepalive: true,
-			headers: { "content-type": "application/json" },
-			body: JSON.stringify({ close: true, session: key }),
-		}).catch(() => {});
+		sendSessionClose();
 	});
 }
 

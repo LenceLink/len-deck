@@ -667,6 +667,17 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 		if (isTunnelScope(grant?.scope)) {
 			tunnelLinks?.unregisterCapability(token);
 		}
+		// 若该 capability 关联了设备端 P2P 会话，回收时同步关闭，避免 P2P 直连继续存活
+		if (grant?.browserSession) {
+			const session = grant.browserSession;
+			grant.browserSession = undefined;
+			const entry = devices.get(grant.deviceId);
+			if (entry && entry.ws.readyState === WebSocket.OPEN) {
+				void entry.rpc
+					.call("device_browser_p2p", { op: "close", session }, { signal: AbortSignal.timeout(3000) })
+					.catch(() => {});
+			}
+		}
 		const closers = capabilityStreams.get(token);
 		if (closers) {
 			capabilityStreams.delete(token);
@@ -733,7 +744,11 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 		const owns = await options.ownsDevice(grant.accountId, id);
 		return owns && grant.expiresAt > Date.now() && grant.isSessionActive() && capabilities.get(path.token!) === grant;
 	}
-	const wss = new WebSocketServer({ noServer: true, maxPayload: RELAY_LIMITS.frame, perMessageDeflate: false });
+	const wss = new WebSocketServer({
+		noServer: true,
+		maxPayload: RELAY_LIMITS.frame,
+		perMessageDeflate: { threshold: 16 * 1024 },
+	});
 	const browserWss = new WebSocketServer({
 		noServer: true,
 		maxPayload: WS_MESSAGE_BYTES,
@@ -1507,6 +1522,7 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 					throw new Error("Browser P2P cancelled");
 				}
 				grant.browserSession = answer.key;
+				grant.lastActivityAt = Date.now();
 				res.writeHead(200, { "content-type": "application/json" }).end(
 					JSON.stringify({
 						version: 1,
@@ -2552,8 +2568,20 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 							if (!Number.isInteger(status) || status < 200 || status > 599 || !item.res || item.res.headersSent)
 								throw new Error("Invalid response");
 							const headers = cleanHeaders((frame.headers || {}) as Record<string, unknown>);
-							if (item.portal) item.portal.start(status, headers);
-							else {
+							if (item.portal) {
+								try {
+									item.portal.start(status, headers);
+								} catch (error) {
+									// 单条门户响应头/重定向校验异常只收敛到该流，不终止整台设备的 Relay WS
+									relayLog.warn("relay_portal_stream_error", { deviceId: device, streamId: frame.id, err: error });
+									if (!item.res.headersSent && !item.res.destroyed) item.res.writeHead(502).end();
+									else item.res.destroy();
+									clearTimeout(item.timer);
+									item.cleanupCap?.();
+									entry.streams.delete(frame.id);
+									sendFrame(ws, { type: "cancel", id: frame.id });
+								}
+							} else {
 								item.res.writeHead(status, headers);
 								item.res.flushHeaders();
 							}
@@ -2561,8 +2589,19 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 							const data = decodeChunk(frame.data);
 							item.bytes += data.length;
 							if (item.bytes <= (item.responseLimit ?? RELAY_LIMITS.body)) {
-								if (item.portal) item.portal.write(data);
-								else if (item.res?.headersSent) item.res.write(data);
+								if (item.portal) {
+									try {
+										item.portal.write(data);
+									} catch (error) {
+										relayLog.warn("relay_portal_stream_error", { deviceId: device, streamId: frame.id, err: error });
+										item.res?.destroy();
+										clearTimeout(item.timer);
+										item.cleanupCap?.();
+										entry.streams.delete(frame.id);
+										sendFrame(ws, { type: "cancel", id: frame.id });
+										return;
+									}
+								} else if (item.res?.headersSent) item.res.write(data);
 							}
 							if (item.bytes > (item.responseLimit ?? RELAY_LIMITS.body) || (!item.portal && !item.res?.headersSent)) {
 								item.res?.destroy();
@@ -2572,8 +2611,14 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 							}
 						} else if (frame.type === "response_end" || frame.type === "error") {
 							if (frame.type === "error") item.res?.destroy();
-							else if (item.portal) item.portal.end();
-							else item.res?.end();
+							else if (item.portal) {
+								try {
+									item.portal.end();
+								} catch (error) {
+									relayLog.warn("relay_portal_stream_error", { deviceId: device, streamId: frame.id, err: error });
+									item.res?.destroy();
+								}
+							} else item.res?.end();
 							item.ws?.terminate();
 							clearTimeout(item.timer);
 							item.cleanupCap?.();
@@ -2677,9 +2722,11 @@ export function createDeviceRelay(options: DeviceRelayOptions) {
 		}
 		for (const [key, value] of Array.from(capabilities)) {
 			const hasActiveStreams = (capabilityStreams.get(key)?.size ?? 0) > 0;
+			// 已建立 P2P 直连会话时数据不走中继流，不应触发 90s 中继空闲回收（仍受 expiresAt 与 isGrantActive 约束）
 			const tunnelIdleExpired =
 				isTunnelScope(value.scope) &&
 				!hasActiveStreams &&
+				!value.browserSession &&
 				value.lastActivityAt !== undefined &&
 				now - value.lastActivityAt >= TUNNEL_CAPABILITY_IDLE_MS;
 			if (value.expiresAt <= now || value.isGrantActive?.() === false || tunnelIdleExpired) {

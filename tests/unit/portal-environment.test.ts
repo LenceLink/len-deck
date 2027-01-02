@@ -173,6 +173,33 @@ describe("opaque portal environment", () => {
 		const wsReady = readFileSync(new URL("../../web/src/chat/ws-handlers-session.ts", import.meta.url), "utf8");
 		expect(wsReady).toMatch(/!isMobileRuntime\(\)\s*&&\s*!opaquePortalEnvironment\s*&&\s*autoReload/);
 	});
+
+	it("omits credentials and bridges pi-web-ui:theme even when location.origin is opaque 'null'", async () => {
+		const { target, fetch } = frame("/device/dev/__relay/cap/index.html");
+		const posted: Array<{ data: unknown; origin: string }> = [];
+		Object.defineProperty(target, "location", {
+			value: {
+				href: "http://hub:50001/device/dev/__relay/cap/index.html",
+				pathname: "/device/dev/__relay/cap/index.html",
+				origin: "null",
+			},
+		});
+		Object.defineProperty(target, "parent", {
+			value: {
+				postMessage(data: unknown, origin: string) {
+					posted.push({ data, origin });
+				},
+			},
+		});
+		expect(installPortalEnvironment(target)).toBe(true);
+		await target.fetch("/device/dev/__relay/cap/api/save", { method: "POST" });
+		expect(fetch.mock.lastCall?.[1]).toEqual({ method: "POST", credentials: "omit" });
+		target.localStorage.setItem("pi-web-ui:theme", "nord");
+		expect(posted).toContainEqual({
+			data: { type: "device-portal-theme-write", value: "nord" },
+			origin: "http://hub:50001",
+		});
+	});
 });
 
 function portal(storage: Storage, scope = ["account", "dev"], capability = "cap") {

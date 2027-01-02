@@ -30,9 +30,20 @@ export function createMemoryStorage(onChange?: (key: string, value: string | nul
 	};
 }
 
+const PORTAL_THEME_KEYS = new Set(["pi-web-ui:theme", "pi-theme"]);
+
+function resolvePortalOrigin(target: Window): string {
+	try {
+		const parsed = new URL(target.location.href);
+		if (parsed.origin && parsed.origin !== "null") return parsed.origin;
+	} catch {}
+	return target.location.origin;
+}
+
 export function installPortalEnvironment(target: Window): boolean {
 	const base = relayBase(target.location.pathname);
 	if (!base) return false;
+	const portalOrigin = resolvePortalOrigin(target);
 	let opaque = false;
 	for (const name of ["localStorage", "sessionStorage"] as const) {
 		try {
@@ -45,8 +56,10 @@ export function installPortalEnvironment(target: Window): boolean {
 				value: createMemoryStorage(
 					name === "localStorage"
 						? (key, value) => {
-								if (key === "pi-theme") {
-									target.parent.postMessage({ type: "device-portal-theme-write", value }, target.location.origin);
+								if (PORTAL_THEME_KEYS.has(key)) {
+									try {
+										target.parent.postMessage({ type: "device-portal-theme-write", value }, portalOrigin);
+									} catch {}
 								}
 							}
 						: undefined,
@@ -75,7 +88,7 @@ export function installPortalEnvironment(target: Window): boolean {
 	target.fetch = (input, init) => {
 		const href = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
 		const url = new URL(href, target.document.baseURI || target.location.href);
-		if (url.origin === target.location.origin && url.pathname.startsWith(base)) {
+		if (url.origin === portalOrigin && url.pathname.startsWith(base)) {
 			return originalFetch.call(target, input, { ...init, credentials: "omit" });
 		}
 		return originalFetch.call(target, input, init);
@@ -83,7 +96,8 @@ export function installPortalEnvironment(target: Window): boolean {
 	return true;
 }
 
-export function restorePortalTheme(target: Window, timeoutMs = 500): Promise<void> {
+export function restorePortalTheme(target: Window, timeoutMs = 120): Promise<void> {
+	const portalOrigin = resolvePortalOrigin(target);
 	return new Promise((resolve) => {
 		const finish = () => {
 			clearTimeout(timer);
@@ -93,21 +107,28 @@ export function restorePortalTheme(target: Window, timeoutMs = 500): Promise<voi
 		const receive = (event: MessageEvent) => {
 			if (
 				event.source !== target.parent ||
-				event.origin !== target.location.origin ||
+				event.origin !== portalOrigin ||
 				event.data?.type !== "device-portal-theme"
 			) {
 				return;
 			}
 			const value = event.data.value;
-			if (value === null) target.localStorage.removeItem("pi-theme");
-			else if (typeof value === "string" && /^[A-Za-z0-9_-]{1,256}$/.test(value)) {
+			if (value === null) {
+				target.localStorage.removeItem("pi-web-ui:theme");
+				target.localStorage.removeItem("pi-theme");
+			} else if (typeof value === "string" && /^[A-Za-z0-9_-]{1,256}$/.test(value)) {
+				target.localStorage.setItem("pi-web-ui:theme", value);
 				target.localStorage.setItem("pi-theme", value);
 			}
 			finish();
 		};
 		const timer = setTimeout(finish, timeoutMs);
 		target.addEventListener("message", receive);
-		target.parent.postMessage({ type: "device-portal-theme-read" }, target.location.origin);
+		try {
+			target.parent.postMessage({ type: "device-portal-theme-read" }, portalOrigin);
+		} catch {
+			finish();
+		}
 	});
 }
 

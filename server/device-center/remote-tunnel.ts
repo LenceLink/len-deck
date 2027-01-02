@@ -649,14 +649,19 @@ export function createRemoteTunnelManager(options: RemoteTunnelManagerOptions) {
 		}
 	}
 
+	let lastLinksSyncAt = 0;
+
 	async function getStatus(): Promise<RemoteAccessStatus> {
 		const cfg = await doc.assertWritableAsync();
 		if (cfg.enabled && cfg.clientKeyId && cfg.clientSecret) {
 			const { url } = effectiveRelayUrl(cfg);
 			const active = ensureConnector(cfg, url);
-			if (active.isOnline()) {
+			// 状态面板每 5s 轮询，而链接变化已由 tunnel_ready / tunnel_route_update 实时推送；
+			// 仅在缓存为空或超过 15s 未同步时才走一次 RPC list，避免频繁阻塞与中继往返
+			if (active.isOnline() && (remoteLinksCache.length === 0 || Date.now() - lastLinksSyncAt >= 15_000)) {
 				try {
 					await syncRemoteLinks(active, 3_000);
+					lastLinksSyncAt = Date.now();
 				} catch (error) {
 					log.debug("remote_tunnel_status_sync_degraded", { err: error });
 				}
@@ -687,7 +692,13 @@ export function createRemoteTunnelManager(options: RemoteTunnelManagerOptions) {
 
 		const targetRelayUrl = effectiveRelayUrl(cfg).url;
 		const active = ensureConnector(cfg, targetRelayUrl);
-		await waitUntilConnected(active);
+		try {
+			await waitUntilConnected(active);
+		} catch (error) {
+			// 原先未启用且连接失败时立即停止连接器，避免后台遗留无限重连循环
+			if (!prevCfg.enabled) stopConnector();
+			throw error;
+		}
 
 		cfg = { ...cfg, enabled: true };
 		await doc.write(cfg);
@@ -703,7 +714,7 @@ export function createRemoteTunnelManager(options: RemoteTunnelManagerOptions) {
 			}
 		}
 
-		let links = await syncRemoteLinks(active);
+		let links = remoteLinksCache;
 		const requestedMode = input.mode ?? "fixed";
 		let createdOrMatched: RemoteAccessTunnelLinkView | undefined;
 
@@ -718,6 +729,7 @@ export function createRemoteTunnelManager(options: RemoteTunnelManagerOptions) {
 			});
 			cfg = created.cfg;
 			links = await syncRemoteLinks(active);
+			lastLinksSyncAt = Date.now();
 			createdOrMatched = created.link;
 		} else {
 			const created = await createLinkOnConnector(active, cfg, {
@@ -730,6 +742,7 @@ export function createRemoteTunnelManager(options: RemoteTunnelManagerOptions) {
 			});
 			cfg = created.cfg;
 			links = await syncRemoteLinks(active);
+			lastLinksSyncAt = Date.now();
 			createdOrMatched = created.link;
 		}
 
@@ -861,17 +874,31 @@ export function createRemoteTunnelManager(options: RemoteTunnelManagerOptions) {
 	async function createLink(
 		input: CreateRemoteAccessLinkOptions,
 	): Promise<{ link: RemoteAccessTunnelLinkView; status: RemoteAccessStatus }> {
-		let cfg = await doc.assertWritableAsync();
+		const prevCfg = await doc.assertWritableAsync();
+		let cfg = prevCfg;
 		const ensured = ensureIdentity(cfg);
-		cfg = { ...ensured.cfg, enabled: true };
-		await doc.write(cfg);
+		cfg = ensured.cfg;
+		if (ensured.changed) {
+			await doc.write(cfg);
+		}
 
 		const { url: relayUrl } = effectiveRelayUrl(cfg);
 		const active = ensureConnector(cfg, relayUrl);
-		await waitUntilConnected(active);
+		try {
+			await waitUntilConnected(active);
+		} catch (error) {
+			if (!prevCfg.enabled) stopConnector();
+			throw error;
+		}
+
+		if (!cfg.enabled) {
+			cfg = { ...cfg, enabled: true };
+			await doc.write(cfg);
+		}
 
 		const created = await createLinkOnConnector(active, cfg, input);
 		const links = await syncRemoteLinks(active);
+		lastLinksSyncAt = Date.now();
 		return {
 			link: created.link,
 			status: buildStatus(created.cfg, links),
