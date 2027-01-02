@@ -1,17 +1,23 @@
 /* 消息流 / 工具卡：通知横幅、消息正文、Markdown、工具调用、diff、图片预览与压缩提示 */
 .notices {
 	position: fixed;
-	/* 桌面端置于右下角状态栏上方，避免压住居中弹窗顶栏、顶栏浮层标题与首页模板标题 */
-	right: 16px;
-	bottom: calc(36px + var(--safe-bottom, 0px));
-	left: auto;
-	transform: none;
+	/* 桌面端顶部居中（顶栏下方），软键盘偏移随 visualViewport 同步 */
+	top: calc(58px + var(--safe-top) + var(--vv-offset-top, 0px));
+	left: 50%;
+	transform: translateX(-50%);
 	z-index: var(--z-notice);
 	display: flex;
-	flex-direction: column-reverse;
+	flex-direction: column;
 	gap: 6px;
-	align-items: flex-end;
+	align-items: center;
 	pointer-events: none;
+}
+
+/* 弹窗打开时避让到弹窗外的底部居中，避免顶部通知压住居中弹窗顶栏与关闭按钮 */
+body:has(.modal-backdrop) .notices {
+	top: auto;
+	bottom: calc(12px + var(--safe-bottom, 0px));
+	flex-direction: column-reverse;
 }
 
 .notice {
@@ -20,7 +26,7 @@
 	display: flex;
 	align-items: center;
 	gap: 8px;
-	max-width: min(460px, calc(100vw - 32px));
+	max-width: min(620px, calc(100vw - 32px));
 	padding: 7px 10px 7px 12px;
 	border-radius: 9px;
 	border: 1px solid var(--border);
@@ -38,7 +44,7 @@
 @keyframes notice-in {
 	from {
 		opacity: 0;
-		transform: translateY(6px);
+		transform: translateY(-6px);
 	}
 	to {
 		opacity: 1;
