@@ -480,6 +480,7 @@ export function createRemoteTunnelManager(options: RemoteTunnelManagerOptions) {
 				if (frame.type === "tunnel_ready") {
 					if (Array.isArray(frame.links)) {
 						remoteLinksCache = frame.links as TunnelLinkPublicView[];
+						lastLinksSyncAt = Date.now();
 						const best = summarizeBestRoute(remoteLinksCache);
 						route = best;
 						routeUpdatedAt = best === "unknown" ? undefined : Date.now();
@@ -492,6 +493,7 @@ export function createRemoteTunnelManager(options: RemoteTunnelManagerOptions) {
 				if (frame.type === "tunnel_route_update") {
 					if (Array.isArray(frame.links)) {
 						remoteLinksCache = frame.links as TunnelLinkPublicView[];
+						lastLinksSyncAt = Date.now();
 						const best = summarizeBestRoute(remoteLinksCache);
 						route = best;
 						routeUpdatedAt = best === "unknown" ? undefined : Date.now();
@@ -515,6 +517,7 @@ export function createRemoteTunnelManager(options: RemoteTunnelManagerOptions) {
 					return;
 				}
 				if (frame.type === "tunnel_link_revoked") {
+					lastLinksSyncAt = 0;
 					const linkId = typeof frame.linkId === "string" ? frame.linkId : "";
 					if (frame.all === true) {
 						ephemeralUrls.clear();
@@ -862,6 +865,7 @@ export function createRemoteTunnelManager(options: RemoteTunnelManagerOptions) {
 		route = "unknown";
 		routeUpdatedAt = undefined;
 		remoteLinksCache = [];
+		lastLinksSyncAt = 0;
 		ephemeralUrls.clear();
 		stopConnector();
 		log.info("remote_tunnel_disabled", {

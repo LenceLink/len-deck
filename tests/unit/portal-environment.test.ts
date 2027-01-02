@@ -199,6 +199,28 @@ describe("opaque portal environment", () => {
 			data: { type: "device-portal-theme-write", value: "nord" },
 			origin: "http://hub:50001",
 		});
+
+		// restorePortalTheme 恢复主题时不应反向回发冗余的 device-portal-theme-write
+		posted.length = 0;
+		const listeners = new Set<(event: MessageEvent) => void>();
+		target.addEventListener = ((type: string, fn: (event: MessageEvent) => void) => {
+			if (type === "message") listeners.add(fn);
+		}) as any;
+		target.removeEventListener = ((type: string, fn: (event: MessageEvent) => void) => {
+			if (type === "message") listeners.delete(fn);
+		}) as any;
+		const restoring = restorePortalTheme(target, 50);
+		expect(posted).toEqual([{ data: { type: "device-portal-theme-read" }, origin: "http://hub:50001" }]);
+		for (const fn of listeners) {
+			fn({
+				source: target.parent,
+				origin: "http://hub:50001",
+				data: { type: "device-portal-theme", value: "dracula" },
+			} as MessageEvent);
+		}
+		await restoring;
+		expect(target.localStorage.getItem("pi-web-ui:theme")).toBe("dracula");
+		expect(posted.filter((item) => (item.data as { type?: string })?.type === "device-portal-theme-write")).toEqual([]);
 	});
 });
 

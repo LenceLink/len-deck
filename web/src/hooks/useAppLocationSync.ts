@@ -23,9 +23,10 @@ function safeReplaceHistoryUrl(url: string): void {
 	if (opaquePortalEnvironment || window.location.origin === "null") {
 		const hashIdx = url.indexOf("#");
 		const hash = hashIdx >= 0 ? url.slice(hashIdx) : "";
-		if (/^#s=[a-zA-Z0-9_-]{1,256}$/.test(hash)) {
+		const sessionHashMatch = /^#s=[a-zA-Z0-9_-]{1,256}/.exec(hash);
+		if (sessionHashMatch) {
 			try {
-				window.parent.postMessage({ type: "device-session-hash", hash }, "*");
+				window.parent.postMessage({ type: "device-session-hash", hash: sessionHashMatch[0] }, "*");
 			} catch {}
 		}
 		return;

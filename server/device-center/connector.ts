@@ -271,7 +271,8 @@ export function createDeviceConnector(options: DeviceConnectorOptions) {
 		const ws = new WebSocket(endpoint, {
 			headers: connectHeaders,
 			maxPayload: RELAY_LIMITS.frame,
-			perMessageDeflate: false,
+			// 与中继侧 wss 的 perMessageDeflate 配对，压缩 >16KB 的会话快照与大响应帧
+			perMessageDeflate: { threshold: 16 * 1024 },
 			handshakeTimeout: 10_000,
 		});
 		socket = ws;
@@ -295,6 +296,10 @@ export function createDeviceConnector(options: DeviceConnectorOptions) {
 						message: message || `HTTP ${res.statusCode ?? 0}`,
 					});
 				} catch {}
+				if (res.statusCode === 401 || res.statusCode === 403) {
+					// 认证或权益被拒时直接进入慢退避档（~30s），避免高频重试打中继同时保留续费后自愈能力
+					attempts = Math.max(attempts, 5);
+				}
 				ws.terminate();
 			});
 		});

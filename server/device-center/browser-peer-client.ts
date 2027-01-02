@@ -347,12 +347,22 @@ function peerParent(
 					.then((res: any) => {
 						if (res?.ok) {
 							lastReportedRoute = current;
-						} else if (routeReportTimer === undefined) {
+							routeReportFailures = 0;
+						} else if (
+							!unloading &&
+							routeReportTimer === undefined &&
+							res?.status !== 400 &&
+							res?.status !== 403 &&
+							res?.status !== 404 &&
+							routeReportFailures < 3
+						) {
+							routeReportFailures++;
 							routeReportTimer = win.setTimeout(sendRouteReport, 5020);
 						}
 					})
 					.catch(() => {
-						if (routeReportTimer === undefined) {
+						if (!unloading && routeReportTimer === undefined && routeReportFailures < 3) {
+							routeReportFailures++;
 							routeReportTimer = win.setTimeout(sendRouteReport, 5020);
 						}
 					});
@@ -365,6 +375,8 @@ function peerParent(
 		}
 	};
 	let closeSent = false;
+	let unloading = false;
+	let routeReportFailures = 0;
 	const sendSessionClose = () => {
 		if (!key || closeSent) return;
 		closeSent = true;
@@ -929,6 +941,7 @@ function peerParent(
 		if (event.source === frame?.contentWindow && event.data?.type === "device-portal-ready") announce();
 	});
 	win.addEventListener("pagehide", () => {
+		unloading = true;
 		fallback();
 		sendSessionClose();
 	});

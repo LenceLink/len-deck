@@ -31,6 +31,7 @@ export function createMemoryStorage(onChange?: (key: string, value: string | nul
 }
 
 const PORTAL_THEME_KEYS = new Set(["pi-web-ui:theme", "pi-theme"]);
+const restoringPortalTargets = new WeakSet<Window>();
 
 function resolvePortalOrigin(target: Window): string {
 	try {
@@ -56,7 +57,7 @@ export function installPortalEnvironment(target: Window): boolean {
 				value: createMemoryStorage(
 					name === "localStorage"
 						? (key, value) => {
-								if (PORTAL_THEME_KEYS.has(key)) {
+								if (PORTAL_THEME_KEYS.has(key) && !restoringPortalTargets.has(target)) {
 									try {
 										target.parent.postMessage({ type: "device-portal-theme-write", value }, portalOrigin);
 									} catch {}
@@ -113,12 +114,17 @@ export function restorePortalTheme(target: Window, timeoutMs = 120): Promise<voi
 				return;
 			}
 			const value = event.data.value;
-			if (value === null) {
-				target.localStorage.removeItem("pi-web-ui:theme");
-				target.localStorage.removeItem("pi-theme");
-			} else if (typeof value === "string" && /^[A-Za-z0-9_-]{1,256}$/.test(value)) {
-				target.localStorage.setItem("pi-web-ui:theme", value);
-				target.localStorage.setItem("pi-theme", value);
+			restoringPortalTargets.add(target);
+			try {
+				if (value === null) {
+					target.localStorage.removeItem("pi-web-ui:theme");
+					target.localStorage.removeItem("pi-theme");
+				} else if (typeof value === "string" && /^[A-Za-z0-9_-]{1,256}$/.test(value)) {
+					target.localStorage.setItem("pi-web-ui:theme", value);
+					target.localStorage.setItem("pi-theme", value);
+				}
+			} finally {
+				restoringPortalTargets.delete(target);
 			}
 			finish();
 		};
