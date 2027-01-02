@@ -5,17 +5,18 @@
 
 ### 本阶段核心参考与取舍边界
 
-| 优先级 | 参考项目（协议） | 精确参考路径 | 本阶段借鉴要点 | 明确不要学 / 禁令 |
-| --- | --- | --- | --- | --- |
-| **主参考 · Windows WASAPI** | **`sunshine`**（GPL-3.0 · ⚠️ 仅参考思路/API 标志，禁拷源码） | `/projects/remote-desktop-refs/sunshine/src/platform/windows/audio.cpp`、`silence_pacer.h` | `AUDCLNT_STREAMFLAGS_LOOPBACK \| EVENTCALLBACK \| AUTOCONVERTPCM \| SRC_DEFAULT_QUALITY` 系统自动 48 kHz 重采样、`IMMNotificationClient` 默认设备热切、`AUDCLNT_E_DEVICE_INVALIDATED` 自动重建、`BUFFERFLAGS_SILENT` 静音判定与静音步进 | **严禁拷贝源码**；不引入虚拟声卡驱动；不把音频采集塞进 Session 0 SYSTEM 服务 |
-| **主参考 · 三端队列与抗爆音** | **`rustdesk`**（AGPL-3.0 · ⚠️ 仅参考思路，禁拷源码） | `/projects/remote-desktop-refs/rustdesk/src/server/audio_service.rs`、`audio_capture_queue.rs`、`audio_capture_encoder.rs` | 三端采集路线（WASAPI / ScreenCaptureKit / PulseAudio + Opus LowDelay）、10 包有界复用池防采集反压、基于 `seq` 断序的 **5 ms De-click 线性过渡抗丢包爆音** | **严禁拷贝源码**；不做双向麦克风回传以控制复杂度 |
-| **主参考 · 浏览器播放缓冲** | **`selkies`**（MPL-2.0 · 仅参考思路，独立实现） | `/projects/remote-desktop-refs/selkies/web/selkies-web-core/lib/audio-buffer.ts` | 浏览器端低延迟抖动缓冲水位控制与超阈值跳帧追赶策略 | 现网 `desktop.ts:278` 与 `path-portal.ts:50`（`worker-src 'none'` 且 `script-src` 禁 `blob:`）禁用 Blob Worker/Worklet，主路径直接采用零 CSP 改动的 `AudioBufferSourceNode` 调度 |
+| 优先级                        | 参考项目（协议）                                             | 精确参考路径                                                                                                               | 本阶段借鉴要点                                                                                                                                                                                                                          | 明确不要学 / 禁令                                                                                                                                                                |
+| ----------------------------- | ------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **主参考 · Windows WASAPI**   | **`sunshine`**（GPL-3.0 · ⚠️ 仅参考思路/API 标志，禁拷源码） | `/projects/remote-desktop-refs/sunshine/src/platform/windows/audio.cpp`、`silence_pacer.h`                                 | `AUDCLNT_STREAMFLAGS_LOOPBACK \| EVENTCALLBACK \| AUTOCONVERTPCM \| SRC_DEFAULT_QUALITY` 系统自动 48 kHz 重采样、`IMMNotificationClient` 默认设备热切、`AUDCLNT_E_DEVICE_INVALIDATED` 自动重建、`BUFFERFLAGS_SILENT` 静音判定与静音步进 | **严禁拷贝源码**；不引入虚拟声卡驱动；不把音频采集塞进 Session 0 SYSTEM 服务                                                                                                     |
+| **主参考 · 三端队列与抗爆音** | **`rustdesk`**（AGPL-3.0 · ⚠️ 仅参考思路，禁拷源码）         | `/projects/remote-desktop-refs/rustdesk/src/server/audio_service.rs`、`audio_capture_queue.rs`、`audio_capture_encoder.rs` | 三端采集路线（WASAPI / ScreenCaptureKit / PulseAudio + Opus LowDelay）、10 包有界复用池防采集反压、基于 `seq` 断序的 **5 ms De-click 线性过渡抗丢包爆音**                                                                               | **严禁拷贝源码**；不做双向麦克风回传以控制复杂度                                                                                                                                 |
+| **主参考 · 浏览器播放缓冲**   | **`selkies`**（MPL-2.0 · 仅参考思路，独立实现）              | `/projects/remote-desktop-refs/selkies/web/selkies-web-core/lib/audio-buffer.ts`                                           | 浏览器端低延迟抖动缓冲水位控制与超阈值跳帧追赶策略                                                                                                                                                                                      | 现网 `desktop.ts:278` 与 `path-portal.ts:50`（`worker-src 'none'` 且 `script-src` 禁 `blob:`）禁用 Blob Worker/Worklet，主路径直接采用零 CSP 改动的 `AudioBufferSourceNode` 调度 |
 
 ---
 
 ## 1. 架构决策与关键设计原则
 
 ### 1.1 复用现有 WebSocket 二进制流（`"PIA1"` 帧头），零路由改造
+
 现网 `server/device-center/desktop.ts:529-536` 已经用 4 字节魔数 `"PIV1"` 封装 H.264 视频帧。音频沿用完全对称的二进制封装格式 **`"PIA1"`**：
 
 ```text
@@ -36,6 +37,7 @@ Offset  Size  Field
 - **默认静音感知（Silence Suppression）**：采集端检测到连续静音帧（如 500 ms 全零或系统静音标记）后停止发送音频包（空闲桌面音频带宽为 **0 kbps**）；静音恢复的首个有效包在 `flags` 置 `bit 4`（静音恢复重置标记），通知播放端平滑淡入防爆音。
 
 ### 1.2 握手协商与客户端控制
+
 - **连接参数**：前端仅在安全上下文确认 WebCodecs `AudioDecoder` 支持 Opus（`AudioDecoder.isConfigSupported({ codec: "opus", sampleRate: 48000, numberOfChannels: 2 })`）且 `AudioContext` 可用时，连接 `/desktop-ws` 附带 `audio=1`（默认按用户偏好 `audioEnabled` 控制，首次开启后等待用户手势解锁播放，避免浏览器自动播放策略报错）。非 HTTPS 局域网无 `AudioDecoder` 时不传 `audio=1`，静默隐藏/提示“声音需要 HTTPS 或 localhost”，绝不报错。
 - **`ready` 声明（向后兼容存量单测）**：**仅当客户端请求携带 `audio=1` 时**，服务端才在 `ready` 中附加 `audio: { supported: boolean, codec: "opus", sampleRate: 48000, channels: 2, reason?: string }`；未请求 `audio=1` 时完全省略 `audio` 键，确保 `tests/unit/device-desktop-relay.test.ts:341` 等存量精确匹配断言零破坏。
 - **动态开关控制消息**（上行 JSON，无需重连 WebSocket）：
@@ -43,9 +45,10 @@ Offset  Size  Field
   - **只读连接（`viewOnly=1`）同样允许听声音**：音频属于只读感知通道，不构成远程控制权限扩张。
 
 ### 1.3 编码格式选择：v1 聚焦 Opus 单一主路径（与 H.264 WebCodecs 边界一致）
-| 编码 | 码率（48kHz 立体声） | 单包时长 | 延迟 | 浏览器解码 |
-| --- | --- | --- | --- | --- |
-| **Opus（v1 唯一主路径）** | 64–96 kbps（语音/桌面极清） | 20 ms | ~25–45 ms | WebCodecs `AudioDecoder`（Chrome / Edge / Safari 16.4+ / Firefox 130+，HTTPS / localhost 可用） |
+
+| 编码                      | 码率（48kHz 立体声）        | 单包时长 | 延迟      | 浏览器解码                                                                                      |
+| ------------------------- | --------------------------- | -------- | --------- | ----------------------------------------------------------------------------------------------- |
+| **Opus（v1 唯一主路径）** | 64–96 kbps（语音/桌面极清） | 20 ms    | ~25–45 ms | WebCodecs `AudioDecoder`（Chrome / Edge / Safari 16.4+ / Firefox 130+，HTTPS / localhost 可用） |
 
 > **取舍说明**：本期刻意砍掉非 HTTPS 局域网下的 PCM16（~1.5 Mbps）第二套编解码分支，避免引入额外采样率/声道重采样与大带宽占位；与现网 H.264 WebCodecs（`docs/device-desktop.md:186`）保持完全一致的“安全上下文启用、HTTP 诚实提示”边界。若未来确有纯 HTTP 局域网听音刚需，可再利用 `flags` 预留位扩展。
 
@@ -54,6 +57,7 @@ Offset  Size  Field
 ## 2. 三端音频采集实现方案
 
 ### 2.1 Windows：用户态 WASAPI Loopback（**关键架构避坑：绝不放进 Session 0 SYSTEM 服务**）
+
 - **源码实证约束**：Windows SYSTEM 服务（`PiWebDesktop`）运行在 Session 0，无法直接调用活动交互用户的 WASAPI Audio Endpoint 进行 Loopback 采集（而且锁屏/UAC 桌面本身无用户媒体声音需求）。
 - **实现方案**：
   - 独立模块 `server/device-center/desktop-audio-windows.ts`，在被控端 Node（当前登录用户会话）启动轻量只读音频采集进程，**完全不修改 `PiDesktopService.exe` 的高权限攻击面**。
@@ -66,6 +70,7 @@ Offset  Size  Field
   - **只读与生命周期**：纳入 `killPidTree` / job object，WS 关闭、用户点静音或服务退出时 1 秒内必杀。
 
 ### 2.2 macOS（≥ 14）：直接复用现有 `ScreenCaptureKit`（零虚拟声卡、零新增权限！）
+
 - **源码实证优势**：`server/device-center/native-desktop/macos.ts` 已基于 macOS 14+ `SCStream` 实现视频采集。`SCStreamConfiguration` 原生支持：
   - `config.capturesAudio = true`
   - `config.sampleRate = 48000`
@@ -78,6 +83,7 @@ Offset  Size  Field
 - **权限**：复用已授予的「屏幕录制」权限，macOS 14+ 无需安装 BlackHole 等任何第三方虚拟声卡！
 
 ### 2.3 Linux（X11）：PulseAudio / PipeWire Monitor 源 + FFmpeg Opus
+
 - **实现文件**：`server/device-center/desktop-audio-linux.ts`。
 - **源探测**（走 `runProcess` 2 秒超时单源探测，禁同步子进程）：
   - 优先 `pactl get-default-sink` → 得到 `<sink>.monitor`（PulseAudio 与 PipeWire 的 `pipewire-pulse` 兼容层均原生支持！）。
@@ -106,16 +112,17 @@ Offset  Size  Field
 
 ## 4. 新增与改动文件清单及验证计划
 
-| 落位 | 文件 | 职责 |
-| --- | --- | --- |
-| 新增 | `server/device-center/desktop-audio.ts` | 跨平台音频采集抽象、Ogg/Opus 包解析器、静音抑制与发送背压控制 |
-| 新增 | `server/device-center/desktop-audio-windows.ts` | Windows 用户态 WASAPI Loopback + Opus 采集器 |
-| 新增 | `server/device-center/desktop-audio-linux.ts` | Linux PulseAudio / PipeWire monitor + FFmpeg Opus 采集器 |
-| 修改 | `server/device-center/native-desktop/macos.ts` & `desktop-native.ts` | `SCStream` 增加 `capturesAudio` + `AudioConverter` Opus 输出（`0x07` 包）与 Node 侧分发 |
-| 新增 | `shared/device-center/desktop-audio-player.ts` | 自包含浏览器端 `AudioDecoder` + `AudioBufferSourceNode` 抖动缓冲与 5 ms De-click 播放器（零 CSP 放宽） |
+| 落位 | 文件                                                                                                | 职责                                                                                                     |
+| ---- | --------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| 新增 | `server/device-center/desktop-audio.ts`                                                             | 跨平台音频采集抽象、Ogg/Opus 包解析器、静音抑制与发送背压控制                                            |
+| 新增 | `server/device-center/desktop-audio-windows.ts`                                                     | Windows 用户态 WASAPI Loopback + Opus 采集器                                                             |
+| 新增 | `server/device-center/desktop-audio-linux.ts`                                                       | Linux PulseAudio / PipeWire monitor + FFmpeg Opus 采集器                                                 |
+| 修改 | `server/device-center/native-desktop/macos.ts` & `desktop-native.ts`                                | `SCStream` 增加 `capturesAudio` + `AudioConverter` Opus 输出（`0x07` 包）与 Node 侧分发                  |
+| 新增 | `shared/device-center/desktop-audio-player.ts`                                                      | 自包含浏览器端 `AudioDecoder` + `AudioBufferSourceNode` 抖动缓冲与 5 ms De-click 播放器（零 CSP 放宽）   |
 | 修改 | `server/device-center/desktop.ts`、`desktop-page.ts`、`shared/device-center/desktop-preferences.ts` | `PIA1` 二进制帧发送/魔数路由（兼容 JPEG/PIV1）、`audio` 开关消息（只读放行）、工具栏音量 UI 与偏好持久化 |
 
 ### 验证清单
+
 - **单测**：`PIA1` 封装/解包边界、前端 `PIV1`/`PIA1`/JPEG 混合二进制魔数路由（验证 JPEG+音频及 H.264+音频不触发 `createImageBitmap`/`decodeVideo` 误报）、Ogg-Opus 20 ms 分包器、10 包有界采集队列溢出丢旧包、音频拥塞自动丢包且不阻断视频流、静音启停清理、未传 `audio=1` 时 `ready` 零增量字段兼容、`desktop-audio-player.ts` 的 `new Function` 独立求值、抖动缓冲跳帧追赶与 `seq` 断序触发 **5 ms De-click 线性过渡**单测。
 - **本机实测（Linux）**：合成音频流 → `desktop-audio-linux.ts` → Playwright Chromium 验证无报错解码与静音切换零泄漏。
 - **跨平台实机核验（交付说明注明）**：Windows WASAPI Loopback 耳机热插拔、macOS 14+ `SCStream` 系统音频采集。

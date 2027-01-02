@@ -5,12 +5,12 @@
 
 ### 本阶段核心参考与取舍边界
 
-| 优先级 | 参考项目（协议） | 精确参考路径 | 本阶段借鉴要点 | 明确不要学 / 禁令 |
-| --- | --- | --- | --- | --- |
-| **主参考 · 手机交互** | **`alma`**（MIT） | `/projects/remote-desktop-refs/alma/android-native/app/src/main/java/me/yetone/alma/artifacts/` | `ScreenMouse.kt`（竖屏下置触控板、smoothstep 滤波加速、跟光标、惯性滑行+触停、1× 吸附、首次引导、阴影光标）、`AnchorDrag.kt`、`ScreenScrollStrip.kt`、`ScreenTapMark.kt`、`ScreenQuickRow.kt` & `ScreenKeys.kt`、`ScreenWindowOrb.kt` | 不搬其 GDI/JPEG 或 XGetImage 底层；不做虚拟显卡竖屏驱动 |
-| **主参考 · PC 浏览器** | **`selkies`**（MPL-2.0 · 仅参考思路，独立实现） | `/projects/remote-desktop-refs/selkies/web/selkies-web-core/lib/input.ts` | 无参 `navigator.keyboard.lock()`、`requestPointerLock({ unadjustedMovement: true })`、统一 IME 组合态、分数滚轮累积、捏合防误缩放 | 不拷贝原文件；不搬其容器后端协议 |
-| **微算法补充** | **`guacamole-client`**（Apache-2.0） / **`noVNC`**（MPL-2.0） | `guacamole-common-js/.../Mouse.js:852-1150`；`noVNC/core/input/gesturehandler.js` | 1/2/3 指点击、250 ms 双击按住拖拽、50 ms 双指夹角防捏合/滚轮误判 | 不搬 VNC/Guacd 协议栈 |
-| **参数对照** | **`sunshine`**（GPL-3.0 · ⚠️ 仅参考参数，禁拷源码） | `/projects/remote-desktop-refs/sunshine/src/platform/macos/vt_encoder.mm` | macOS VideoToolbox High/Main Profile 参数核对 | **严禁拷贝源码**；不引入 RustDesk 悬浮虚拟鼠标（防手机 UI 臃肿） |
+| 优先级                 | 参考项目（协议）                                              | 精确参考路径                                                                                    | 本阶段借鉴要点                                                                                                                                                                                                                        | 明确不要学 / 禁令                                                |
+| ---------------------- | ------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| **主参考 · 手机交互**  | **`alma`**（MIT）                                             | `/projects/remote-desktop-refs/alma/android-native/app/src/main/java/me/yetone/alma/artifacts/` | `ScreenMouse.kt`（竖屏下置触控板、smoothstep 滤波加速、跟光标、惯性滑行+触停、1× 吸附、首次引导、阴影光标）、`AnchorDrag.kt`、`ScreenScrollStrip.kt`、`ScreenTapMark.kt`、`ScreenQuickRow.kt` & `ScreenKeys.kt`、`ScreenWindowOrb.kt` | 不搬其 GDI/JPEG 或 XGetImage 底层；不做虚拟显卡竖屏驱动          |
+| **主参考 · PC 浏览器** | **`selkies`**（MPL-2.0 · 仅参考思路，独立实现）               | `/projects/remote-desktop-refs/selkies/web/selkies-web-core/lib/input.ts`                       | 无参 `navigator.keyboard.lock()`、`requestPointerLock({ unadjustedMovement: true })`、统一 IME 组合态、分数滚轮累积、捏合防误缩放                                                                                                     | 不拷贝原文件；不搬其容器后端协议                                 |
+| **微算法补充**         | **`guacamole-client`**（Apache-2.0） / **`noVNC`**（MPL-2.0） | `guacamole-common-js/.../Mouse.js:852-1150`；`noVNC/core/input/gesturehandler.js`               | 1/2/3 指点击、250 ms 双击按住拖拽、50 ms 双指夹角防捏合/滚轮误判                                                                                                                                                                      | 不搬 VNC/Guacd 协议栈                                            |
+| **参数对照**           | **`sunshine`**（GPL-3.0 · ⚠️ 仅参考参数，禁拷源码）           | `/projects/remote-desktop-refs/sunshine/src/platform/macos/vt_encoder.mm`                       | macOS VideoToolbox High/Main Profile 参数核对                                                                                                                                                                                         | **严禁拷贝源码**；不引入 RustDesk 悬浮虚拟鼠标（防手机 UI 臃肿） |
 
 ---
 
@@ -38,6 +38,7 @@
 ## 2. 前端统一操控模块设计
 
 ### 2.1 统一视口变换层：`shared/device-center/desktop-viewport.ts`
+
 - **状态模型**：`{ scale: number (1..4), tx: number, ty: number, anchor: 'center' | 'top' | 'bottom' }`。
 - **坐标系与 `#cursor-plane` / `.native` 兼容**：
   - `#screen` 内引入 `#stage`（`width: 100%; height: 100%; transform-origin: 0 0`）**仅包裹 `#canvas`** 并施加 `transform: translate3d(tx, ty, 0) scale(scale)`；`#cursor-plane` **保持与 `#stage` 同级**，因 `canvas.getBoundingClientRect()` 天然含 CSS 变换，现有 `imageRect()`、`point()`、`renderCursor()` 坐标系完全一致无二次缩放错位；每次视口更新后同步 `renderCursor()`。
@@ -50,6 +51,7 @@
   - `alignForKeyboard('top' | 'bottom')`（对标 Alma `ScreenQuickRow.kt:7-8`）：软键盘弹出时一键翻转对齐画面上半部或下半部。
 
 ### 2.2 触控与触控板状态机：`shared/device-center/desktop-touch.ts`
+
 深度融合 `alma`（`ScreenMouse.kt` / `AnchorDrag.kt` / `ScreenScrollStrip.kt` / `ScreenTapMark.kt`）、`guacamole-client`（`Mouse.js`）、`noVNC`（`gesturehandler.js`）与 `selkies`（`input.ts`）：
 
 1. **双模式切换**（偏好 `touchMode?: 'trackpad' | 'direct'`，手机端默认 `'trackpad'`）：
@@ -77,6 +79,7 @@
 3. **生命周期清理**：`reset()` 接入 `release()`、`stop()`、`pointercancel`、模式切换与只读切换，取消惯性滑行并强制补发拖拽 `up` 防左键卡死。
 
 ### 2.3 虚拟快捷键盘与统一 IME 宿主：`shared/device-center/desktop-virtual-keys.ts`
+
 1. **贴键盘悬浮玻璃快捷栏 + 「更多键」折叠面板**（对标 Alma `ScreenQuickRow.kt` & `ScreenKeys.kt`）：
    - 同时监听 `window.visualViewport` 的 `resize` 与 `scroll` 事件动态计算键盘抬升量 `keyboardInset = Math.max(0, window.innerHeight - visualViewport.height - visualViewport.offsetTop)`（适配 `var(--rd-safe-bottom, env(safe-area-inset-bottom, 0px))`），当 `visualViewport.scale === 1 && offsetTop > 0` 时主动归零页面滚动避免顶栏被顶出屏；同步暴露 CSS 变量 `--quickbar-height` 使 `#clipboard-transfer-status` 抬高不遮挡。
    - **主栏**：呼出/收起键盘、触控板/直点切换、`1× ↔ 2×` 缩放快切、软键盘顶/底视图翻转、**一键粘贴本机剪贴板**（**重要沙箱约束**：远程桌面处于 opaque iframe `origin === 'null'` 时 Chrome 必然拒绝直接调用 `navigator.clipboard.readText()`，故优先走 `DesktopHostCapabilities.readClipboardText()` 经可信外层 / Capacitor / Electron 读取后发 `{ type: "text" }`，仅在顶级安全上下文直调 Clipboard API；均不可用时自动触发既有 `desktop-clipboard-show` 或展开 `#text-panel`）、粘滞修饰键（`Ctrl/Alt/Shift/Win·⌘`，单击一次生效、双击常驻锁定）、高频键（`Esc/Tab/Enter/Backspace/Del/↑↓←→`，**方向键/`Backspace`/`Del` 支持 380ms 首延迟 + 60ms 长按连发**，抬手/取消/失焦必清）、常用组合（`Ctrl/⌘ + C/V/Z`、`Alt/⌘ + Tab`）。
@@ -88,6 +91,7 @@
      - **哨兵字符保退格**：非组合态下在 `#ime-proxy` 内常驻 1 个哨兵空格（`" "`，光标置位 `1`），解决 Android Chrome / Gboard 在空输入框按 Backspace 不触发 `beforeinput(deleteContentBackward)` 的经典坑；删除哨兵即发 `Backspace` 并立即回填哨兵，新增字符扣除哨兵差值发 `{ type: "text" }`，`insertLineBreak` 发 `Enter`。
 
 ### 2.4 PC 浏览器端商业级增强（合入 `desktop-page.ts`）
+
 1. **全屏全键 Keyboard Lock（顶级生效 + iframe 诚实降级）+ 实用系统快捷键菜单**：
    - 监听 `fullscreenchange`：全屏且非只读时调用无参 `navigator.keyboard?.lock()`（对标 `selkies/input.ts:8238`，覆盖全部可锁系统键）；**仅在 Promise resolve 后**展示“键盘已锁定，长按 Esc 退出”，iframe 中拒绝时静默降级并在快捷键菜单提示“点独立标签页全屏可锁系统键”；退出全屏、切只读或 `stop()` 时调用 `navigator.keyboard?.unlock()` 并隐藏提示。
    - 实用快捷键菜单仅放三端/目标系统真实有效组合：`Alt+Tab`（Mac `⌘+Tab`）、`Win/⌘`、`Ctrl+Shift+Esc`、`Alt+F4`、`Win+D`（不含无效的 `Ctrl+Alt+Del` 与无三端映射的 `PrtSc`）。
@@ -101,27 +105,34 @@
 6. **触控板捏合防误缩放 & 偏好扩展**：拦截 `wheel` 中 `event.ctrlKey === true` 转为画布缩放（可勾选透传给远端）；`desktop-preferences.ts` 白名单新增 `touchMode`、`touchPadDock`、`autoHideToolbar`、`pointerLock`、`touchHintSeen`。
 
 ### 2.5 预留未来原生客户端（Capacitor 手机 App / Electron 壳）能力桥：`shared/device-center/desktop-host-bridge.ts`
+
 > **架构关键点**：远程桌面页（`desktop-page.ts`）在大多数场景下运行于 **opaque sandbox iframe（`origin === 'null'`）** 中，既无法直接访问 `window.Capacitor` / `window.piDesktop`，也会被浏览器拦截 `navigator.clipboard.readText()` 与 `navigator.wakeLock.request()`。因此宿主桥采用「**统一接口 + 两种传输实现**」：独立标签页（`parent === window`）直走 Web 默认实现；嵌套在 `RemoteDesktopWindow.tsx` / `path-portal.ts` 内时走来源校验的 `postMessage`（`desktop-host-request` / `desktop-host-response` / `desktop-host-event`），由可信外层在 Web / Capacitor（`mobile/src/main.tsx`）/ Electron（`desktop/preload.cts`）中分别落地。
 
 ```ts
 export interface DesktopSafeAreaInsets {
-  top: number; right: number; bottom: number; left: number;
+	top: number;
+	right: number;
+	bottom: number;
+	left: number;
 }
 export interface DesktopHostCapabilities {
-  haptics(kind: "tap" | "context" | "toggle" | "lock"): void;
-  setImmersive(enabled: boolean): Promise<boolean>;
-  setKeepAwake(enabled: boolean): Promise<void>;
-  /** 经可信宿主读取本机剪贴板纯文本（突破 opaque iframe 限制；Capacitor/Electron 可直读系统剪贴板）。 */
-  readClipboardText(): Promise<string | null>;
-  /** 锁定/释放屏幕方向（Web 全屏走 screen.orientation.lock，Capacitor 走原生插件；不支持返回 false）。 */
-  lockOrientation(mode: "any" | "landscape" | "portrait"): Promise<boolean>;
-  /** 订阅宿主安全区与返回键事件（解决 Android WebView env(safe-area-inset-top)==0，见 mobile/src/main.tsx:46，以及 Android 物理返回键逐层关闭）。 */
-  getSafeAreaInsets(): DesktopSafeAreaInsets;
-  onHostEvent(listener: (event: { type: "safe-area"; insets: DesktopSafeAreaInsets } | { type: "back" }) => void): () => void;
-  /** 可选：Electron 壳捕获系统快捷键/鼠标侧键（抑制 Ctrl+W/Ctrl+R/app-command 后退）；纯 Web 为空操作。 */
-  setShortcutCapture?(enabled: boolean): Promise<boolean>;
+	haptics(kind: "tap" | "context" | "toggle" | "lock"): void;
+	setImmersive(enabled: boolean): Promise<boolean>;
+	setKeepAwake(enabled: boolean): Promise<void>;
+	/** 经可信宿主读取本机剪贴板纯文本（突破 opaque iframe 限制；Capacitor/Electron 可直读系统剪贴板）。 */
+	readClipboardText(): Promise<string | null>;
+	/** 锁定/释放屏幕方向（Web 全屏走 screen.orientation.lock，Capacitor 走原生插件；不支持返回 false）。 */
+	lockOrientation(mode: "any" | "landscape" | "portrait"): Promise<boolean>;
+	/** 订阅宿主安全区与返回键事件（解决 Android WebView env(safe-area-inset-top)==0，见 mobile/src/main.tsx:46，以及 Android 物理返回键逐层关闭）。 */
+	getSafeAreaInsets(): DesktopSafeAreaInsets;
+	onHostEvent(
+		listener: (event: { type: "safe-area"; insets: DesktopSafeAreaInsets } | { type: "back" }) => void,
+	): () => void;
+	/** 可选：Electron 壳捕获系统快捷键/鼠标侧键（抑制 Ctrl+W/Ctrl+R/app-command 后退）；纯 Web 为空操作。 */
+	setShortcutCapture?(enabled: boolean): Promise<boolean>;
 }
 ```
+
 Web 默认：`navigator.vibrate?.(...)` / Fullscreen API / `navigator.wakeLock?.request('screen')`（仅安全顶层或已授权上下文） / `navigator.clipboard?.readText()`（仅安全顶层） / `screen.orientation?.lock?.(...)` / 零值安全区回退到 CSS `env(safe-area-inset-*)`。未来接入 Capacitor App 或 Electron 壳时，**零改动 `desktop-page.ts` 与所有 `shared/device-center/` 交互模块**，仅在 `RemoteDesktopWindow.tsx` / `mobile/src/main.tsx` / `desktop/preload.cts` 实现宿主侧适配器即可。
 
 ---
@@ -129,6 +140,7 @@ Web 默认：`navigator.vibrate?.(...)` / Fullscreen API / `navigator.wakeLock?.
 ## 3. 服务端输入协议升级 + P0 后端快修
 
 ### 3.1 鼠标侧键（3/4）与横向滚轮（`deltaX`）及兼容协商
+
 - **`server/device-center/desktop.ts`**：`parseDesktopInput` 放宽 `pointer.button ∈ [0,1,2,3,4]`、`wheel` 支持可选 `deltaX`（有限数且 `|deltaX| <= 10000`，允许纯水平滚动 `deltaY: 0, deltaX != 0`）；`ready` 仅当 `capture?.extendedInput === true` 时附带 `extendedInput: true`。
 - **`server/device-center/desktop-native.ts`、`windows-desktop-service.ts` & `desktop-video-encoder.ts`**：`validatedInput` 对 `deltaX` 做 `[-1200, 1200]` 裁剪且仅非 0 时保留；新增服务能力 `"extended-input-v1"`，旧版 Windows 服务自动裁剪降级（丢弃 `button >= 3` 与 `deltaX`，纯水平滚动丢弃后不再下发空包）且 `extendedInput` 为 `false`。
 - **三端注入与 Windows 服务同步**：
@@ -137,6 +149,7 @@ Web 默认：`navigator.vibrate?.(...)` / Fullscreen API / `navigator.wakeLock?.
   - **Linux X11**（`desktop-linux.ts`）：按钮映射表 `{ 0:"1", 1:"2", 2:"3", 3:"8", 4:"9" }`；`wheel` 仅当 `deltaY` 与 `deltaX` 同时为 0 时忽略（修复现网 `:253` `deltaY === 0` 早退吞掉纯横滚的问题），斜向滚动链式拼接垂直（`5/4`）与水平（`7右/6左`）。
 
 ### 3.2 P0 后端快修（高收益、低风险，并入 Phase 1）
+
 1. **Linux X11 `xdotool` 高频输入风暴修复（`server/device-center/desktop-linux.ts:180-280`）**：
    - **问题实证**：现网每次 `pointer move` 都 fork 一个新的 `xdotool mousemove --sync` 子进程且串行排队，不合并连续移动；手机触控板或高刷鼠标快速滑动会迅速打满 `MAX_QUEUE = 128` 直接报错断连。
    - **修复方案**：
@@ -154,10 +167,12 @@ Web 默认：`navigator.vibrate?.(...)` / Fullscreen API / `navigator.wakeLock?.
 ## 4. 实施批次与验证清单
 
 ### 批次 1A：服务端协议 + P0 后端快修 + 沙箱对齐 + 共享视口/触控/宿主桥模块
+
 - **改动**：`desktop.ts`、`desktop-native.ts`、`windows-desktop-service.ts`、`desktop-video-encoder.ts`、`desktop-linux.ts`、`path-portal.ts`（补 `allow-pointer-lock` 与 `viewport-fit=cover`）、`native-desktop/windows.ts`、`native-desktop/macos.ts`、`bin/desktop-service/{Service.cs,install.ps1,NativeDesktop.cs}`、新增 `shared/device-center/{desktop-viewport,desktop-touch,desktop-host-bridge}.ts`、更新 `shared/device-center/desktop-preferences.ts`。
 - **验证**：新增 `tests/unit/desktop-viewport.test.ts`、`tests/unit/desktop-touch.test.ts`、`tests/unit/desktop-host-bridge.test.ts`（含 `new Function` 独立求值守卫），更新 `tests/unit/device-desktop-linux.test.ts`（覆盖 `xdotool -` 双路保序、move 合并、纯横滚与侧键、退出防孤儿），旧 Windows 服务降级单测，更新 `tests/device-desktop-windows-service-test.mjs` 与 `tests/unit/desktop-macos-helper.test.ts`。
 
 ### 批次 1B：虚拟快捷键盘 + 统一 IME + `desktop-page.ts` / `RemoteDesktopWindow.tsx` 集成与浏览器实测
+
 - **改动**：新增 `shared/device-center/desktop-virtual-keys.ts`、更新 `server/device-center/desktop-page.ts`、`server/device-center/desktop-keyboard.ts`（修饰键失步自愈）、`web/src/components/RemoteDesktopWindow.tsx`（接入 `DesktopHostCapabilities` 外层桥接）、`docs/device-desktop.md`。
 - **验证**：
   - 新增 `tests/unit/desktop-virtual-keys.test.ts`（粘滞修饰、长按连发、安卓哨兵退格与 `beforeinput`/组合态去重、`.toString()` 独立求值）。
