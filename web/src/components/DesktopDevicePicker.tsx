@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { FiCheck, FiMonitor } from "react-icons/fi";
 import { apiFetch } from "../api-client";
-import { openDeviceAccess, pageDeviceId, type DesktopAccess } from "../device-access";
+import { canChooseDesktopDevice, openDeviceAccess, pageDeviceId, type DesktopAccess } from "../device-access";
 import { useI18nDomain, useT } from "../i18n";
 import { useFloatingPanel } from "../use-floating-panel";
 import { useOverlayZIndex } from "../overlay-stack";
@@ -17,7 +17,8 @@ export function DesktopDevicePicker({ access, visible }: { access: DesktopAccess
 	const [loading, setLoading] = useState(true);
 	const [error, setError] = useState(false);
 	const [attempt, setAttempt] = useState(0);
-	const active = open && visible;
+	const canChoose = canChooseDesktopDevice(access);
+	const active = open && visible && canChoose;
 	const zIndex = useOverlayZIndex(active);
 	const { panelRef, style, measure } = useFloatingPanel({
 		open: active,
@@ -106,6 +107,7 @@ export function DesktopDevicePicker({ access, visible }: { access: DesktopAccess
 			setError(true);
 		}
 	}
+	if (!canChoose) return null;
 	return (
 		<>
 			<button

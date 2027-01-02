@@ -320,7 +320,7 @@
 .main:has(.attach-row) .messages {
 	padding-block-end: 26px;
 }
-.main:has(.attach-row) .inputbar {
+.main:has(.attach-row) .inputbar:not(.shared-readonly-bar) {
 	padding-top: 0;
 }
 .main:has(.attach-row):has(.goalbar-collapsed):not(:has(.plan-board)):not(:has(.dialog-inline)) .messages {
@@ -330,6 +330,23 @@
 	bottom: 4px;
 }
 .main:has(.attach-row) .qn-rail {
+	bottom: 10px;
+}
+
+/* 只读观战 / 共享可写提示条替代输入框时同样取消负外边距，避免正文在提示卡上缘被截断或从圆角外透出 */
+.main:has(.shared-readonly-bar) .messages-wrap {
+	margin-bottom: 0;
+}
+.main:has(.shared-readonly-bar) .messages {
+	padding-block-end: 26px;
+}
+.main:has(.shared-readonly-bar):has(.goalbar-collapsed):not(:has(.plan-board)):not(:has(.dialog-inline)) .messages {
+	padding-block-end: 54px;
+}
+.main:has(.shared-readonly-bar) .scroll-bottom {
+	bottom: 4px;
+}
+.main:has(.shared-readonly-bar) .qn-rail {
 	bottom: 10px;
 }
 

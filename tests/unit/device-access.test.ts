@@ -416,3 +416,62 @@ it.each([
 	);
 	await expect(requestDeviceAccessUrl("mac", hub, true, tEn)).rejects.toThrow("Invalid device access URL");
 });
+it("hides the device picker in preview and window when allowDeviceSwitch is false", async () => {
+	ticket();
+	await mount("preview");
+	expect(document.querySelector('button[aria-label="Choose device"]')).not.toBeNull();
+	await act(async () =>
+		openDeviceAccess("mac", "", true, tEn, false, "Current device", {
+			mode: "preview",
+			allowDeviceSwitch: false,
+		}),
+	);
+	expect(document.querySelector('button[aria-label="Choose device"]')).toBeNull();
+	await act(async () => setDesktopMode(getDesktopAccess()!, "live"));
+	expect(document.querySelector('button[aria-label="Choose device"]')).toBeNull();
+});
+it("hides the device picker on managed tunnel pages for both tunnel and tunnel_owner scopes", async () => {
+	const previousPath = window.location.pathname + window.location.search + window.location.hash;
+	const managedId = `t-${"a".repeat(24)}`;
+	window.history.replaceState(null, "", `/device/${managedId}/__relay/${"b".repeat(64)}/`);
+	vi.resetModules();
+	try {
+		const mod = await import("../../web/src/device-access.js");
+		// tunnel 临时链接：chat-status 返回 403 tunnel_path_forbidden，探测 /desktop-preview 通过后进入隧道回退
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async (input: unknown) => {
+				const url = String(input);
+				if (url.endsWith("/api/device-center/chat-status")) {
+					return {
+						ok: false,
+						status: 403,
+						clone: () => ({ json: async () => ({ code: "tunnel_path_forbidden" }) }),
+					};
+				}
+				return { ok: true, status: 200, json: async () => ({}) };
+			}),
+		);
+		await mod.openPageDesktop(tEn, "Current device", undefined, { allowTunnelFallback: true });
+		expect(mod.getDesktopAccess()).toMatchObject({ id: managedId, allowDeviceSwitch: false });
+		expect(mod.canChooseDesktopDevice(mod.getDesktopAccess()!)).toBe(false);
+
+		// tunnel_owner 固定专属链接：chat-status 穿透到本机返回 local: true / local-device
+		mod.closeDesktopAccess(mod.getDesktopAccess()!);
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async () => ({
+				ok: true,
+				status: 200,
+				json: async () => ({ deviceId: "local-device", hubUrl: "http://127.0.0.1:18080", local: true }),
+			})),
+		);
+		await mod.openPageDesktop(tEn, "Current device");
+		expect(mod.getDesktopAccess()).toMatchObject({ id: managedId, allowDeviceSwitch: false });
+		expect(mod.canChooseDesktopDevice(mod.getDesktopAccess()!)).toBe(false);
+		mod.closeDesktopAccess(mod.getDesktopAccess()!);
+	} finally {
+		window.history.replaceState(null, "", previousPath);
+		vi.resetModules();
+	}
+});
