@@ -221,7 +221,7 @@ describe("single-port device path portal", () => {
 		expect(direct.status).toBe(200);
 		expect(direct.body).toContain("<title>dev1 · pi-web-ui</title>");
 		const { wrapper, ticketPath } = await f.open();
-		expect(wrapper.body).toContain('sandbox="allow-scripts allow-forms allow-downloads"');
+		expect(wrapper.body).toContain('sandbox="allow-scripts allow-forms allow-pointer-lock allow-downloads"');
 		expect(wrapper.body).not.toContain("allow-same-origin");
 		expect(wrapper.headers.get("content-security-policy")).not.toContain("sandbox");
 		expect(wrapper.body).toContain("+location.hash");
@@ -354,7 +354,9 @@ describe("single-port device path portal", () => {
 		])
 			expect(html.headers.get(header)).toBeNull();
 		const svg = await f.request(base + "other.svg", { origin: "null" });
-		expect(svg.headers.get("content-security-policy")).toContain("sandbox allow-scripts allow-forms allow-downloads;");
+		expect(svg.headers.get("content-security-policy")).toContain(
+			"sandbox allow-scripts allow-forms allow-pointer-lock allow-downloads;",
+		);
 		expect(svg.headers.get("content-security-policy")).toContain("worker-src 'none'");
 		expect(svg.headers.get("content-security-policy")).not.toContain("allow-same-origin");
 		const redirect = await f.request(base + "redirect", { origin: "null" });

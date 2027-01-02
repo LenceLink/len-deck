@@ -238,4 +238,34 @@ describe("browser hardware decoder selection", () => {
 		await c.videoState.queue;
 		expect(c.rendered).toBe(1);
 	});
+	it("prunes stale frame entries when a decoder skips outputting an older frame", async () => {
+		const { context: c, instances } = viewer();
+		c.startVideo("avc1.42001f", false, true);
+		await c.videoState.ready;
+		let call = 0;
+		instances[0].decode = (chunk: any) => {
+			call++;
+			// 模拟第 1 帧被硬件解码器静默丢弃不回调 output，第 2 帧正常输出
+			if (call === 2)
+				instances[0].callbacks.output({
+					timestamp: chunk.value.timestamp,
+					displayWidth: 1280,
+					displayHeight: 720,
+					close: vi.fn(),
+				});
+		};
+		const makePacket = async (id: number, pts: number) => {
+			const h = Buffer.alloc(20);
+			h.write("PIV1");
+			h.writeUInt32BE(id, 4);
+			h.writeDoubleBE(pts, 8);
+			h.writeUInt32BE(1, 16);
+			return new Blob([h, await key.arrayBuffer()]).arrayBuffer();
+		};
+		c.decodeVideo(await makePacket(1, 10));
+		c.decodeVideo(await makePacket(2, 20));
+		await c.videoState.queue;
+		expect(c.videoState.frames.size).toBe(0);
+		expect(c.socket.send).toHaveBeenCalledWith(JSON.stringify({ type: "video_ack", id: 2, queue: 0 }));
+	});
 });

@@ -235,3 +235,18 @@ it("paces variable-size H.264 before capture and fills a fast long-RTT link", ()
 	expect(fast.p95).toBeLessThan(100);
 	expect(fast.fps).toBeGreaterThan(59);
 });
+
+it("recalibrates baseline after a permanent RTT shift instead of locking quality at floor", () => {
+	const flow = new DesktopVideoFlow({ videoBudgetMs: 45 });
+	const base = { fps: 60, quality: 78 };
+	// 初始低 RTT（10ms）建立基线
+	for (let t = 0; t < 2000; t += 200) flow.ack(flow.frame(t, 12000, false), 0, t + 10);
+	// 切网后 RTT 永久上升至 110ms，且解码器与队列空闲
+	for (let t = 2000; t < 15000; t += 500) flow.ack(flow.frame(t, 12000, false), 0, t + 110);
+	const degraded = flow.profile(base, true);
+	expect(degraded.quality).toBeLessThan(base.quality);
+	// 经过 45s 滑动基线刷新窗口与持续健康恢复（每 30s 提升 0.1 档）后，质量与帧率应回到满档
+	for (let t = 15000; t < 460000; t += 500) flow.ack(flow.frame(t, 12000, false), 0, t + 110);
+	expect(flow.queueMs).toBe(0);
+	expect(flow.profile(base, true)).toEqual(base);
+});

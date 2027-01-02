@@ -13,6 +13,8 @@ export class DesktopVideoFlow {
 	private progress = 0;
 	private sequence = 0;
 	private baseline = Infinity;
+	private baselineAt = 0;
+	private nextBaseline = Infinity;
 	private latestAck = 0;
 	private lastSample: number | undefined;
 	private samples = 0;
@@ -92,6 +94,7 @@ export class DesktopVideoFlow {
 		this.rateSince = undefined;
 		this.rateBytes = 0;
 		this.nextVideoBytes = 16 * 1024;
+		this.nextBaseline = Infinity;
 	}
 	ack(id: number, decodeQueue: number, now: number) {
 		if (!Number.isSafeInteger(id) || !Number.isInteger(decodeQueue) || decodeQueue < 0 || decodeQueue > 128)
@@ -131,7 +134,19 @@ export class DesktopVideoFlow {
 		this.progress = this.deliveryAt = now;
 		this.ackMs = Math.max(0, now - sentAt);
 		this.measured = true;
-		this.baseline = Math.min(this.baseline, this.ackMs);
+		// 仅在队列排空且解码器空闲时刷新滑动基线窗口，避免路由/网络切换后永久锁死在旧低 RTT，同时防止持续拥塞抬高基线。
+		if (this.ackMs <= this.baseline) {
+			this.baseline = this.ackMs;
+			this.baselineAt = now;
+			this.nextBaseline = Infinity;
+		} else {
+			if (decodeQueue <= 1 && this.pending.size === 0) this.nextBaseline = Math.min(this.nextBaseline, this.ackMs);
+			if (now - this.baselineAt >= 45_000 && Number.isFinite(this.nextBaseline)) {
+				this.baseline = this.nextBaseline;
+				this.baselineAt = now;
+				this.nextBaseline = Infinity;
+			}
+		}
 		this.queueMs = Math.max(0, this.ackMs - this.baseline);
 		if (this.options.videoBudgetMs !== undefined && (this.queueMs > this.options.videoBudgetMs || decodeQueue > 3))
 			this.pressureUntil = now + 1500;

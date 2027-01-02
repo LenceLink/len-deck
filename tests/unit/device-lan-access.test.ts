@@ -275,7 +275,7 @@ describe("local capability portal over authenticated LAN", () => {
 		async () => {
 			const f = await fixture();
 			expect(f.wrapper.status).toBe(200);
-			expect(f.html).toContain('sandbox="allow-scripts allow-forms allow-downloads"');
+			expect(f.html).toContain('sandbox="allow-scripts allow-forms allow-pointer-lock allow-downloads"');
 			expect(f.html).toContain("<title>办公室 · DESKTOP-TEST · pi-web-ui</title>");
 			expect(f.html).toContain(`href="${f.base}favicon.svg"`);
 			expect((await fetch(f.wrapperUrl)).status).toBe(403);

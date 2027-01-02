@@ -212,3 +212,44 @@ it("closes both helpers when the encoder stops consuming frames", async () => {
 	expect(source.close).toHaveBeenCalledOnce();
 	handle.close();
 });
+it("keeps video alive while paused and restarts the encoder on cooldown-gated requestKeyframe", async () => {
+	vi.useFakeTimers();
+	const onVideoAlive = vi.fn();
+	const opts = { ...options(), onVideoAlive };
+	const handle = api.startEncodedServiceDesktop(opts);
+	const capture = await activeCapture();
+	const ack0 = vi.fn();
+	capture.onRawFrame!(frame, ack0);
+	const firstEncoder = mocks.spawn.mock.results.at(-1)!.value as ReturnType<typeof childFixture>;
+	firstEncoder.writes[0]();
+	await Promise.resolve();
+	expect(ack0).toHaveBeenCalledOnce();
+	// 流控暂停期间保持 2s 心跳，取消暂停后停止心跳
+	handle.videoFeedback!(true);
+	expect(onVideoAlive).toHaveBeenCalledTimes(1);
+	await vi.advanceTimersByTimeAsync(4100);
+	expect(onVideoAlive).toHaveBeenCalledTimes(3);
+	handle.videoFeedback!(false);
+	await vi.advanceTimersByTimeAsync(4000);
+	expect(onVideoAlive).toHaveBeenCalledTimes(3);
+	// 在途写入期间调用 requestKeyframe 不打断 ack，在下一帧前安全重建编码器且受 1500ms 冷却约束
+	const ack1 = vi.fn();
+	capture.onRawFrame!(frame, ack1);
+	handle.requestKeyframe!();
+	firstEncoder.writes[1]();
+	await Promise.resolve();
+	expect(ack1).toHaveBeenCalledOnce();
+	const ack2 = vi.fn();
+	capture.onRawFrame!(frame, ack2);
+	const secondEncoder = mocks.spawn.mock.results.at(-1)!.value as ReturnType<typeof childFixture>;
+	expect(secondEncoder).not.toBe(firstEncoder);
+	expect(firstEncoder.stdin.destroyed).toBe(true);
+	secondEncoder.writes[0]();
+	await Promise.resolve();
+	expect(ack2).toHaveBeenCalledOnce();
+	// 冷却期内再次 requestKeyframe 不重复重建
+	handle.requestKeyframe!();
+	capture.onRawFrame!(frame, vi.fn());
+	expect(mocks.spawn.mock.results.at(-1)!.value).toBe(secondEncoder);
+	handle.close();
+});

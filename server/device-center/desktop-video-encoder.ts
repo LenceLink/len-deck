@@ -157,6 +157,22 @@ export function startEncodedServiceDesktop(
 	let encoder: ReturnType<typeof spawnChildPiped>["child"] | undefined;
 	let stopEncoderChild: SpawnedChild["stop"] | undefined;
 	let drainTimer: ReturnType<typeof setTimeout> | undefined;
+	let aliveTimer: ReturnType<typeof setInterval> | undefined;
+	let keyframePending = false;
+	let lastKeyframeAt = -Infinity;
+	function syncAliveTimer() {
+		if (closed || !paused || !options.onVideoAlive) {
+			clearInterval(aliveTimer);
+			aliveTimer = undefined;
+			return;
+		}
+		if (aliveTimer) return;
+		// 流控暂停期间保持 2s 心跳，避免 desktop.ts 的 15s videoStall 看门狗误断连。
+		aliveTimer = setInterval(() => {
+			if (!closed && paused) options.onVideoAlive?.();
+		}, 2000);
+		aliveTimer.unref();
+	}
 	function stopEncoder() {
 		generation++;
 		clearTimeout(drainTimer);
@@ -174,6 +190,8 @@ export function startEncodedServiceDesktop(
 	function close() {
 		if (closed) return;
 		closed = true;
+		clearInterval(aliveTimer);
+		aliveTimer = undefined;
 		source?.close();
 		stopEncoder();
 	}
@@ -240,7 +258,8 @@ export function startEncodedServiceDesktop(
 				}
 				releaseFrame = ack;
 				const key = JSON.stringify([frame.width, frame.height, profile]);
-				if (key !== applied) {
+				if (keyframePending || key !== applied) {
+					keyframePending = false;
 					stopEncoder();
 					applied = key;
 					codec = undefined;
@@ -303,6 +322,16 @@ export function startEncodedServiceDesktop(
 		},
 		videoFeedback(value) {
 			paused = value;
+			if (paused && !closed) options.onVideoAlive?.();
+			syncAliveTimer();
+		},
+		requestKeyframe() {
+			if (closed) return;
+			const now = performance.now();
+			if (now - lastKeyframeAt < 1500) return;
+			lastKeyframeAt = now;
+			// 标记下一帧前重建编码器以输出 SPS/PPS + IDR + reset，避免打断在途 stdin.write 与 ack 链路。
+			keyframePending = true;
 		},
 		input: (event) => {
 			if (!closed) source?.input(event);

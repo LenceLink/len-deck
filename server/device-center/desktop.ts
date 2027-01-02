@@ -818,6 +818,9 @@ export function createDeviceDesktop({
 				if (useVideo && !useServiceVideo && (!service || windowsDesktopServiceProfiles(service, "raw-v1"))) {
 					capture = startEncodedServiceDesktop({
 						onCursor,
+						onVideoAlive: () => {
+							if (started && !ended && !failing) armVideoStall();
+						},
 						readOnly,
 						display,
 						profile: quality.profile,

@@ -315,7 +315,8 @@ function startVideo(codec, reset = false, framed = false) {
     if (canvas.width !== frame.displayWidth || canvas.height !== frame.displayHeight) { canvas.width = frame.displayWidth; canvas.height = frame.displayHeight; }
     const firstFrame = !hasFrame;
     const received = state.frames.get(frame.timestamp);
-    state.frames.delete(frame.timestamp);
+    // H.264 零 B 帧严格按时间戳单调输出，清理已过时条目防止偶发丢帧导致 frames Map 慢泄漏。
+    for (const ts of state.frames.keys()) if (ts <= frame.timestamp) state.frames.delete(ts);
     context.drawImage(frame, 0, 0);
     frame.close();
     hasFrame = true; rendered++;
@@ -501,8 +502,7 @@ function pointer(event, action) {
  const position = point(event, action === 'up' && activePointer === event.pointerId);
  if (!position) return;
  event.preventDefault();
- if (action === 'down') {
-  if (activePointer !== null) return;
+ if (action === 'down' && activePointer === null) {
   activePointer = event.pointerId; canvas.setPointerCapture(event.pointerId); canvas.focus({preventScroll:true});
  }
  if (action !== 'move' && ![0,1,2].includes(event.button)) return;
@@ -530,7 +530,16 @@ for (const action of ['down','up']) canvas.addEventListener('key' + action, even
 $('map-shortcuts').addEventListener('change',release);
 canvas.addEventListener('blur', release);
 window.addEventListener('blur', release);
-document.addEventListener('visibilitychange', () => { if (document.hidden) { release(); clearTimeout(retryTimer); } else scheduleRecovery(); });
+document.addEventListener('visibilitychange', () => {
+ if (document.hidden) { release(); clearTimeout(retryTimer); }
+ else {
+  if (videoMode && socket?.readyState === WebSocket.OPEN) {
+   if (!videoDecoder || videoDecoder.state !== 'configured') startVideo(videoCodec, true, videoState?.framed === true);
+   else videoState?.recover?.();
+  }
+  scheduleRecovery();
+ }
+});
 $('text-form').addEventListener('submit', event => {
  event.preventDefault(); const input = $('text');
  if (input.value && send({type:'text', text:input.value})) input.value = '';
