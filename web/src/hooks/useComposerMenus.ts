@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { FileSearchResult, SlashCommandInfo } from "../types";
 import type { GroupBotConversation, GroupDevice } from "../device-group-messages";
 import type { Translate } from "../i18n";
-import { appSend } from "../app-globals";
+import { appSend, useAppField } from "../app-globals";
 import { mapCanvasHits, searchCanvasMentions } from "../canvas-mentions";
 import { getLastBrowserControlPages, pokeBrowserControl } from "../browser-control";
 import { getPluginComposerProvider, listPluginComposerProviders } from "../plugin-host";
@@ -50,6 +50,9 @@ export function useComposerMenus({
 	capabilities,
 	fileSearch,
 }: ComposerMenusParams) {
+	const cwd = useAppField("cwd");
+	const cwdRef = useRef(cwd);
+	cwdRef.current = cwd;
 	const [menu, setMenu] = useState<ComposerMenu | null>(null);
 	const [menuIndex, setMenuIndex] = useState(0);
 	const atReqRef = useRef(0);
@@ -125,6 +128,7 @@ export function useComposerMenus({
 			ids = [];
 		}
 		const req = ++atReqRef.current;
+		const reqCwd = cwdRef.current;
 		const snapshot = value;
 		const start = tok.start;
 		const query = tok.query;
@@ -204,7 +208,7 @@ export function useComposerMenus({
 				if (r.status !== "fulfilled") return;
 				if (jobs[i].id === "host:pages" && Array.isArray(r.value)) pageItems.push(...(r.value as AtHit[]));
 				else if (jobs[i].id === "host:canvases" && Array.isArray(r.value)) canvasItems.push(...(r.value as AtHit[]));
-				else if (jobs[i].id === "host:files") fileItems.push(...mapFileHits(jobs[i].label, r.value));
+				else if (jobs[i].id === "host:files") fileItems.push(...mapFileHits(jobs[i].label, r.value, 10, reqCwd));
 				else pluginItems.push(...normalizeAtHits(jobs[i].id, jobs[i].label, r.value));
 			});
 			const items = mergeAtHits(

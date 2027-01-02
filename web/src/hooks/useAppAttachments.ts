@@ -9,6 +9,7 @@ import {
 	type SetStateAction,
 } from "react";
 import { appendDraftAttachments, advanceComposerSession } from "../composer-draft";
+import { resolveWorkspaceAbsolutePath } from "../file-preview-path";
 import {
 	composeToComposer,
 	getComposerTarget,
@@ -338,23 +339,30 @@ export function useAppAttachments({
 			lines?: { start: number; end: number },
 			silent = false,
 		) => {
+			// 文件/目录引用统一按当前工作区转绝对路径，避免切换项目或跨目录打开时按错误 cwd 解析报 ENOENT
+			const resolvedPath =
+				mode === "page" || mode === "canvas" || !path ? path : resolveWorkspaceAbsolutePath(path, chat.state?.cwd);
 			if (nativeCliActive) {
-				if (!composeToComposer({ attachments: [{ path, name, mode, isDir, ...(lines ? { lines } : {}) }] }))
+				if (
+					!composeToComposer({
+						attachments: [{ path: resolvedPath, name, mode, isDir, ...(lines ? { lines } : {}) }],
+					})
+				)
 					pushNotice("warning", t("nativeCliDisconnected"));
 				return;
 			}
-			const key = `${path}|${mode}|${lines ? `${lines.start}-${lines.end}` : ""}`;
+			const key = `${resolvedPath}|${mode}|${lines ? `${lines.start}-${lines.end}` : ""}`;
 			setAttachments((prev) =>
 				prev.some((a) => `${a.path}|${a.mode}|${a.lines ? `${a.lines.start}-${a.lines.end}` : ""}` === key)
 					? prev
-					: [...prev, { path, name, mode, isDir, ...(lines ? { lines } : {}) }],
+					: [...prev, { path: resolvedPath, name, mode, isDir, ...(lines ? { lines } : {}) }],
 			);
-			const mention = mode === "page" || mode === "canvas" ? name : path;
+			const mention = mode === "page" || mode === "canvas" ? name : resolvedPath;
 			if (!silent && mention && !nativeCliActive) {
 				insertTextAtCursor(`@${mention} `);
 			}
 		},
-		[nativeCliActive, pushNotice, t, setAttachments],
+		[nativeCliActive, pushNotice, t, setAttachments, chat.state?.cwd],
 	);
 	const removeAttachment = useCallback(
 		(pathOrKey: string) => {

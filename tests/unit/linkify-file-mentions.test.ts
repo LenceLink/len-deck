@@ -53,6 +53,22 @@ describe("linkifyFileMentions", () => {
 			"参考 ([@config.json](pi-file://config.json))，或者 ([@data.csv](pi-file://data.csv))。",
 		);
 	});
+
+	it("converts absolute Windows and POSIX file mentions to pi-file links", () => {
+		const win = "@C:/Users/CL/lbrain/.lbrain/rules/delayed-service-restart.md 这个需要这么长吗";
+		expect(linkifyFileMentions(win)).toBe(
+			"[@C:/Users/CL/lbrain/.lbrain/rules/delayed-service-restart.md](pi-file://C%3A%2FUsers%2FCL%2Flbrain%2F.lbrain%2Frules%2Fdelayed-service-restart.md) 这个需要这么长吗",
+		);
+		const winBackslash = "查看 @E:\\Project\\ts\\len-deck\\README.md。";
+		expect(linkifyFileMentions(winBackslash)).toBe(
+			"查看 [@E:\\Project\\ts\\len-deck\\README.md](pi-file://E%3A%5CProject%5Cts%5Clen-deck%5CREADME.md)。",
+		);
+		const posix = "请看 @/projects/len-deck/server/index.ts 和 @/Users/foo/My Docs/a.md 后继续";
+		expect(linkifyFileMentions(posix)).toBe(
+			"请看 [@/projects/len-deck/server/index.ts](pi-file://%2Fprojects%2Flen-deck%2Fserver%2Findex.ts) 和 [@/Users/foo/My Docs/a.md](pi-file://%2FUsers%2Ffoo%2FMy%20Docs%2Fa.md) 后继续",
+		);
+		expect(linkifyFileMentions("跳过 @/2 和 @//comment")).toBe("跳过 @/2 和 @//comment");
+	});
 });
 
 describe("isOpenablePathText", () => {
