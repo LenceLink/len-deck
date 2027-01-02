@@ -492,4 +492,26 @@ describe("Linux X11 desktop", () => {
 		vi.advanceTimersByTime(1000);
 		expect(pipes[0].kill).toHaveBeenCalledWith("SIGKILL");
 	});
+
+	it("falls back to execFile and replays the first command when xdotool - fails on startup", async () => {
+		enablePipeMock = true;
+		const handle = await started(false);
+		let finishFallback: () => void = () => {};
+		mocks.execFile.mockImplementationOnce((_file, _args, _opts, cb) => {
+			finishFallback = () => (cb as (err: Error | null) => void)(null);
+			return child() as any;
+		});
+
+		handle.input({ type: "pointer", x: 0.5, y: 0.5, button: 0, action: "down" });
+		expect(pipes).toHaveLength(1);
+		expect(mocks.execFile).not.toHaveBeenCalled();
+
+		// 模拟旧版 xdotool 不支持 '-' 立即非零退出：自动降级 execFile 并重放首条命令，不断连。
+		pipes[0].emit("close", 1, null);
+		expect(onError).not.toHaveBeenCalled();
+		expect(mocks.execFile).toHaveBeenCalledTimes(1);
+		expect(mocks.execFile.mock.calls[0][1]).toEqual(["mousemove", "960", "540", "mousedown", "1"]);
+		finishFallback();
+		handle.close();
+	});
 });

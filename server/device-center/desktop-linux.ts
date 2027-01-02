@@ -153,8 +153,11 @@ export function startLinuxDesktop(options: {
 	let pipeKillTimer: ReturnType<typeof setTimeout> | undefined;
 	let pipeStderr = "";
 	let pipeFallback = false;
-	let pipeWritten = false;
+	let pipeConfirmed = false;
+	let pipeFirstItem: LinuxInputItem | undefined;
+	let pipeConfirmTimer: ReturnType<typeof setTimeout> | undefined;
 	let waitingDrain = false;
+	let flushTimedOut = false;
 	let killTimer: ReturnType<typeof setTimeout> | undefined;
 	let pending = Buffer.alloc(0);
 	let stderr = "";
@@ -205,10 +208,13 @@ export function startLinuxDesktop(options: {
 	const stopPipeForFlush = (timeoutMs: number, sendTerm: boolean) => {
 		const target = pipeProc ?? closingPipe;
 		if (!target) return false;
+		clearTimeout(pipeConfirmTimer);
+		pipeConfirmTimer = undefined;
 		if (pipeProc === target) {
 			pipeProc = undefined;
 			closingPipe = target;
 			waitingDrain = false;
+			pipeFirstItem = undefined;
 			try {
 				if (target.stdin && !target.stdin.destroyed) target.stdin.end();
 			} catch {}
@@ -221,6 +227,7 @@ export function startLinuxDesktop(options: {
 		clearTimeout(pipeKillTimer);
 		pipeKillTimer = setTimeout(() => {
 			if (closingPipe === target && target.exitCode === null && target.signalCode === null) {
+				flushTimedOut = true;
 				try {
 					target.kill("SIGKILL");
 				} catch {}
@@ -228,6 +235,42 @@ export function startLinuxDesktop(options: {
 		}, timeoutMs);
 		pipeKillTimer.unref();
 		return true;
+	};
+	const fallbackFromPipeStartup = (proc: ChildProcess) => {
+		clearTimeout(pipeConfirmTimer);
+		pipeConfirmTimer = undefined;
+		pipeFallback = true;
+		waitingDrain = false;
+		const replay = pipeFirstItem;
+		pipeFirstItem = undefined;
+		if (pipeProc === proc) pipeProc = undefined;
+		if (proc.exitCode === null && proc.signalCode === null) {
+			try {
+				proc.kill("SIGKILL");
+			} catch {}
+		}
+		if (replay) {
+			// 首条尚未确认送达的命令原样归队，交给 execFile 兜底执行，同时回滚其预记按下状态。
+			if (replay.kind === "pipe") trackUp(replay.args);
+			queue.unshift(replay);
+		}
+		drain();
+	};
+	const failPipeError = (proc: ChildProcess, message: string) => {
+		clearTimeout(pipeConfirmTimer);
+		pipeConfirmTimer = undefined;
+		pipeFirstItem = undefined;
+		if (pipeProc === proc) {
+			pipeProc = undefined;
+			closingPipe = proc;
+			waitingDrain = false;
+		}
+		if (proc.exitCode === null && proc.signalCode === null) {
+			try {
+				proc.kill("SIGKILL");
+			} catch {}
+		}
+		fail(message);
 	};
 	const ensurePipe = (): ChildProcess | undefined => {
 		if (pipeFallback || !control) return undefined;
@@ -244,60 +287,71 @@ export function startLinuxDesktop(options: {
 			}
 			pipeProc = proc;
 			pipeStderr = "";
-			pipeWritten = false;
+			pipeConfirmed = false;
+			pipeFirstItem = undefined;
 			waitingDrain = false;
+			flushTimedOut = false;
 			proc.stderr?.on("data", (chunk: Buffer) => {
 				if (pipeProc === proc || closingPipe === proc) pipeStderr = (pipeStderr + chunk.toString()).slice(-4096);
 			});
 			proc.stdin.on("error", (error) => {
-				if (pipeProc !== proc || closed) return;
-				pipeProc = undefined;
-				waitingDrain = false;
-				if (!pipeWritten) {
-					pipeFallback = true;
-					drain();
+				if (pipeProc !== proc && closingPipe !== proc) return;
+				if (closingPipe === proc || closed) return;
+				if (!pipeConfirmed) {
+					fallbackFromPipeStartup(proc);
 					return;
 				}
-				fail(`xdotool input failed: ${error.message}`);
+				failPipeError(proc, `xdotool input failed: ${error.message}`);
 			});
 			proc.on("error", (error) => {
-				if (closingPipe === proc) return;
-				if (pipeProc === proc) {
-					pipeProc = undefined;
-					waitingDrain = false;
-				}
-				if (closed) return;
-				if (!pipeWritten) {
-					pipeFallback = true;
-					drain();
+				if (pipeProc !== proc && closingPipe !== proc) return;
+				if (closingPipe === proc) {
+					closingPipe = undefined;
+					clearTimeout(pipeKillTimer);
+					pipeKillTimer = undefined;
+					if (closed && !command) releaseAfterStop();
 					return;
 				}
-				fail(`xdotool input failed: ${error.message}`);
+				if (closed) return;
+				if (!pipeConfirmed) {
+					fallbackFromPipeStartup(proc);
+					return;
+				}
+				failPipeError(proc, `xdotool input failed: ${error.message}`);
 			});
 			proc.on("close", (code, signal) => {
 				if (closingPipe === proc) {
 					closingPipe = undefined;
 					clearTimeout(pipeKillTimer);
 					pipeKillTimer = undefined;
+					const timedOut = flushTimedOut;
+					flushTimedOut = false;
 					if (closed) {
 						if (!command) releaseAfterStop();
 						return;
+					}
+					if (timedOut && (keys.size || buttons.size)) {
+						// text 冲刷超时强杀管道后，若仍有未释放键/按钮，优先插队释放防滞留。
+						const rel = releaseArgs();
+						if (rel.length) queue.unshift({ kind: "pipe", args: rel });
 					}
 					drain();
 					return;
 				}
 				if (pipeProc !== proc) return;
+				clearTimeout(pipeConfirmTimer);
+				pipeConfirmTimer = undefined;
 				pipeProc = undefined;
 				waitingDrain = false;
 				if (closed) {
 					if (!command) releaseAfterStop();
 					return;
 				}
-				if (!pipeWritten && (code !== 0 || signal)) {
-					pipeFallback = true;
-					drain();
+				if (!pipeConfirmed && (code !== 0 || signal)) {
+					fallbackFromPipeStartup(proc);
 					return;
 				}
+				pipeFirstItem = undefined;
 				if (code !== 0 || signal) {
 					fail(`xdotool input failed (${signal ?? code}): ${pipeStderr.trim() || "pipe exited"}`);
 					return;
@@ -404,7 +458,25 @@ export function startLinuxDesktop(options: {
 				trackDown(head.args);
 				trackUp(head.args);
 			}
-			pipeWritten = true;
+			if (!pipeConfirmed) {
+				if (!pipeFirstItem) {
+					// 首次写入启动观察窗：若启动阶段立即 ENOENT / 不支持 '-' / EPIPE 则回退 execFile 并重放首条。
+					pipeFirstItem = head;
+					clearTimeout(pipeConfirmTimer);
+					pipeConfirmTimer = setTimeout(() => {
+						if (pipeProc === proc) {
+							pipeConfirmed = true;
+							pipeFirstItem = undefined;
+						}
+					}, 50);
+					pipeConfirmTimer.unref();
+				} else {
+					pipeConfirmed = true;
+					pipeFirstItem = undefined;
+					clearTimeout(pipeConfirmTimer);
+					pipeConfirmTimer = undefined;
+				}
+			}
 			const ok = proc.stdin.write(payload);
 			if (!ok && proc.stdin.writableLength >= MAX_PIPE_BACKPRESSURE && !waitingDrain) {
 				waitingDrain = true;

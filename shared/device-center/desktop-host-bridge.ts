@@ -73,6 +73,9 @@ export function desktopHostBridge(options: DesktopHostBridgeOptions = {}): Deskt
 	const pending = new Map<string, { resolve: (value: unknown) => void; timer: ReturnType<typeof setTimeout> }>();
 	let insets: DesktopSafeAreaInsets = { top: 0, right: 0, bottom: 0, left: 0 };
 	let wakeLockSentinel: { release?: () => Promise<void> } | null = null;
+	let wakeLockDesired = false;
+	let wakeLockSeq = 0;
+	let disposed = false;
 	let seq = 0;
 
 	const cleanInsets = (raw: unknown): DesktopSafeAreaInsets | null => {
@@ -95,7 +98,8 @@ export function desktopHostBridge(options: DesktopHostBridgeOptions = {}): Deskt
 
 	const callHost = <T>(method: string, args: unknown, fallback: T): Promise<T> => {
 		const parentWin = w?.parent;
-		if (!isNested || !parentWin || typeof parentWin.postMessage !== "function") return Promise.resolve(fallback);
+		if (disposed || !isNested || !parentWin || typeof parentWin.postMessage !== "function")
+			return Promise.resolve(fallback);
 		const postMessage = parentWin.postMessage.bind(parentWin);
 		const id = `dh_${++seq}_${Math.random().toString(36).slice(2, 8)}`;
 		return new Promise<T>((resolve) => {
@@ -156,6 +160,7 @@ export function desktopHostBridge(options: DesktopHostBridgeOptions = {}): Deskt
 
 	return {
 		haptics(kind: DesktopHapticKind) {
+			if (disposed) return;
 			if (isNested && w?.parent?.postMessage) {
 				try {
 					w.parent.postMessage({ type: "desktop-host-request", id: "", method: "haptics", args: { kind } }, "*");
@@ -186,21 +191,31 @@ export function desktopHostBridge(options: DesktopHostBridgeOptions = {}): Deskt
 			}
 		},
 		async setKeepAwake(enabled: boolean): Promise<void> {
+			if (disposed) return;
 			if (isNested) {
 				await callHost<void>("setKeepAwake", { enabled: Boolean(enabled) }, undefined);
 				return;
 			}
+			const nextDesired = Boolean(enabled);
+			wakeLockDesired = nextDesired;
+			const reqSeq = ++wakeLockSeq;
 			try {
-				if (!enabled) {
+				if (!nextDesired) {
 					const s = wakeLockSentinel;
 					wakeLockSentinel = null;
-					await s?.release?.();
+					await Promise.resolve(s?.release?.()).catch(() => {});
 					return;
 				}
 				if (!w?.isSecureContext || wakeLockSentinel) return;
 				const nav = w.navigator;
 				if (nav?.wakeLock?.request) {
-					wakeLockSentinel = await nav.wakeLock.request("screen");
+					const sentinel = await nav.wakeLock.request("screen");
+					if (!sentinel) return;
+					if (disposed || !wakeLockDesired || reqSeq !== wakeLockSeq || wakeLockSentinel) {
+						await Promise.resolve(sentinel.release?.()).catch(() => {});
+						return;
+					}
+					wakeLockSentinel = sentinel;
 				}
 			} catch {}
 		},
@@ -249,6 +264,10 @@ export function desktopHostBridge(options: DesktopHostBridgeOptions = {}): Deskt
 			return false;
 		},
 		dispose() {
+			if (disposed) return;
+			disposed = true;
+			wakeLockDesired = false;
+			wakeLockSeq++;
 			if (isNested && w) w.removeEventListener("message", onMessage);
 			for (const entry of pending.values()) {
 				clearTimeout(entry.timer);
@@ -258,7 +277,7 @@ export function desktopHostBridge(options: DesktopHostBridgeOptions = {}): Deskt
 			listeners.clear();
 			const s = wakeLockSentinel;
 			wakeLockSentinel = null;
-			void s?.release?.().catch(() => {});
+			void Promise.resolve(s?.release?.()).catch(() => {});
 		},
 	};
 }

@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import { parseDesktopInput } from "../../server/device-center/desktop.js";
 import { validatedDesktopInput } from "../../server/device-center/desktop-native.js";
 import { windowsDesktopServiceProfiles } from "../../server/device-center/windows-desktop-service.js";
+import { desktopPage } from "../../server/device-center/desktop-page.js";
 import { wrapperHtml } from "../../server/device-center/path-portal.js";
 
 describe("desktop extended input protocol and legacy downgrade", () => {
@@ -54,11 +55,18 @@ describe("desktop extended input protocol and legacy downgrade", () => {
 			deltaY: 120,
 		});
 
-		// 旧版服务（allowExtended = false）：丢弃侧键 3/4 与纯水平滚动，斜向滚动仅保留 deltaY。
+		// 旧版服务（allowExtended = false）：down/up 丢弃侧键 3/4，move 归 0 放行；纯水平滚动丢弃，斜向滚动仅保留 deltaY。
 		expect(
 			validatedDesktopInput({ type: "pointer", x: 0.2, y: 0.3, button: 3, action: "down" }, false),
 		).toBeUndefined();
 		expect(validatedDesktopInput({ type: "pointer", x: 0.2, y: 0.3, button: 4, action: "up" }, false)).toBeUndefined();
+		expect(validatedDesktopInput({ type: "pointer", x: 0.2, y: 0.3, button: 3, action: "move" }, false)).toEqual({
+			type: "pointer",
+			x: 0.2,
+			y: 0.3,
+			button: 0,
+			action: "move",
+		});
 		expect(validatedDesktopInput({ type: "pointer", x: 0.2, y: 0.3, button: 2, action: "down" }, false)).toEqual({
 			type: "pointer",
 			x: 0.2,
@@ -91,7 +99,8 @@ describe("desktop extended input protocol and legacy downgrade", () => {
 		}
 	});
 
-	it("emits viewport-fit=cover and allow-pointer-lock in path-portal wrapperHtml", () => {
+	it("emits viewport-fit=cover in desktopPage and path-portal wrapperHtml with allow-pointer-lock", () => {
+		expect(desktopPage()).toContain('content="width=device-width,initial-scale=1,viewport-fit=cover"');
 		const { html } = wrapperHtml("/device/dev1/__relay/0123456789abcdef/");
 		expect(html).toContain('content="width=device-width,initial-scale=1,viewport-fit=cover"');
 		expect(html).toContain("allow-pointer-lock");

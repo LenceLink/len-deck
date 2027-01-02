@@ -289,4 +289,37 @@ describe("desktopTouch", () => {
 		h.touch.reset();
 		expect(h.pointers.at(-1)).toMatchObject({ action: "up", button: 0 });
 	});
+
+	it("releases held drag even when switched to read-only, avoids false right-click on small pinch, and guards AnchorDrag", () => {
+		let readOnly = false;
+		const h = createHarness({ isReadOnly: () => readOnly });
+		// 拖拽过程中切换只读，reset() 必须穿透只读拦截补发 up。
+		h.touch.setAnchorButtonDown(true);
+		readOnly = true;
+		h.touch.reset();
+		expect(h.pointers.at(-1)).toMatchObject({ action: "up", button: 0 });
+		readOnly = false;
+
+		// 小幅度捏合（每指移动 5px < 8px，但间距拉开 10px > 8px）：抬手不得误发双指右键。
+		const beforePinch = h.pointers.length;
+		h.touch.pointerDown({ id: 10, clientX: 200, clientY: 200 });
+		h.touch.pointerDown({ id: 11, clientX: 220, clientY: 200 });
+		h.advance(60);
+		h.touch.pointerMove({ id: 10, clientX: 195, clientY: 200 });
+		h.touch.pointerMove({ id: 11, clientX: 225, clientY: 200 });
+		h.touch.pointerUp({ id: 10, clientX: 195, clientY: 200 });
+		h.touch.pointerUp({ id: 11, clientX: 225, clientY: 200 });
+		expect(h.zooms.length).toBeGreaterThan(0);
+		expect(h.pointers.slice(beforePinch)).toEqual([]);
+
+		// 双指滚轮超 180ms 后抬二指再落二指，不得误触发 AnchorDrag 左键 down。
+		const beforeScroll = h.pointers.length;
+		h.touch.pointerDown({ id: 20, clientX: 100, clientY: 100 });
+		h.touch.pointerDown({ id: 21, clientX: 140, clientY: 100 });
+		h.advance(220);
+		h.touch.pointerMove({ id: 21, clientX: 140, clientY: 140 });
+		h.touch.pointerUp({ id: 21, clientX: 140, clientY: 140 });
+		h.touch.pointerDown({ id: 22, clientX: 140, clientY: 100 });
+		expect(h.pointers.slice(beforeScroll)).toEqual([]);
+	});
 });

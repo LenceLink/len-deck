@@ -59,6 +59,13 @@ describe("desktopViewport", () => {
 		const next = vp.followNormalizedPoint(0.6, 0.6, 400, 300);
 		expect(next.tx).toBeLessThan(0);
 		expect(next.ty).toBeLessThan(0);
+
+		// baseRect 含容器内偏移（如 letterbox left/top 非 0）时，偏移不乘 scale，光标落在中间不得误触发平移。
+		const vp2 = desktopViewport();
+		vp2.zoomAt(2, 0, 0, 400, 300);
+		const stay = vp2.followNormalizedPoint(0.25, 0.25, 400, 300, { left: 40, top: 30, width: 320, height: 240 });
+		expect(stay.tx).toBe(0);
+		expect(stay.ty).toBe(0);
 	});
 
 	it("aligns top/bottom for soft keyboard and resets on orientation change", () => {

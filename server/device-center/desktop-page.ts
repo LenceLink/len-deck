@@ -11,7 +11,7 @@ import { desktopPreferencesPageScript } from "./desktop-preferences.js";
 
 export function desktopPage(): string {
 	return `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Remote desktop</title>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Remote desktop</title>
 <style>
 :root{color-scheme:dark;--bg:#101318;--bg-elev:#191e25;--bg-elev2:#222a34;--border:#343d49;--text:#e6edf5;--text-dim:#a4afbf;--accent:#8bb9ff;--accent-contrast:#102039;--green:#74d6ae;--red:#ff9595;font-family:system-ui,sans-serif;background:var(--bg);color:var(--text)}
 @media(prefers-color-scheme:light){:root{color-scheme:light;--bg:#f5f7fa;--bg-elev:#fff;--bg-elev2:#e9eef5;--border:#d1dae5;--text:#253246;--text-dim:#58677c;--accent:#3268ac;--accent-contrast:#fff;--green:#207b58;--red:#b83143}}

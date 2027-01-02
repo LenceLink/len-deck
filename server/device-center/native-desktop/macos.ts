@@ -317,7 +317,7 @@ DispatchQueue.global().async {
                 lastPoint = CGPoint(x: bounds.minX + x * max(0, bounds.width - 1), y: bounds.minY + y * max(0, bounds.height - 1))
                 let b = e["button"] as? Int ?? 0
                 if action == "move" {
-                    let otherButton = buttons.first(where: { $0 == 1 || $0 >= 3 })
+                    let otherButton = buttons.filter({ $0 == 1 || $0 >= 3 }).sorted().first
                     let drag: CGEventType = buttons.contains(0) ? .leftMouseDragged : buttons.contains(2) ? .rightMouseDragged : otherButton != nil ? .otherMouseDragged : .mouseMoved
                     let cgButton: CGMouseButton = buttons.contains(0) ? .left : buttons.contains(2) ? .right : otherButton == 1 ? .center : otherButton != nil ? (CGMouseButton(rawValue: UInt32(otherButton!)) ?? .center) : .left
                     let event = CGEvent(mouseEventSource: nil, mouseType: drag, mouseCursorPosition: lastPoint, mouseButton: cgButton)
@@ -336,10 +336,13 @@ DispatchQueue.global().async {
                 key(k, action == "down")
             }
         case "wheel":
-            if let dy = e["deltaY"] as? Double {
-                let dx = (e["deltaX"] as? Double) ?? 0
-                let w1 = Int32(clamping: Int((-dy).rounded()))
-                let w2 = Int32(clamping: Int((-dx).rounded()))
+            if let dy = e["deltaY"] as? Double, dy.isFinite {
+                let rawDx = (e["deltaX"] as? Double) ?? 0
+                let dx = rawDx.isFinite ? rawDx : 0
+                let clampedDy = max(-100000.0, min(100000.0, (-dy).rounded()))
+                let clampedDx = max(-100000.0, min(100000.0, (-dx).rounded()))
+                let w1 = Int32(clampedDy)
+                let w2 = Int32(clampedDx)
                 if w1 != 0 || w2 != 0 {
                     CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: w2 != 0 ? 2 : 1, wheel1: w1, wheel2: w2, wheel3: 0)?.post(tap: .cghidEventTap)
                 }

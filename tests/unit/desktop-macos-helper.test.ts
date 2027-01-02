@@ -67,6 +67,7 @@ it("configures High->Main->Baseline H.264 profile fallback, side buttons and hor
 	expect(macDesktopScript).toContain("kVTProfileLevel_H264_Baseline_AutoLevel");
 	expect(macDesktopScript).toContain("== noErr");
 	expect(macDesktopScript).toContain(".mouseEventButtonNumber");
-	expect(macDesktopScript).toContain("Int32(clamping: Int((-dx).rounded()))");
+	expect(macDesktopScript).toContain("dy.isFinite");
+	expect(macDesktopScript).toContain("max(-100000.0, min(100000.0, (-dx).rounded()))");
 	expect(macDesktopScript).toContain("wheelCount: w2 != 0 ? 2 : 1");
 });

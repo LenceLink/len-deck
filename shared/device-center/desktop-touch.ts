@@ -142,6 +142,7 @@ export function desktopTouch(callbacks: DesktopTouchCallbacks): DesktopTouchCont
 	// 双手锚点接力拖拽（AnchorDrag + MoverBack）
 	let anchorFingerId: number | null = null;
 	let anchorReady = false;
+	let anchorHeldSince: number | null = null;
 	let anchorDragActive = false;
 	let anchorButtonDown = false;
 	let anchorTimer: unknown = null;
@@ -174,6 +175,9 @@ export function desktopTouch(callbacks: DesktopTouchCallbacks): DesktopTouchCont
 	let scrollSampleVx = 0;
 	let scrollSampleVy = 0;
 	let pendingScrollInertia = false;
+	let pendingInertiaRefX = 0;
+	let pendingInertiaRefY = 0;
+	let twoFingerLastTs = 0;
 
 	// 分数滚轮余数累积
 	let wheelAccX = 0;
@@ -211,9 +215,16 @@ export function desktopTouch(callbacks: DesktopTouchCallbacks): DesktopTouchCont
 		inertiaVy = 0;
 	};
 
-	const emitPointer = (x: number, y: number, action: "move" | "down" | "up", button?: 0 | 1 | 2) => {
-		if (isReadOnly()) return;
+	const emitPointer = (
+		x: number,
+		y: number,
+		action: "move" | "down" | "up",
+		button?: 0 | 1 | 2,
+		forceRelease = false,
+	): boolean => {
+		if (isReadOnly() && !(forceRelease && action === "up")) return false;
 		callbacks.onPointer({ x: clamp01(x), y: clamp01(y), action, ...(button !== undefined ? { button } : {}) });
+		return true;
 	};
 
 	const wheelAccumulate = (dx: number, dy: number, timestamp = nowFn()): { deltaX: number; deltaY: number } => {
@@ -309,10 +320,15 @@ export function desktopTouch(callbacks: DesktopTouchCallbacks): DesktopTouchCont
 
 	const beginTwoFinger = (ts: number) => {
 		clearDirectLongPress();
+		clearAnchorTimer();
+		anchorFingerId = null;
+		anchorReady = false;
+		anchorHeldSince = null;
 		const m = twoFingerMetrics();
 		if (!m) return;
 		twoFingerKind = "pending";
 		twoFingerStartAt = ts;
+		twoFingerLastTs = ts;
 		twoFingerStartDist = m.dist;
 		twoFingerPrevDist = m.dist;
 		twoFingerStartMidX = m.midX;
@@ -329,10 +345,12 @@ export function desktopTouch(callbacks: DesktopTouchCallbacks): DesktopTouchCont
 		tapDragMoved = false;
 		anchorDragActive = false;
 		anchorReady = false;
+		anchorHeldSince = null;
 		anchorFingerId = null;
 		anchorButtonDown = false;
 		directDragging = false;
-		if (hadDrag) emitPointer(vx, vy, "up", 0);
+		// 强制补发 up 防止只读切换或手势取消后远端左键卡死。
+		if (hadDrag) emitPointer(vx, vy, "up", 0, true);
 	};
 
 	const reset = () => {
@@ -343,6 +361,7 @@ export function desktopTouch(callbacks: DesktopTouchCallbacks): DesktopTouchCont
 		active.clear();
 		maxFingerCount = 0;
 		gestureMoved = false;
+		lastTapAt = -Infinity;
 		edgeScrollActive = false;
 		edgeScrollPending = false;
 		edgeScrollFingerId = null;
@@ -373,13 +392,18 @@ export function desktopTouch(callbacks: DesktopTouchCallbacks): DesktopTouchCont
 		setAnchorButtonDown(down: boolean) {
 			const next = Boolean(down);
 			if (next === anchorButtonDown) return;
-			anchorButtonDown = next;
 			if (next) {
+				if (isReadOnly()) return;
+				anchorButtonDown = true;
+				clearAnchorTimer();
+				anchorReady = false;
+				anchorHeldSince = null;
 				stopInertia();
 				emitPointer(vx, vy, "down", 0);
 				callbacks.onHaptics?.("tap");
 			} else {
-				emitPointer(vx, vy, "up", 0);
+				anchorButtonDown = false;
+				emitPointer(vx, vy, "up", 0, true);
 			}
 		},
 		pointerDown(point: DesktopTouchPointerInput) {
@@ -454,17 +478,31 @@ export function desktopTouch(callbacks: DesktopTouchCallbacks): DesktopTouchCont
 						emitPointer(vx, vy, "down", 0);
 						return;
 					}
-					// 启动双手锚点接力拖拽计时器（静止 >180ms 后第二指落下即锚定左键）。
-					anchorFingerId = point.id;
-					anchorReady = false;
-					clearAnchorTimer();
-					anchorTimer = setTimerFn(() => {
-						anchorTimer = null;
-						const first = anchorFingerId !== null ? active.get(anchorFingerId) : undefined;
-						if (first && first.moved < MOVE_THRESHOLD && active.size === 1 && !anchorDragActive && !tapDragActive) {
-							anchorReady = true;
-						}
-					}, ANCHOR_HOLD_MS);
+					// 启动双手锚点接力拖拽计时器（仅未持实体左键时有效，静止 >180ms 后第二指落下即锚定左键）。
+					if (!anchorButtonDown) {
+						anchorFingerId = point.id;
+						anchorReady = false;
+						anchorHeldSince = ts;
+						clearAnchorTimer();
+						anchorTimer = setTimerFn(() => {
+							anchorTimer = null;
+							const first = anchorFingerId !== null ? active.get(anchorFingerId) : undefined;
+							if (
+								first &&
+								first.moved < MOVE_THRESHOLD &&
+								active.size === 1 &&
+								!anchorDragActive &&
+								!tapDragActive &&
+								!anchorButtonDown
+							) {
+								anchorReady = true;
+							}
+						}, ANCHOR_HOLD_MS);
+					} else {
+						anchorFingerId = null;
+						anchorReady = false;
+						anchorHeldSince = null;
+					}
 				} else {
 					// 直点模式：启动 450ms 长按右键。
 					const mapped = callbacks.clientToNormalized(point.clientX, point.clientY);
@@ -487,10 +525,11 @@ export function desktopTouch(callbacks: DesktopTouchCallbacks): DesktopTouchCont
 						if (pt) {
 							vx = clamp01(pt.x);
 							vy = clamp01(pt.y);
-							emitPointer(vx, vy, "down", 2);
-							emitPointer(vx, vy, "up", 2);
-							callbacks.onTapMark?.(first.x, first.y, "right");
-							callbacks.onHaptics?.("context");
+							if (emitPointer(vx, vy, "down", 2)) {
+								emitPointer(vx, vy, "up", 2);
+								callbacks.onTapMark?.(first.x, first.y, "right");
+								callbacks.onHaptics?.("context");
+							}
 						}
 					}, DIRECT_LONG_PRESS_MS);
 				}
@@ -506,24 +545,27 @@ export function desktopTouch(callbacks: DesktopTouchCallbacks): DesktopTouchCont
 			if (tapDragActive) {
 				tapDragActive = false;
 				tapDragMoved = false;
-				emitPointer(vx, vy, "up", 0);
+				emitPointer(vx, vy, "up", 0, true);
 			}
 			if (directDragging) {
 				directDragging = false;
-				emitPointer(vx, vy, "up", 0);
+				emitPointer(vx, vy, "up", 0, true);
 			}
 			// 双手锚点接力拖拽：如果第一指已锚定（或正在接力拖拽中 MoverBack），不进入双指缩放/滚轮。
-			if (mode === "trackpad" && anchorFingerId !== null && active.has(anchorFingerId)) {
+			if (mode === "trackpad" && !anchorButtonDown && anchorFingerId !== null && active.has(anchorFingerId)) {
 				const first = active.get(anchorFingerId)!;
 				if (
 					!anchorDragActive &&
-					(anchorReady || ts - gestureStartedAt >= ANCHOR_HOLD_MS) &&
+					(anchorReady || (anchorHeldSince !== null && ts - anchorHeldSince >= ANCHOR_HOLD_MS)) &&
 					first.moved < MOVE_THRESHOLD
 				) {
 					clearAnchorTimer();
+					anchorHeldSince = null;
 					anchorDragActive = true;
-					emitPointer(vx, vy, "down", 0);
-					callbacks.onHaptics?.("tap");
+					gestureMoved = true;
+					if (emitPointer(vx, vy, "down", 0)) {
+						callbacks.onHaptics?.("tap");
+					}
 					return;
 				}
 				if (anchorDragActive) {
@@ -535,7 +577,9 @@ export function desktopTouch(callbacks: DesktopTouchCallbacks): DesktopTouchCont
 			if (count === 2) {
 				beginTwoFinger(ts);
 			} else {
+				if (twoFingerKind === "pinch") callbacks.onEndPinch?.();
 				twoFingerKind = "none";
+				pendingScrollInertia = false;
 			}
 		},
 		pointerMove(point: DesktopTouchPointerInput) {
@@ -595,11 +639,14 @@ export function desktopTouch(callbacks: DesktopTouchCallbacks): DesktopTouchCont
 					if (elapsed >= GESTURE_WINDOW_MS || spread >= 14 || travel >= 14) {
 						if (spread > travel * 0.85 && spread > 8) {
 							twoFingerKind = "pinch";
+							gestureMoved = true;
 						} else if (travel >= MOVE_THRESHOLD) {
 							twoFingerKind = "scroll";
+							gestureMoved = true;
 						}
 					}
 				}
+				const twoFingerDtMs = Math.max(4, ts - twoFingerLastTs);
 				if (twoFingerKind === "pinch") {
 					if (twoFingerPrevDist > 1) {
 						const ratio = m.dist / twoFingerPrevDist;
@@ -612,11 +659,12 @@ export function desktopTouch(callbacks: DesktopTouchCallbacks): DesktopTouchCont
 					const scrollDx = -(m.midX - twoFingerPrevMidX) * 2.2;
 					const scrollDy = -(m.midY - twoFingerPrevMidY) * 2.2;
 					emitWheel(scrollDx, scrollDy, ts);
-					const instVx = (scrollDx / dtMs) * 1000;
-					const instVy = (scrollDy / dtMs) * 1000;
+					const instVx = (scrollDx / twoFingerDtMs) * 1000;
+					const instVy = (scrollDy / twoFingerDtMs) * 1000;
 					scrollSampleVx = scrollSampleVx * 0.5 + instVx * 0.5;
 					scrollSampleVy = scrollSampleVy * 0.5 + instVy * 0.5;
 				}
+				twoFingerLastTs = ts;
 				twoFingerPrevDist = m.dist;
 				twoFingerPrevMidX = m.midX;
 				twoFingerPrevMidY = m.midY;
@@ -624,11 +672,17 @@ export function desktopTouch(callbacks: DesktopTouchCallbacks): DesktopTouchCont
 			}
 
 			if (active.size !== 1) return;
-			if (pendingScrollInertia && entry.moved >= MOVE_THRESHOLD) pendingScrollInertia = false;
+			if (
+				pendingScrollInertia &&
+				Math.hypot(entry.x - pendingInertiaRefX, entry.y - pendingInertiaRefY) >= MOVE_THRESHOLD
+			) {
+				pendingScrollInertia = false;
+			}
 
 			if (mode === "trackpad") {
 				if (entry.moved >= MOVE_THRESHOLD) {
 					clearAnchorTimer();
+					anchorHeldSince = null;
 					if (tapDragActive) tapDragMoved = true;
 				}
 				if (dx !== 0 || dy !== 0) {
@@ -637,16 +691,17 @@ export function desktopTouch(callbacks: DesktopTouchCallbacks): DesktopTouchCont
 				return;
 			}
 
-			// 直点模式单指移动：超过阈值进入左键拖拽。
+			// 直点模式单指移动：超过阈值进入左键拖拽（仅当起手落在画面内成功发 down 才置拖拽态）。
 			if (directLongPressFired) return;
 			if (!directDragging && entry.moved >= MOVE_THRESHOLD) {
 				clearDirectLongPress();
-				directDragging = true;
 				const startPt = callbacks.clientToNormalized(entry.startX, entry.startY);
 				if (startPt) {
 					vx = clamp01(startPt.x);
 					vy = clamp01(startPt.y);
-					emitPointer(vx, vy, "down", 0);
+					if (emitPointer(vx, vy, "down", 0)) {
+						directDragging = true;
+					}
 				}
 			}
 			if (directDragging) {
@@ -662,6 +717,10 @@ export function desktopTouch(callbacks: DesktopTouchCallbacks): DesktopTouchCont
 			const entry = active.get(point.id);
 			if (!entry) return;
 			const ts = point.timestamp ?? nowFn();
+			entry.x = point.clientX;
+			entry.y = point.clientY;
+			entry.moved = Math.max(entry.moved, Math.hypot(entry.x - entry.startX, entry.y - entry.startY));
+			if (entry.moved >= MOVE_THRESHOLD) gestureMoved = true;
 			active.delete(point.id);
 
 			// 边缘滚轮抬手触发惯性。
@@ -680,8 +739,9 @@ export function desktopTouch(callbacks: DesktopTouchCallbacks): DesktopTouchCont
 				if (point.id === anchorFingerId) {
 					anchorDragActive = false;
 					anchorReady = false;
+					anchorHeldSince = null;
 					anchorFingerId = null;
-					emitPointer(vx, vy, "up", 0);
+					emitPointer(vx, vy, "up", 0, true);
 				}
 				if (active.size === 0) {
 					maxFingerCount = 0;
@@ -694,6 +754,7 @@ export function desktopTouch(callbacks: DesktopTouchCallbacks): DesktopTouchCont
 				clearAnchorTimer();
 				anchorFingerId = null;
 				anchorReady = false;
+				anchorHeldSince = null;
 			}
 
 			// 离开双指捏合 / 滚轮。
@@ -702,8 +763,14 @@ export function desktopTouch(callbacks: DesktopTouchCallbacks): DesktopTouchCont
 				callbacks.onEndPinch?.();
 			} else if (twoFingerKind === "scroll" && active.size < 2) {
 				twoFingerKind = "none";
-				if (active.size === 0) startInertia(scrollSampleVx, scrollSampleVy, ts);
-				else pendingScrollInertia = true;
+				if (active.size === 0) {
+					startInertia(scrollSampleVx, scrollSampleVy, ts);
+				} else {
+					pendingScrollInertia = true;
+					const remaining = [...active.values()][0];
+					pendingInertiaRefX = remaining ? remaining.x : 0;
+					pendingInertiaRefY = remaining ? remaining.y : 0;
+				}
 			}
 
 			// 所有手指抬起后的轻点 / 拖拽收口。
@@ -715,16 +782,15 @@ export function desktopTouch(callbacks: DesktopTouchCallbacks): DesktopTouchCont
 				} else if (tapDragActive) {
 					tapDragActive = false;
 					tapDragMoved = false;
-					emitPointer(vx, vy, "up", 0);
+					emitPointer(vx, vy, "up", 0, true);
 					callbacks.onHaptics?.("tap");
 				} else if (directDragging) {
 					directDragging = false;
-					emitPointer(vx, vy, "up", 0);
+					emitPointer(vx, vy, "up", 0, true);
 				} else if (!gestureMoved && !directLongPressFired && ts - gestureStartedAt <= TAP_MAX_MS) {
 					if (mode === "trackpad") {
 						if (maxFingerCount === 1) {
-							if (!anchorButtonDown) {
-								emitPointer(vx, vy, "down", 0);
+							if (!anchorButtonDown && emitPointer(vx, vy, "down", 0)) {
 								emitPointer(vx, vy, "up", 0);
 								lastTapAt = ts;
 								lastTapX = entry.x;
@@ -732,13 +798,15 @@ export function desktopTouch(callbacks: DesktopTouchCallbacks): DesktopTouchCont
 								callbacks.onHaptics?.("tap");
 							}
 						} else if (maxFingerCount === 2) {
-							emitPointer(vx, vy, "down", 2);
-							emitPointer(vx, vy, "up", 2);
-							callbacks.onHaptics?.("context");
+							if (emitPointer(vx, vy, "down", 2)) {
+								emitPointer(vx, vy, "up", 2);
+								callbacks.onHaptics?.("context");
+							}
 						} else if (maxFingerCount >= 3) {
-							emitPointer(vx, vy, "down", 1);
-							emitPointer(vx, vy, "up", 1);
-							callbacks.onHaptics?.("tap");
+							if (emitPointer(vx, vy, "down", 1)) {
+								emitPointer(vx, vy, "up", 1);
+								callbacks.onHaptics?.("tap");
+							}
 						}
 					} else {
 						// Direct 模式轻点。
@@ -747,20 +815,22 @@ export function desktopTouch(callbacks: DesktopTouchCallbacks): DesktopTouchCont
 							if (pt) {
 								vx = clamp01(pt.x);
 								vy = clamp01(pt.y);
-								emitPointer(vx, vy, "down", 0);
-								emitPointer(vx, vy, "up", 0);
-								callbacks.onTapMark?.(entry.x, entry.y, "left");
-								callbacks.onHaptics?.("tap");
+								if (emitPointer(vx, vy, "down", 0)) {
+									emitPointer(vx, vy, "up", 0);
+									callbacks.onTapMark?.(entry.x, entry.y, "left");
+									callbacks.onHaptics?.("tap");
+								}
 							}
 						} else if (maxFingerCount === 2) {
 							const pt = callbacks.clientToNormalized(entry.x, entry.y);
 							if (pt) {
 								vx = clamp01(pt.x);
 								vy = clamp01(pt.y);
-								emitPointer(vx, vy, "down", 2);
-								emitPointer(vx, vy, "up", 2);
-								callbacks.onTapMark?.(entry.x, entry.y, "right");
-								callbacks.onHaptics?.("context");
+								if (emitPointer(vx, vy, "down", 2)) {
+									emitPointer(vx, vy, "up", 2);
+									callbacks.onTapMark?.(entry.x, entry.y, "right");
+									callbacks.onHaptics?.("context");
+								}
 							}
 						}
 					}

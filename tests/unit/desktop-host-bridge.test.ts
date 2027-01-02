@@ -113,4 +113,32 @@ describe("desktopHostBridge", () => {
 		bridge.dispose?.();
 		expect(listeners.size).toBe(0);
 	});
+
+	it("releases wake lock sentinel if disabled or disposed while request is still in flight", async () => {
+		let resolveLock!: (sentinel: { release: () => Promise<void> }) => void;
+		const release = vi.fn(async () => {});
+		const fakeWin: DesktopHostWindowLike = {
+			isSecureContext: true,
+			navigator: {
+				wakeLock: {
+					request: vi.fn(
+						() =>
+							new Promise<{ release: () => Promise<void> }>((resolve) => {
+								resolveLock = resolve;
+							}),
+					),
+				},
+			},
+			addEventListener: () => {},
+			removeEventListener: () => {},
+		};
+		fakeWin.parent = fakeWin;
+		const bridge = desktopHostBridge({ win: fakeWin });
+		const pendingReq = bridge.setKeepAwake(true);
+		await bridge.setKeepAwake(false);
+		resolveLock({ release });
+		await pendingReq;
+		expect(release).toHaveBeenCalledTimes(1);
+		bridge.dispose?.();
+	});
 });

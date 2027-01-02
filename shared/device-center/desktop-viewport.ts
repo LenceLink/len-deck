@@ -56,13 +56,13 @@ export function desktopViewport(options: DesktopViewportOptions = {}): DesktopVi
 	const maxScale =
 		typeof options.maxScale === "number" && Number.isFinite(options.maxScale) && options.maxScale >= minScale
 			? options.maxScale
-			: 4;
+			: Math.max(minScale, 4);
 	const snapThreshold =
 		typeof options.snapThreshold === "number" &&
 		Number.isFinite(options.snapThreshold) &&
 		options.snapThreshold >= minScale
 			? options.snapThreshold
-			: 1.06;
+			: Math.max(minScale, 1.06);
 	const onChange = typeof options.onChange === "function" ? options.onChange : undefined;
 
 	let scale = minScale;
@@ -162,6 +162,9 @@ export function desktopViewport(options: DesktopViewportOptions = {}): DesktopVi
 			return emit();
 		},
 		toggleQuickZoom(pivotX: number, pivotY: number, vw: number, vh: number, targetScale = 2) {
+			if (!Number.isFinite(vw) || !Number.isFinite(vh) || vw <= 0 || vh <= 0 || !Number.isFinite(targetScale)) {
+				return snapshot();
+			}
 			if (scale > minScale + 0.05) {
 				scale = minScale;
 				tx = 0;
@@ -197,10 +200,13 @@ export function desktopViewport(options: DesktopViewportOptions = {}): DesktopVi
 			const marginY = Math.min(56, visibleH / 4);
 			const clampedNx = clampNum(nx, 0, 1);
 			const clampedNy = clampNum(ny, 0, 1);
-			const baseX = baseRect ? baseRect.left + clampedNx * baseRect.width : clampedNx * vw;
-			const baseY = baseRect ? baseRect.top + clampedNy * baseRect.height : clampedNy * vh;
-			const screenX = tx + baseX * scale;
-			const screenY = ty + baseY * scale;
+			// baseRect 表示未缩放画布相对视口容器的矩形：偏移量不乘 scale，避免顶栏/居中偏移随缩放漂移。
+			const originX = baseRect ? baseRect.left : 0;
+			const originY = baseRect ? baseRect.top : 0;
+			const baseW = baseRect ? baseRect.width : vw;
+			const baseH = baseRect ? baseRect.height : vh;
+			const screenX = originX + tx + clampedNx * baseW * scale;
+			const screenY = originY + ty + clampedNy * baseH * scale;
 			let changed = false;
 			if (screenX < marginX) {
 				tx += marginX - screenX;

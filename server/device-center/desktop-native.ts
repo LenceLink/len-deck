@@ -90,8 +90,11 @@ export function validatedDesktopInput(value: NativeDesktopInput, allowExtended =
 				return;
 			const button = value.button ?? 0;
 			if (!["move", "down", "up"].includes(value.action) || ![0, 1, 2, 3, 4].includes(button)) return;
-			// 旧版服务仅接受 0..2 按键，丢弃侧键避免被 Service.cs 判定非法输入而断连。
-			if (!allowExtended && button >= 3) return;
+			// 旧版服务仅接受 0..2 按键：down/up 丢弃侧键避免 Service.cs 断连，move 则将按钮归 0 放行。
+			if (!allowExtended && button >= 3) {
+				if (value.action !== "move") return;
+				return { type: "pointer", x: value.x, y: value.y, action: "move", button: 0 };
+			}
 			return { type: "pointer", x: value.x, y: value.y, action: value.action, button };
 		}
 		case "wheel": {
