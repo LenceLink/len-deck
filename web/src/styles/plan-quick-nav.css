@@ -34,6 +34,10 @@
 .main:has(.attach-row):has(.goalbar-collapsed):not(:has(.plan-board)):not(:has(.dialog-inline)) .scroll-bottom {
 	bottom: 32px;
 }
+.main:has(.shared-readonly-bar):has(.goalbar-collapsed):not(:has(.plan-board)):not(:has(.dialog-inline))
+	.scroll-bottom {
+	bottom: 32px;
+}
 
 .main:has(.dialog-inline) .scroll-bottom {
 	display: none;

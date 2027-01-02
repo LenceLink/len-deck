@@ -98,6 +98,33 @@ describe("matchAtToken", () => {
 			expect(out[1]?.text).toBe("@方案/报告");
 			expect(out[0]?.text).not.toBe(out[1]?.text);
 		});
+
+		it("传入 cwd 时正文与附件均转为绝对路径，hint 保持相对路径", () => {
+			const winOut = mapFileHits(
+				"文件",
+				[
+					{ path: ".lbrain/rules/delayed-service-restart.md", name: "delayed-service-restart.md", type: "file" },
+					{ path: "C:/Users/CL/other.md", name: "other.md", type: "file" },
+				],
+				10,
+				"C:\\Users\\CL\\lbrain",
+			);
+			expect(winOut[0]).toMatchObject({
+				hint: ".lbrain/rules/delayed-service-restart.md",
+				text: "@C:/Users/CL/lbrain/.lbrain/rules/delayed-service-restart.md",
+			});
+			expect(winOut[0]?.attachments?.[0]?.path).toBe("C:/Users/CL/lbrain/.lbrain/rules/delayed-service-restart.md");
+			expect(winOut[1]?.text).toBe("@C:/Users/CL/other.md");
+
+			const remoteOut = mapFileHits(
+				"文件",
+				[{ path: "src/app.ts", name: "app.ts", type: "file" }],
+				10,
+				"ssh://root@example.com:22/projects/len-deck",
+			);
+			expect(remoteOut[0]?.text).toBe("@/projects/len-deck/src/app.ts");
+			expect(remoteOut[0]?.attachments?.[0]?.path).toBe("/projects/len-deck/src/app.ts");
+		});
 	});
 
 	describe("mapPageHits", () => {

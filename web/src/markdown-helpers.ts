@@ -426,11 +426,20 @@ export function linkifyFileMentions(text: string): string {
 	// 跳过代码块、行内代码、HTML 标签与已有的 Markdown 链接，避免破坏已有语法
 	const segments = splitMarkdownProtectedSegments(text);
 	absorbLinkTrailingLineAnchors(segments);
-	const fileRegex =
-		/(^|[\s(（“"'[])@((?:[\w.-]+\/)*[\w.-]+\.(?:[a-zA-Z0-9]{1,10}))(?=[()（）\s\],.;:!?，。！？；：、’”"']|$)/g;
 	// 空格后紧跟另一个显式路径前缀（绝对路径、家目录、相对路径或 Windows 盘符）时视为多路径边界；
 	// 空格后是中文且整段不含路径分隔符（如 `a.md 后继续`）时也视为正文边界，但允许 `1 工作\简历\a.md` 这类中文目录段
 	const spaceBoundaryGuard = `(?!(?:[A-Za-z]:[\\\\/]|~/|\\.{1,2}/|/)|[\\u4e00-\\u9fff][^\\s/\\\\]*\\s)`;
+	// @ 引用同时支持绝对路径（Windows 盘符或 POSIX 根，含中文/带空格且有扩展名）与传统相对文件路径（需带扩展名防误伤 @user）
+	const absAtPath =
+		`(?:[A-Za-z]:[\\\\/]|/)(?:` +
+		`(?:${PATH_CHARS}+(?<!\\.[a-zA-Z0-9]{1,10}))` +
+		`(?: ${spaceBoundaryGuard}(?:${PATH_CHARS}+(?<!\\.[a-zA-Z0-9]{1,10})))* ` +
+		`${spaceBoundaryGuard}${PATH_CHARS}+\\.[a-zA-Z0-9]{1,10}|${PATH_CHARS}+)`;
+	const relAtPath = `(?:[\\w.-]+/)*[\\w.-]+\\.(?:[a-zA-Z0-9]{1,10})`;
+	const fileRegex = new RegExp(
+		`(^|[\\s(（“"'\\[])@(${absAtPath}|${relAtPath})(?=[()（）\\s\\],.;:!?，。！？；：、’”"']|$)`,
+		"g",
+	);
 	// 匹配裸文本路径：支持隐藏目录（如 .lbrain）、Windows 盘符、行号后缀，以及含空格且带扩展名的文件/目录路径
 	// （不跨越独立路径、中文连接词或已结束的 .ext 边界）
 	const pathRegex = new RegExp(
@@ -445,9 +454,17 @@ export function linkifyFileMentions(text: string): string {
 		.map((seg) => {
 			if (seg.protected || !seg.text) return seg.text;
 			let out = seg.text;
+			const protectedAtLinks: string[] = [];
 			if (hasAt) {
-				out = out.replace(fileRegex, (_match, prefix, path) => {
-					return prefix + "[" + "@" + path + "](pi-file://" + encodeURIComponent(path) + ")";
+				out = out.replace(fileRegex, (match, prefix, rawPath) => {
+					const isAbs = /^[A-Za-z]:[\\/]|^\//.test(rawPath);
+					const clean = isAbs ? trimCjkAfterExtension(rawPath).replace(/[.,;:!?]+$/, "") : rawPath;
+					const tail = rawPath.slice(clean.length);
+					if (isAbs && !isOpenablePathText(clean)) return match;
+					// 先用占位符保护已生成的 pi-file 链接，防止后续 pathRegex 二次匹配其中的 `C:/...` 冒号后段
+					const token = `\u0000PI_AT_LINK_${protectedAtLinks.length}\u0000`;
+					protectedAtLinks.push("[" + "@" + clean + "](pi-file://" + encodeURIComponent(clean) + ")");
+					return prefix + token + tail;
 				});
 			}
 			if (hasPathSep) {
@@ -457,6 +474,9 @@ export function linkifyFileMentions(text: string): string {
 					if (!isOpenablePathText(clean)) return match;
 					return prefix + "[" + clean + "](pi-path://" + encodeURIComponent(clean) + ")" + tail;
 				});
+			}
+			if (protectedAtLinks.length > 0) {
+				out = out.replace(/\u0000PI_AT_LINK_(\d+)\u0000/g, (_m, idx) => protectedAtLinks[Number(idx)] ?? "");
 			}
 			return out;
 		})

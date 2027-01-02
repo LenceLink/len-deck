@@ -1,3 +1,4 @@
+import { resolveWorkspaceAbsolutePath } from "./file-preview-path.js";
 import { SKILL_NAMESPACE } from "./slash-filter.js";
 
 interface AtToken {
@@ -55,22 +56,23 @@ export function mapPageHits(
 	return out;
 }
 
-export function mapFileHits(providerLabel: string, raw: unknown, limit = 10): AtHit[] {
+export function mapFileHits(providerLabel: string, raw: unknown, limit = 10, cwd?: string): AtHit[] {
 	if (!Array.isArray(raw)) return [];
 	const out: AtHit[] = [];
 	for (const r of raw.slice(0, Math.max(0, limit))) {
 		if (!r || typeof r !== "object") continue;
 		const o = r as Record<string, unknown>;
 		if (typeof o.path !== "string" || !o.path || typeof o.name !== "string" || !o.name) continue;
+		const refPath = cwd ? resolveWorkspaceAbsolutePath(o.path, cwd) : o.path;
 		out.push({
 			providerId: "host:files",
 			providerLabel,
 			title: o.name,
 			hint: o.path,
-			text: `@${o.path}`,
+			text: `@${refPath}`,
 			attachments: [
 				{
-					path: o.path,
+					path: refPath,
 					name: o.name,
 					mode: "reference",
 					...(o.type === "dir" ? { isDir: true } : {}),

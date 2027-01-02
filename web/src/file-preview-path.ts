@@ -63,6 +63,41 @@ export function toPreviewWirePath(rawPath: string): string {
 	return String(rawPath ?? "").replace(/\\/g, "/");
 }
 
+const REMOTE_SSH_URI_RE = /^ssh:\/\/([^@]+)@([^:]+):(\d+)(\/.*)$/;
+
+/**
+ * 将工作区相对路径解析为绝对 wire 路径（统一正斜杠）：
+ * - 已是本地绝对路径（`C:/...`、`/...`、`//...`）或 `ssh://...` URI 时仅规范分隔符后原样返回；
+ * - 远程 SSH 工作区（`ssh://user@host:port/root`）按远端 POSIX 根路径拼接为远端绝对路径；
+ * - `cwd` 为空时原样返回。
+ */
+export function resolveWorkspaceAbsolutePath(rawPath: string, cwd?: string | null): string {
+	const trimmed = String(rawPath ?? "").trim();
+	if (!trimmed) return "";
+	if (trimmed.startsWith("ssh://")) return trimmed;
+
+	const normalized = trimmed.replace(/\\/g, "/");
+	if (/^[A-Za-z]:$/.test(normalized)) return `${normalized}/`;
+	if (normalized.startsWith("/") || /^[A-Za-z]:\//.test(normalized)) return normalized;
+
+	const rawCwd = String(cwd ?? "").trim();
+	if (!rawCwd) return normalized;
+
+	const remoteMatch = REMOTE_SSH_URI_RE.exec(rawCwd);
+	if (remoteMatch) {
+		const remoteRoot = remoteMatch[4].replace(/\/+$/, "") || "/";
+		const cleanRel = normalized.replace(/^\.\/+/, "");
+		if (!cleanRel || cleanRel === ".") return remoteRoot;
+		return remoteRoot === "/" ? `/${cleanRel}` : `${remoteRoot}/${cleanRel}`;
+	}
+
+	const root = rawCwd.replace(/\\/g, "/").replace(/\/+$/, "");
+	const cleanRel = normalized.replace(/^\.\/+/, "");
+	if (!root) return cleanRel;
+	if (!cleanRel || cleanRel === ".") return root;
+	return `${root}/${cleanRel}`;
+}
+
 const DEFAULT_WRAP_EXTS = new Set(["md", "markdown", "mdx", "txt", "text", "log", "rst", "adoc"]);
 
 /**

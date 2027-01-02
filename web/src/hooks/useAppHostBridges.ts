@@ -21,7 +21,7 @@ import { browserReferenceAttachments } from "../browser-tab-reference";
 import { resolveInstanceName, syncServerFaviconConfig, useFaviconSettings } from "../favicon-settings";
 import { openDeviceGroup } from "../device-group-navigation";
 import type { PreviewFile } from "../components/FilePreview";
-import { samePreviewPath } from "../file-preview-path";
+import { resolveWorkspaceAbsolutePath, samePreviewPath } from "../file-preview-path";
 import { appModalActions } from "./useAppModalState";
 import { randomUuid } from "../uuid";
 import type { AppSend } from "../app-globals";
@@ -333,18 +333,21 @@ export function useAppHostBridges({
 	}, []);
 	const openFile = useCallback(
 		(path: string, name: string, startLine?: number, endLine?: number) => {
+			const resolvedPath = resolveWorkspaceAbsolutePath(path, cwd);
 			const entry = findFileHandler(name);
 			if (entry && !startLine) {
-				setPluginFile({ file: { path, name }, plugin: entry.plugin, declaration: entry.declaration });
+				setPluginFile({ file: { path: resolvedPath, name }, plugin: entry.plugin, declaration: entry.declaration });
 				return;
 			}
-			openSingleOrReuse({ path, name, startLine, endLine });
+			openSingleOrReuse({ path: resolvedPath, name, startLine, endLine });
 		},
-		[openSingleOrReuse],
+		[openSingleOrReuse, cwd],
 	);
 	const openFileList = useCallback(
 		(files: PreviewFile[], initialIndex = 0) => {
-			const list = (Array.isArray(files) ? files : []).filter((f) => f && typeof f.path === "string" && f.path);
+			const list = (Array.isArray(files) ? files : [])
+				.filter((f) => f && typeof f.path === "string" && f.path)
+				.map((f) => ({ ...f, path: resolveWorkspaceAbsolutePath(f.path, cwd) }));
 			if (list.length === 0) return;
 			const clamped = Math.min(Math.max(0, initialIndex | 0), list.length - 1);
 			const first = list[clamped] ?? list[0];
@@ -381,7 +384,7 @@ export function useAppHostBridges({
 				},
 			]);
 		},
-		[openSingleOrReuse],
+		[openSingleOrReuse, cwd],
 	);
 	useEffect(() => {
 		registerFilePreviewHost({

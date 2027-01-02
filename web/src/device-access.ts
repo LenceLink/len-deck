@@ -44,6 +44,11 @@ export function pageDeviceId(): string | undefined {
 	return appBase().match(/\/(?:device|device-lan)\/([a-z0-9][a-z0-9-]{0,62})\/__relay\/[a-f0-9]{64}\/$/)?.[1];
 }
 
+/** 托管隧道设备路由 ID 固定为 t-<24位十六进制>（与服务端 deriveManagedDeviceId 一致）。 */
+export function isManagedTunnelDeviceId(id: string | undefined): boolean {
+	return typeof id === "string" && /^t-[a-f0-9]{24}$/.test(id);
+}
+
 export const TUNNEL_DESKTOP_UNAVAILABLE_CODE = "tunnel_desktop_unavailable";
 
 function createTaggedError(message: string, code: string): Error & { code: string } {
@@ -95,7 +100,7 @@ export async function openPageDesktop(
 				if (!probe?.ok) {
 					throw createTaggedError("Remote desktop preview unavailable", TUNNEL_DESKTOP_UNAVAILABLE_CODE);
 				}
-				await openDeviceAccess(id, "", true, t, false, name);
+				await openDeviceAccess(id, "", true, t, false, name, { allowDeviceSwitch: false });
 				return;
 			}
 		}
@@ -103,6 +108,11 @@ export async function openPageDesktop(
 	}
 	const status = await response.json();
 	if (signal?.aborted || revision !== initialRevision || desktopAccess) return;
+	// 账号门户页由中继直接返回 { hubUrl, deviceId: id }；tunnel_owner 会穿透到本机（local: true 或 deviceId !== id）
+	const allowDeviceSwitch =
+		!isManagedTunnelDeviceId(id) &&
+		status.local !== true &&
+		!(typeof status.deviceId === "string" && status.deviceId !== id);
 	await openDeviceAccess(
 		id,
 		typeof status.hubUrl === "string" ? status.hubUrl : "",
@@ -110,6 +120,7 @@ export async function openPageDesktop(
 		t,
 		false,
 		deviceLabel(status.name, status.remark, name),
+		allowDeviceSwitch ? undefined : { allowDeviceSwitch: false },
 	);
 }
 
@@ -121,7 +132,16 @@ export type DesktopAccess = {
 	mode: "preview" | "live";
 	local?: boolean;
 	groupId?: string;
+	/** 为 false 时禁用设备切换器（如远程访问隧道页不允许枚举/横向切换其他设备）。 */
+	allowDeviceSwitch?: boolean;
 };
+
+/** 当前远程桌面入口是否允许展示“选择设备”切换器。 */
+export function canChooseDesktopDevice(access: DesktopAccess): boolean {
+	if (access.allowDeviceSwitch === false) return false;
+	if (isManagedTunnelDeviceId(pageDeviceId())) return false;
+	return true;
+}
 /** Only the app's own fixed desktop page may keep the host origin; relayed pages remain opaque. */
 export function isLocalDesktopAccess(access: DesktopAccess): boolean {
 	return access.local === true && !pageDeviceId();
@@ -217,7 +237,7 @@ export async function openDeviceAccess(
 	t: Translate,
 	detached = false,
 	name?: string,
-	presentation?: { mode?: DesktopAccess["mode"]; local?: boolean; groupId?: string },
+	presentation?: { mode?: DesktopAccess["mode"]; local?: boolean; groupId?: string; allowDeviceSwitch?: boolean },
 ) {
 	const mobile = getMobileRuntime();
 	if (mobile) {

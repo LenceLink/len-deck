@@ -8,7 +8,8 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const CSS = readWebCss().replace(/^\t/gm, "");
 
 function bodyOf(selector: string): string {
-	const re = new RegExp(`(?:^|\\})\\s*${selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*\\{([^}]*)\\}`, "gm");
+	const pattern = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+");
+	const re = new RegExp(`(?:^|\\})\\s*${pattern}\\s*\\{([^}]*)\\}`, "gm");
 	const hits = [...CSS.matchAll(re)].map((m) => m[1] ?? "");
 	expect(hits.length, `styles.css 里没有规则：${selector}`).toBeGreaterThan(0);
 	return hits.join("\n");
@@ -102,6 +103,32 @@ describe("输入框上方的带子里是消息正文", () => {
 			),
 		).toMatch(/bottom:\s*32px/);
 		expect(bodyOf(".main:has(.attach-row) .qn-rail")).toMatch(/bottom:\s*10px/);
+	});
+
+	it("只读观战/共享可写提示条替代输入框时，取消 .messages-wrap 负外边距以防正文在提示卡上缘被截断", () => {
+		expect(bodyOf(".main:has(.shared-readonly-bar) .messages-wrap")).toMatch(/margin-bottom:\s*0/);
+		expect(bodyOf(".main:has(.shared-readonly-bar) .messages")).toMatch(/padding-block-end:\s*26px/);
+		expect(
+			bodyOf(
+				".main:has(.shared-readonly-bar):has(.goalbar-collapsed):not(:has(.plan-board)):not(:has(.dialog-inline)) .messages",
+			),
+		).toMatch(/padding-block-end:\s*54px/);
+		expect(bodyOf(".main:has(.shared-readonly-bar) .scroll-bottom")).toMatch(/bottom:\s*4px/);
+		expect(
+			bodyOf(
+				".main:has(.shared-readonly-bar):has(.goalbar-collapsed):not(:has(.plan-board)):not(:has(.dialog-inline)) .scroll-bottom",
+			),
+		).toMatch(/bottom:\s*32px/);
+		expect(bodyOf(".main:has(.shared-readonly-bar) .qn-rail")).toMatch(/bottom:\s*10px/);
+	});
+
+	it("只读观战/共享可写提示条样式随首屏加载，不得只存在于懒加载设置域样式", () => {
+		const composer = readFileSync(join(ROOT, "web", "src", "styles", "composer.css"), "utf8");
+		const lazySettings = readFileSync(join(ROOT, "web", "src", "styles", "settings-prompt-tools.css"), "utf8");
+		expect(composer).toMatch(/\.shared-readonly-hint\s*\{/);
+		expect(composer).toMatch(/\.main\s+\.shared-readonly-bar\s*\{/);
+		expect(lazySettings).not.toContain(".shared-readonly-hint");
+		expect(lazySettings).not.toContain(".shared-readonly-bar");
 	});
 
 	it("不给 .messages 加 mask/filter（那会让内部 fixed 后代改包含块）", () => {
