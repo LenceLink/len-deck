@@ -164,6 +164,15 @@ describe("opaque portal environment", () => {
 		const main = readFileSync(new URL("../../web/src/main.tsx", import.meta.url), "utf8");
 		expect(main.match(/^import .*$/m)?.[0]).toContain('from "./portal-environment"');
 	});
+
+	it("disables sessionStorage-guarded auto reloads inside opaque sandboxed portals", () => {
+		const main = readFileSync(new URL("../../web/src/main.tsx", import.meta.url), "utf8");
+		expect(main).toMatch(
+			/isMobileRuntime\(\)\s*\|\|\s*opaquePortalEnvironment\s*\?\s*\(\)\s*=>\s*false\s*:\s*installChunkRecovery/,
+		);
+		const wsReady = readFileSync(new URL("../../web/src/chat/ws-handlers-session.ts", import.meta.url), "utf8");
+		expect(wsReady).toMatch(/!isMobileRuntime\(\)\s*&&\s*!opaquePortalEnvironment\s*&&\s*autoReload/);
+	});
 });
 
 function portal(storage: Storage, scope = ["account", "dev"], capability = "cap") {

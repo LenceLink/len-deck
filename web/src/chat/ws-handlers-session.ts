@@ -15,6 +15,7 @@ import { resetLoadingToolInfo } from "../tool-info-state";
 import { resetLoadingToolPrompts } from "../tool-prompt-state";
 import { resetLoadingTurnDiffs } from "../turn-diff-state";
 import { isMobileRuntime } from "../mobile-runtime";
+import { opaquePortalEnvironment } from "../portal-environment";
 import type { ClientMessage, ServerMessage } from "../types";
 import { adoptClientId } from "./chat-storage";
 import { isWsOpen, type WsMessageHandler } from "./ws-dispatch-types";
@@ -36,7 +37,8 @@ export const sessionWsHandlers: Record<string, WsMessageHandler> = {
 		adoptClientId((msg as { clientId?: string }).clientId);
 		const mine = typeof __BUILD_ID__ !== "undefined" ? __BUILD_ID__ : "";
 		const autoReload = chatApi.current.chat.settings?.autoReload ?? true;
-		if (!isMobileRuntime() && autoReload && msg.buildId && mine && msg.buildId !== mine) {
+		// 沙箱远程门户下 sessionStorage 仅为当前文档内存副本（重载即清空），无法做一次性熔断，必须跳过自动重载
+		if (!isMobileRuntime() && !opaquePortalEnvironment && autoReload && msg.buildId && mine && msg.buildId !== mine) {
 			const key = `pi-web-ui-reloaded-${msg.buildId}`;
 			try {
 				if (!sessionStorage.getItem(key)) {

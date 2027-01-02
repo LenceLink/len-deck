@@ -14,7 +14,8 @@ import { installChunkRecovery } from "./chunk-recovery";
 import { isMobileRuntime } from "./mobile-runtime";
 import { syncMobileNotificationKindsSafely } from "./notify";
 
-const recoverChunk = isMobileRuntime() ? () => false : installChunkRecovery(__BUILD_ID__);
+// 沙箱远程门户下 sessionStorage 仅为内存副本不跨重载持久化，禁用自动 reload 防止死循环
+const recoverChunk = isMobileRuntime() || opaquePortalEnvironment ? () => false : installChunkRecovery(__BUILD_ID__);
 
 class RootErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null; recovering: boolean }> {
 	override state: { error: Error | null; recovering: boolean } = { error: null, recovering: false };

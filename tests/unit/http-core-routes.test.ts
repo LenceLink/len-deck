@@ -54,13 +54,15 @@ describe("createBuildId", () => {
 		expect(createBuildId(webDist)()).toBe("XyZ_123");
 	});
 
-	it("只读一次并缓存，缺文件返回空串", () => {
+	it("index.html 更新后刷新缓存，缺文件返回空串", () => {
 		const webDist = tempDir();
-		writeFileSync(join(webDist, "index.html"), '<meta name="pi-web-build-id" content="v1">');
+		const indexPath = join(webDist, "index.html");
+		writeFileSync(indexPath, '<meta name="pi-web-build-id" content="v1">');
 		const read = createBuildId(webDist);
 		expect(read()).toBe("v1");
-		writeFileSync(join(webDist, "index.html"), '<meta name="pi-web-build-id" content="v2">');
-		expect(read()).toBe("v1");
+		// 仅前端重新构建不重启后端时，index.html 变化应刷新 buildId
+		writeFileSync(indexPath, '<meta name="pi-web-build-id" content="v2-rebuilt">');
+		expect(read()).toBe("v2-rebuilt");
 		expect(createBuildId(join(webDist, "missing"))()).toBe("");
 	});
 });

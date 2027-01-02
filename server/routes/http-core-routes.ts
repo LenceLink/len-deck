@@ -257,23 +257,29 @@ export function readDevNoCacheSetting(dataDir: string): boolean | undefined {
 }
 
 /**
- * 静态前端资源：计算前端构建 id（带缓存）。
- * 返回一个惰性读取器：首次调用时读 web/dist/index.html，之后复用缓存。
+ * 静态前端资源：计算前端构建 id（按 index.html 的 mtimeMs 与 size 缓存）。
+ * 仅前端重新构建而未重启后端时可自动感知新 buildId，避免下发过期值触发客户端反复重载。
  */
 export function createBuildId(webDist: string): () => string {
-	let cache: string | null = null;
+	const indexPath = join(webDist, "index.html");
+	let cachedSig: string | null = null;
+	let cache = "";
 	return () => {
-		if (cache === null) {
-			try {
-				const html = readFileSync(join(webDist, "index.html"), "utf8");
-				cache =
-					html.match(/<meta\s+name="pi-web-build-id"\s+content="([^"]+)"/)?.[1] ??
-					html.match(/(?:\/|\.\/)assets\/index-([A-Za-z0-9_-]+)\.js/)?.[1] ??
-					"";
-			} catch {
-				cache = "";
-			}
+		try {
+			const stat = statSync(indexPath);
+			const sig = `${stat.mtimeMs}:${stat.size}`;
+			if (cachedSig === sig) return cache;
+			const html = readFileSync(indexPath, "utf8");
+			cache =
+				html.match(/<meta\s+name="pi-web-build-id"\s+content="([^"]+)"/)?.[1] ??
+				html.match(/(?:\/|\.\/)assets\/index-([A-Za-z0-9_-]+)\.js/)?.[1] ??
+				"";
+			cachedSig = sig;
+			return cache;
+		} catch {
+			cachedSig = null;
+			cache = "";
+			return "";
 		}
-		return cache;
 	};
 }
