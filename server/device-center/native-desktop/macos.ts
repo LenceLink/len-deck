@@ -67,7 +67,15 @@ final class VideoEncoder {
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_YCbCrMatrix, value: matrix)
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_RealTime, value: kCFBooleanTrue)
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_AllowFrameReordering, value: kCFBooleanFalse)
-        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ProfileLevel, value: kVTProfileLevel_H264_Baseline_AutoLevel)
+        for profile in [
+            kVTProfileLevel_H264_High_AutoLevel,
+            kVTProfileLevel_H264_Main_AutoLevel,
+            kVTProfileLevel_H264_Baseline_AutoLevel
+        ] {
+            if VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ProfileLevel, value: profile) == noErr {
+                break
+            }
+        }
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxKeyFrameInterval, value: NSNumber(value: Int(fps)))
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ExpectedFrameRate, value: NSNumber(value: fps))
         setBitrate(bitrate)
@@ -253,7 +261,10 @@ func key(_ code: CGKeyCode, _ down: Bool) {
 }
 func mouse(_ button: Int, _ down: Bool) {
     let kind: CGEventType = button == 0 ? (down ? .leftMouseDown : .leftMouseUp) : button == 2 ? (down ? .rightMouseDown : .rightMouseUp) : (down ? .otherMouseDown : .otherMouseUp)
-    let event = CGEvent(mouseEventSource: nil, mouseType: kind, mouseCursorPosition: lastPoint, mouseButton: button == 0 ? .left : button == 2 ? .right : .center)
+    let cgButton: CGMouseButton = button == 0 ? .left : button == 2 ? .right : button == 1 ? .center : (CGMouseButton(rawValue: UInt32(button)) ?? .center)
+    let event = CGEvent(mouseEventSource: nil, mouseType: kind, mouseCursorPosition: lastPoint, mouseButton: cgButton)
+    if button >= 3 { event?.setIntegerValueField(.mouseEventButtonNumber, value: Int64(button)) }
+    else if button == 1 { event?.setIntegerValueField(.mouseEventButtonNumber, value: 2) }
     event?.flags = flags()
     event?.post(tap: .cghidEventTap)
 }
@@ -306,10 +317,15 @@ DispatchQueue.global().async {
                 lastPoint = CGPoint(x: bounds.minX + x * max(0, bounds.width - 1), y: bounds.minY + y * max(0, bounds.height - 1))
                 let b = e["button"] as? Int ?? 0
                 if action == "move" {
-                    let drag = buttons.contains(0) ? CGEventType.leftMouseDragged : buttons.contains(2) ? .rightMouseDragged : buttons.contains(1) ? .otherMouseDragged : .mouseMoved
-                    let event = CGEvent(mouseEventSource: nil, mouseType: drag, mouseCursorPosition: lastPoint, mouseButton: buttons.contains(2) ? .right : buttons.contains(1) ? .center : .left)
+                    let otherButton = buttons.first(where: { $0 == 1 || $0 >= 3 })
+                    let drag: CGEventType = buttons.contains(0) ? .leftMouseDragged : buttons.contains(2) ? .rightMouseDragged : otherButton != nil ? .otherMouseDragged : .mouseMoved
+                    let cgButton: CGMouseButton = buttons.contains(0) ? .left : buttons.contains(2) ? .right : otherButton == 1 ? .center : otherButton != nil ? (CGMouseButton(rawValue: UInt32(otherButton!)) ?? .center) : .left
+                    let event = CGEvent(mouseEventSource: nil, mouseType: drag, mouseCursorPosition: lastPoint, mouseButton: cgButton)
+                    if let other = otherButton, !buttons.contains(0), !buttons.contains(2) {
+                        event?.setIntegerValueField(.mouseEventButtonNumber, value: Int64(other == 1 ? 2 : other))
+                    }
                     event?.flags = flags(); event?.post(tap: .cghidEventTap)
-                } else {
+                } else if (0...4).contains(b) {
                     if action == "down" { buttons.insert(b) } else { buttons.remove(b) }
                     mouse(b, action == "down")
                 }
@@ -320,7 +336,14 @@ DispatchQueue.global().async {
                 key(k, action == "down")
             }
         case "wheel":
-            if let dy = e["deltaY"] as? Double { CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: Int32(-dy), wheel2: 0, wheel3: 0)?.post(tap: .cghidEventTap) }
+            if let dy = e["deltaY"] as? Double {
+                let dx = (e["deltaX"] as? Double) ?? 0
+                let w1 = Int32(clamping: Int((-dy).rounded()))
+                let w2 = Int32(clamping: Int((-dx).rounded()))
+                if w1 != 0 || w2 != 0 {
+                    CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: w2 != 0 ? 2 : 1, wheel1: w1, wheel2: w2, wheel3: 0)?.post(tap: .cghidEventTap)
+                }
+            }
         case "text":
             if let text = e["text"] as? String {
                 let units = Array(text.utf16)

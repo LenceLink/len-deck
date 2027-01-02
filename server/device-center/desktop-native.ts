@@ -16,8 +16,8 @@ import {
 } from "./windows-desktop-service.js";
 
 export type NativeDesktopInput =
-	| { type: "pointer"; x: number; y: number; button?: 0 | 1 | 2; action: "move" | "down" | "up" }
-	| { type: "wheel"; deltaY: number }
+	| { type: "pointer"; x: number; y: number; button?: 0 | 1 | 2 | 3 | 4; action: "move" | "down" | "up" }
+	| { type: "wheel"; deltaY: number; deltaX?: number }
 	| { type: "key"; code: string; action: "down" | "up" }
 	| { type: "text"; text: string }
 	| { type: "release" };
@@ -72,12 +72,13 @@ const specialKeys = new Set([
 	"Slash",
 ]);
 
-function validatedInput(value: NativeDesktopInput): NativeDesktopInput | undefined {
+/** 校验并按后端能力裁剪桌面输入；旧版 Windows 服务不支持侧键（3/4）与横向滚轮（deltaX）时自动安全降级。 */
+export function validatedDesktopInput(value: NativeDesktopInput, allowExtended = true): NativeDesktopInput | undefined {
 	if (!value || typeof value !== "object") return;
 	switch (value.type) {
 		case "release":
 			return { type: "release" };
-		case "pointer":
+		case "pointer": {
 			if (
 				!Number.isFinite(value.x) ||
 				!Number.isFinite(value.y) ||
@@ -87,15 +88,24 @@ function validatedInput(value: NativeDesktopInput): NativeDesktopInput | undefin
 				value.y > 1
 			)
 				return;
-			if (
-				!["move", "down", "up"].includes(value.action) ||
-				(value.button !== undefined && ![0, 1, 2].includes(value.button))
-			)
-				return;
-			return { type: "pointer", x: value.x, y: value.y, action: value.action, button: value.button ?? 0 };
-		case "wheel":
+			const button = value.button ?? 0;
+			if (!["move", "down", "up"].includes(value.action) || ![0, 1, 2, 3, 4].includes(button)) return;
+			// 旧版服务仅接受 0..2 按键，丢弃侧键避免被 Service.cs 判定非法输入而断连。
+			if (!allowExtended && button >= 3) return;
+			return { type: "pointer", x: value.x, y: value.y, action: value.action, button };
+		}
+		case "wheel": {
 			if (!Number.isFinite(value.deltaY)) return;
-			return { type: "wheel", deltaY: Math.max(-1200, Math.min(1200, Math.round(value.deltaY))) };
+			if (value.deltaX !== undefined && !Number.isFinite(value.deltaX)) return;
+			const deltaY = Math.max(-1200, Math.min(1200, Math.round(value.deltaY)));
+			const rawDeltaX = value.deltaX === undefined ? 0 : Math.max(-1200, Math.min(1200, Math.round(value.deltaX)));
+			if (!allowExtended) {
+				// 旧版服务降级丢弃横向滚轮；若原为纯水平滚动则直接丢弃，不下发空包。
+				if (deltaY === 0 && value.deltaX !== undefined) return;
+				return { type: "wheel", deltaY };
+			}
+			return rawDeltaX !== 0 ? { type: "wheel", deltaY, deltaX: rawDeltaX } : { type: "wheel", deltaY };
+		}
 		case "key":
 			if (
 				typeof value.code !== "string" ||
@@ -286,6 +296,7 @@ export type NativeDesktopOptions = {
 	onVideo?: (frame: VideoFrame) => void;
 };
 export type NativeDesktopHandle = {
+	readonly extendedInput?: boolean;
 	setCursorMode?(mode: DesktopCursorMode): void;
 	requestKeyframe?(): void;
 	videoFeedback?(paused: boolean): void;
@@ -554,7 +565,9 @@ function startNativeDesktopOnce(
 			}
 		}
 	}
+	const extendedInput = !service || windowsDesktopServiceProfiles(service, "extended-input-v1");
 	const handle: NativeDesktopHandle = {
+		...(extendedInput ? { extendedInput: true } : {}),
 		...(!options.preview && !inputOnly && (!service || windowsDesktopServiceProfiles(service, "cursor-v1"))
 			? {
 					setCursorMode(mode: DesktopCursorMode) {
@@ -590,7 +603,7 @@ function startNativeDesktopOnce(
 			: {}),
 		input(event: NativeDesktopInput) {
 			if (readOnly || closing) return;
-			const validated = validatedInput(event);
+			const validated = validatedDesktopInput(event, extendedInput);
 			if (validated) write(validated);
 		},
 		close,

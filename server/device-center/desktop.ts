@@ -73,8 +73,9 @@ type CaptureOptions = {
 	preview?: boolean;
 };
 /** Video session shape handed to the viewer in the `video` control message. */
-const VIDEO_CODEC = process.platform === "darwin" ? "avc1.42E01F" : "avc1.640033";
+const VIDEO_CODEC = "avc1.640033";
 type Capture = {
+	readonly extendedInput?: boolean;
 	setCursorMode?(mode: DesktopCursorMode): void;
 	videoFeedback?: (paused: boolean) => void;
 	requestKeyframe?: () => void;
@@ -115,12 +116,18 @@ export function parseDesktopInput(value: unknown): NativeDesktopInput | undefine
 		v.y >= 0 &&
 		v.y <= 1 &&
 		["move", "down", "up"].includes(String(v.action)) &&
-		(v.button === undefined || [0, 1, 2].includes(v.button as number))
+		(v.button === undefined || [0, 1, 2, 3, 4].includes(v.button as number))
 	) {
 		if (v.action !== "move" && v.button === undefined) return;
 		return v as NativeDesktopInput;
 	}
-	if (v.type === "wheel" && only("type", "deltaY") && finite(v.deltaY) && Math.abs(v.deltaY) <= 10000)
+	if (
+		v.type === "wheel" &&
+		only("type", "deltaY", "deltaX") &&
+		finite(v.deltaY) &&
+		Math.abs(v.deltaY) <= 10000 &&
+		(v.deltaX === undefined || (finite(v.deltaX) && Math.abs(v.deltaX) <= 10000))
+	)
 		return v as NativeDesktopInput;
 	if (
 		v.type === "key" &&
@@ -517,6 +524,7 @@ export function createDeviceDesktop({
 					JSON.stringify({
 						type: "ready",
 						dynamicQuality: Boolean(capture?.configure),
+						...(capture?.extendedInput ? { extendedInput: true } : {}),
 						...(initialCursor && capture?.setCursorMode ? { cursorModes: true } : {}),
 						video: true,
 					}),
@@ -647,6 +655,7 @@ export function createDeviceDesktop({
 					JSON.stringify({
 						type: "ready",
 						dynamicQuality: Boolean(capture?.configure),
+						...(capture?.extendedInput ? { extendedInput: true } : {}),
 						...(initialCursor && capture?.setCursorMode ? { cursorModes: true } : {}),
 						...(jpegFeedback ? { jpegFeedback: 1 } : {}),
 					}),

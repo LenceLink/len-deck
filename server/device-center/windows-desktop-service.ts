@@ -20,7 +20,13 @@ export function windowsDesktopServicePath(): string | undefined {
 export function windowsDesktopServiceProfiles(
 	path: string,
 	capability:
-		"profile-v2" | "raw-v1" | "video-v1" | "video-flow-v1" | "display-options-v1" | "cursor-v1" = "profile-v2",
+		| "profile-v2"
+		| "raw-v1"
+		| "video-v1"
+		| "video-flow-v1"
+		| "display-options-v1"
+		| "cursor-v1"
+		| "extended-input-v1" = "profile-v2",
 ): boolean {
 	try {
 		return (
@@ -41,6 +47,7 @@ export function startWindowsServiceDesktop(
 	// Freeze the mode across retries; never replay input from the previous Windows desktop.
 	const mode = { readOnly: options.preview === true || options.readOnly !== false, preview: options.preview === true };
 	let current: NativeDesktopHandle | undefined;
+	let extendedInput = false;
 	let profile: DesktopProfile | undefined;
 	let cursorMode: DesktopCursorMode | undefined;
 	let paused = false;
@@ -140,6 +147,7 @@ export function startWindowsServiceDesktop(
 				retry.unref();
 			},
 		});
+		if (next.extendedInput) extendedInput = true;
 		if (closed || failed || id !== generation) next.close();
 		else {
 			current = next;
@@ -150,6 +158,7 @@ export function startWindowsServiceDesktop(
 	}
 	connect();
 	return {
+		...(extendedInput ? { extendedInput: true } : {}),
 		...(current?.setCursorMode
 			? {
 					setCursorMode(mode: DesktopCursorMode) {

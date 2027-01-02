@@ -12,6 +12,11 @@ export type DesktopPreferences = {
 	scale?: boolean;
 	viewOnly?: boolean;
 	clipboard?: "off" | "send" | "receive" | "both";
+	touchMode?: "trackpad" | "direct";
+	touchPadDock?: boolean;
+	autoHideToolbar?: boolean;
+	pointerLock?: boolean;
+	touchHintSeen?: boolean;
 };
 /** Self-contained validation/storage for React and trusted standalone portals. */
 export function desktopPreferences(scope: string) {
@@ -39,6 +44,11 @@ export function desktopPreferences(scope: string) {
 		if (typeof v.scale === "boolean") out.scale = v.scale;
 		if (typeof v.viewOnly === "boolean") out.viewOnly = v.viewOnly;
 		if (["off", "send", "receive", "both"].includes(v.clipboard!)) out.clipboard = v.clipboard;
+		if (v.touchMode === "trackpad" || v.touchMode === "direct") out.touchMode = v.touchMode;
+		if (typeof v.touchPadDock === "boolean") out.touchPadDock = v.touchPadDock;
+		if (typeof v.autoHideToolbar === "boolean") out.autoHideToolbar = v.autoHideToolbar;
+		if (typeof v.pointerLock === "boolean") out.pointerLock = v.pointerLock;
+		if (typeof v.touchHintSeen === "boolean") out.touchHintSeen = v.touchHintSeen;
 		return out;
 	}
 	let fallback: DesktopPreferences = {};

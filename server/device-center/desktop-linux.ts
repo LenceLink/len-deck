@@ -8,8 +8,14 @@ import type { NativeDesktopInput } from "./desktop-native.js";
 
 const MAX_FRAME = 4 * 1024 * 1024;
 const MAX_QUEUE = 128;
+const MAX_PIPE_BACKPRESSURE = 64 * 1024;
 const PROBE_TIMEOUT_MS = 2000;
 const PROBE_MAX_BYTES = 256 * 1024;
+const X11_BUTTONS: Record<number, string> = { 0: "1", 1: "2", 2: "3", 3: "8", 4: "9" };
+const SAFE_PIPE_TOKEN = /^[A-Za-z0-9_-]+$/;
+
+type LinuxInputItem =
+	{ kind: "move"; x: number; y: number } | { kind: "pipe"; args: string[] } | { kind: "text"; args: string[] };
 
 /** 探测类命令统一走单源（2s 超时、256KB 输出上限，不 shell）。 */
 const probe = (cmd: string, args: string[]) =>
@@ -130,6 +136,7 @@ export function startLinuxDesktop(options: {
 	readOnly?: boolean;
 	preview?: boolean;
 }): {
+	readonly extendedInput?: boolean;
 	setCursorMode?(mode: DesktopCursorMode): void;
 	input(event: NativeDesktopInput): void;
 	configure?: (profile: DesktopProfile) => void;
@@ -141,10 +148,17 @@ export function startLinuxDesktop(options: {
 	let profile: DesktopProfile = { maxEdge: 1600, quality: 65, fps: 15 };
 	let reconfigure: ReturnType<typeof setTimeout> | undefined;
 	let command: ChildProcess | undefined;
+	let pipeProc: ChildProcess | undefined;
+	let closingPipe: ChildProcess | undefined;
+	let pipeKillTimer: ReturnType<typeof setTimeout> | undefined;
+	let pipeStderr = "";
+	let pipeFallback = false;
+	let pipeWritten = false;
+	let waitingDrain = false;
 	let killTimer: ReturnType<typeof setTimeout> | undefined;
 	let pending = Buffer.alloc(0);
 	let stderr = "";
-	let queue: string[][] = [];
+	let queue: LinuxInputItem[] = [];
 	const keys = new Set<string>();
 	const buttons = new Set<string>();
 	let control: string | undefined;
@@ -167,6 +181,136 @@ export function startLinuxDesktop(options: {
 		if (!control || !args.length) return;
 		execFile(control, args, { timeout: 2000, killSignal: "SIGKILL", maxBuffer: 16384, shell: false }, () => {});
 	};
+	const toExecArgs = (item: LinuxInputItem): string[] =>
+		item.kind === "move" ? ["mousemove", "--sync", String(item.x), String(item.y)] : item.args;
+	const toPipeLine = (item: LinuxInputItem): string | undefined => {
+		const tokens = item.kind === "move" ? ["mousemove", String(item.x), String(item.y)] : item.args;
+		if (!tokens.length || !tokens.every((token) => SAFE_PIPE_TOKEN.test(token))) return undefined;
+		const line = tokens.join(" ");
+		if (/[\r\n\0]/.test(line)) return undefined;
+		return line;
+	};
+	const trackDown = (args: string[]) => {
+		for (let i = 0; i < args.length - 1; i++) {
+			if (args[i] === "keydown") keys.add(args[i + 1]);
+			if (args[i] === "mousedown") buttons.add(args[i + 1]);
+		}
+	};
+	const trackUp = (args: string[]) => {
+		for (let i = 0; i < args.length - 1; i++) {
+			if (args[i] === "keyup") keys.delete(args[i + 1]);
+			if (args[i] === "mouseup") buttons.delete(args[i + 1]);
+		}
+	};
+	const stopPipeForFlush = (timeoutMs: number, sendTerm: boolean) => {
+		const target = pipeProc ?? closingPipe;
+		if (!target) return false;
+		if (pipeProc === target) {
+			pipeProc = undefined;
+			closingPipe = target;
+			waitingDrain = false;
+			try {
+				if (target.stdin && !target.stdin.destroyed) target.stdin.end();
+			} catch {}
+		}
+		if (sendTerm && target.exitCode === null && target.signalCode === null) {
+			try {
+				target.kill("SIGTERM");
+			} catch {}
+		}
+		clearTimeout(pipeKillTimer);
+		pipeKillTimer = setTimeout(() => {
+			if (closingPipe === target && target.exitCode === null && target.signalCode === null) {
+				try {
+					target.kill("SIGKILL");
+				} catch {}
+			}
+		}, timeoutMs);
+		pipeKillTimer.unref();
+		return true;
+	};
+	const ensurePipe = (): ChildProcess | undefined => {
+		if (pipeFallback || !control) return undefined;
+		if (pipeProc) return pipeProc;
+		try {
+			const proc = spawn(control, ["-"], {
+				shell: false,
+				stdio: ["pipe", "ignore", "pipe"],
+				env: process.env,
+			});
+			if (!proc || !proc.stdin) {
+				pipeFallback = true;
+				return undefined;
+			}
+			pipeProc = proc;
+			pipeStderr = "";
+			pipeWritten = false;
+			waitingDrain = false;
+			proc.stderr?.on("data", (chunk: Buffer) => {
+				if (pipeProc === proc || closingPipe === proc) pipeStderr = (pipeStderr + chunk.toString()).slice(-4096);
+			});
+			proc.stdin.on("error", (error) => {
+				if (pipeProc !== proc || closed) return;
+				pipeProc = undefined;
+				waitingDrain = false;
+				if (!pipeWritten) {
+					pipeFallback = true;
+					drain();
+					return;
+				}
+				fail(`xdotool input failed: ${error.message}`);
+			});
+			proc.on("error", (error) => {
+				if (closingPipe === proc) return;
+				if (pipeProc === proc) {
+					pipeProc = undefined;
+					waitingDrain = false;
+				}
+				if (closed) return;
+				if (!pipeWritten) {
+					pipeFallback = true;
+					drain();
+					return;
+				}
+				fail(`xdotool input failed: ${error.message}`);
+			});
+			proc.on("close", (code, signal) => {
+				if (closingPipe === proc) {
+					closingPipe = undefined;
+					clearTimeout(pipeKillTimer);
+					pipeKillTimer = undefined;
+					if (closed) {
+						if (!command) releaseAfterStop();
+						return;
+					}
+					drain();
+					return;
+				}
+				if (pipeProc !== proc) return;
+				pipeProc = undefined;
+				waitingDrain = false;
+				if (closed) {
+					if (!command) releaseAfterStop();
+					return;
+				}
+				if (!pipeWritten && (code !== 0 || signal)) {
+					pipeFallback = true;
+					drain();
+					return;
+				}
+				if (code !== 0 || signal) {
+					fail(`xdotool input failed (${signal ?? code}): ${pipeStderr.trim() || "pipe exited"}`);
+					return;
+				}
+				// 管道正常 EOF 退出时按需重建并继续排空剩余事件。
+				drain();
+			});
+			return proc;
+		} catch {
+			pipeFallback = true;
+			return undefined;
+		}
+	};
 	const close = () => {
 		if (closed) return;
 		closed = true;
@@ -178,8 +322,9 @@ export function startLinuxDesktop(options: {
 			killTimer = setTimeout(() => capture?.kill("SIGKILL"), 1000);
 			killTimer.unref();
 		}
+		const stoppingPipe = stopPipeForFlush(1000, true);
 		if (command) command.kill("SIGKILL");
-		else releaseAfterStop();
+		else if (!stoppingPipe) releaseAfterStop();
 		options.onClose();
 	};
 	const fail = (message: string) => {
@@ -190,13 +335,10 @@ export function startLinuxDesktop(options: {
 			close();
 		}
 	};
-	const drain = () => {
-		if (closed || command || !queue.length || !control) return;
-		const args = queue.shift()!;
-		for (let i = 0; i < args.length - 1; i++) {
-			if (args[i] === "keydown") keys.add(args[i + 1]);
-			if (args[i] === "mousedown") buttons.add(args[i + 1]);
-		}
+	const runExecFile = (item: LinuxInputItem) => {
+		if (closed || !control) return;
+		const args = toExecArgs(item);
+		trackDown(args);
 		try {
 			command = execFile(
 				control,
@@ -205,23 +347,74 @@ export function startLinuxDesktop(options: {
 				(error) => {
 					command = undefined;
 					if (closed) {
-						releaseAfterStop();
+						if (!closingPipe) releaseAfterStop();
 						return;
 					}
 					if (error) {
 						fail(`xdotool input failed: ${error.message}`);
 						return;
 					}
-					for (let i = 0; i < args.length - 1; i++) {
-						if (args[i] === "keyup") keys.delete(args[i + 1]);
-						if (args[i] === "mouseup") buttons.delete(args[i + 1]);
-					}
+					trackUp(args);
 					drain();
 				},
 			);
 		} catch (error) {
 			command = undefined;
 			fail(`xdotool input failed: ${String(error)}`);
+		}
+	};
+	const drain = () => {
+		if (closed || command || closingPipe || !queue.length || !control) return;
+		while (!closed && !command && !closingPipe && queue.length) {
+			const head = queue[0];
+			if (head.kind === "text" || pipeFallback) {
+				// 执行 text 前先排空并关闭当前 xdotool - 管道，确保先前聚焦点击与按键已提交到 X11，杜绝双进程乱序。
+				if (pipeProc) {
+					stopPipeForFlush(2000, false);
+					return;
+				}
+				queue.shift();
+				runExecFile(head);
+				return;
+			}
+			const proc = ensurePipe();
+			if (!proc || !proc.stdin) {
+				// 无法启动常驻管道时已切回 execFile 兜底，继续在下一轮走 runExecFile。
+				continue;
+			}
+			const line = toPipeLine(head);
+			if (!line) {
+				queue.shift();
+				continue;
+			}
+			const payload = line + "\n";
+			if (proc.stdin.writableLength + Buffer.byteLength(payload) > MAX_PIPE_BACKPRESSURE) {
+				if (!waitingDrain) {
+					waitingDrain = true;
+					proc.stdin.once("drain", () => {
+						if (pipeProc !== proc) return;
+						waitingDrain = false;
+						drain();
+					});
+				}
+				return;
+			}
+			queue.shift();
+			if (head.kind === "pipe") {
+				trackDown(head.args);
+				trackUp(head.args);
+			}
+			pipeWritten = true;
+			const ok = proc.stdin.write(payload);
+			if (!ok && proc.stdin.writableLength >= MAX_PIPE_BACKPRESSURE && !waitingDrain) {
+				waitingDrain = true;
+				proc.stdin.once("drain", () => {
+					if (pipeProc !== proc) return;
+					waitingDrain = false;
+					drain();
+				});
+				return;
+			}
 		}
 	};
 	const input = (event: NativeDesktopInput) => {
@@ -233,37 +426,66 @@ export function startLinuxDesktop(options: {
 			}
 			return;
 		}
-		let args: string[] = [];
+		let item: LinuxInputItem | undefined;
 		switch (event.type) {
 			case "pointer": {
-				if (!Number.isFinite(event.x) || !Number.isFinite(event.y)) return;
-				args = [
-					"mousemove",
-					"--sync",
-					String(Math.round(Math.max(0, Math.min(1, event.x)) * (width - 1))),
-					String(Math.round(Math.max(0, Math.min(1, event.y)) * (height - 1))),
-				];
-				if (event.action === "down" || event.action === "up") {
-					if (![0, 1, 2].includes(event.button!)) return;
-					args.push(event.action === "down" ? "mousedown" : "mouseup", String([1, 2, 3][event.button!]));
-				} else if (event.action !== "move") return;
+				if (!Number.isFinite(event.x) || !Number.isFinite(event.y) || width <= 0 || height <= 0) return;
+				const px = Math.round(Math.max(0, Math.min(1, event.x)) * (width - 1));
+				const py = Math.round(Math.max(0, Math.min(1, event.y)) * (height - 1));
+				if (event.action === "move") {
+					// 连续纯 move 原地覆盖队尾，避免高刷鼠标/触控板打满队列断连。
+					const tail = queue[queue.length - 1];
+					if (tail?.kind === "move") {
+						tail.x = px;
+						tail.y = py;
+						drain();
+						return;
+					}
+					item = { kind: "move", x: px, y: py };
+				} else if (event.action === "down" || event.action === "up") {
+					const button = event.button !== undefined ? X11_BUTTONS[event.button] : undefined;
+					if (!button) return;
+					item = {
+						kind: "pipe",
+						args: ["mousemove", String(px), String(py), event.action === "down" ? "mousedown" : "mouseup", button],
+					};
+				} else return;
 				break;
 			}
-			case "wheel":
-				if (!Number.isFinite(event.deltaY) || event.deltaY === 0) return;
-				args = [
-					"click",
-					"--repeat",
-					String(Math.min(10, Math.max(1, Math.ceil(Math.abs(event.deltaY) / 100)))),
-					"--delay",
-					"0",
-					event.deltaY > 0 ? "5" : "4",
-				];
+			case "wheel": {
+				if (!Number.isFinite(event.deltaY)) return;
+				if (event.deltaX !== undefined && !Number.isFinite(event.deltaX)) return;
+				const dy = event.deltaY;
+				const dx = event.deltaX ?? 0;
+				if (dy === 0 && dx === 0) return;
+				const args: string[] = [];
+				if (dy !== 0) {
+					args.push(
+						"click",
+						"--repeat",
+						String(Math.min(10, Math.max(1, Math.ceil(Math.abs(dy) / 100)))),
+						"--delay",
+						"0",
+						dy > 0 ? "5" : "4",
+					);
+				}
+				if (dx !== 0) {
+					args.push(
+						"click",
+						"--repeat",
+						String(Math.min(10, Math.max(1, Math.ceil(Math.abs(dx) / 100)))),
+						"--delay",
+						"0",
+						dx > 0 ? "7" : "6",
+					);
+				}
+				item = { kind: "pipe", args };
 				break;
+			}
 			case "key": {
 				const key = keySymbol(event.code);
 				if (!key || (event.action !== "down" && event.action !== "up")) return;
-				args = [event.action === "down" ? "keydown" : "keyup", key];
+				item = { kind: "pipe", args: [event.action === "down" ? "keydown" : "keyup", key] };
 				break;
 			}
 			case "text":
@@ -274,21 +496,24 @@ export function startLinuxDesktop(options: {
 					event.text.includes("\0")
 				)
 					return;
-				args = ["type", "--clearmodifiers", "--delay", "0", "--", event.text];
+				item = { kind: "text", args: ["type", "--clearmodifiers", "--delay", "0", "--", event.text] };
 				break;
-			case "release":
+			case "release": {
 				queue = [];
-				args = releaseArgs();
+				const args = releaseArgs();
+				if (!args.length) return;
+				item = { kind: "pipe", args };
 				break;
+			}
 			default:
 				return;
 		}
-		if (!args.length) return;
+		if (!item) return;
 		if (queue.length >= MAX_QUEUE) {
 			fail("Desktop input queue exceeded its limit.");
 			return;
 		}
-		queue.push(args);
+		queue.push(item);
 		drain();
 	};
 	const startCapture = async () => {
@@ -410,6 +635,7 @@ export function startLinuxDesktop(options: {
 		queueMicrotask(() => fail(String(error)));
 	}
 	return {
+		...(!options.preview ? { extendedInput: true } : {}),
 		input,
 		close,
 		...(!options.preview

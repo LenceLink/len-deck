@@ -26,6 +26,11 @@ describe("desktop settings persistence", () => {
 			diagnostics: false,
 			mapShortcuts: true,
 			cursor: "remote",
+			touchMode: "trackpad",
+			touchPadDock: true,
+			autoHideToolbar: true,
+			pointerLock: true,
+			touchHintSeen: true,
 		});
 		expect(desktopPreferences(scope).read()).toEqual({
 			clipboard: "both",
@@ -41,6 +46,11 @@ describe("desktop settings persistence", () => {
 			diagnostics: false,
 			mapShortcuts: true,
 			cursor: "remote",
+			touchMode: "trackpad",
+			touchPadDock: true,
+			autoHideToolbar: true,
+			pointerLock: true,
+			touchHintSeen: true,
 		});
 		expect(desktopPreferences(JSON.stringify(["https://hub.example", "mac-b"])).read()).toEqual({});
 		desktopPreferences(scope).write({ clipboard: "bogus", fps: -1, scale: "false", token: "must-not-save" });
@@ -55,6 +65,11 @@ describe("desktop settings persistence", () => {
 				diagnostics: 1,
 				mapShortcuts: "yes",
 				cursor: "both",
+				touchMode: "stylus",
+				touchPadDock: "yes",
+				autoHideToolbar: 1,
+				pointerLock: "true",
+				touchHintSeen: 0,
 			}),
 		).toEqual({});
 	});

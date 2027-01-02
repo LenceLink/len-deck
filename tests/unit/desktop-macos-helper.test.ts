@@ -60,3 +60,13 @@ it("does not cache a failed build or replace the working executable", async () =
 	await expect(macDesktopHelper()).resolves.toMatch(/PiWebDesktop$/);
 	expect(mock.spawn).toHaveBeenCalledTimes(2);
 });
+it("configures High->Main->Baseline H.264 profile fallback, side buttons and horizontal scroll", async () => {
+	const { macDesktopScript } = await import("../../server/device-center/native-desktop/macos.js");
+	expect(macDesktopScript).toContain("kVTProfileLevel_H264_High_AutoLevel");
+	expect(macDesktopScript).toContain("kVTProfileLevel_H264_Main_AutoLevel");
+	expect(macDesktopScript).toContain("kVTProfileLevel_H264_Baseline_AutoLevel");
+	expect(macDesktopScript).toContain("== noErr");
+	expect(macDesktopScript).toContain(".mouseEventButtonNumber");
+	expect(macDesktopScript).toContain("Int32(clamping: Int((-dx).rounded()))");
+	expect(macDesktopScript).toContain("wheelCount: w2 != 0 ? 2 : 1");
+});

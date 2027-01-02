@@ -7,6 +7,7 @@ import { createH264Splitter, h264Codec, videoBitrate, type VideoFrame } from "./
 export { h264Codec } from "./desktop-video.js";
 import { startNativeDesktop, type NativeDesktopHandle, type NativeDesktopOptions } from "./desktop-native.js";
 import { parseDesktopProfile, type DesktopProfile } from "./desktop-quality.js";
+import { windowsDesktopServicePath, windowsDesktopServiceProfiles } from "./windows-desktop-service.js";
 
 export const VIDEO_ENCODERS = ["h264_nvenc", "h264_qsv", "h264_amf", "h264_mf", "libx264"] as const;
 export type DesktopVideoEncoder = (typeof VIDEO_ENCODERS)[number];
@@ -202,6 +203,9 @@ export function startEncodedServiceDesktop(
 		options.onError(message);
 		options.onClose();
 	}
+	const service = windowsDesktopServicePath();
+	// 同步派生扩展输入能力，避免在异步 source 初始化完成前首帧/握手误判。
+	const extendedInput = !service || windowsDesktopServiceProfiles(service, "extended-input-v1");
 	const path = resolveFfmpeg();
 	void (async () => {
 		let selected = path ? await selectDesktopVideoRuntime(path) : undefined;
@@ -317,6 +321,7 @@ export function startEncodedServiceDesktop(
 		source.configure?.(profile);
 	})().catch(() => fail("Could not initialize the built-in desktop video encoder."));
 	return {
+		...(extendedInput ? { extendedInput: true } : {}),
 		get setCursorMode() {
 			return source?.setCursorMode;
 		},

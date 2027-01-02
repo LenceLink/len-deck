@@ -120,8 +120,8 @@ public sealed class PiDesktopService : ServiceBase {
         if(type=="release") return e.Count==1;
         if(type=="text") return e.Count==2&&e.ContainsKey("text")&&e["text"] is string&&((string)e["text"]).Length<=2048&&!((string)e["text"]).Contains("\0");
         if(type=="key") return e.Count==3&&e.ContainsKey("code")&&e["code"] is string&&System.Text.RegularExpressions.Regex.IsMatch((string)e["code"],"^[A-Za-z][A-Za-z0-9]{0,39}$")&&e.ContainsKey("action")&&(Equals(e["action"],"down")||Equals(e["action"],"up"));
-        if(type=="wheel") return e.Count==2&&Number(e,"deltaY",-1200,1200);
-        return type=="pointer"&&e.Count==5&&Number(e,"x",0,1)&&Number(e,"y",0,1)&&Number(e,"button",0,2)&&e.ContainsKey("action")&&(Equals(e["action"],"move")||Equals(e["action"],"down")||Equals(e["action"],"up"));
+        if(type=="wheel") return (e.Count==2||(e.Count==3&&Number(e,"deltaX",-1200,1200)))&&Number(e,"deltaY",-1200,1200);
+        return type=="pointer"&&e.Count==5&&Number(e,"x",0,1)&&Number(e,"y",0,1)&&Number(e,"button",0,4)&&e.ContainsKey("action")&&(Equals(e["action"],"move")||Equals(e["action"],"down")||Equals(e["action"],"up"));
     }
     static bool Number(Dictionary<string,object> e,string key,double min,double max) {
         if(!e.ContainsKey(key)||(e[key] is string)||(e[key] is bool)||e[key]==null) return false;

@@ -342,7 +342,15 @@ public static class NativeDesktop {
     return i;
   }
   static void Key(int code,bool down) { Send(KeyInput(code,down)); }
-  static void Mouse(int b,bool down) { INPUT i=new INPUT(); i.u.m.dwFlags=b==0?(down?2u:4u):b==1?(down?32u:64u):(down?8u:16u); Send(i); }
+  static void Mouse(int b,bool down) {
+    INPUT i=new INPUT();
+    if(b==0) i.u.m.dwFlags=down?2u:4u;
+    else if(b==1) i.u.m.dwFlags=down?32u:64u;
+    else if(b==2) i.u.m.dwFlags=down?8u:16u;
+    else if(b==3||b==4) { i.u.m.dwFlags=down?0x0080u:0x0100u; i.u.m.mouseData=b==3?1u:2u; }
+    else return;
+    Send(i);
+  }
   static int Code(string c) {
     if(c.Length==4&&c.StartsWith("Key")&&c[3]>='A'&&c[3]<='Z') return c[3];
     if(c.Length==6&&c.StartsWith("Digit")&&c[5]>='0'&&c[5]<='9') return c[5];
@@ -380,13 +388,16 @@ public static class NativeDesktop {
         var r=Bounds();
         if(!SetCursorPos(r.Left+(int)Math.Round(Convert.ToDouble(e["x"])*(r.Width-1)),r.Top+(int)Math.Round(Convert.ToDouble(e["y"])*(r.Height-1)))) throw new Exception("Cannot move pointer on the current desktop.");
         string action=(string)e["action"]; if(action=="move") return;
-        int b=Convert.ToInt32(e["button"]); bool down=action=="down";
+        int b=Convert.ToInt32(e["button"]); if(b<0||b>4) return; bool down=action=="down";
         if(down) buttons.Add(b); Mouse(b,down); if(!down) buttons.Remove(b);
       } else if(type=="key") {
         int k=Code((string)e["code"]); if(k==0) return; bool down=(string)e["action"]=="down";
         if(down) keys.Add(k); Key(k,down); if(!down) keys.Remove(k);
       } else if(type=="wheel") {
-        INPUT i=new INPUT(); i.u.m.dwFlags=0x800; i.u.m.mouseData=unchecked((uint)(int)-Convert.ToDouble(e["deltaY"])); Send(i);
+        int dy=(int)Math.Round(Convert.ToDouble(e["deltaY"]));
+        int dx=e.ContainsKey("deltaX")?(int)Math.Round(Convert.ToDouble(e["deltaX"])):0;
+        if(dy!=0) { INPUT i=new INPUT(); i.u.m.dwFlags=0x0800; i.u.m.mouseData=unchecked((uint)(-dy)); Send(i); }
+        if(dx!=0) { INPUT i=new INPUT(); i.u.m.dwFlags=0x1000; i.u.m.mouseData=unchecked((uint)dx); Send(i); }
       } else if(type=="text") {
         foreach(char ch in (string)e["text"]) { INPUT i=new INPUT(); i.type=1; i.u.k.scan=ch; i.u.k.flags=4; Send(i); i.u.k.flags=6; Send(i); }
       }

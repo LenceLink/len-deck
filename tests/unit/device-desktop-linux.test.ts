@@ -27,7 +27,41 @@ function child() {
 	});
 	return result;
 }
+function pipeChild() {
+	let written = "";
+	let backpressure = 0;
+	let ended = false;
+	const stdin = Object.assign(new EventEmitter(), {
+		destroyed: false,
+		write: vi.fn((chunk: string | Buffer) => {
+			written += chunk.toString();
+			return backpressure < 65536;
+		}),
+		end: vi.fn(() => {
+			ended = true;
+		}),
+	});
+	Object.defineProperty(stdin, "writableLength", {
+		get: () => backpressure,
+		configurable: true,
+	});
+	const result = Object.assign(new EventEmitter(), {
+		stdin,
+		stderr: new PassThrough(),
+		exitCode: null as number | null,
+		signalCode: null as NodeJS.Signals | null,
+		kill: vi.fn(() => true),
+		setBackpressure(value: number) {
+			backpressure = value;
+		},
+		getEnded: () => ended,
+		getWritten: () => written,
+	});
+	return result;
+}
 let capture: ReturnType<typeof child>;
+let pipes: ReturnType<typeof pipeChild>[];
+let enablePipeMock = false;
 let callbacks: Array<(error: Error | null) => void>;
 let commands: ReturnType<typeof child>[];
 let available: Set<string>;
@@ -86,10 +120,18 @@ beforeEach(() => {
 	});
 	mocks.statSync.mockReturnValue({ isFile: () => true });
 	capture = child();
-	mocks.spawn.mockImplementation((file: string) => {
+	pipes = [];
+	enablePipeMock = false;
+	mocks.spawn.mockImplementation((file: string, args?: string[]) => {
 		const name = String(file).split(/[\\/]/).pop();
 		if (name === "xdpyinfo") return probeChild(SCREEN_INFO);
 		if (name === "xrandr") return probeChild(SCREEN_RANDR);
+		if (name === "xdotool" && args?.[0] === "-") {
+			if (!enablePipeMock) return { ...child(), stdin: null };
+			const p = pipeChild();
+			pipes.push(p);
+			return p;
+		}
 		return capture;
 	});
 	callbacks = [];
@@ -292,10 +334,11 @@ describe("Linux X11 desktop", () => {
 	});
 	it("serializes bounded input, uses physical screen coordinates and treats text as one argument", async () => {
 		const handle = await started(false);
+		expect(handle.extendedInput).toBe(true);
 		handle.input({ type: "pointer", x: 1, y: 0.5, button: 2, action: "down" });
 		handle.input({ type: "text", text: "--file $(touch /tmp/no)" });
 		expect(mocks.execFile).toHaveBeenCalledTimes(1);
-		expect(mocks.execFile.mock.calls[0][1]).toEqual(["mousemove", "--sync", "1919", "540", "mousedown", "3"]);
+		expect(mocks.execFile.mock.calls[0][1]).toEqual(["mousemove", "1919", "540", "mousedown", "3"]);
 		done();
 		expect(mocks.execFile.mock.calls[1][1]).toEqual([
 			"type",
@@ -371,5 +414,82 @@ describe("Linux X11 desktop", () => {
 		done(new Error("permission denied"));
 		expect(onError).toHaveBeenCalledWith(expect.stringContaining("permission denied"));
 		expect(mocks.execFile.mock.calls[1][1]).toEqual(["keyup", "a"]);
+	});
+
+	it("uses persistent xdotool - pipe, flushes strictly before text execFile, and rebuilds pipe afterwards", async () => {
+		enablePipeMock = true;
+		const handle = await started(false);
+		handle.input({ type: "pointer", x: 0.5, y: 0.5, button: 0, action: "down" });
+		handle.input({ type: "pointer", x: 0.5, y: 0.5, button: 0, action: "up" });
+		handle.input({ type: "text", text: "你好 world\nnext" });
+		handle.input({ type: "key", code: "Enter", action: "down" });
+
+		// 第一段走常驻管道，text 尚未调用 execFile，必须等管道 close。
+		expect(pipes).toHaveLength(1);
+		expect(pipes[0].getWritten()).toBe("mousemove 960 540 mousedown 1\nmousemove 960 540 mouseup 1\n");
+		expect(mocks.execFile).not.toHaveBeenCalled();
+
+		// 管道关闭后立刻走 argv 直传 text。
+		pipes[0].emit("close", 0, null);
+		expect(mocks.execFile).toHaveBeenCalledTimes(1);
+		expect(mocks.execFile.mock.calls[0][1]).toEqual([
+			"type",
+			"--clearmodifiers",
+			"--delay",
+			"0",
+			"--",
+			"你好 world\nnext",
+		]);
+
+		// text 完成后重建新管道处理后续按键。
+		done();
+		expect(pipes).toHaveLength(2);
+		expect(pipes[1].getWritten()).toBe("keydown Return\n");
+
+		// close() 时先终止常驻管道，待其退出后再释放持有的按键防孤儿与卡键。
+		handle.close();
+		expect(pipes[1].kill).toHaveBeenCalledWith("SIGTERM");
+		expect(mocks.execFile).toHaveBeenCalledTimes(1);
+		pipes[1].emit("close", 0, "SIGTERM");
+		expect(mocks.execFile).toHaveBeenCalledTimes(2);
+		expect(mocks.execFile.mock.calls[1][1]).toEqual(["keyup", "Return"]);
+	});
+
+	it("coalesces consecutive pointer moves under backpressure and maps side buttons and horizontal scroll", async () => {
+		enablePipeMock = true;
+		const handle = await started(false);
+		// 先触发一次写入创建管道，再模拟背压满。
+		handle.input({ type: "pointer", x: 0, y: 0, action: "move" });
+		expect(pipes).toHaveLength(1);
+		pipes[0].setBackpressure(70000);
+		for (let i = 0; i < 300; i++) {
+			handle.input({ type: "pointer", x: i / 300, y: 0.25, action: "move" });
+		}
+		expect(onError).not.toHaveBeenCalled();
+
+		// 释放背压后仅输出合并后的最后一条坐标。
+		pipes[0].setBackpressure(0);
+		pipes[0].stdin.emit("drain");
+		const lines = pipes[0].getWritten().trim().split("\n");
+		expect(lines).toHaveLength(2);
+		expect(lines[1]).toBe("mousemove 1913 270");
+
+		// 侧键 3/4 映射到 8/9，纯横滚映射到 6/7，斜向滚轮合并同行。
+		handle.input({ type: "pointer", x: 0.5, y: 0.5, button: 3, action: "down" });
+		handle.input({ type: "pointer", x: 0.5, y: 0.5, button: 4, action: "up" });
+		handle.input({ type: "wheel", deltaY: 0, deltaX: 150 });
+		handle.input({ type: "wheel", deltaY: 0, deltaX: -50 });
+		handle.input({ type: "wheel", deltaY: 120, deltaX: -120 });
+		expect(pipes[0].getWritten()).toContain("mousemove 960 540 mousedown 8\n");
+		expect(pipes[0].getWritten()).toContain("mousemove 960 540 mouseup 9\n");
+		expect(pipes[0].getWritten()).toContain("click --repeat 2 --delay 0 7\n");
+		expect(pipes[0].getWritten()).toContain("click --repeat 1 --delay 0 6\n");
+		expect(pipes[0].getWritten()).toContain("click --repeat 2 --delay 0 5 click --repeat 2 --delay 0 6\n");
+
+		// close() 超时 1s 后 SIGKILL 兜底防止孤儿进程。
+		handle.close();
+		expect(pipes[0].kill).toHaveBeenCalledWith("SIGTERM");
+		vi.advanceTimersByTime(1000);
+		expect(pipes[0].kill).toHaveBeenCalledWith("SIGKILL");
 	});
 });
